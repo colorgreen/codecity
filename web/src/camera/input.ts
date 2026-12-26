@@ -1,7 +1,7 @@
 // Mouse, touch and keyboard input for the camera rig.
 import * as THREE from 'three';
 import type { CameraRig } from './rig';
-import { browserStore, dragRotation, keyRotation, readInvert, writeInvert } from './prefs';
+import { browserStore, dragRotation, keyRotation, readInvert, writeInvert, type RotateInvert } from './prefs';
 
 export interface InputHooks {
   click(x: number, y: number): void;
@@ -24,12 +24,12 @@ export class CameraInput {
   private keys = new Set<string>();
   private lastPinch = { d: 0, a: 0, mx: 0, my: 0 };
   private vel = { yaw: 0, pitch: 0 };
-  /** inverted orbit rotation (the default); persisted in localStorage */
-  invert = readInvert(browserStore());
+  /** per-axis inverted orbit rotation; persisted in localStorage */
+  invert: RotateInvert = readInvert(browserStore());
 
-  setInvert(v: boolean): void {
-    this.invert = v;
-    writeInvert(browserStore(), v);
+  setInvert(axis: 'h' | 'v', v: boolean): void {
+    this.invert = { ...this.invert, [axis]: v };
+    writeInvert(browserStore(), axis, v);
   }
 
   constructor(private el: HTMLElement, private rig: CameraRig, private hooks: InputHooks) {
