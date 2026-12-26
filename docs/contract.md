@@ -118,7 +118,8 @@ BuildingDetail = Building + {functions: [{name, line, nloc, cc}], importsOut: [b
                              exports: [{name, kind: "component"|"function"|"class"|"const"|"type", line}],
                              props: [{name, type, optional}],      // props of the main exported component, or the
                                                                    // parameters of the main exported function/class
-                             shapes: [shapeId], endpoints: [endpointId]}
+                             shapes: [shapeId],   // every shape the file references: defined in it or imported
+                             endpoints: [endpointId]}
 ```
 
 `BuildingKind` is the role of the file. The client draws one procedural model per kind and scales it uniformly to the

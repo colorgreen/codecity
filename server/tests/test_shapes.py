@@ -249,7 +249,8 @@ class ShapesTest(unittest.TestCase):
         self.assertEqual(d["props"], [{"name": "rows", "type": "OrderRow[]", "optional": False},
                                       {"name": "onSelect", "type": "(row: OrderRow) => void", "optional": True},
                                       {"name": "dense", "type": "boolean", "optional": False}])
-        self.assertEqual(d["shapes"], [])
+        # the shapes a file references, defined in it or imported (here the row type of its props)
+        self.assertEqual(d["shapes"], [self.shape("ui/src/types/order.ts", "OrderRow")["id"]])
         # props typed by an interface in a data-only file: resolved from the shape
         d = self.built.details[self.by["ui/src/components/filter/Filter.tsx"]["id"]]
         self.assertEqual(d["props"], [{"name": "query", "type": "string", "optional": False},
@@ -267,7 +268,8 @@ class ShapesTest(unittest.TestCase):
         d = self.built.details[self.by["api/app/services/report.py"]["id"]]
         self.assertEqual({e["name"]: e["kind"] for e in d["exports"]},
                          {"ReportRow": "type", "Summary": "class", "build_report": "function"})
-        self.assertEqual(d["shapes"], [self.shape("api/app/services/report.py", "ReportRow")["id"]])
+        self.assertEqual(d["shapes"], sorted([self.shape("api/app/services/report.py", "ReportRow")["id"],
+                                              self.shape("api/app/models/order.py", "Order")["id"]]))
         d = self.built.details[self.by["ui/src/components/table/cell.tsx"]["id"]]
         self.assertEqual((d["exports"], d["props"]), ([{"name": "Cell", "kind": "component", "line": 1}], []))
 

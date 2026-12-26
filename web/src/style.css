@@ -103,7 +103,7 @@ body.in-turn .stats { display: none; }
 .sw.paved { background-image: repeating-linear-gradient(90deg, rgba(0,0,0,.18) 0 1px, transparent 1px 4px) !important; }
 .corner-row { display: flex; gap: 4px; }
 .corner-row .btn.view { min-width: 0; }
-.popover { position: absolute; left: 130px; bottom: 34px; width: 330px; max-height: calc(100% - 140px); overflow: auto; background: var(--card-solid);
+.popover { position: absolute; left: 200px; bottom: 34px; width: 330px; max-height: calc(100% - 140px); overflow: auto; background: var(--card-solid);
   border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); padding: 8px 12px 10px; z-index: 31; font-size: 13px; user-select: none; }
 .pop-head { display: flex; justify-content: space-between; align-items: center; } .pop-head h3 { margin: 2px 0; font-size: 15px; }
 .pop-head .icon-btn { font-size: 20px; line-height: 1; padding: 2px 8px; }

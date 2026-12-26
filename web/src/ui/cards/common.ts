@@ -29,8 +29,8 @@ export const SHAPE_ICON: Record<ShapeKind, string> = { entity: 'entity', schema:
 export function shapeChip(kind: ShapeKind): HTMLElement { return h('span', { class: 'chip shape-' + kind }, SHAPE_KIND[kind] ?? kind); }
 
 /** Fields of a shape: name, type, optional, key flags. */
-export function fieldTable(s: Pick<Shape, 'fields'>): HTMLElement {
-  if (!s.fields.length) return h('p', { class: 'muted small' }, 'brak pól');
+export function fieldTable(s: Pick<Shape, 'fields'> & { kind?: ShapeKind }): HTMLElement {
+  if (!s.fields.length) return h('p', { class: 'muted small' }, s.kind === 'type' ? 'alias, unia albo typ bez pól' : 'brak pól');
   return h('table', { class: 'fields' }, h('tbody', null, ...s.fields.map((f) => h('tr', null,
     h('td', { class: 'mono' }, f.name, f.optional ? h('span', { class: 'opt', title: 'opcjonalne' }, '?') : null),
     h('td', { class: 'mono muted' }, f.type),

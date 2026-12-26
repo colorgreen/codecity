@@ -9,6 +9,12 @@ export function areaLevel(depth: number): AreaLevel {
   return depth <= 0 ? 'district' : depth === 1 ? 'estate' : 'mini';
 }
 
+/** The server's overflow block of a full directory: same path as the directory, name ends in " (aneks)", at the city edge. */
+export function isAnnex(a: Pick<Area, 'name'>): boolean { return a.name.endsWith(' (aneks)'); }
+
+/** Nesting depth used for labels: an annex stands at estate level, not at district level, even when it has no parent. */
+export function labelDepth(a: Pick<Area, 'name' | 'depth'>): number { return isAnnex(a) && a.depth < 1 ? 1 : a.depth; }
+
 export const LEVEL_NAME: Record<AreaLevel, string> = { district: 'dzielnica', estate: 'osiedle', mini: 'mini-osiedle' };
 export const LEVEL_NAME_CAP: Record<AreaLevel, string> = { district: 'Dzielnica', estate: 'Osiedle', mini: 'Mini-osiedle' };
 

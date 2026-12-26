@@ -608,7 +608,7 @@ class WorldBuilder:
                                   importsOut=sorted(bid[x] for x in imports_out[path] if x in lots),
                                   importsIn=sorted(bid[x] for x in imports_in[path] if x in lots),
                                   exports=exports, props=props,
-                                  shapes=sorted(s["id"] for s in of_file.get(path, {}).values()),
+                                  shapes=sorted(refs.get(path, set())),
                                   endpoints=[e["id"] for e in endpoints if e["_path"] == path],
                                   lines=f.get("lines", 0))
         placed = set(lots)

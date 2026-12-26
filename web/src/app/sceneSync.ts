@@ -3,18 +3,50 @@ import type { App } from './app';
 import { lensColor } from '../logic/lens';
 import { TILE_H, WALL_H } from '../scene/cities';
 import type { BubbleData } from '../ui/bubbles';
-import type { Shape, Turn } from '../types';
+import type { Area, Road, Shape, Turn } from '../types';
 import { modelTop } from '../logic/kinds';
 import { roadsOfArea, roadsOfBuilding, shapeTraffic, spokes } from '../logic/cargo';
 import { streetPath, type StreetItem } from '../scene/streets';
 import type { Traffic } from '../scene/carts';
 import type { Sel } from './state';
+import { isStrongShared } from '../logic/shared';
 
 export const COL = {
   sel: 0xffd21f, writer: 0xff7a1a, reader: 0x2f8fff, caller: 0x22c3c3, user: 0xc77dd6, shared: 0xd9822a,
   change: 0xffb547, defer: 0xf08c2b, accept: 0x7f93b0,
 };
 const AMBIENT_ROUTES = 24;
+/** An estate with more border imports than this shows one street per neighbouring estate and direction, not one per import. */
+export const AREA_STREETS_MAX = 40;
+
+/** Border imports of a big estate folded into one street per (neighbouring estate, direction); a street stands for all its roads. */
+export function areaSpokes(
+  crossing: Road[], inside: Set<string>, areaOf: (bid: string) => string | undefined,
+  centre: (bid: string) => { x: number; z: number } | null, area: (id: string) => Area | undefined, ownId: string,
+): StreetItem[] {
+  const groups = new Map<string, { kind: 'in' | 'out'; other: string; roads: Road[] }>();
+  for (const r of crossing) {
+    const fromIn = inside.has(areaOf(r.from) ?? '');
+    const other = areaOf(fromIn ? r.to : r.from) ?? '';
+    const key = (fromIn ? 'out:' : 'in:') + other;
+    const g = groups.get(key) ?? { kind: fromIn ? 'out' as const : 'in' as const, other, roads: [] };
+    g.roads.push(r);
+    groups.set(key, g);
+  }
+  const mid = (ids: string[], fallback: Area | undefined) => {
+    const pts = ids.map(centre).filter((p): p is { x: number; z: number } => !!p);
+    if (pts.length) return { x: pts.reduce((s, p) => s + p.x, 0) / pts.length, z: pts.reduce((s, p) => s + p.z, 0) / pts.length };
+    return fallback ? { x: fallback.rect.x + fallback.rect.w / 2, z: fallback.rect.z + fallback.rect.d / 2 } : null;
+  };
+  const out: StreetItem[] = [];
+  for (const [key, g] of groups) {
+    const ours = mid(g.roads.map((r) => (g.kind === 'out' ? r.from : r.to)), area(ownId));
+    const theirs = mid(g.roads.map((r) => (g.kind === 'out' ? r.to : r.from)), area(g.other));
+    if (!ours || !theirs) continue;
+    out.push({ id: `spoke:${ownId}:${key}`, kind: g.kind, points: g.kind === 'out' ? streetPath(ours, theirs) : streetPath(theirs, ours), roadIds: g.roads.map((r) => r.id) });
+  }
+  return out;
+}
 
 export function selectedRoutes(app: App): number[] {
   const idx = app.idx!, s = app.sel;
@@ -69,7 +101,9 @@ export function streetItems(app: App, ctx: Sel | null, cargo: string[]): StreetI
     }
   } else if (ctx?.t === 'a') {
     const inside = idx.tree.subtree(ctx.id);
-    for (const r of roadsOfArea(world.roads, idx.areaOf, idx.tree, ctx.id)) road(r.id, inside.has(idx.areaOf(r.from) ?? '') ? 'out' : 'in');
+    const crossing = roadsOfArea(world.roads, idx.areaOf, idx.tree, ctx.id);
+    if (crossing.length <= AREA_STREETS_MAX) for (const r of crossing) road(r.id, inside.has(idx.areaOf(r.from) ?? '') ? 'out' : 'in');
+    else out.push(...areaSpokes(crossing, inside, idx.areaOf, centre, (id) => idx.area(id), ctx.id));
   }
   if (cargo.length) {
     const shown = new Set(out.map((i) => i.id));
@@ -94,7 +128,7 @@ export function syncScene(app: App): void {
   } else if (sel?.t === 'a' && idx.area(sel.id)) {
     stage.areas.select(sel.id);
     focus = new Set(idx.tree.buildingsIn(sel.id).map((id) => bi(id)!).filter((i) => i !== undefined));
-    for (const b of world.buildings) if (b.shared && b.usedBy.some((u) => idx.tree.contains(sel.id, u))) { ring(b.id, COL.shared); focus.add(bi(b.id)!); }
+    for (const b of world.buildings) if (isStrongShared(b) && b.usedBy.some((u) => idx.tree.contains(sel.id, u))) { ring(b.id, COL.shared); focus.add(bi(b.id)!); }
   } else if (sel?.t === 'sh') {
     const s = idx.shapes.get(sel.id);
     if (s) focus = shapeFocus(s, ring, bi);
@@ -195,22 +229,29 @@ export function bubbleItems(app: App): BubbleData[] {
       const a = s.buildingIds[0] ? at(s.buildingIds[0]) : null;
       if (!a) continue;
       out.push({ id: 'sm:' + s.id, anchorKey: 'b:' + s.buildingIds[0], ...a, severity: s.severity, ref: { type: 'smell', id: s.id },
-        kind: s.kind, title: s.title, state: 'smell', compact: false, quiet: s.severity !== 'bad', closeOnly: s.severity !== 'bad' });
+        kind: s.kind, title: s.title, state: 'smell',
+        // with a selection only its own smell keeps the title; the rest shrink to icons so they do not bury the map
+        compact: !!app.sel && !(app.sel.t === 'sm' && app.sel.id === s.id) && !(app.sel.t === 'b' && s.buildingIds.includes(app.sel.id)), quiet: s.severity !== 'bad', closeOnly: s.severity !== 'bad' });
     }
     return out;
   }
   if (turn.phase === 'build') return out;
+  // events in data-only files have no building: their bubble stands over the north wall of their city
+  const loose = turn.events.filter((e) => !(e.buildingId && idx.building(e.buildingId)) && e.cityId && idx.cities.get(e.cityId));
   for (const e of turn.events) {
-    if (!e.buildingId) continue;
-    const a = at(e.buildingId);
+    let a = e.buildingId ? at(e.buildingId) : null;
+    if (!a && loose.includes(e)) {
+      const c = idx.cities.get(e.cityId!)!, k = loose.filter((x) => x.cityId === e.cityId).indexOf(e), n = loose.filter((x) => x.cityId === e.cityId).length;
+      a = { x: c.rect.x + c.rect.w * (0.5 + (k - (n - 1) / 2) * 0.06), y: WALL_H + 3, z: c.rect.z, cityId: c.id, areaChain: [] };
+    }
     if (!a) continue;
     const d = turn.decisions[e.id];
     if (d === 'fix' && (turn.phase === 'result' || turn.phase === 'accepted')) continue;
     if (turn.phase === 'accepted' && !d) continue;
-    const gate = idx.gateForLine(e.buildingId, e.line);
+    const gate = e.buildingId ? idx.gateForLine(e.buildingId, e.line) : undefined;
     const pos = gate ? { x: gate.x, y: WALL_H + 7, z: gate.z } : a;
     out.push({
-      id: 'ev:' + e.id, anchorKey: gate ? 'g:' + gate.id : 'b:' + e.buildingId, ...a, ...pos,
+      id: 'ev:' + e.id, anchorKey: gate ? 'g:' + gate.id : 'b:' + (e.buildingId ?? 'e:' + e.id), ...a, ...pos,
       severity: e.severity, ref: { type: 'event', id: e.id }, kind: e.kind, title: e.title,
       state: d ?? (e.verdict === 'refuted' ? 'refuted' : 'open'), compact: turn.phase === 'accepted',
       quiet: !!d || e.verdict === 'refuted',

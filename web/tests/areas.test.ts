@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AreaTree, LABEL_MIN_PX, areaLabelWanted, areaLevel } from '../src/logic/areas';
+import { AreaTree, LABEL_MIN_PX, areaLabelWanted, areaLevel, isAnnex, labelDepth } from '../src/logic/areas';
 import { areasFromPaths, layoutCity } from '../src/data/fixtureLayout';
 import type { Area } from '../src/types';
 
@@ -75,5 +75,25 @@ describe('fixture geography from paths', () => {
       }
     }
     for (const p of paths) expect(out.lots.has(p)).toBe(true);
+  });
+});
+
+describe('annex areas', () => {
+  const a = (id: string, name: string, parentId: string | null, depth: number, path: string): Area => ({
+    id, cityId: 'c', parentId, name, path, depth, rect: { x: 0, z: 0, w: 1, d: 1 }, buildings: 1, central: false,
+  });
+  const list = [a('a1', 'lib', null, 0, 'src/lib'), a('a2', 'lib (aneks)', null, 0, 'src/lib'), a('a3', 'x', 'a1', 1, 'src/lib/x')];
+  it('recognises an annex and labels it at estate level', () => {
+    expect(isAnnex(list[1])).toBe(true);
+    expect(isAnnex(list[0])).toBe(false);
+    expect(labelDepth(list[1])).toBe(1);
+    expect(labelDepth(list[0])).toBe(0);
+    expect(labelDepth(list[2])).toBe(1);
+  });
+  it('keeps areas with the same path apart', () => {
+    const t = new AreaTree(list, [{ id: 'b1', areaId: 'a2' }, { id: 'b2', areaId: 'a1' }]);
+    expect(t.districts('c').map((x) => x.id)).toEqual(['a1', 'a2']);
+    expect(t.buildingsIn('a1')).toEqual(['b2']);
+    expect(t.buildingsIn('a2')).toEqual(['b1']);
   });
 });

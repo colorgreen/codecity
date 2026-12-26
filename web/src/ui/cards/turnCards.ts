@@ -40,7 +40,10 @@ function eventRow(app: App, e: TurnEvent): HTMLElement {
 export function overviewCard(app: App): void {
   const t = app.turnCtl.turn!;
   const onMap = t.events.filter((e) => e.buildingId && app.idx!.building(e.buildingId));
-  const offMap = t.events.filter((e) => !e.buildingId || !app.idx!.building(e.buildingId));
+  const noBuilding = t.events.filter((e) => !e.buildingId || !app.idx!.building(e.buildingId));
+  // data-only files: no building, but a bubble over the wall of their city
+  const dataOnly = noBuilding.filter((e) => e.cityId && app.idx!.cities.has(e.cityId));
+  const offMap = noBuilding.filter((e) => !dataOnly.includes(e));
   const visible = (e: TurnEvent) => !(t.phase !== 'inspect' && t.decisions[e.id] === 'fix');
   const s = t.summary;
   const head = t.phase === 'inspect'
@@ -60,6 +63,8 @@ export function overviewCard(app: App): void {
     if (refuted.length) content.push(section(`Bez decyzji (obalone) (${refuted.length})`, h('ul', { class: 'ev-list' }, ...refuted.map((e) => eventRow(app, e)))));
   } else {
     content.push(section(`Na mapie (${onMap.length})`, h('ul', { class: 'ev-list' }, ...onMap.filter(visible).map((e) => eventRow(app, e)))));
+    if (dataOnly.length) content.push(section(`Pliki z danymi (${dataOnly.length})`, h('p', { class: 'muted small' }, 'Zgłoszenia o plikach z samymi kształtami danych: bez budynku, dymek stoi nad murem miasta, a ładunek jest podświetlony na mapie.'),
+      h('ul', { class: 'ev-list' }, ...dataOnly.filter(visible).map((e) => eventRow(app, e)))));
   }
   if (offMap.length) content.push(section(`Poza mapą (${offMap.length})`, h('p', { class: 'muted small' }, 'Zgłoszenia bez budynku (np. dokumentacja, pliki spoza miast).'),
     h('ul', { class: 'ev-list' }, ...offMap.map((e) => eventRow(app, e)))));

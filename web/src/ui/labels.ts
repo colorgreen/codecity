@@ -4,7 +4,7 @@
 import type { Stage } from '../scene/stage';
 import type { World } from '../types';
 import { WALL_H } from '../scene/cities';
-import { areaLabelWanted, areaLevel } from '../logic/areas';
+import { areaLabelWanted, areaLevel, labelDepth } from '../logic/areas';
 import { plotTop } from '../scene/areas';
 
 interface Label {
@@ -37,7 +37,8 @@ export class LabelOverlay {
       this.labels.push({ el, x: c.rect.x + c.rect.w / 2, y: WALL_H + 9, z: c.rect.z, prio: 9, depth: -1, areaId: null });
     }
     for (const a of world.areas) {
-      const lvl = areaLevel(a.depth);
+      const depth = labelDepth(a);
+      const lvl = areaLevel(depth);
       const el = document.createElement('button');
       el.type = 'button';
       el.className = `lbl area lvl-${lvl}${a.central ? ' central' : ''}`;
@@ -49,7 +50,7 @@ export class LabelOverlay {
       // sub-estates, so the name does not land between the sub-estate signs), mini estates at their front edge
       const nested = world.areas.some((x) => x.parentId === a.id);
       const z = lvl === 'district' ? a.rect.z + 0.6 : lvl === 'estate' ? (nested ? a.rect.z + 1.2 : a.rect.z + a.rect.d / 2) : a.rect.z + a.rect.d - 0.6;
-      this.labels.push({ el, x: a.rect.x + a.rect.w / 2, y: plotTop(a.depth) + 0.3, z, prio: 8 - Math.min(3, a.depth), depth: a.depth, areaId: a.id, rect: a.rect });
+      this.labels.push({ el, x: a.rect.x + a.rect.w / 2, y: plotTop(a.depth) + 0.3, z, prio: 8 - Math.min(3, depth), depth, areaId: a.id, rect: a.rect });
     }
   }
 

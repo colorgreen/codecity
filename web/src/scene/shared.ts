@@ -7,7 +7,7 @@ import { setTRS, unitBox } from './geometries';
 import { BADGE_COLS, badgeAtlas } from './textures';
 import { TILE_H } from './cities';
 import { modelTop } from '../logic/kinds';
-import { shareCount } from '../logic/shared';
+import { isStrongShared, shareCount } from '../logic/shared';
 
 export const PLINTH_H = TILE_H + 0.14;
 
@@ -18,7 +18,7 @@ export class SharedLayer {
   private keep: { dispose(): void }[] = [];
 
   constructor(buildings: Building[], theme: Theme) {
-    const list = buildings.filter((b) => b.shared);
+    const list = buildings.filter(isStrongShared);
     if (!list.length) return;
     const box = this.k(unitBox());
     const plinths = this.k(new THREE.InstancedMesh(box, this.k(new THREE.MeshLambertMaterial({ color: theme.plinth })), list.length));

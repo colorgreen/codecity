@@ -5,6 +5,13 @@ import type { AreaTree } from './areas';
 /** Number of estates using a building (the banner number and the "Współdzielenie" lens). */
 export function shareCount(b: Pick<Building, 'usedBy'>): number { return b.usedBy?.length ?? 0; }
 
+/**
+ * A building used from this many estates stands out on the map (plinth, banner, ring). On real projects a quarter of
+ * the buildings are `shared` (2+ estates), so the markings are kept for the strongly shared ones; the data stays intact.
+ */
+export const STRONG_SHARE = 5;
+export function isStrongShared(b: Pick<Building, 'usedBy'>): boolean { return shareCount(b) >= STRONG_SHARE; }
+
 export interface UsageGroup { districtId: string | null; areaIds: string[] }
 
 /** The estates of `usedBy` grouped by their district, biggest group first. */
