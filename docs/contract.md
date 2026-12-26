@@ -11,7 +11,7 @@ repositories through read-only git commands and reads Friday's SQLite database r
 | project (application) | the land |
 | component (backend, frontend, infra) | a walled city |
 | directory group inside a component | a district of the city |
-| source file | a building (kind = role of the file, footprint = size, height = number of functions) |
+| source file | a building: its model shows the role of the file (factory, church, granary...), its overall size shows the size of the file; height carries no metric |
 | group of API endpoints (one router / path prefix) | a gate in the city wall; each endpoint is a wicket of that gate |
 | request / response schema of an endpoint | cargo of the carts driving through the gate |
 | call from a frontend file to an endpoint | a road from that building, out of its city, through the gate to the handler building, with carts |
@@ -82,8 +82,9 @@ World {
 City      {id, name, role: "backend"|"frontend"|"infra"|"other", stack, rect, stats: {buildings, nloc}}
 District  {id, cityId, name, rect}
 Building  {id, cityId, districtId, path, name,
-           kind: "workshop"|"gatehouse"|"granary"|"stall"|"tower"|"hall"|"house",
-           x, z, w, d, h,                    // x,z = minimum corner; h = height
+           kind: BuildingKind,               // role of the file, see the table below
+           size: 1|2|3|4,                    // size class from nloc; the footprint w,d follows it
+           x, z, w, d,                       // x,z = minimum corner. (`h` may still be sent; clients ignore it)
            nloc, functions, maxCc, churn,    // churn = commits touching the file in the last 60 days before ref
            hasTests: bool|null, flags: ["overCc"|"big"|"cycle"|"layer"]}
 Gate      {id, cityId, name, side: "N"|"E"|"S"|"W", x, z, width, buildingId,   // buildingId = file with the handlers
@@ -100,9 +101,38 @@ BuildingDetail = Building + {functions: [{name, line, nloc, cc}], importsOut: [b
                              entities: [entityId], schemas: [schemaId], endpoints: [endpointId]}
 ```
 
-Building kinds: `granary` defines database entities; `gatehouse` defines endpoints; `workshop` is other backend logic;
-`stall` is a frontend file; `tower` is cross-cutting core (config, security, entry points); `hall` is the main entry of a
-city; `house` is anything else. Test files are not buildings: they only set `hasTests` on the file they cover.
+`BuildingKind` is the role of the file. The client draws one procedural model per kind and scales it uniformly to the
+footprint, so a bigger file is a bigger building of the same shape; height never encodes a metric. Test files are not
+buildings: they only set `hasTests` on the file they cover.
+
+| kind | file role | model (Polish name in the UI) |
+|---|---|---|
+| `controller` | defines API endpoints / request handlers | komora celna: stone customs house with an arch and a flag |
+| `service` | business logic | manufaktura: factory hall with a sawtooth roof and a chimney |
+| `model` | database entities (ORM models, table definitions) | spichlerz: round granary with a cone roof |
+| `schema` | data-transfer shapes only (DTOs, request/response schemas) | skład skrzyń: open shed stacked with crates |
+| `repository` | database access, queries, migrations helpers | magazyn: long warehouse with a barrel roof |
+| `integration` | client of an external system (HTTP/SDK clients, parsers of external formats) | latarnia: lighthouse |
+| `job` | scheduler, background jobs, workers, CLI tasks | młyn: windmill |
+| `security` | auth, permissions, crypto | strażnica: watchtower with battlements |
+| `config` | settings, constants, dependency wiring | ratusz: town hall with a clock |
+| `entry` | application entry point of a component | zamek: castle keep |
+| `util` | helpers, formatters, shared small functions | szopa: tool shed |
+| `page` | frontend screen / route | gospoda: inn with a signboard |
+| `component` | frontend UI component | kram: market stall with an awning |
+| `layout` | frontend app shell, layouts, providers | kościół: church with a tower |
+| `hook` | frontend hook / composable | kuźnia: smithy with a small chimney |
+| `store` | frontend state (stores, contexts, reducers) | skarbiec: squat vault with a dome |
+| `client` | frontend API layer (files that call endpoints) | wozownia: cart depot, carts leave from here |
+| `types` | type declarations only | biblioteka: library |
+| `infra` | deployment and operations files | studnia: well |
+| `other` | anything unclassified | dom: plain house |
+
+Classification is heuristic, in this order: explicit `roles = [{match = ["glob"], kind = "..."}]` in the project config;
+content signals (defines endpoints, entities, only schemas, calls endpoints, exports a JSX component, only types);
+path and name conventions (`controllers/`, `api/`, `routes/`, `services/`, `models/`, `schemas/`, `repositories/`,
+`db/`, `jobs/`, `scheduler/`, `utils/`, `lib/`, `hooks/`, `use*.ts`, `pages/`, `*-page.*`, `components/`, `store/`,
+`context`, `layouts/`, `App.*`, `main.*`, `*Controller`, `*Service`, `*Repository`, ...); otherwise `other`.
 
 Detection is heuristic and must degrade gracefully (an unknown stack still yields buildings with metrics). Minimum
 detectors: Python (`ast`): imports, FastAPI/Flask-style route decorators with router prefixes, Pydantic/dataclass
