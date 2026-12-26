@@ -57,9 +57,32 @@ more other estates) are placed in the middle of the city, the other areas around
 
 Gate geometry. `side` is the wall the gate stands in: `N` is the minimum-z wall (`z = city.rect.z`), `S` the maximum-z
 wall, `W` the minimum-x wall (`x = city.rect.x`), `E` the maximum-x wall. `gate.x`/`gate.z` is the centre of the opening
-and lies exactly on that wall line; `width` is the opening along the wall. A route polyline passes through the point
-`(gate.x, gate.z)` exactly. Where a route crosses another city's wall away from a gate (a frontend city has no gates) one
-of its points lies exactly on that wall line; the client cuts a small opening (postern) there.
+and lies exactly on that wall line; `width` is the opening along the wall.
+
+### Road network
+
+Purpose: the roads exist so that flows can be read at a glance and bad architecture stands out. They form one planned
+network, like streets in a city builder, not one line per call.
+
+- **Levels.** `highway`: outside the walls, between cities. `avenue`: inside a city, in the lanes between top-level areas
+  and along the inside of the wall. `lane`: inside an estate, between its sub-areas and rows of buildings. `drive`: the
+  short stub from a lane to one building's door.
+- **Rules.** Segments are axis-aligned. They cross or join only at nodes. They never pass through a building footprint.
+  They never cut across an area: a segment lies in the free ground between areas, and enters an area only through that
+  area's entrance (a node on its border) to reach something inside it. Highways never overlap a city rectangle. Parallel
+  segments keep a clear distance; calls that share a stretch share the same segments instead of running side by side.
+- **Cities are arranged for the flows.** Cities stand along a common highway corridor. The wall that carries a city's
+  gates faces the corridor, and so does the exit of each city that calls it. A city has at most one exit node per wall
+  (a postern on its wall line). Gates are ordered along their wall in the same order as their handler buildings stand
+  behind it, and handler buildings stand in the area nearest that wall, so the stubs from gates to handlers do not
+  cross. A trunk highway runs parallel to a gate wall with one short spur per gate (a comb), never a fan of diagonals.
+- **Routes ride the network.** `Route.points` follows network segments exactly, from the caller's door to the handler's
+  door through the exit node and the gate node; `Route.segments` lists the segment ids in order. Each segment carries
+  its load (`routes`, `imports`) so the client can draw busy roads wider.
+- **Streets on demand.** Imports (`Road`) carry no geometry in the world. `GET .../streets` returns them routed on the
+  same network and bundled (imports between the same pair of estates share one street).
+- **Flows.** `World.flows` aggregates all imports and calls between areas (between sibling top-level areas of a city and
+  between cities), routed on avenues and highways, with flags that mark suspicious architecture.
 
 ## HTTP API (JSON, camelCase, UTF-8)
 
@@ -69,6 +92,7 @@ of its points lies exactly on that wall line; the client cuts a small opening (p
 | `GET /api/projects` | `[{key, name, ref, sha, hasFriday, prCount}]` |
 | `GET /api/projects/{key}/world` | `World` |
 | `GET /api/projects/{key}/building?id=` | `BuildingDetail` |
+| `GET /api/projects/{key}/streets?buildingId=` or `?areaId=` or `?shapeId=` | `[Street]`: the imports of that building or estate (both directions), or every import carrying that shape, routed and bundled |
 | `GET /api/projects/{key}/source?path=&line=&context=` | `{path, start, lines: [string]}` (tracked, non-sensitive files only) |
 | `GET /api/projects/{key}/prs?limit=&withFindings=1` | `[PrSummary]`, newest first |
 | `GET /api/projects/{key}/prs/{prId}/turn` | `Turn` |
@@ -88,6 +112,7 @@ World {
   bounds: {minX, minZ, maxX, maxZ},
   cities:    [City], areas: [Area], buildings: [Building], gates: [Gate],
   shapes:    [Shape], roads: [Road], routes: [Route], smells: [Smell],
+  network:   {nodes: [Node], segments: [Segment]}, flows: [Flow],
   stats: {files, nloc, functions, endpoints, shapes, entities, routes, overCc}
 }
 City      {id, name, role: "backend"|"frontend"|"infra"|"other", stack, rect, stats: {buildings, nloc}}
@@ -110,10 +135,20 @@ Shape     {id, name, kind: "entity"|"schema"|"type", file, line,   // a data sha
            users: [buildingId]}                                    // every building that references the shape
 Road      {id, from: buildingId, to: buildingId, scope: "area"|"city"|"cross-city",   // an import
            cargo: [shapeId]}                                       // shapes referenced by both ends (may be empty)
-Route     {id, fromBuildingId, gateId, endpointId, toBuildingId, points: [[x, z], ...],
+Node      {id, x, z, kind: "junction"|"gate"|"exit"|"entrance"|"door", cityId: id|null,
+           refId: id|null}                   // gateId, areaId (entrance) or buildingId (door)
+Segment   {id, a: nodeId, b: nodeId, level: "highway"|"avenue"|"lane"|"drive", cityId: id|null,
+           routes: int, imports: int}        // load: endpoint calls and imports routed over this segment
+Flow      {id, fromAreaId: id|null, toAreaId: id|null, fromCityId, toCityId,   // area ids null for a city-to-city flow
+           imports: int, calls: int, cargo: [shapeId],                 // most frequent shapes first, at most 12
+           points: [[x, z], ...], segments: [segmentId],
+           flags: ["mutual"|"cycle"|"cross-city"|"upward"]}
+Street    {id, roadIds: [roadId], fromBuildingId: id|null, toBuildingId: id|null, fromAreaId, toAreaId,
+           count: int, cargo: [shapeId], points: [[x, z], ...], segments: [segmentId]}
+Route     {id, fromBuildingId, gateId, endpointId, toBuildingId, points: [[x, z], ...], segments: [segmentId],
            cargo: {request: shapeId|null, response: shapeId|null}}
-Smell     {id, kind: "complexity"|"size"|"cycle"|"layer"|"coupling", severity: "warn"|"bad",
-           title, detail, buildingIds: [id], file, line: int|null, function: string|null, value, limit}
+Smell     {id, kind: "complexity"|"size"|"cycle"|"layer"|"coupling"|"tangle", severity: "warn"|"bad",
+           title, detail, buildingIds: [id], areaIds: [id], file, line: int|null, function: string|null, value, limit}
 BuildingDetail = Building + {functions: [{name, line, nloc, cc}], importsOut: [buildingId], importsIn: [buildingId],
                              exports: [{name, kind: "component"|"function"|"class"|"const"|"type", line}],
                              props: [{name, type, optional}],      // props of the main exported component, or the
@@ -163,7 +198,12 @@ schemas, SQLAlchemy entities; TypeScript/JavaScript (regex or light parsing): im
 string or template-literal paths matched to backend endpoints (`{id}` vs `${id}`), exported interfaces/types as schemas.
 Metrics come from `lizard` when installed (functions, nloc, cyclomatic complexity), with a simple line-count fallback.
 Smell limits: function CC above 10, file above 400 lines, import cycles, a `controller` writing an entity directly
-(`layer`), a new or existing import crossing cities (`coupling`).
+(`layer`), a new or existing import crossing cities (`coupling`), two estates that import each other or a cycle of
+estates (`tangle`, located on the areas through `areaIds`).
+
+Flow flags: `mutual` = imports run in both directions between the two areas; `cycle` = the flow is part of a longer
+cycle of areas; `cross-city` = an import (not an endpoint call) between cities; `upward` = a lower layer importing a
+higher one (for example logic importing an API handler, or a shared/central area importing a feature area).
 
 ### Pull requests and the turn
 
