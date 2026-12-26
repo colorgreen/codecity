@@ -52,8 +52,14 @@ class Entry(Base):
     __tablename__ = "entries"
 
 
-def balance(db):
-    return db.query(Entry).count()
+def balance(db, account=None):
+    q = db.query(Entry)
+    if account is not None:
+        q = q.filter(Entry.account == account)
+    total = 0
+    for row in q.all():
+        total += row.amount
+    return total
 ''',
     "backend/app/services/order_service.py": "def total(items):\n    return sum(items)\n",
     "backend/app/repositories/order_repo.py": "def find(db, i):\n    return db.get(i)\n",

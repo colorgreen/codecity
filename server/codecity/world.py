@@ -333,6 +333,10 @@ class BuiltWorld:
     rebuilt: bool = False                                                # the layout was rebuilt by this build
 
 
+# A file of shape definitions is data-only while the code outside its shape classes (module-level statements, functions
+# and other classes, imports and the docstring excluded; methods inside shapes never count) is at most this many lines
+# or under a quarter of the file.
+DATA_OUTSIDE_LINES = 5
 _DATA_BASES = {"Enum", "IntEnum", "StrEnum", "Flag", "IntFlag", "DeclarativeBase", "DeclarativeBaseNoMeta",
                "DeclarativeMeta"}
 
@@ -784,13 +788,15 @@ class WorldBuilder:
             py, ts = f.get("py"), f.get("ts")
             if py and py.get("parsed"):
                 cls = py.get("classes") or []
-                if cls and not py.get("topfuncs") and not py.get("routes") and not py.get("main") and \
-                        not py.get("routers") and not py.get("includes"):
+                if cls and not py.get("routes") and not py.get("main") and not py.get("routers") and \
+                        not py.get("includes"):
                     own = of_file.get(path, {})
-                    data = all(c["name"] in own or c["name"] in bases_of_shapes or set(c["bases"]) & _DATA_BASES
-                               for c in cls)
-                    if data and (own or any(c["name"] in bases_of_shapes for c in cls)):
-                        out.add(path)
+                    data_cls = [c for c in cls if c["name"] in own or c["name"] in bases_of_shapes or
+                                set(c["bases"]) & _DATA_BASES]
+                    if data_cls and (own or any(c["name"] in bases_of_shapes for c in cls)):
+                        outside = (py.get("topnloc") or 0) + sum(c.get("nloc", 0) for c in cls if c not in data_cls)
+                        if outside <= DATA_OUTSIDE_LINES or outside * 4 < f.get("nloc", 0):
+                            out.add(path)
             elif ts and ts.get("only_types") and analysis.ext_of(path) not in (".vue", ".svelte"):
                 out.add(path)
         changed = True                       # pass-through files: re-export only data-only files

@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 
 from .store import Store
 
-LAYOUT_VERSION = 2
+LAYOUT_VERSION = 3
 LOT_GAP = 1.0        # lot edge = footprint + LOT_GAP (street between neighbouring buildings)
 PAD = 1.0            # inner padding of an area
 LANE = 2.0           # between sibling areas inside an area

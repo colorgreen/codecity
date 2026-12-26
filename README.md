@@ -112,8 +112,10 @@ between lots), leave through a point on their own wall, run between the cities a
   interfaces, type aliases and enums are `type` shapes; a generic `api.get<T>()` gives the route's response cargo when the backend
   declares none.
 - Shapes and data-only files: SQLAlchemy entities and SQL tables (`entity`), Pydantic/`TypedDict`/dataclass classes
-  (`schema`), exported TS interfaces, type aliases and enums (`type`). A file that holds only shapes (plus enums or the
-  declarative base), and a package/barrel that only re-exports such files, is not a building. Imports of it give no
+  (`schema`), exported TS interfaces, type aliases and enums (`type`). A file whose main content is shapes (plus enums or the
+  declarative base) is data-only even with methods, properties and small helpers: the code outside its shape classes
+  (module-level statements, functions and other classes, without imports and the docstring; methods of shapes never
+  count) must be at most 5 lines or under 25% of the file, and a file with routes stays a building. A package/barrel that only re-exports such files is not a building. Imports of it give no
   road; the importer becomes a `user` of the shapes it imports by name (followed through re-exports), or of all its
   shapes when no names are known. `Road.cargo` = shapes used by both ends; entity writers are users that write
   through the ORM session or whose SQL writes the table. `usedBy` = other deepest areas importing a building;

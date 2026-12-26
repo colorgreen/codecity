@@ -15,7 +15,7 @@ except Exception:  # noqa: BLE001 - any import problem = fallback
     lizard = None
     HAVE_LIZARD = False
 
-ANALYZER_NUMBER = "11"
+ANALYZER_NUMBER = "13"
 ANALYZER_VERSION = f"{ANALYZER_NUMBER}{'L' if HAVE_LIZARD else 'F'}"
 ANALYZER_VERSIONS = [ANALYZER_NUMBER + "L", ANALYZER_NUMBER + "F"]     # current results (with / without lizard)
 

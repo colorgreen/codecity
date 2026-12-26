@@ -299,8 +299,8 @@ def _class_facts(node: ast.ClassDef) -> dict:
             fields.append({"name": name, "type": _mapped_type(ann), "optional":
                            st.value is not None or "Optional" in text or "None" in text,
                            "pk": False, "fk": None})
-    return {"name": node.name, "line": node.lineno, "bases": bases, "decorators": decorators,
-            "kwargs": kwargs, "table": table, "fields": fields}
+    return {"name": node.name, "line": node.lineno, "end": node.end_lineno or node.lineno, "bases": bases,
+            "decorators": decorators, "kwargs": kwargs, "table": table, "fields": fields}
 
 
 def _mapped_type(ann) -> str:
@@ -424,9 +424,23 @@ def analyze(source: str, name: str = "") -> dict:
     except (SyntaxError, ValueError):
         return {"parsed": False, "imports": [], "routers": [], "includes": [], "routes": [], "classes": [],
                 "names": [], "writes_orm": False, "main": False, "sql_writes": [], "sql_reads": [], "sql_tables": [],
-                "topfuncs": {}, "exports": [], "params": [], "params_of": None}
+                "topfuncs": {}, "topnloc": 0, "exports": [], "params": [], "params_of": None}
     v = _Visitor()
     v.visit(tree)
+    code = [bool(x.strip()) and not x.strip().startswith("#") for x in source.splitlines()]
+
+    def span_nloc(a: int, b: int) -> int:
+        return sum(code[a - 1:b])
+
+    for c in v.classes:
+        c["nloc"] = span_nloc(c["line"], c["end"])
+    topnloc = 0          # module-level code that is not an import, the module docstring or a class
+    for i, st in enumerate(tree.body):
+        if isinstance(st, (ast.ClassDef, ast.Import, ast.ImportFrom)) or \
+                (i == 0 and isinstance(st, ast.Expr) and isinstance(getattr(st, "value", None), ast.Constant)
+                 and isinstance(st.value.value, str)):
+            continue
+        topnloc += span_nloc(st.lineno, st.end_lineno or st.lineno)
     writes, reads, tables = _sql_facts(tree)
     exports = [{"name": n, "kind": "function", "line": ln} for n, ln in v.functions.items() if not n.startswith("_")]
     exports += [{"name": c["name"], "kind": "class", "line": c["line"]} for c in v.classes
@@ -442,5 +456,5 @@ def analyze(source: str, name: str = "") -> dict:
     return {"parsed": True, "imports": v.imports, "routers": v.routers, "includes": v.includes, "routes": v.routes,
             "classes": v.classes, "names": sorted(v.names), "writes_orm": v.writes_orm, "main": v.main,
             "sql_writes": writes, "sql_reads": reads, "sql_tables": tables, "topfuncs": v.functions,
-            "exports": exports[:60], "params": v.params.get(main["name"], []) if main else [],
+            "topnloc": topnloc, "exports": exports[:60], "params": v.params.get(main["name"], []) if main else [],
             "params_of": main["name"] if main else None}
