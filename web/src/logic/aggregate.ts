@@ -71,9 +71,10 @@ export function aggregate<T extends BubbleItem>(items: T[], view: AggregateView)
     b.items.length - a.items.length ||
     (a.key < b.key ? -1 : 1));
   const placed: PlacedBubble<T>[] = [];
-  const gap2 = view.minGap * view.minGap;
+  // bubbles are wider than tall: compare on a box, not a circle
+  const gapX = view.minGap * 1.2, gapY = view.minGap * 0.75;
   for (const c of candidates) {
-    const hit = placed.find((p) => (p.sx - c.sx) ** 2 + (p.sy - c.sy) ** 2 < gap2);
+    const hit = placed.find((p) => Math.abs(p.sx - c.sx) < gapX && Math.abs(p.sy - c.sy) < gapY);
     if (hit) {
       hit.items = hit.items.concat(c.items);
       hit.severity = worst(hit.items);

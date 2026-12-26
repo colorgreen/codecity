@@ -3,10 +3,26 @@ import type { Action, Phase, Turn } from '../types';
 import type { App } from './app';
 import { toast } from '../ui/dom';
 import { canFinish, crewsLeft, needsDecision } from '../logic/turnRules';
+import { ApiError } from '../data/source';
 import { flyToBox, flyToSel } from './camera';
 import { changedBuildings } from './sceneSync';
 
 const AUTO_MS = 2600;
+
+/** Polish messages for the server's turn errors (the server's own text is the fallback). */
+export function friendlyError(e: unknown, turn: Turn | null): string {
+  if (e instanceof ApiError) {
+    switch (e.code) {
+      case 'crew_limit': return `Wszystkie ekipy${turn ? ` (${turn.budget.crews})` : ''} są już w pracy. Odłóż albo przyjmij to zgłoszenie, albo cofnij inną decyzję.`;
+      case 'undecided': return 'Najpierw zdecyduj o każdym zgłoszeniu (poza obalonymi), potem zakończ turę.';
+      case 'phase_locked': return 'Tura jest już po inspekcji: decyzji nie można zmienić. Zagraj jeszcze raz, żeby zacząć od nowa.';
+      case 'phase_order': return 'Etapy idą po kolei: budowa, inspekcja, po rundzie, odebrane. Cofnąć się można tylko przez „Zagraj jeszcze raz”.';
+      case 'unknown_event': return 'Tego zgłoszenia nie ma już w tej turze. Odśwież stronę.';
+      case 'network': return e.message;
+    }
+  }
+  return (e as Error).message;
+}
 
 export class TurnController {
   turn: Turn | null = null;
@@ -99,7 +115,7 @@ export class TurnController {
       this.turn = await fn();
       return true;
     } catch (e) {
-      toast((e as Error).message, 'error');
+      toast(friendlyError(e, this.turn), 'error');
       return false;
     } finally {
       this.busy = false;

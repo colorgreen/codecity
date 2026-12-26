@@ -111,7 +111,7 @@ gate, street, handler.
 the clone, else from the squash commit `… (#N)` or merge commit `Merge pull request #N` on the ref, else from
 `items.files` with status `unknown`. Events are the findings of the latest review with findings (severity
 blocker → bad, major → warn, minor → info; verdicts from `finding_checks`) plus up to 12 smells located in changed
-buildings. `budget.avgFixupUsd` is the average `fixup` cost in `model_runs`. Rules: at most `crews` events set to
+buildings (scenarios have only their authored events). `budget.avgFixupUsd` is the average `fixup` cost in `model_runs`. Rules: at most `crews` events set to
 `fix`; phases go `build → inspect → result → accepted` one step at a time; decisions can change only in `build` and
 `inspect`; `result` needs a decision for every event not refuted; `reset` clears decisions and returns to `build`.
 

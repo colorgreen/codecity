@@ -118,7 +118,7 @@ export function bubbleItems(app: App): BubbleData[] {
       const a = s.buildingIds[0] ? at(s.buildingIds[0]) : null;
       if (!a) continue;
       out.push({ id: 'sm:' + s.id, anchorKey: 'b:' + s.buildingIds[0], ...a, severity: s.severity, ref: { type: 'smell', id: s.id },
-        kind: s.kind, title: s.title, state: 'smell', compact: false, quiet: s.severity !== 'bad' });
+        kind: s.kind, title: s.title, state: 'smell', compact: false, quiet: s.severity !== 'bad', closeOnly: s.severity !== 'bad' });
     }
     return out;
   }

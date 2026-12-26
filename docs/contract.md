@@ -44,6 +44,12 @@ corner. The server computes every position; the client only renders. **Geography
 file leaves an empty lot; a full district gets an annex at the city edge; cities are placed once. A rescan after new
 commits must not move any existing building (covered by a test).
 
+Gate geometry. `side` is the wall the gate stands in: `N` is the minimum-z wall (`z = city.rect.z`), `S` the maximum-z
+wall, `W` the minimum-x wall (`x = city.rect.x`), `E` the maximum-x wall. `gate.x`/`gate.z` is the centre of the opening
+and lies exactly on that wall line; `width` is the opening along the wall. A route polyline passes through the point
+`(gate.x, gate.z)` exactly. Where a route crosses another city's wall away from a gate (a frontend city has no gates) one
+of its points lies exactly on that wall line; the client cuts a small opening (postern) there.
+
 ## HTTP API (JSON, camelCase, UTF-8)
 
 | Method and path | Result |
@@ -81,8 +87,9 @@ Building  {id, cityId, districtId, path, name,
            nloc, functions, maxCc, churn,    // churn = commits touching the file in the last 60 days before ref
            hasTests: bool|null, flags: ["overCc"|"big"|"cycle"|"layer"]}
 Gate      {id, cityId, name, side: "N"|"E"|"S"|"W", x, z, width, buildingId,   // buildingId = file with the handlers
-           endpoints: [{id, method, path, function, line, request: schemaId|null, response: schemaId|null, callers}]}
-Entity    {id, name, buildingId, fields: [{name, type, pk, fk}], writers: [buildingId], readers: [buildingId]}
+           endpoints: [{id, method, path, function, line, request: schemaId|null, response: schemaId|null,
+                       callers: [buildingId]}]}   // buildings (frontend files) calling this endpoint; count = length
+Entity    {id, name, buildingId, fields: [{name, type, pk, fk: string|null}]   // fk = "table.column" target or null, writers: [buildingId], readers: [buildingId]}
 Schema    {id, name, buildingId, fields: [{name, type, optional}]}
 Road      {id, from: buildingId, to: buildingId, scope: "district"|"city"|"cross-city"}        // imports
 Route     {id, fromBuildingId, gateId, endpointId, toBuildingId, points: [[x, z], ...],
@@ -134,8 +141,9 @@ Sources. `friday`: PRs from `items` (kind `pr`, repo = `friday_repo`); changed f
 commits exist in the clone, from `git diff`/`git show --name-status --numstat`; events from the latest row of `reviews`
 for that PR that has findings, joined with `finding_checks` verdicts; `smell` events are the world's smells located in
 buildings the PR changes. `scenario`: JSON files `local/scenarios/<project key>/*.json` holding `{pr, steps?, events}`
-in the shapes above (ids prefixed `s-`), for hypothetical pull requests; steps are derived when omitted.
+in the shapes above (ids prefixed `s-`), for hypothetical pull requests; steps are derived when omitted. A scenario has exactly its authored events (no `smell` events are added).
 
 Rules of the turn (enforced by the server). At most `budget.crews` events may be set to `fix` (default 3, configurable).
 `phase` moves `build → inspect → result → accepted`; moving to `result` requires a decision for every event whose
-verdict is not `refuted`. `reset` clears decisions and returns to `build`.
+verdict is not `refuted`. `reset` clears decisions and returns to `build`. Decisions can change only in `build` and `inspect`. Errors of the turn
+(409): `crew_limit`, `undecided`, `phase_locked`, `phase_order`; the client shows its own Polish text per code.

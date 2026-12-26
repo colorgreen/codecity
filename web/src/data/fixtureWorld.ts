@@ -79,7 +79,7 @@ export function buildFixtureWorld(): World {
       id: gs.id, cityId: api.id, name: gs.name, side: gs.side, ...pos, width: 7, buildingId: handler.id,
       endpoints: gs.endpoints.map((e, i) => ({
         id: `${gs.id}-e${i}`, method: e.method, path: e.path, function: e.fn, line: 24 + i * 19,
-        request: e.req ? 's-' + e.req : null, response: e.res ? 's-' + e.res : null, callers: e.callers.length,
+        request: e.req ? 's-' + e.req : null, response: e.res ? 's-' + e.res : null, callers: e.callers.map((c) => byPath(c)!.id),
       })),
     };
   });

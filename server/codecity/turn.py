@@ -89,8 +89,7 @@ class TurnService:
             review = None
             steps = self._scenario_steps(s, built, project)
             events = [self._scenario_event(e, built) for e in s["events"]]
-            changed_ids = {c["buildingId"] for st in steps for c in st["changes"] if c["buildingId"]}
-            events += self._smell_events(built, changed_ids, {e["id"] for e in events})
+            # a hypothetical PR has exactly the events its author wrote: no smell events are mixed in
         else:
             if not pr_id.isdigit() or not self.has_friday(project):
                 raise TurnError(404, "not_found", f"Nie ma PR-a {pr_id}.")

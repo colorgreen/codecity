@@ -4,7 +4,10 @@ import type { PrSummary } from '../types';
 import { dateShort, h, num, toast } from './dom';
 import { norm } from '../logic/search';
 
-const VERDICT: Record<string, string> = { approved: 'zatwierdzony', changes_requested: 'do poprawy', commented: 'skomentowany' };
+const VERDICT: Record<string, string> = {
+  approved: 'zatwierdzony', changes_requested: 'do poprawy', commented: 'skomentowany',
+  take: 'do przyjęcia', 'take-fix': 'do przyjęcia po poprawce', hold: 'wstrzymany',
+};
 
 export function openPrPicker(app: App): void {
   document.querySelector('.modal-back')?.remove();

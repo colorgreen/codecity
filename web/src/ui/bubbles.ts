@@ -11,7 +11,12 @@ export interface BubbleData extends BubbleItem {
   title: string;
   state: BubbleState;
   compact: boolean;
+  /** shown only when the camera is close to its district (warn smells outside a turn) */
+  closeOnly?: boolean;
 }
+
+const CLOSE_PX = 260;
+const titleWidth = (t: string) => 44 + Math.min(t.length, 30) * 6.6;
 
 const STATE_ICON: Partial<Record<BubbleState, string>> = { fix: 'fix', defer: 'defer', accept: 'accept' };
 const STATE_LABEL: Record<BubbleState, string> = {
@@ -41,7 +46,8 @@ export class BubbleOverlay {
   update(): void {
     const idx = this.index();
     if (!idx) return;
-    const placed = aggregate(this.items, {
+    const near = (id: string) => { const d = idx.districts.get(id); return !d || this.stage.screenSize(d.rect) > CLOSE_PX; };
+    const placed = aggregate(this.items.filter((i) => !i.closeOnly || near(i.districtId)), {
       project: (x, y, z) => this.stage.project(x, y, z),
       sizeOf: (level, id) => {
         const r = level === 'city' ? idx.cities.get(id)?.rect : idx.districts.get(id)?.rect;
@@ -51,6 +57,18 @@ export class BubbleOverlay {
     });
     const seen = new Set<string>();
     this.rects = [];
+    // a bubble shows its title only when that does not cover another bubble (or an earlier title)
+    const boxes: { x0: number; x1: number; y0: number; y1: number }[] = placed.map((p) => ({ x0: p.sx - 20, x1: p.sx + 20, y0: p.sy - 36, y1: p.sy }));
+    const wide = new Set<string>();
+    placed.forEach((p, i) => {
+      const f = p.items[0];
+      if (p.items.length !== 1 || f.compact || !near(f.districtId)) return;
+      const w = titleWidth(f.title);
+      const box = { x0: p.sx - w / 2, x1: p.sx + w / 2, y0: p.sy - 36, y1: p.sy };
+      if (boxes.some((b, j) => j !== i && b.x0 < box.x1 && b.x1 > box.x0 && b.y0 < box.y1 && b.y1 > box.y0)) return;
+      boxes[i] = box;
+      wide.add(p.key);
+    });
     for (const p of placed) {
       seen.add(p.key);
       let n = this.nodes.get(p.key);
@@ -61,7 +79,7 @@ export class BubbleOverlay {
         this.el.append(n);
         this.nodes.set(p.key, n);
       }
-      this.render(n, p, idx);
+      this.render(n, p, idx, wide.has(p.key));
       const w = n.offsetWidth || 40, hh = n.offsetHeight || 28;
       this.rects.push({ x0: p.sx - w / 2, y0: p.sy - hh - 8, x1: p.sx + w / 2, y1: p.sy });
     }
@@ -76,14 +94,12 @@ export class BubbleOverlay {
     else this.onGroup(p.items, p.level);
   }
 
-  private render(n: HTMLButtonElement, p: PlacedBubble<BubbleData>, idx: WorldIndex): void {
+  private render(n: HTMLButtonElement, p: PlacedBubble<BubbleData>, idx: WorldIndex, close: boolean): void {
     this.current.set(n, p);
     const first = p.items.find((i) => i.severity === p.severity && i.state === 'open') ?? p.items.find((i) => i.severity === p.severity) ?? p.items[0];
     const single = p.items.length === 1;
     const compact = p.items.every((i) => i.compact);
     const quiet = p.open === 0;
-    const d = single ? idx.districts.get(first.districtId) : undefined;
-    const close = single && !compact && (!d || this.stage.screenSize(d.rect) > 260);
     const state = single ? first.state : quiet ? 'quiet' : 'open';
     const pulse = p.items.some((i) => i.state === 'open' && i.severity === 'bad');
     const cls = `bubble sev-${p.severity} st-${state}${close ? ' close' : ''}${compact ? ' compact' : ''}${pulse ? ' pulse' : ''} lvl-${p.level}`;

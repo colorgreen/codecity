@@ -25,7 +25,9 @@ export interface Building {
 export type Side = 'N' | 'E' | 'S' | 'W';
 export interface Endpoint {
   id: string; method: string; path: string; function: string; line: number;
-  request: string | null; response: string | null; callers: number;
+  request: string | null; response: string | null;
+  /** ids of the buildings (frontend files) that call this endpoint */
+  callers: string[];
 }
 export interface Gate {
   id: string; cityId: string; name: string; side: Side; x: number; z: number; width: number;

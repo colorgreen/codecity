@@ -199,7 +199,7 @@ class TurnTest(unittest.TestCase):
         self.assertEqual(t["pr"]["source"], "scenario")
         self.assertIsNone(t["review"])
         ev = {e["id"]: e for e in t["events"]}
-        self.assertEqual(set(i for i in ev if ev[i]["source"] == "scenario"), {"s-e1", "s-e2"})
+        self.assertEqual(set(ev), {"s-e1", "s-e2"})   # only the authored events, no smell events
         self.assertEqual(ev["s-e1"]["cityId"], "c-backend")
         self.assertEqual((ev["s-e2"]["kind"], ev["s-e2"]["severity"]), ("bug", "warn"))   # kind derived from title
         self.assertEqual([s["layer"] for s in t["steps"]], ["api", "ui"])

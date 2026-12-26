@@ -1,8 +1,8 @@
 // City walls with corner towers, gatehouses with banners, district tiles.
 import * as THREE from 'three';
-import type { City, District, Gate } from '../types';
+import type { City, District, Gate, Route } from '../types';
 import type { Theme } from './theme';
-import { wallSegments } from '../logic/walls';
+import { posterns, wallSegments } from '../logic/walls';
 import { setTRS, unitBox, unitCone, unitCylinder } from './geometries';
 import { bannerGate, buildBanners, disposeBanner } from './banners';
 
@@ -16,7 +16,7 @@ export class CityLayer {
   private disposables: { dispose(): void }[] = [];
   private banners: THREE.Mesh[] = [];
 
-  constructor(cities: City[], districts: District[], private gates: Gate[], theme: Theme) {
+  constructor(cities: City[], districts: District[], private gates: Gate[], theme: Theme, routes: Route[] = []) {
     const lambert = (color: number) => this.keep(new THREE.MeshLambertMaterial({ color }));
     // city floor and district tiles
     const box = this.keep(unitBox());
@@ -34,7 +34,8 @@ export class CityLayer {
     this.group.add(floor, tiles);
 
     // walls, crenellations and towers
-    const segs = cities.flatMap((c) => wallSegments(c.rect, gates.filter((g) => g.cityId === c.id)));
+    const posts = posterns(cities, gates, routes);
+    const segs = cities.flatMap((c) => wallSegments(c.rect, [...gates.filter((g) => g.cityId === c.id), ...posts.filter((p) => p.cityId === c.id)]));
     const walls = new THREE.InstancedMesh(box, lambert(theme.wall), segs.length);
     const merlons: [number, number, number][] = [];
     segs.forEach((s, i) => {

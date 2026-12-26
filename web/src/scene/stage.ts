@@ -82,7 +82,7 @@ export class Stage {
     this.sun.color.setHex(theme.sunColor);
     this.sun.intensity = theme.sun;
     this.worldGroup.add(buildTerrain(world, theme));
-    this.cities = new CityLayer(world.cities, world.districts, world.gates, theme);
+    this.cities = new CityLayer(world.cities, world.districts, world.gates, theme, world.routes);
     this.buildings = new BuildingLayer(world.buildings, theme);
     this.buildings.group.position.y = TILE_H;
     this.buildingList = world.buildings;

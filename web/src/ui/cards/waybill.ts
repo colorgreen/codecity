@@ -18,7 +18,7 @@ export function waybillCard(app: App, routeId: string): boolean {
       ['Brama', g ? link(g.name, () => app.select({ t: 'g', id: g.id })) : r.gateId],
       ['Obsługa', e ? h('span', null, h('span', { class: 'mono' }, `${e.ep.function}()`), ' w ', bLink(app, r.toBuildingId)) : bLink(app, r.toBuildingId)],
       ['Nadawca', bLink(app, r.fromBuildingId)],
-      ['Wołających', e ? String(e.ep.callers) : null],
+      ['Wołających', e ? String(e.ep.callers.length) : null],
     ]),
     section('Ładunek', h('div', { class: 'cargo-pair' },
       schemaBlock(app, r.cargo.request, 'Tam (żądanie)'), schemaBlock(app, r.cargo.response, 'Z powrotem (odpowiedź)'))),

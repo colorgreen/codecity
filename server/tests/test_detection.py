@@ -94,6 +94,16 @@ class DetectionTest(unittest.TestCase):
         callers = self.endpoints()[("GET", "/api/items")][1]["callers"]
         self.assertEqual(callers, [self.by_path["frontend/src/features/items/api.ts"]["id"]])
 
+    def test_gates_stand_on_their_wall_line(self):
+        cities = {c["id"]: c["rect"] for c in self.w["cities"]}
+        for g in self.w["gates"]:
+            r = cities[g["cityId"]]
+            wall = {"N": ("z", r["z"]), "S": ("z", r["z"] + r["d"]), "W": ("x", r["x"]), "E": ("x", r["x"] + r["w"])}[g["side"]]
+            self.assertEqual(g[wall[0]], wall[1])
+            lo, hi = (r["x"], r["x"] + r["w"]) if g["side"] in "NS" else (r["z"], r["z"] + r["d"])
+            c = g["x"] if g["side"] in "NS" else g["z"]
+            self.assertTrue(lo < c < hi)
+
     def test_kinds_tests_and_smells(self):
         self.assertNotIn("backend/tests/test_items.py", self.by_path)
         self.assertNotIn("frontend/src/features/items/page.test.tsx", self.by_path)

@@ -152,7 +152,7 @@ h4.sub.out::before { content: "→ "; color: #f28c28; } h4.sub.in::before { cont
 .cargo-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .cargo { border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px 6px; min-width: 0; }
 .cargo h4 { margin-top: 2px; }
-.cargo .fields { table-layout: fixed; } .cargo .fields td { overflow-wrap: anywhere; font-size: 11.5px; }
+.cargo .fields { table-layout: auto; width: 100%; } .cargo .fields td { overflow-wrap: anywhere; font-size: 11.5px; } .cargo .fields td:last-child { white-space: nowrap; text-align: right; }
 .waybill-head { font-size: 15px; margin: 4px 0; }
 .row-btns { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
 .wickets { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
@@ -249,7 +249,8 @@ body.panel-open .turnbar { left: calc((100% - var(--panel-w) - 16px) / 2 + 60px)
   .panel.min { max-height: 64px; }
   .p-grip { display: block; position: absolute; top: 4px; left: 50%; translate: -50% 0; width: 44px; height: 6px; border-radius: 3px; border: 0; background: var(--line); cursor: pointer; padding: 0; }
   .p-head { position: relative; padding-top: 14px; }
-  .turnbar, body.panel-open .turnbar { top: 96px; bottom: auto; left: 6px; right: 6px; width: auto; transform: none; padding: 6px 8px; }
+  body.in-turn .topbar .search { display: none; }
+  .turnbar, body.panel-open .turnbar { top: 62px; bottom: auto; left: 6px; right: 6px; width: auto; transform: none; padding: 6px 8px; }
   .stepper { font-size: 11px; } .stepper li { padding: 1px 2px; } .stepper li + li::before { margin-right: 1px; }
   .tb-title { flex-basis: 100%; }
   .tb-row { margin-top: 4px; gap: 6px; } .caption { font-size: 12.5px; flex-basis: 100%; }
