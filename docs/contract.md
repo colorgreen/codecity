@@ -10,13 +10,15 @@ repositories through read-only git commands and reads Friday's SQLite database r
 |---|---|
 | project (application) | the land |
 | component (backend, frontend, infra) | a walled city |
-| directory group inside a component | a district of the city |
-| source file | a building: its model shows the role of the file (factory, church, granary...), its overall size shows the size of the file; height carries no metric |
+| directory tree inside a component | nested neighbourhoods: every directory is an estate (osiedle) made of its sub-estates and its own buildings; small estates build bigger ones, the top-level ones are the districts |
+| source file | a building: its model shows the role of the file (factory, church, windmill...), its overall size shows the size of the file; height carries no metric |
 | group of API endpoints (one router / path prefix) | a gate in the city wall; each endpoint is a wicket of that gate |
 | request / response schema of an endpoint | cargo of the carts driving through the gate |
 | call from a frontend file to an endpoint | a road from that building, out of its city, through the gate to the handler building, with carts |
-| database entity (ORM model) | a granary |
-| import between files | a street (shown on demand) |
+| data shape (database entity, DTO/schema, type declaration) | cargo, not a building: it travels on roads and streets; clicking a road lists the shapes carried and their fields |
+| file used from two or more estates | a shared building: still exactly one building, standing in the central quarter of its city, with spokes to every estate that uses it |
+| inside of a file (props, exports, functions, usages) | the prefab view, entered from the bottom bar of the selected building |
+| import between files | a street (shown on demand), carrying the data shapes both ends use |
 | pull request | a construction site: scaffolding on changed buildings |
 | review finding, code smell, architecture violation | a clickable notification bubble above the building |
 
@@ -33,16 +35,25 @@ repositories through read-only git commands and reads Friday's SQLite database r
 ## Configuration (`local/config.toml`)
 
 `[server] host, port, state_db` · `[friday] db` (optional) · `[[project]] key, name, repo, ref, friday_repo (optional),
-components = [{name, role, path, stack}]`, optional `districts = [{city, name, match = ["glob", ...]}]` (first match wins;
-default districts = directory groups chosen so a city has roughly 4 to 14 districts).
+components = [{name, role, path, stack}]`, optional `roles = [{match = ["glob", ...], kind}]`. Areas always follow the
+directory tree (no configuration).
 
 ## Coordinates
 
 Ground is the XZ plane, Y is up, units are abstract "metres". Rectangles are `{x, z, w, d}` with `(x, z)` the minimum
 corner. The server computes every position; the client only renders. **Geography is stable**: positions are persisted in
-`state_db` per project. A new file gets a free lot in its district; nothing that already exists ever moves; a deleted
-file leaves an empty lot; a full district gets an annex at the city edge; cities are placed once. A rescan after new
-commits must not move any existing building (covered by a test).
+`state_db` per project. Areas are nested rectangles following the directory tree: an area lies inside its parent's
+rectangle and gets its own rectangle, with spare room, when first seen. A new file gets a free lot in its directory's
+area; a new subdirectory gets free room in its parent, or an annex at the city edge when the parent is full; a deleted
+file leaves an empty lot; nothing that already exists ever moves; cities are placed once. A rescan after new commits
+must not move any existing building or area (covered by a test). Changing the layout model itself (a new layout
+version) rebuilds the geography once.
+
+Areas. A directory forms an area when its subtree holds at least two buildings; chains of single-child directories
+collapse into one area named by the joined path; a lone file sits in its parent's area. Areas are packed densely (lanes
+between sibling areas, buildings covering roughly a third or more of their area's ground) so building shapes read from
+the overview. Each city has a **central quarter**: top-level areas whose buildings are mostly shared (used from two or
+more other estates) are placed in the middle of the city, the other areas around them.
 
 Gate geometry. `side` is the wall the gate stands in: `N` is the minimum-z wall (`z = city.rect.z`), `S` the maximum-z
 wall, `W` the minimum-x wall (`x = city.rect.x`), `E` the maximum-x wall. `gate.x`/`gate.z` is the centre of the opening
@@ -75,30 +86,39 @@ Errors: `{error: {code, message}}` with a 4xx/5xx status. Everything else (`/`, 
 World {
   project: {key, name, ref, sha, scannedAt},
   bounds: {minX, minZ, maxX, maxZ},
-  cities:    [City], districts: [District], buildings: [Building], gates: [Gate],
-  entities:  [Entity], schemas: [Schema], roads: [Road], routes: [Route], smells: [Smell],
-  stats: {files, nloc, functions, endpoints, entities, routes, overCc}
+  cities:    [City], areas: [Area], buildings: [Building], gates: [Gate],
+  shapes:    [Shape], roads: [Road], routes: [Route], smells: [Smell],
+  stats: {files, nloc, functions, endpoints, shapes, entities, routes, overCc}
 }
 City      {id, name, role: "backend"|"frontend"|"infra"|"other", stack, rect, stats: {buildings, nloc}}
-District  {id, cityId, name, rect}
-Building  {id, cityId, districtId, path, name,
+Area      {id, cityId, parentId: id|null, name, path, depth,      // depth 0 = district (top-level area of a city)
+           rect, buildings,                                       // buildings = count in the whole subtree
+           central: bool}                                         // part of the city's central quarter
+Building  {id, cityId, areaId, path, name,                        // areaId = the deepest area containing it
            kind: BuildingKind,               // role of the file, see the table below
            size: 1|2|3|4,                    // size class from nloc; the footprint w,d follows it
            x, z, w, d,                       // x,z = minimum corner. (`h` may still be sent; clients ignore it)
            nloc, functions, maxCc, churn,    // churn = commits touching the file in the last 60 days before ref
-           hasTests: bool|null, flags: ["overCc"|"big"|"cycle"|"layer"]}
+           hasTests: bool|null, flags: ["overCc"|"big"|"cycle"|"layer"],
+           shared: bool, usedBy: [areaId]}   // usedBy = other areas (deepest) whose buildings import it; shared = 2+
 Gate      {id, cityId, name, side: "N"|"E"|"S"|"W", x, z, width, buildingId,   // buildingId = file with the handlers
-           endpoints: [{id, method, path, function, line, request: schemaId|null, response: schemaId|null,
+           endpoints: [{id, method, path, function, line, request: shapeId|null, response: shapeId|null,
                        callers: [buildingId]}]}   // buildings (frontend files) calling this endpoint; count = length
-Entity    {id, name, buildingId, fields: [{name, type, pk, fk: string|null}]   // fk = "table.column" target or null, writers: [buildingId], readers: [buildingId]}
-Schema    {id, name, buildingId, fields: [{name, type, optional}]}
-Road      {id, from: buildingId, to: buildingId, scope: "district"|"city"|"cross-city"}        // imports
+Shape     {id, name, kind: "entity"|"schema"|"type", file, line,   // a data shape; it has no building
+           fields: [{name, type, optional, pk, fk: string|null}],  // fk = "table.column" target or null
+           writers: [buildingId], readers: [buildingId],           // entity only: who writes / reads it
+           users: [buildingId]}                                    // every building that references the shape
+Road      {id, from: buildingId, to: buildingId, scope: "area"|"city"|"cross-city",   // an import
+           cargo: [shapeId]}                                       // shapes referenced by both ends (may be empty)
 Route     {id, fromBuildingId, gateId, endpointId, toBuildingId, points: [[x, z], ...],
-           cargo: {request: schemaId|null, response: schemaId|null}}
+           cargo: {request: shapeId|null, response: shapeId|null}}
 Smell     {id, kind: "complexity"|"size"|"cycle"|"layer"|"coupling", severity: "warn"|"bad",
            title, detail, buildingIds: [id], file, line: int|null, function: string|null, value, limit}
 BuildingDetail = Building + {functions: [{name, line, nloc, cc}], importsOut: [buildingId], importsIn: [buildingId],
-                             entities: [entityId], schemas: [schemaId], endpoints: [endpointId]}
+                             exports: [{name, kind: "component"|"function"|"class"|"const"|"type", line}],
+                             props: [{name, type, optional}],      // props of the main exported component, or the
+                                                                   // parameters of the main exported function/class
+                             shapes: [shapeId], endpoints: [endpointId]}
 ```
 
 `BuildingKind` is the role of the file. The client draws one procedural model per kind and scales it uniformly to the
@@ -109,8 +129,6 @@ buildings: they only set `hasTests` on the file they cover.
 |---|---|---|
 | `controller` | defines API endpoints / request handlers | komora celna: stone customs house with an arch and a flag |
 | `service` | business logic | manufaktura: factory hall with a sawtooth roof and a chimney |
-| `model` | database entities (ORM models, table definitions) | spichlerz: round granary with a cone roof |
-| `schema` | data-transfer shapes only (DTOs, request/response schemas) | skład skrzyń: open shed stacked with crates |
 | `repository` | database access, queries, migrations helpers | magazyn: long warehouse with a barrel roof |
 | `integration` | client of an external system (HTTP/SDK clients, parsers of external formats) | latarnia: lighthouse |
 | `job` | scheduler, background jobs, workers, CLI tasks | młyn: windmill |
@@ -124,7 +142,6 @@ buildings: they only set `hasTests` on the file they cover.
 | `hook` | frontend hook / composable | kuźnia: smithy with a small chimney |
 | `store` | frontend state (stores, contexts, reducers) | skarbiec: squat vault with a dome |
 | `client` | frontend API layer (files that call endpoints) | wozownia: cart depot, carts leave from here |
-| `types` | type declarations only | biblioteka: library |
 | `infra` | deployment and operations files | studnia: well |
 | `other` | anything unclassified | dom: plain house |
 
@@ -134,12 +151,17 @@ path and name conventions (`controllers/`, `api/`, `routes/`, `services/`, `mode
 `db/`, `jobs/`, `scheduler/`, `utils/`, `lib/`, `hooks/`, `use*.ts`, `pages/`, `*-page.*`, `components/`, `store/`,
 `context`, `layouts/`, `App.*`, `main.*`, `*Controller`, `*Service`, `*Repository`, ...); otherwise `other`.
 
+Data-only files are **not buildings**: a file that only defines database entities, DTO/schema classes or type
+declarations contributes `Shape`s (cargo) and nothing else. A file that defines shapes and also holds real logic stays
+a building under its other role, and its shapes are still cargo. Imports of a data-only file do not become roads; they
+make the importing building a `user` of the shapes it imports.
+
 Detection is heuristic and must degrade gracefully (an unknown stack still yields buildings with metrics). Minimum
 detectors: Python (`ast`): imports, FastAPI/Flask-style route decorators with router prefixes, Pydantic/dataclass
 schemas, SQLAlchemy entities; TypeScript/JavaScript (regex or light parsing): imports, `fetch`/axios/wrapper calls with
 string or template-literal paths matched to backend endpoints (`{id}` vs `${id}`), exported interfaces/types as schemas.
 Metrics come from `lizard` when installed (functions, nloc, cyclomatic complexity), with a simple line-count fallback.
-Smell limits: function CC above 10, file above 400 lines, import cycles, a gatehouse writing an entity directly
+Smell limits: function CC above 10, file above 400 lines, import cycles, a `controller` writing an entity directly
 (`layer`), a new or existing import crossing cities (`coupling`).
 
 ### Pull requests and the turn
@@ -159,11 +181,12 @@ Turn {
 }
 Step  {index, title, layer: "data"|"logic"|"api"|"ui"|"tests"|"other",
        changes: [{path, buildingId: id|null, status: "added"|"modified"|"deleted"|"renamed"|"unknown",
-                  additions: int|null, deletions: int|null}]}
+                  additions: int|null, deletions: int|null,
+                  shapeIds: [shapeId]}]}                           // shapes defined in the changed file (cargo changes)
 Event {id, source: "review"|"codemap"|"smell"|"scenario",
        kind: "bug"|"smell"|"architecture"|"tests"|"security"|"docs"|"other",
        severity: "bad"|"warn"|"info", title, detail, fix, file, line: int|null,
-       buildingId: id|null, cityId: id|null,
+       buildingId: id|null, cityId: id|null, shapeIds: [shapeId],     // shapes defined in `file`, if any
        verdict: "confirmed"|"refuted"|"unclear"|null, evidence: string|null}
 ```
 
