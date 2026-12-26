@@ -1,0 +1,33 @@
+// Chooses the card for the current selection (or the turn overview when nothing is selected).
+import type { App } from '../../app/app';
+import { buildingCard } from './building';
+import { gateCard } from './gate';
+import { waybillCard } from './waybill';
+import { entityCard, schemaCard } from './entity';
+import { eventCard, smellCard } from './event';
+import { groupCard, overviewCard, stepCard } from './turnCards';
+
+export function showCard(app: App): void {
+  const s = app.sel, p = app.panel, t = app.turnCtl.turn;
+  if (s) {
+    const ok = s.t === 'b' ? buildingCard(app, s.id)
+      : s.t === 'g' ? gateCard(app, s.id, null)
+        : s.t === 'ep' ? gateCard(app, app.idx!.endpoints.get(s.id)?.gate.id ?? '', s.id)
+          : s.t === 'r' ? waybillCard(app, s.id)
+            : s.t === 'en' ? entityCard(app, s.id)
+              : s.t === 'sc' ? schemaCard(app, s.id)
+                : s.t === 'ev' ? eventCard(app, s.id)
+                  : s.t === 'sm' ? smellCard(app, s.id)
+                    : groupCard(app, s.ids ?? []);
+    if (!ok) { p.show('Brak', 'Nie znaleziono obiektu', null); }
+    return;
+  }
+  if (t && !app.turnCtl.panelDismissed) {
+    // on phones the turn cards start as a minimised sheet so the construction site stays visible
+    p.startMin = window.innerWidth <= 760;
+    if (t.phase === 'build') stepCard(app);
+    else overviewCard(app);
+    return;
+  }
+  p.hide();
+}

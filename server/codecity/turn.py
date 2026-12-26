@@ -1,0 +1,328 @@
+"""The turn: construction steps, events, budget, decisions and phase of one pull request (rules in docs/contract.md)."""
+from __future__ import annotations
+
+import re
+import threading
+
+from . import scenarios
+from .gitrepo import Change, GitError, GitRepo
+from .world import BuiltWorld, is_test_path
+
+PHASES = ("build", "inspect", "result", "accepted")
+ACTIONS = ("fix", "defer", "accept")
+LAYERS = ("data", "logic", "api", "ui", "tests", "other")
+STEP_TITLES = {"data": "Fundamenty: dane i modele", "logic": "Mury: logika", "api": "Bramy: API",
+               "ui": "Kramy: interfejs", "tests": "Inspekcja: testy", "other": "Reszta: konfiguracja i dokumenty"}
+_KIND_RULES = (
+    ("security", r"secur|bezpiecz|xss|csrf|inject|wstrzyk|token|secret|sekret|auth|uprawnie|permission|leak|wyciek"),
+    ("tests", r"\btest|pokryci|coverage"),
+    ("docs", r"\bdoc|readme|komentarz|comment|opis"),
+    ("architecture", r"architekt|warstw|layer|coupling|zależn|depend|cykl|cycle|moduł|module"),
+    ("smell", r"złożon|complex|duplik|duplicat|refaktor|refactor|nazw|naming|czytel|readab"),
+)
+_DATA_PATH = re.compile(r"(^|/)(models?|entities|migrations?|alembic|schema|schemas|db|database)(/|\.py$|$)|"
+                        r"\.sql$", re.I)
+_API_PATH = re.compile(r"(^|/)(api|routes|routers|endpoints|views|controllers)(/|$)|_api\.py$", re.I)
+
+
+class TurnError(Exception):
+    def __init__(self, status: int, code: str, message: str):
+        super().__init__(message)
+        self.status, self.code, self.message = status, code, message
+
+
+def classify_kind(text: str) -> str:
+    t = (text or "").lower()
+    for kind, rx in _KIND_RULES:
+        if re.search(rx, t):
+            return kind
+    return "bug"
+
+
+def map_severity(value) -> str:
+    from .friday import SEVERITY
+    return SEVERITY.get(str(value or "").lower(), "warn")
+
+
+class TurnService:
+    def __init__(self, conf, store, worlds, friday_db=None):
+        self.conf = conf
+        self.store = store
+        self.worlds = worlds
+        self.friday = friday_db
+        self._changes: dict[tuple, list[Change]] = {}
+        self._pr_commits: dict[tuple, dict[int, str]] = {}
+        self._lock = threading.Lock()
+
+    # -- pr list ----------------------------------------------------------------------------------------------------
+    def has_friday(self, project) -> bool:
+        return bool(self.friday and project.friday_repo and self.friday.available())
+
+    def pr_summaries(self, project, limit: int = 50, with_findings: bool = False) -> list[dict]:
+        out = []
+        if self.has_friday(project):
+            for pr in self.friday.prs(project.friday_repo):
+                out.append(_summary_friday(pr))
+        for s in scenarios.load(self.conf.scenarios_dir, project.key):
+            out.append(_summary_scenario(s))
+        if with_findings:
+            out = [p for p in out if p["findings"]]
+        out.sort(key=lambda p: (p.get("updatedAt") or ""), reverse=True)
+        return out[:limit]
+
+    def pr_count(self, project) -> int:
+        n = len(scenarios.load(self.conf.scenarios_dir, project.key))
+        if self.has_friday(project):
+            n += self.friday.pr_count(project.friday_repo)
+        return n
+
+    # -- turn -------------------------------------------------------------------------------------------------------
+    def turn(self, project, pr_id: str) -> dict:
+        built, sc, _ = self.worlds.get(project)
+        git = GitRepo(project.repo)
+        if pr_id.startswith("s-"):
+            s = scenarios.find(self.conf.scenarios_dir, project.key, pr_id)
+            if s is None:
+                raise TurnError(404, "not_found", f"Nie ma scenariusza {pr_id}.")
+            pr = _summary_scenario(s)
+            pr.update(headSha=s["pr"].get("headSha"), baseRef=s["pr"].get("baseRef"))
+            review = None
+            steps = self._scenario_steps(s, built, project)
+            events = [self._scenario_event(e, built) for e in s["events"]]
+            changed_ids = {c["buildingId"] for st in steps for c in st["changes"] if c["buildingId"]}
+            events += self._smell_events(built, changed_ids, {e["id"] for e in events})
+        else:
+            if not pr_id.isdigit() or not self.has_friday(project):
+                raise TurnError(404, "not_found", f"Nie ma PR-a {pr_id}.")
+            raw = self.friday.pr(project.friday_repo, int(pr_id))
+            if raw is None:
+                raise TurnError(404, "not_found", f"Nie ma PR-a #{pr_id} w bazie Friday.")
+            pr = _summary_friday(raw)
+            pr.update(headSha=raw.get("headSha"), baseRef=raw.get("baseRef"))
+            rv = raw.get("review")
+            review = {k: rv[k] for k in ("id", "createdAt", "verdict", "summary", "headSha")} if rv else None
+            changes = self._friday_changes(project, git, sc.sha, raw)
+            steps = build_steps(changes, built, project)
+            events = []
+            if rv:
+                for i, f in enumerate(rv["findings"]):
+                    events.append(self._review_event(rv, i, f, built))
+            changed_ids = {c["buildingId"] for st in steps for c in st["changes"]
+                           if c["buildingId"] and c["status"] != "deleted"}
+            events += self._smell_events(built, changed_ids, set())
+        avg = self.friday.avg_fixup_cost(project.friday_repo) if self.has_friday(project) else None
+        return self._with_state(project, pr_id, {"pr": pr, "review": review, "steps": steps, "events": events,
+                                                 "budget": {"crews": self.conf.crews, "avgFixupUsd": avg}})
+
+    def _with_state(self, project, pr_id, t: dict) -> dict:
+        ids = {e["id"] for e in t["events"]}
+        decisions = {k: v for k, v in self.store.decisions(project.key, pr_id).items() if k in ids}
+        t["decisions"] = decisions
+        t["phase"] = self.store.phase(project.key, pr_id)
+        vals = list(decisions.values())
+        open_n = sum(1 for e in t["events"] if e["id"] not in decisions and e.get("verdict") != "refuted")
+        t["summary"] = {"fixed": vals.count("fix"), "deferred": vals.count("defer"), "accepted": vals.count("accept"),
+                        "open": open_n, "crewsUsed": vals.count("fix")}
+        return t
+
+    def decide(self, project, pr_id: str, event_id, action) -> dict:
+        if not isinstance(event_id, str) or not event_id:
+            raise TurnError(400, "bad_request", "Brak eventId.")
+        if action is not None and action not in ACTIONS:
+            raise TurnError(400, "bad_action", "action musi być jednym z: fix, defer, accept albo null.")
+        with self._lock:
+            t = self.turn(project, pr_id)
+            if event_id not in {e["id"] for e in t["events"]}:
+                raise TurnError(404, "unknown_event", f"Nie ma zdarzenia {event_id} w tej turze.")
+            if t["phase"] not in ("build", "inspect"):
+                raise TurnError(409, "phase_locked", "Decyzje można zmieniać tylko w fazie budowy i inspekcji.")
+            if action == "fix":
+                used = sum(1 for k, v in t["decisions"].items() if v == "fix" and k != event_id)
+                if used >= t["budget"]["crews"]:
+                    raise TurnError(409, "crew_limit",
+                                    f"Wszystkie ekipy ({t['budget']['crews']}) są już zajęte.")
+            self.store.set_decision(project.key, pr_id, event_id, action)
+            return self.turn(project, pr_id)
+
+    def set_phase(self, project, pr_id: str, phase) -> dict:
+        if phase not in PHASES:
+            raise TurnError(400, "bad_phase", "phase musi być jednym z: " + ", ".join(PHASES) + ".")
+        with self._lock:
+            t = self.turn(project, pr_id)
+            cur = PHASES.index(t["phase"])
+            new = PHASES.index(phase)
+            if new == cur:
+                return t
+            if new != cur + 1:
+                raise TurnError(409, "phase_order",
+                                f"Z fazy {t['phase']} można przejść tylko do {PHASES[cur + 1] if cur + 1 < len(PHASES) else '-'}"
+                                " (cofnięcie: reset).")
+            if phase == "result":
+                missing = [e["id"] for e in t["events"] if e.get("verdict") != "refuted" and
+                           e["id"] not in t["decisions"]]
+                if missing:
+                    raise TurnError(409, "undecided", f"Brak decyzji dla {len(missing)} zdarzeń.")
+            self.store.set_phase(project.key, pr_id, phase)
+            return self.turn(project, pr_id)
+
+    def reset(self, project, pr_id: str) -> dict:
+        with self._lock:
+            self.turn(project, pr_id)        # 404 for unknown PRs
+            self.store.reset_turn(project.key, pr_id)
+            return self.turn(project, pr_id)
+
+    # -- changes ----------------------------------------------------------------------------------------------------
+    def _friday_changes(self, project, git: GitRepo, ref_sha: str, pr: dict) -> list[Change]:
+        key = (project.key, pr["number"], pr.get("headSha"), ref_sha)
+        if key in self._changes:
+            return self._changes[key]
+        changes = None
+        head = pr.get("headSha")
+        try:
+            if head and git.has_commit(head):
+                base = git.merge_base(ref_sha, head)
+                if base and base != head:
+                    changes = git.diff(base, head)
+            if changes is None:
+                ck = (project.key, ref_sha)
+                if ck not in self._pr_commits:
+                    self._pr_commits[ck] = git.pr_commits(ref_sha)
+                commit = self._pr_commits[ck].get(pr["number"])
+                parent = git.first_parent(commit) if commit else None
+                if commit and parent:
+                    changes = git.diff(parent, commit)
+        except GitError:
+            changes = None
+        if changes is None:
+            changes = [Change(p, "unknown", None, None) for p in pr.get("fileList") or []]
+        self._changes[key] = changes
+        return changes
+
+    def _scenario_steps(self, s: dict, built: BuiltWorld, project) -> list[dict]:
+        if isinstance(s.get("steps"), list):
+            steps = []
+            for i, st in enumerate(s["steps"]):
+                changes = []
+                for c in st.get("changes") or []:
+                    path = c.get("path") or ""
+                    changes.append({"path": path, "buildingId": c.get("buildingId") or built.by_path.get(path),
+                                    "status": c.get("status") or "modified", "additions": c.get("additions"),
+                                    "deletions": c.get("deletions")})
+                steps.append({"index": i, "title": st.get("title") or f"Etap {i + 1}",
+                              "layer": st.get("layer") if st.get("layer") in LAYERS else "other", "changes": changes})
+            return steps
+        raw = s["pr"].get("changes")
+        if isinstance(raw, list) and raw:
+            changes = [Change(c.get("path", ""), c.get("status") or "modified", c.get("additions"), c.get("deletions"))
+                       for c in raw if isinstance(c, dict) and c.get("path")]
+        else:
+            paths = list(dict.fromkeys(e.get("file") for e in s["events"] if e.get("file")))
+            changes = [Change(p, "modified" if p in built.by_path else "added", None, None) for p in paths]
+        return build_steps(changes, built, project)
+
+    # -- events -----------------------------------------------------------------------------------------------------
+    def _locate(self, built: BuiltWorld, path):
+        bid = built.by_path.get(path) if path else None
+        city = built.details[bid]["cityId"] if bid else None
+        return bid, city
+
+    def _review_event(self, rv, i, f, built) -> dict:
+        path = f.get("file") or None
+        bid, city = self._locate(built, path)
+        check = rv["checks"].get(i) or {}
+        line = f.get("line")
+        try:
+            line = int(line) if line is not None else None
+        except (TypeError, ValueError):
+            line = None
+        title = str(f.get("title") or "")
+        return {"id": f"r{rv['id']}-{i}", "source": "review",
+                "kind": classify_kind(f"{title} {f.get('detail') or ''}"),
+                "severity": map_severity(f.get("severity")), "title": title, "detail": f.get("detail") or "",
+                "fix": f.get("fix") or "", "file": path, "line": line, "buildingId": bid, "cityId": city,
+                "verdict": check.get("verdict"), "evidence": check.get("evidence")}
+
+    def _scenario_event(self, e, built) -> dict:
+        path = e.get("file") or None
+        bid, city = self._locate(built, path)
+        kind = e.get("kind") if e.get("kind") in ("bug", "smell", "architecture", "tests", "security", "docs", "other") \
+            else classify_kind(e.get("title") or "")
+        sev = e.get("severity") if e.get("severity") in ("bad", "warn", "info") else map_severity(e.get("severity"))
+        return {"id": e["id"], "source": "scenario", "kind": kind, "severity": sev, "title": e.get("title") or "",
+                "detail": e.get("detail") or "", "fix": e.get("fix") or "", "file": path, "line": e.get("line"),
+                "buildingId": e.get("buildingId") or bid, "cityId": e.get("cityId") or city,
+                "verdict": e.get("verdict") if e.get("verdict") in ("confirmed", "refuted", "unclear") else None,
+                "evidence": e.get("evidence")}
+
+    @staticmethod
+    def _smell_events(built: BuiltWorld, changed: set[str], taken: set[str], cap: int = 12) -> list[dict]:
+        hits = [s for s in built.smells if changed.intersection(s["buildingIds"]) and s["id"] not in taken]
+        hits.sort(key=lambda s: (s["severity"] != "bad", -(s.get("value") or 0), s["id"]))
+        fixes = {"complexity": "Podziel funkcję na mniejsze kroki.", "size": "Wydziel część pliku do osobnego modułu.",
+                 "cycle": "Przenieś wspólny kod do modułu, z którego korzystają oba pliki.",
+                 "layer": "Przenieś zapis do warstwy usług.", "coupling": "Komunikuj się przez API zamiast importu."}
+        out = []
+        for s in hits[:cap]:
+            bid = next(b for b in s["buildingIds"] if b in changed)
+            out.append({"id": s["id"], "source": "smell",
+                        "kind": "smell" if s["kind"] in ("complexity", "size") else "architecture",
+                        "severity": s["severity"], "title": s["title"], "detail": s["detail"],
+                        "fix": fixes.get(s["kind"], ""), "file": built.paths.get(bid), "line": s.get("line"),
+                        "buildingId": bid, "cityId": built.details[bid]["cityId"], "verdict": None, "evidence": None})
+        return out
+
+
+def layer_of(path: str, built: BuiltWorld, project) -> str:
+    if is_test_path(path):
+        return "tests"
+    bid = built.by_path.get(path)
+    kind = built.details[bid]["kind"] if bid else None
+    comp = None
+    for c in project.components:
+        if c.path == "" or path.startswith(c.path + "/"):
+            if comp is None or len(c.path) > len(comp.path):
+                comp = c
+    role = comp.role if comp else None
+    if kind == "granary" or (role != "frontend" and _DATA_PATH.search(path)):
+        return "data"
+    if kind == "gatehouse" or (role == "backend" and _API_PATH.search(path)):
+        return "api"
+    if role == "frontend":
+        return "ui"
+    if role == "backend":
+        return "logic"
+    return "other"
+
+
+def build_steps(changes: list[Change], built: BuiltWorld, project) -> list[dict]:
+    groups: dict[str, list[dict]] = {}
+    for c in changes:
+        groups.setdefault(layer_of(c.path, built, project), []).append(
+            {"path": c.path, "buildingId": built.by_path.get(c.path), "status": c.status,
+             "additions": c.additions, "deletions": c.deletions})
+    steps = []
+    for layer in LAYERS:
+        if layer in groups:
+            steps.append({"index": len(steps), "title": STEP_TITLES[layer], "layer": layer,
+                          "changes": sorted(groups[layer], key=lambda x: x["path"])})
+    return steps
+
+
+def _summary_friday(pr: dict) -> dict:
+    return {"id": str(pr["number"]), "number": pr["number"], "title": pr["title"], "state": pr["state"],
+            "author": pr["author"], "updatedAt": pr["updatedAt"], "additions": pr["additions"],
+            "deletions": pr["deletions"], "files": pr["files"], "findings": pr["findings"], "verdict": pr["verdict"],
+            "source": "friday"}
+
+
+def _summary_scenario(s: dict) -> dict:
+    p = s["pr"]
+    files = p.get("files")
+    if isinstance(files, list):
+        files = len(files)
+    elif not isinstance(files, int):
+        files = len(p.get("changes") or []) or len({e.get("file") for e in s["events"] if e.get("file")})
+    return {"id": p["id"], "number": p.get("number") if isinstance(p.get("number"), int) else None,
+            "title": p.get("title") or p["id"], "state": p.get("state") or "OPEN", "author": p.get("author") or "",
+            "updatedAt": p.get("updatedAt"), "additions": p.get("additions"), "deletions": p.get("deletions"),
+            "files": files, "findings": len(s["events"]), "verdict": p.get("verdict"), "source": "scenario"}

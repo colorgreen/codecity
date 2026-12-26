@@ -1,0 +1,166 @@
+// The game: one pull request is one turn (build, inspect, result, accepted).
+import type { Action, Phase, Turn } from '../types';
+import type { App } from './app';
+import { toast } from '../ui/dom';
+import { canFinish, crewsLeft, needsDecision } from '../logic/turnRules';
+import { flyToBox, flyToSel } from './camera';
+import { changedBuildings } from './sceneSync';
+
+const AUTO_MS = 2600;
+
+export class TurnController {
+  turn: Turn | null = null;
+  step = 0;
+  busy = false;
+  panelDismissed = false;
+  private auto: number | null = null;
+
+  constructor(private app: App) {}
+
+  get autoPlaying(): boolean { return this.auto !== null; }
+
+  clear(): void {
+    this.stopAuto();
+    this.turn = null;
+    this.step = 0;
+  }
+
+  async open(prId: string, quiet = false): Promise<void> {
+    const t = await this.app.source.turn(this.app.key, prId);
+    this.stopAuto();
+    this.turn = t;
+    this.step = 0;
+    this.panelDismissed = false;
+    this.app.sel = null;
+    this.app.sync();
+    if (t.phase === 'build') this.flyToStep();
+    else this.flyToSite();
+    if (!quiet) toast(`Tura: ${t.pr.number ? '#' + t.pr.number + ' ' : ''}${t.pr.title}`);
+  }
+
+  close(): void {
+    this.clear();
+    this.app.sel = null;
+    this.app.sync();
+  }
+
+  setStep(i: number): void {
+    if (!this.turn) return;
+    this.step = Math.max(0, Math.min(this.turn.steps.length - 1, i));
+    this.panelDismissed = false;
+    this.app.sel = null;
+    this.app.sync();
+    this.flyToStep();
+  }
+  next(): void {
+    if (!this.turn) return;
+    if (this.turn.phase === 'build') {
+      if (this.step < this.turn.steps.length - 1) this.setStep(this.step + 1);
+      else this.stopAuto();
+    } else this.cycleEvent(1);
+  }
+  prev(): void {
+    if (!this.turn) return;
+    if (this.turn.phase === 'build') this.setStep(this.step - 1);
+    else this.cycleEvent(-1);
+  }
+
+  toggleAuto(): void {
+    if (this.auto !== null) { this.stopAuto(); this.app.turnbar.render(); return; }
+    if (!this.turn) return;
+    if (this.step >= this.turn.steps.length - 1) this.setStep(0);
+    this.auto = window.setInterval(() => {
+      if (!this.turn || this.turn.phase !== 'build' || this.step >= this.turn.steps.length - 1) { this.stopAuto(); this.app.turnbar.render(); return; }
+      this.setStep(this.step + 1);
+    }, AUTO_MS);
+    this.app.turnbar.render();
+  }
+  stopAuto(): void { if (this.auto !== null) { clearInterval(this.auto); this.auto = null; } }
+
+  /** Ordered events for keyboard navigation: those needing a decision first, then the rest. */
+  ordered(): string[] {
+    if (!this.turn) return [];
+    const need = new Set(needsDecision(this.turn));
+    return [...this.turn.events].sort((a, b) => Number(need.has(b.id)) - Number(need.has(a.id))).map((e) => e.id);
+  }
+
+  cycleEvent(dir: number): void {
+    const list = this.ordered();
+    if (!list.length) return;
+    const cur = this.app.sel?.t === 'ev' ? list.indexOf(this.app.sel.id) : -1;
+    const nextIdx = cur < 0 ? (dir > 0 ? 0 : list.length - 1) : (cur + dir + list.length) % list.length;
+    this.app.select({ t: 'ev', id: list[nextIdx] });
+  }
+
+  private async call(fn: () => Promise<Turn>): Promise<boolean> {
+    if (this.busy) return false;
+    this.busy = true;
+    try {
+      this.turn = await fn();
+      return true;
+    } catch (e) {
+      toast((e as Error).message, 'error');
+      return false;
+    } finally {
+      this.busy = false;
+      this.app.sync();
+    }
+  }
+
+  async decide(eventId: string, action: Action | null): Promise<void> {
+    const t = this.turn;
+    if (!t) return;
+    if (action === 'fix' && t.decisions[eventId] !== 'fix' && crewsLeft(t) <= 0) {
+      toast(`Wszystkie ekipy (${t.budget.crews}) są już w pracy. Odłóż albo przyjmij to zgłoszenie, albo cofnij inną decyzję.`, 'error');
+      return;
+    }
+    const ok = await this.call(() => this.app.source.decide(this.app.key, t.pr.id, eventId, action));
+    if (ok && action && this.turn && this.turn.summary.open === 0 && canFinish(this.turn)) toast('Wszystkie zgłoszenia mają decyzję. Możesz zakończyć turę.');
+  }
+
+  async toPhase(phase: Phase): Promise<void> {
+    const t = this.turn;
+    if (!t) return;
+    this.stopAuto();
+    const ok = await this.call(() => this.app.source.phase(this.app.key, t.pr.id, phase));
+    if (!ok) return;
+    this.app.sel = null;
+    this.panelDismissed = false;
+    this.app.sync();
+    this.flyToSite();
+  }
+
+  async reset(): Promise<void> {
+    const t = this.turn;
+    if (!t) return;
+    const ok = await this.call(() => this.app.source.reset(this.app.key, t.pr.id));
+    if (!ok) return;
+    this.step = 0;
+    this.app.sel = null;
+    this.panelDismissed = false;
+    this.app.sync();
+    this.flyToStep();
+  }
+
+  flyToStep(): void {
+    const st = this.turn?.steps[this.step];
+    if (!st) return;
+    const ids = st.changes.map((c) => c.buildingId).filter((x): x is string => !!x);
+    if (!ids.length) return;
+    if (ids.length === 1) { flyToSel(this.app, { t: 'b', id: ids[0] }); return; }
+    this.flyToIds(ids);
+  }
+
+  flyToSite(): void {
+    if (!this.turn) return;
+    const ids = [...changedBuildings(this.turn)];
+    if (ids.length) this.flyToIds(ids);
+  }
+
+  private flyToIds(ids: string[]): void {
+    const bs = ids.map((id) => this.app.idx!.building(id)).filter((b) => !!b);
+    if (!bs.length) return;
+    flyToBox(this.app, Math.min(...bs.map((b) => b!.x)), Math.min(...bs.map((b) => b!.z)),
+      Math.max(...bs.map((b) => b!.x + b!.w)), Math.max(...bs.map((b) => b!.z + b!.d)), 75);
+  }
+}

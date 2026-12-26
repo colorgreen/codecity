@@ -1,0 +1,108 @@
+import gzip
+import json
+import threading
+import unittest
+import urllib.error
+import urllib.request
+
+from codecity.server import App, make_server
+
+from fixtures import TempDir, make_config, make_repo
+
+SCENARIO = {"pr": {"id": "x", "title": "Scenariusz"},
+            "events": [{"id": "a", "severity": "bad", "title": "Błąd", "file": "backend/app/api/items.py"}]}
+
+
+class ServerTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._tmp = TempDir()
+        root = cls._tmp.__enter__()
+        repo = make_repo(root)
+        (root / "scenarios" / "demo").mkdir(parents=True)
+        (root / "scenarios" / "demo" / "x.json").write_text(json.dumps(SCENARIO), encoding="utf-8")
+        cls.conf = make_config(root, repo)
+        cls.app = App(cls.conf)
+        cls.httpd = make_server(cls.conf, "127.0.0.1", 0, cls.app, quiet=True)
+        cls.base = f"http://127.0.0.1:{cls.httpd.server_address[1]}"
+        cls.thread = threading.Thread(target=cls.httpd.serve_forever, daemon=True)
+        cls.thread.start()
+        cls.root = root
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.httpd.shutdown()
+        cls.httpd.server_close()
+        cls.app.store.close()
+        cls._tmp.__exit__(None, None, None)
+
+    def call(self, path, body=None, headers=None):
+        data = json.dumps(body).encode() if body is not None else None
+        req = urllib.request.Request(self.base + path, data=data, headers=headers or {},
+                                     method="POST" if data is not None or path.endswith("/reset") else "GET")
+        try:
+            with urllib.request.urlopen(req) as r:
+                raw = r.read()
+                if r.headers.get("Content-Encoding") == "gzip":
+                    raw = gzip.decompress(raw)
+                return r.status, json.loads(raw) if "json" in r.headers.get("Content-Type", "") else raw, r.headers
+        except urllib.error.HTTPError as e:
+            with e:
+                return e.code, json.loads(e.read()), e.headers
+
+    def test_projects_and_world(self):
+        st, data, _ = self.call("/api/health")
+        self.assertEqual((st, data["ok"]), (200, True))
+        st, data, _ = self.call("/api/projects")
+        self.assertEqual(st, 200)
+        self.assertEqual(data[0]["key"], "demo")
+        self.assertEqual(data[0]["hasFriday"], False)
+        self.assertEqual(data[0]["prCount"], 1)
+        self.assertEqual(len(data[0]["sha"]), 40)
+        st, w, headers = self.call("/api/projects/demo/world", headers={"Accept-Encoding": "gzip"})
+        self.assertEqual(st, 200)
+        self.assertEqual(headers.get("Content-Encoding"), "gzip")
+        for key in ("project", "bounds", "cities", "districts", "buildings", "gates", "entities", "schemas", "roads",
+                    "routes", "smells", "stats"):
+            self.assertIn(key, w)
+        bid = w["buildings"][0]["id"]
+        st, d, _ = self.call(f"/api/projects/demo/building?id={bid}")
+        self.assertEqual(st, 200)
+        for key in ("functions", "importsOut", "importsIn", "entities", "schemas", "endpoints"):
+            self.assertIn(key, d)
+        self.assertEqual(self.call("/api/projects/demo/building?id=nope")[0], 404)
+        self.assertEqual(self.call("/api/projects/none/world")[0], 404)
+        st, err, _ = self.call("/api/nothing")
+        self.assertEqual((st, err["error"]["code"]), (404, "not_found"))
+
+    def test_source_refuses_sensitive_and_untracked(self):
+        st, src, _ = self.call("/api/projects/demo/source?path=backend/app/api/items.py&line=10&context=2")
+        self.assertEqual(st, 200)
+        self.assertEqual((src["start"], len(src["lines"])), (8, 5))
+        for path, code in ((".env", 403), ("backend/certs/server.pem", 403), ("x/secret_notes.txt", 403),
+                           ("../../etc/passwd", 400), ("not/there.py", 404)):
+            st, err, _ = self.call(f"/api/projects/demo/source?path={path}")
+            self.assertEqual(st, code, path)
+            self.assertIn("error", err)
+
+    def test_turn_over_http(self):
+        st, prs, _ = self.call("/api/projects/demo/prs?withFindings=1")
+        self.assertEqual([p["id"] for p in prs], ["s-x"])
+        st, t, _ = self.call("/api/projects/demo/prs/s-x/turn")
+        self.assertEqual((st, t["phase"]), (200, "build"))
+        st, t, _ = self.call("/api/projects/demo/prs/s-x/decisions", {"eventId": "s-a", "action": "fix"})
+        self.assertEqual((st, t["decisions"]["s-a"]), (200, "fix"))
+        st, err, _ = self.call("/api/projects/demo/prs/s-x/phase", {"phase": "accepted"})
+        self.assertEqual((st, err["error"]["code"]), (409, "phase_order"))
+        st, t, _ = self.call("/api/projects/demo/prs/s-x/reset")
+        self.assertEqual((st, t["decisions"]), (200, {}))
+        st, r, _ = self.call("/api/projects/demo/rescan", {})
+        self.assertEqual((st, len(r["sha"])), (200, 40))
+
+    def test_static_placeholder_without_dist(self):
+        with urllib.request.urlopen(self.base + "/") as r:
+            self.assertIn(b"Code City", r.read())
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,78 @@
+// Data source: the real HTTP API or the built-in fixture. Both speak the contract shapes.
+import type { Action, BuildingDetail, Phase, ProjectSummary, PrSummary, SourceExcerpt, Turn, World } from '../types';
+
+export class ApiError extends Error {
+  constructor(public code: string, message: string, public status = 0) { super(message); }
+}
+
+export interface DataSource {
+  mode: 'real' | 'fixture';
+  projects(): Promise<ProjectSummary[]>;
+  world(key: string): Promise<World>;
+  building(key: string, id: string): Promise<BuildingDetail>;
+  source(key: string, path: string, line: number, context?: number): Promise<SourceExcerpt>;
+  prs(key: string, withFindings: boolean): Promise<PrSummary[]>;
+  turn(key: string, prId: string): Promise<Turn>;
+  decide(key: string, prId: string, eventId: string, action: Action | null): Promise<Turn>;
+  phase(key: string, prId: string, phase: Phase): Promise<Turn>;
+  reset(key: string, prId: string): Promise<Turn>;
+}
+
+async function call<T>(method: string, url: string, body?: unknown): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method,
+      headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch {
+    throw new ApiError('network', 'Brak połączenia z serwerem Code City.');
+  }
+  let data: unknown = null;
+  try { data = await res.json(); } catch { /* non-JSON body */ }
+  if (!res.ok) {
+    const err = (data as { error?: { code?: string; message?: string } } | null)?.error;
+    throw new ApiError(err?.code ?? 'http_' + res.status, err?.message ?? `Błąd serwera (${res.status}).`, res.status);
+  }
+  return data as T;
+}
+
+const enc = encodeURIComponent;
+
+export class HttpSource implements DataSource {
+  mode = 'real' as const;
+  constructor(private base = 'api') {}
+  private p(key: string) { return `${this.base}/projects/${enc(key)}`; }
+  projects() { return call<ProjectSummary[]>('GET', `${this.base}/projects`); }
+  world(key: string) { return call<World>('GET', `${this.p(key)}/world`); }
+  building(key: string, id: string) { return call<BuildingDetail>('GET', `${this.p(key)}/building?id=${enc(id)}`); }
+  source(key: string, path: string, line: number, context = 8) {
+    return call<SourceExcerpt>('GET', `${this.p(key)}/source?path=${enc(path)}&line=${line}&context=${context}`);
+  }
+  prs(key: string, withFindings: boolean) {
+    return call<PrSummary[]>('GET', `${this.p(key)}/prs?limit=200${withFindings ? '&withFindings=1' : ''}`);
+  }
+  turn(key: string, prId: string) { return call<Turn>('GET', `${this.p(key)}/prs/${enc(prId)}/turn`); }
+  decide(key: string, prId: string, eventId: string, action: Action | null) {
+    return call<Turn>('POST', `${this.p(key)}/prs/${enc(prId)}/decisions`, { eventId, action });
+  }
+  phase(key: string, prId: string, phase: Phase) { return call<Turn>('POST', `${this.p(key)}/prs/${enc(prId)}/phase`, { phase }); }
+  reset(key: string, prId: string) { return call<Turn>('POST', `${this.p(key)}/prs/${enc(prId)}/reset`); }
+}
+
+/** True when the API answers /api/health within a short timeout. */
+export async function apiHealthy(base = 'api', timeoutMs = 2500): Promise<boolean> {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${base}/health`, { signal: ctl.signal });
+    if (!res.ok) return false;
+    const data = (await res.json()) as { ok?: boolean };
+    return !!data.ok;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}

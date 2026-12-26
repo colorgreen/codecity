@@ -1,0 +1,63 @@
+// Search over buildings, gates, endpoints, entities and schemas of a world.
+import type { World } from '../types';
+
+export type HitType = 'building' | 'gate' | 'endpoint' | 'entity' | 'schema';
+export interface SearchEntry { type: HitType; id: string; label: string; sub: string; text: string }
+export interface SearchHit extends SearchEntry { score: number }
+
+const TYPE_LABEL: Record<HitType, string> = {
+  building: 'budynek', gate: 'brama', endpoint: 'furtka', entity: 'spichlerz', schema: 'ładunek',
+};
+export function typeLabel(t: HitType): string { return TYPE_LABEL[t]; }
+
+export function norm(s: string): string {
+  return s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/ł/g, 'l');
+}
+
+export function buildIndex(world: World): SearchEntry[] {
+  const out: SearchEntry[] = [];
+  for (const b of world.buildings) out.push({ type: 'building', id: b.id, label: b.name, sub: b.path, text: norm(b.path) });
+  for (const g of world.gates) {
+    out.push({ type: 'gate', id: g.id, label: g.name, sub: `${g.endpoints.length} furtek`, text: norm(g.name) });
+    for (const e of g.endpoints) {
+      out.push({
+        type: 'endpoint', id: e.id, label: `${e.method} ${e.path}`, sub: `${g.name} · ${e.function}`,
+        text: norm(`${e.method} ${e.path} ${e.function}`),
+      });
+    }
+  }
+  for (const e of world.entities) out.push({ type: 'entity', id: e.id, label: e.name, sub: 'encja', text: norm(e.name) });
+  for (const s of world.schemas) out.push({ type: 'schema', id: s.id, label: s.name, sub: 'schemat', text: norm(s.name) });
+  return out;
+}
+
+function scoreOne(entry: SearchEntry, tokens: string[]): number {
+  let score = 0;
+  const label = norm(entry.label);
+  for (const t of tokens) {
+    const inLabel = label.indexOf(t);
+    const inText = entry.text.indexOf(t);
+    if (inLabel < 0 && inText < 0) return 0;
+    if (label === t) score += 100;
+    else if (inLabel === 0) score += 60;
+    else if (inLabel > 0) score += 35;
+    else if (inText >= 0) {
+      // reward matches right after a path separator
+      const prev = entry.text[inText - 1];
+      score += prev === undefined || prev === '/' || prev === ' ' || prev === '_' || prev === '.' ? 20 : 10;
+    }
+  }
+  return score - Math.min(entry.text.length, 80) / 100;
+}
+
+export function search(index: SearchEntry[], query: string, limit = 12): SearchHit[] {
+  const tokens = norm(query).split(/\s+/).filter(Boolean);
+  if (!tokens.length) return [];
+  const hits: SearchHit[] = [];
+  for (const e of index) {
+    const s = scoreOne(e, tokens);
+    if (s > 0) hits.push({ ...e, score: s });
+  }
+  hits.sort((a, b) => b.score - a.score || a.label.localeCompare(b.label));
+  return hits.slice(0, limit);
+}

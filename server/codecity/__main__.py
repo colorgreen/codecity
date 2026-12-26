@@ -1,0 +1,75 @@
+"""CLI: `python3 -m codecity serve --config <path>` and `python3 -m codecity scan --config <path> <project>`."""
+from __future__ import annotations
+
+import argparse
+import sys
+import time
+
+from . import config as cfg
+from .store import Store
+
+
+def _scan(args) -> int:
+    from .world import WorldService
+    conf = cfg.load(args.config)
+    project = conf.project(args.project)
+    if project is None:
+        print(f"unknown project {args.project!r}; known: {', '.join(p.key for p in conf.projects)}", file=sys.stderr)
+        return 2
+    store = Store(conf.state_db)
+    svc = WorldService(store)
+    t0 = time.time()
+    built, sc, _ = svc.get(project, force=True)
+    total = time.time() - t0
+    w = built.world
+    by_kind: dict[str, int] = {}
+    for s in w["smells"]:
+        by_kind[s["kind"]] = by_kind.get(s["kind"], 0) + 1
+    kinds: dict[str, int] = {}
+    for b in w["buildings"]:
+        kinds[b["kind"]] = kinds.get(b["kind"], 0) + 1
+    print(f"project {project.key} @ {project.ref} = {sc.sha[:12]}")
+    print(f"scan {sc.timings['total']:.2f}s (analyzed {sc.analyzed}, cached {sc.cached}), world {total:.2f}s total")
+    print(f"cities {len(w['cities'])}, districts {len(w['districts'])}, buildings {len(w['buildings'])} "
+          f"({', '.join(f'{k} {v}' for k, v in sorted(kinds.items()))})")
+    for c in w["cities"]:
+        nd = sum(1 for d in w["districts"] if d["cityId"] == c["id"])
+        print(f"  city {c['name']} ({c['role']}): {c['stats']['buildings']} buildings, {nd} districts, "
+              f"nloc {c['stats']['nloc']}")
+    print(f"gates {len(w['gates'])}, endpoints {w['stats']['endpoints']}, schemas {len(w['schemas'])}, "
+          f"entities {len(w['entities'])}, routes {len(w['routes'])}, roads {len(w['roads'])}")
+    print(f"functions {w['stats']['functions']}, overCc {w['stats']['overCc']}, smells {len(w['smells'])} "
+          f"({', '.join(f'{k} {v}' for k, v in sorted(by_kind.items()))})")
+    store.close()
+    return 0
+
+
+def _serve(args) -> int:
+    from .server import serve
+    conf = cfg.load(args.config)
+    serve(conf, host=args.host or conf.host, port=args.port or conf.port)
+    return 0
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(prog="codecity")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("serve", help="serve the JSON API and the web client")
+    s.add_argument("--config", required=True)
+    s.add_argument("--host")
+    s.add_argument("--port", type=int)
+    s.set_defaults(fn=_serve)
+    c = sub.add_parser("scan", help="scan one project and print a summary")
+    c.add_argument("--config", required=True)
+    c.add_argument("project")
+    c.set_defaults(fn=_scan)
+    args = ap.parse_args(argv)
+    try:
+        return args.fn(args)
+    except cfg.ConfigError as e:
+        print(f"config error: {e}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

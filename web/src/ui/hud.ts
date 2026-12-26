@@ -1,0 +1,93 @@
+// HUD: top bar (project, search, lens, pull requests), view presets, compass, legend, stats.
+import type { App } from '../app/app';
+import { h, num, plural } from './dom';
+import { icon } from './icons';
+import { LENSES, type Lens } from '../logic/lens';
+import { SearchBox } from './searchBox';
+import { Legend } from './legend';
+import { openPrPicker } from './prPicker';
+
+export class Hud {
+  private projectSel: HTMLSelectElement;
+  private lensSel: HTMLSelectElement;
+  private prBtn: HTMLButtonElement;
+  private stats: HTMLElement;
+  private compass: HTMLButtonElement;
+  private needle: HTMLElement;
+  private loading: HTMLElement;
+  private notice: HTMLElement;
+  private search: SearchBox;
+  private legend: Legend;
+  private followChip: HTMLElement;
+
+  constructor(root: HTMLElement, private app: App) {
+    this.projectSel = h('select', { class: 'sel', 'aria-label': 'Projekt', onchange: () => void app.loadProject(this.projectSel.value) });
+    this.lensSel = h('select', { class: 'sel', 'aria-label': 'Soczewka kolorów', onchange: () => { app.lens = this.lensSel.value as Lens; app.sync(); } },
+      ...LENSES.map((l) => h('option', { value: l.id }, l.label)));
+    this.prBtn = h('button', { class: 'btn primary', type: 'button', onclick: () => openPrPicker(app) }, 'Pull requesty');
+    this.search = new SearchBox(app);
+    this.notice = h('span', { class: 'notice', hidden: true });
+    const top = h('header', { class: 'topbar' },
+      h('div', { class: 'brand' }, h('span', { class: 'logo', 'aria-hidden': 'true' }), h('span', null, 'Code City')),
+      h('label', { class: 'field project' }, h('span', { class: 'sr' }, 'Projekt'), this.projectSel),
+      this.search.el,
+      h('label', { class: 'field lens' }, h('span', { class: 'lbl-s' }, 'Soczewka'), this.lensSel),
+      this.prBtn, this.notice);
+    const btn = (label: string, title: string, f: () => void) => h('button', { class: 'btn view', type: 'button', title, onclick: f }, label);
+    this.needle = h('span', { class: 'needle', html: icon('compass') });
+    this.compass = h('button', { class: 'compass', type: 'button', title: 'Obróć na północ', 'aria-label': 'Kompas: obróć na północ', onclick: () => app.preset('north') },
+      this.needle, h('span', { class: 'n' }, 'N'));
+    this.legend = new Legend(app);
+    this.stats = h('div', { class: 'stats' });
+    this.followChip = h('button', { class: 'chip follow', type: 'button', hidden: true, onclick: () => { app.follow = null; app.sync(); } }, 'Jedziesz za wozem · zatrzymaj');
+    const views = h('nav', { class: 'views', 'aria-label': 'Widoki' },
+      btn('Cała kraina', 'Cała kraina (Home)', () => app.preset('land')),
+      btn('Plan', 'Plan z góry', () => app.preset('plan')),
+      btn('Izometria', 'Widok izometryczny', () => app.preset('iso')),
+      btn('Z ulicy', 'Widok z poziomu ulicy', () => app.preset('street')));
+    const corner = h('div', { class: 'corner' }, this.compass, views, this.legend.button);
+    this.loading = h('div', { class: 'loading', role: 'status' }, h('div', { class: 'spinner' }), h('span', null, 'Wczytuję…'));
+    root.append(top, corner, this.legend.el, this.stats, this.followChip, this.loading);
+    if (app.notice) { this.notice.textContent = app.notice; this.notice.hidden = false; }
+  }
+
+  setLoading(msg: string | null): void {
+    this.loading.hidden = !msg;
+    if (msg) this.loading.querySelector('span')!.textContent = msg;
+  }
+
+  focusSearch(): void { this.search.focus(); }
+  toggleLegend(): void { this.legend.toggle(); }
+
+  render(): void {
+    const app = this.app;
+    if (this.projectSel.options.length !== app.projects.length) {
+      this.projectSel.replaceChildren(...app.projects.map((p) => h('option', { value: p.key }, p.name)));
+    }
+    this.projectSel.value = app.key;
+    this.lensSel.value = app.lens;
+    const pr = app.turnCtl.turn?.pr;
+    this.prBtn.replaceChildren(...(pr ? [`Tura: ${pr.number ? '#' + pr.number : pr.title.slice(0, 18)}`]
+      : [h('span', { class: 'long' }, 'Pull requesty'), h('span', { class: 'short' }, 'PR')]));
+    this.prBtn.setAttribute('aria-label', pr ? `Tura: ${pr.number ? '#' + pr.number + ' ' : ''}${pr.title}` : 'Pull requesty');
+    this.prBtn.classList.toggle('active', !!pr);
+    const p = app.projects.find((x) => x.key === app.key);
+    if (p) this.prBtn.title = `${p.prCount} ${plural(p.prCount, 'pull request', 'pull requesty', 'pull requestów')}`;
+    const s = app.world?.stats;
+    if (s) {
+      this.stats.textContent = `${num(s.files)} ${plural(s.files, 'budynek', 'budynki', 'budynków')} · ${num(s.nloc)} linii · ` +
+        `${num(s.endpoints)} ${plural(s.endpoints, 'furtka', 'furtki', 'furtek')} · ${num(s.entities)} ${plural(s.entities, 'encja', 'encje', 'encji')} · ` +
+        `${num(s.routes)} ${plural(s.routes, 'droga', 'drogi', 'dróg')} · CC>10: ${num(s.overCc)}`;
+      this.stats.title = `Ref ${app.world!.project.ref} (${app.world!.project.sha.slice(0, 8)})`;
+    }
+    this.followChip.hidden = app.follow === null;
+    this.legend.render();
+  }
+
+  updateCompass(): void {
+    const st = this.app.stage, c = st.rig.cur;
+    const a = st.project(c.tx, 0, c.tz), b = st.project(c.tx, 0, c.tz - 10);
+    const ang = Math.atan2(b.sx - a.sx, -(b.sy - a.sy));
+    this.needle.style.transform = `rotate(${ang}rad)`;
+  }
+}

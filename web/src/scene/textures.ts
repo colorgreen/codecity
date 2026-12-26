@@ -1,0 +1,60 @@
+// Procedural canvas textures (no external assets).
+import * as THREE from 'three';
+
+function canvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  return [c, c.getContext('2d')!];
+}
+
+export const BANNER_W = 512, BANNER_H = 128, ATLAS_COLS = 2, ATLAS_ROWS = 24;
+
+function drawBanner(g: CanvasRenderingContext2D, x: number, y: number, text: string, night: boolean): void {
+  const w = BANNER_W, hgt = BANNER_H;
+  g.save();
+  g.translate(x, y);
+  g.fillStyle = night ? '#7a2c22' : '#a8382a';
+  g.beginPath();
+  g.moveTo(0, 0); g.lineTo(w, 0); g.lineTo(w, hgt - 22); g.lineTo(w / 2, hgt); g.lineTo(0, hgt - 22); g.closePath();
+  g.fill();
+  g.strokeStyle = '#e8c46a';
+  g.lineWidth = 5;
+  g.strokeRect(7, 7, w - 14, hgt - 36);
+  g.fillStyle = '#fff6dc';
+  let size = 54;
+  g.font = `bold ${size}px system-ui, sans-serif`;
+  while (g.measureText(text).width > w - 40 && size > 20) { size -= 2; g.font = `bold ${size}px system-ui, sans-serif`; }
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText(text, w / 2, (hgt - 22) / 2 + 2);
+  g.restore();
+}
+
+/** All gate names of one chunk (up to ATLAS_COLS * ATLAS_ROWS) in a single texture. */
+export function bannerAtlas(names: string[], night: boolean): THREE.CanvasTexture {
+  const rows = Math.max(1, Math.ceil(names.length / ATLAS_COLS));
+  const [c, g] = canvas(BANNER_W * ATLAS_COLS, BANNER_H * rows);
+  names.forEach((n, i) => drawBanner(g, (i % ATLAS_COLS) * BANNER_W, Math.floor(i / ATLAS_COLS) * BANNER_H, n, night));
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
+}
+
+export function scaffoldTexture(): THREE.CanvasTexture {
+  const [c, g] = canvas(128, 128);
+  g.clearRect(0, 0, 128, 128);
+  g.strokeStyle = '#c8a064';
+  g.lineWidth = 7;
+  g.strokeRect(4, 4, 120, 120);
+  g.lineWidth = 5;
+  g.beginPath();
+  g.moveTo(0, 64); g.lineTo(128, 64);
+  g.moveTo(8, 120); g.lineTo(120, 8);
+  g.stroke();
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}

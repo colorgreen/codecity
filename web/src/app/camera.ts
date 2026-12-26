@@ -1,0 +1,117 @@
+// Camera targets for selections and the preset views.
+import type { App } from './app';
+import type { Sel } from './state';
+import { PITCH_MAX } from '../camera/rig';
+
+/** Screen rectangle not covered by the HUD, panel or turn bar, assuming the panel state after the fly. */
+function freeRect(app: App, W: number, H: number): { x0: number; y0: number; x1: number; y1: number } {
+  const narrow = W <= 760;
+  const turn = app.turnCtl.turn;
+  const fullPanel = app.sel !== null || (!!turn && !app.turnCtl.panelDismissed && !narrow);
+  const bottomOf = (sel: string) => { const el = document.querySelector<HTMLElement>(sel); return el && !el.hidden ? el.getBoundingClientRect().bottom : 0; };
+  let y0 = Math.max(bottomOf('.topbar'), 60) + 8, y1 = H - 10, x1 = W;
+  if (narrow) {
+    if (turn) y0 = Math.max(y0, bottomOf('.turnbar') + 8 || y0 + 110);
+    y1 = fullPanel ? H * 0.48 : H - 72;
+  } else {
+    if (fullPanel) x1 = W - 416;
+    if (turn) y1 = H - 120;
+  }
+  if (y1 - y0 < 120) y1 = y0 + 120;
+  return { x0: 0, y0, x1, y1 };
+}
+
+export function flyToBox(app: App, minX: number, minZ: number, maxX: number, maxZ: number, minR = 60, yawTo?: number): void {
+  const rig = app.stage.rig;
+  const el = app.stage.renderer.domElement;
+  const W = el.clientWidth || 1, H = el.clientHeight || 1;
+  const narrow = W <= 760;
+  const f = freeRect(app, W, H);
+  const tanHalf = Math.tan((app.stage.camera.fov * Math.PI) / 360);
+  const wX = maxX - minX, wZ = maxZ - minZ;
+  const fw = f.x1 - f.x0, fh = f.y1 - f.y0;
+  // on a portrait screen turn a wide site so its long side runs up the screen
+  let yaw = yawTo !== undefined ? rig.cur.yaw + Math.atan2(Math.sin(yawTo - rig.cur.yaw), Math.cos(yawTo - rig.cur.yaw)) : rig.goal.yaw;
+  if (yawTo === undefined && narrow && fw / fh < 1 && wX > wZ * 1.4 && wX > 60) yaw = nearestYaw(yaw, Math.PI / 2);
+  const cy = Math.abs(Math.cos(yaw)), sy = Math.abs(Math.sin(yaw));
+  const hor = cy * wX + sy * wZ, ver = sy * wX + cy * wZ;
+  const pitch = rig.cur.pitch < 0.35 ? rig.cur.pitch : Math.min(Math.max(rig.cur.pitch, 0.6), 1.1);
+  const fitW = (hor * 1.15) / (2 * tanHalf * (fw / H));
+  const fitH = (ver * 1.15 * Math.max(0.55, Math.cos(pitch))) / (2 * tanHalf * (fh / H));
+  const r = Math.min(rig.maxR, Math.max(minR * (narrow ? 1.6 : 1), fitW, fitH));
+  let tx = (minX + maxX) / 2, tz = (minZ + maxZ) / 2;
+  const fx = -Math.sin(yaw), fz = -Math.cos(yaw), rx = Math.cos(yaw), rz = -Math.sin(yaw);
+  const vh = 2 * r * tanHalf, vw = vh * (W / H);
+  // move the target so the box lands in the middle of the free rectangle
+  const dx = (W / 2 - (f.x0 + f.x1) / 2) / W * vw;
+  const dy = (H / 2 - (f.y0 + f.y1) / 2) / H * (vh / Math.max(0.4, Math.cos(pitch)));
+  tx += rx * dx - fx * dy;
+  tz += rz * dx - fz * dy;
+  rig.flyTo({ tx, tz, r, pitch, yaw }, app.reduced);
+  app.stage.wake();
+}
+
+/** The yaw closest to `cur` among base + k * PI. */
+function nearestYaw(cur: number, base: number): number {
+  const k = Math.round((cur - base) / Math.PI);
+  return base + k * Math.PI;
+}
+
+function boxOf(points: { x: number; z: number }[]): [number, number, number, number] | null {
+  if (!points.length) return null;
+  const xs = points.map((p) => p.x), zs = points.map((p) => p.z);
+  return [Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs)];
+}
+
+export function anchorsOf(app: App, sel: Sel): { x: number; z: number }[] {
+  const idx = app.idx!;
+  const bpts = (ids: (string | null | undefined)[]) => ids.map((id) => idx.building(id)).filter((b) => !!b)
+    .flatMap((b) => [{ x: b!.x, z: b!.z }, { x: b!.x + b!.w, z: b!.z + b!.d }]);
+  switch (sel.t) {
+    case 'b': return bpts([sel.id]);
+    case 'g': { const g = idx.gates.get(sel.id); return g ? [{ x: g.x - 8, z: g.z - 8 }, { x: g.x + 8, z: g.z + 8 }] : []; }
+    case 'ep': { const e = idx.endpoints.get(sel.id); return e ? [{ x: e.gate.x - 8, z: e.gate.z - 8 }, { x: e.gate.x + 8, z: e.gate.z + 8 }] : []; }
+    case 'r': { const r = idx.route(sel.id); return r ? r.points.map(([x, z]) => ({ x, z })) : []; }
+    case 'en': { const e = idx.entities.get(sel.id); return e ? bpts([e.buildingId, ...e.writers, ...e.readers]) : []; }
+    case 'sc': { const s = idx.schemas.get(sel.id); return s ? bpts([s.buildingId]) : []; }
+    case 'sm': { const s = app.world!.smells.find((x) => x.id === sel.id); return s ? bpts(s.buildingIds.slice(0, 1)) : []; }
+    case 'ev': {
+      const e = app.turnCtl.turn?.events.find((x) => x.id === sel.id);
+      if (!e?.buildingId) return [];
+      const g = idx.gateForLine(e.buildingId, e.line);
+      return g ? [{ x: g.x - 8, z: g.z - 8 }, { x: g.x + 8, z: g.z + 8 }] : bpts([e.buildingId]);
+    }
+    case 'grp': return (sel.ids ?? []).flatMap((ref) => {
+      const [t, id] = [ref.slice(0, ref.indexOf(':')), ref.slice(ref.indexOf(':') + 1)];
+      return anchorsOf(app, { t: t === 'event' ? 'ev' : 'sm', id });
+    });
+  }
+}
+
+export function flyToSel(app: App, sel: Sel): void {
+  const box = boxOf(anchorsOf(app, sel));
+  if (!box) return;
+  // look at a gate from outside the wall
+  const gate = sel.t === 'g' ? app.idx!.gates.get(sel.id) : sel.t === 'ep' ? app.idx!.endpoints.get(sel.id)?.gate : undefined;
+  const yaw = gate ? { N: Math.PI, S: 0, E: Math.PI / 2, W: -Math.PI / 2 }[gate.side] : undefined;
+  flyToBox(app, ...box, sel.t === 'b' || sel.t === 'ev' || sel.t === 'sm' ? 70 : 85, yaw);
+}
+
+export const PRESETS = {
+  land(app: App) { app.stage.rig.flyTo(app.stage.rig.home(), app.reduced); },
+  plan(app: App) {
+    const h = app.stage.rig.home();
+    app.stage.rig.flyTo({ ...h, tz: h.tz - h.r * 0.04, pitch: 0, yaw: 0, r: h.r * 1.05 }, app.reduced);
+  },
+  iso(app: App) {
+    const h = app.stage.rig.home();
+    app.stage.rig.flyTo({ ...h, yaw: Math.PI / 4, pitch: 0.96, r: h.r * 0.95 }, app.reduced);
+  },
+  street(app: App) {
+    const rig = app.stage.rig;
+    const a = app.sel ? boxOf(anchorsOf(app, app.sel)) : null;
+    const tx = a ? (a[0] + a[2]) / 2 : rig.cur.tx, tz = a ? (a[1] + a[3]) / 2 : rig.cur.tz;
+    rig.flyTo({ tx, tz, r: 34, pitch: PITCH_MAX - 0.05 }, app.reduced);
+  },
+  north(app: App) { app.stage.rig.flyTo({ yaw: 0 }, app.reduced); },
+};

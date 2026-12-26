@@ -1,0 +1,334 @@
+"""HTTP server: JSON API from docs/contract.md plus the built web client from `web/dist`."""
+from __future__ import annotations
+
+import json
+import mimetypes
+import re
+import sys
+import traceback
+import urllib.parse
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from . import VERSION
+from .config import Config
+from .friday import FridayDB
+from .gitrepo import GitError, GitRepo
+from .sensitive import is_sensitive
+from .store import Store
+from .turn import TurnError, TurnService
+from .world import WorldService
+
+MAX_BODY = 64 * 1024
+PLACEHOLDER = """<!doctype html><html lang="pl"><meta charset="utf-8"><title>Code City</title>
+<body style="font-family:system-ui;background:#1d2330;color:#e8e2d0;display:grid;place-items:center;height:100vh;margin:0">
+<div style="max-width:36em;text-align:center"><h1>Code City</h1>
+<p>Serwer działa, ale klient WWW nie jest jeszcze zbudowany (brak katalogu <code>web/dist</code>).</p>
+<p>Zbuduj go poleceniem <code>cd web &amp;&amp; npm run build</code>. API jest dostępne pod <code>/api/projects</code>.</p>
+</div></body></html>"""
+
+
+class ApiError(Exception):
+    def __init__(self, status: int, code: str, message: str):
+        super().__init__(message)
+        self.status, self.code, self.message = status, code, message
+
+
+class App:
+    def __init__(self, conf: Config, store: Store | None = None):
+        self.conf = conf
+        self.store = store or Store(conf.state_db)
+        self.worlds = WorldService(self.store)
+        self.friday = FridayDB(conf.friday_db) if conf.friday_db else None
+        self.turns = TurnService(conf, self.store, self.worlds, self.friday)
+        self.routes = [
+            ("GET", r"/api/health", self.health),
+            ("GET", r"/api/projects", self.projects),
+            ("GET", r"/api/projects/([^/]+)/world", self.world),
+            ("GET", r"/api/projects/([^/]+)/building", self.building),
+            ("GET", r"/api/projects/([^/]+)/source", self.source),
+            ("GET", r"/api/projects/([^/]+)/prs", self.prs),
+            ("GET", r"/api/projects/([^/]+)/prs/([^/]+)/turn", self.turn),
+            ("POST", r"/api/projects/([^/]+)/prs/([^/]+)/decisions", self.decision),
+            ("POST", r"/api/projects/([^/]+)/prs/([^/]+)/phase", self.phase),
+            ("POST", r"/api/projects/([^/]+)/prs/([^/]+)/reset", self.reset),
+            ("POST", r"/api/projects/([^/]+)/rescan", self.rescan),
+        ]
+        self.routes = [(m, re.compile("^" + p + "$"), fn) for m, p, fn in self.routes]
+
+    # -- helpers ----------------------------------------------------------------------------------------------------
+    def _project(self, key):
+        p = self.conf.project(key)
+        if p is None:
+            raise ApiError(404, "unknown_project", f"Nie ma projektu {key}.")
+        return p
+
+    def _world(self, project):
+        try:
+            return self.worlds.get(project)
+        except GitError as e:
+            raise ApiError(502, "git_error", f"Nie udało się odczytać repozytorium: {e}") from None
+
+    # -- endpoints --------------------------------------------------------------------------------------------------
+    def health(self, req):
+        return {"ok": True, "version": VERSION}
+
+    def projects(self, req):
+        out = []
+        for p in self.conf.projects:
+            try:
+                sha = GitRepo(p.repo).resolve(p.ref) or None
+            except GitError:
+                sha = None
+            try:
+                count = self.turns.pr_count(p)
+            except Exception:  # noqa: BLE001 - a broken Friday DB must not hide the project list
+                count = 0
+            out.append({"key": p.key, "name": p.name, "ref": p.ref, "sha": sha, "hasFriday": self.turns.has_friday(p),
+                        "prCount": count})
+        return out
+
+    def world(self, req, key):
+        built, _sc, _ = self._world(self._project(key))
+        return RawJson(built.raw, built.gz, etag=f'"{key}-{built.world["project"]["sha"][:16]}-{len(built.raw)}"')
+
+    def building(self, req, key):
+        built, _sc, _ = self._world(self._project(key))
+        bid = req.q("id")
+        if not bid or bid not in built.details:
+            raise ApiError(404, "unknown_building", "Nie ma takiego budynku.")
+        d = dict(built.details[bid])
+        d.pop("lines", None)
+        return d
+
+    def source(self, req, key):
+        project = self._project(key)
+        path = (req.q("path") or "").strip().lstrip("/")
+        if not path or ".." in path.split("/"):
+            raise ApiError(400, "bad_path", "Podaj ścieżkę pliku.")
+        if is_sensitive(path):
+            raise ApiError(403, "sensitive", "Ten plik może zawierać dane poufne i nie jest udostępniany.")
+        _built, sc, _ = self._world(project)
+        if path not in sc.tracked:
+            raise ApiError(404, "not_tracked", "Nie ma takiego pliku w repozytorium na tej wersji.")
+        try:
+            data = GitRepo(project.repo).cat_blobs([sc.tracked[path]]).get(sc.tracked[path], b"")
+        except GitError as e:
+            raise ApiError(502, "git_error", str(e)) from None
+        if b"\0" in data[:8192]:
+            raise ApiError(415, "binary", "To plik binarny.")
+        lines = data.decode("utf-8", "replace").splitlines()
+        line = _int(req.q("line"), None)
+        context = max(0, min(_int(req.q("context"), 30), 1000))
+        if line is None:
+            start, end = 1, min(len(lines), 3000)
+        else:
+            start = max(1, line - context)
+            end = min(len(lines), line + context)
+        return {"path": path, "start": start, "lines": lines[start - 1:end]}
+
+    def prs(self, req, key):
+        project = self._project(key)
+        limit = max(1, min(_int(req.q("limit"), 50), 1000))
+        wf = (req.q("withFindings") or "").lower() in ("1", "true", "yes")
+        return self.turns.pr_summaries(project, limit, wf)
+
+    def turn(self, req, key, pr):
+        return self.turns.turn(self._project(key), pr)
+
+    def decision(self, req, key, pr):
+        body = req.json()
+        return self.turns.decide(self._project(key), pr, body.get("eventId"), body.get("action"))
+
+    def phase(self, req, key, pr):
+        body = req.json()
+        return self.turns.set_phase(self._project(key), pr, body.get("phase"))
+
+    def reset(self, req, key, pr):
+        return self.turns.reset(self._project(key), pr)
+
+    def rescan(self, req, key):
+        project = self._project(key)
+        try:
+            built, _sc, changed = self.worlds.get(project, force=True)
+        except GitError as e:
+            raise ApiError(502, "git_error", str(e)) from None
+        return {"sha": built.world["project"]["sha"], "changed": changed}
+
+    def dispatch(self, method, path):
+        allowed = False
+        for m, rx, fn in self.routes:
+            mt = rx.match(path)
+            if mt:
+                if m == method:
+                    return fn, [urllib.parse.unquote(g) for g in mt.groups()]
+                allowed = True
+        if allowed:
+            raise ApiError(405, "method_not_allowed", "Niedozwolona metoda.")
+        raise ApiError(404, "not_found", "Nie ma takiego zasobu API.")
+
+
+class RawJson:
+    def __init__(self, raw: bytes, gz: bytes | None = None, etag: str | None = None):
+        self.raw, self.gz, self.etag = raw, gz, etag
+
+
+def _int(v, default):
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return default
+
+
+class Request:
+    def __init__(self, handler, query):
+        self.h = handler
+        self.query = query
+
+    def q(self, name):
+        v = self.query.get(name)
+        return v[0] if v else None
+
+    def json(self) -> dict:
+        n = _int(self.h.headers.get("Content-Length"), 0)
+        if n > MAX_BODY:
+            raise ApiError(413, "too_large", "Za duże ciało żądania.")
+        raw = self.h.rfile.read(n) if n > 0 else b""
+        if not raw:
+            return {}
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            raise ApiError(400, "bad_json", "Ciało żądania nie jest poprawnym JSON-em.") from None
+        if not isinstance(data, dict):
+            raise ApiError(400, "bad_json", "Ciało żądania musi być obiektem JSON.")
+        return data
+
+
+def make_handler(app: App, quiet: bool = False):
+    dist = Path(app.conf.web_dist)
+
+    class Handler(BaseHTTPRequestHandler):
+        server_version = f"CodeCity/{VERSION}"
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, fmt, *args):
+            if not quiet:
+                sys.stderr.write("%s %s\n" % (self.address_string(), fmt % args))
+
+        def _send(self, status, body: bytes, ctype: str, extra: dict | None = None):
+            self.send_response(status)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("X-Content-Type-Options", "nosniff")
+            for k, v in (extra or {}).items():
+                self.send_header(k, v)
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(body)
+
+        def _json(self, status, obj):
+            if isinstance(obj, RawJson):
+                headers = {"Cache-Control": "no-cache"}
+                if obj.etag:
+                    headers["ETag"] = obj.etag
+                    if self.headers.get("If-None-Match") == obj.etag:
+                        self.send_response(304)
+                        self.send_header("ETag", obj.etag)
+                        self.send_header("Content-Length", "0")
+                        self.end_headers()
+                        return
+                body = obj.raw
+                if obj.gz is not None and "gzip" in (self.headers.get("Accept-Encoding") or ""):
+                    body = obj.gz
+                    headers["Content-Encoding"] = "gzip"
+                    headers["Vary"] = "Accept-Encoding"
+                return self._send(status, body, "application/json; charset=utf-8", headers)
+            body = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+            self._send(status, body, "application/json; charset=utf-8", {"Cache-Control": "no-store"})
+
+        def _error(self, status, code, message):
+            self._json(status, {"error": {"code": code, "message": message}})
+
+        def _api(self, method):
+            url = urllib.parse.urlsplit(self.path)
+            try:
+                fn, args = app.dispatch(method, url.path.rstrip("/") or "/")
+                req = Request(self, urllib.parse.parse_qs(url.query))
+                self._json(200, fn(req, *args))
+            except (ApiError, TurnError) as e:
+                self._error(e.status, e.code, e.message)
+            except Exception as e:  # noqa: BLE001 - report as 500 JSON
+                traceback.print_exc()
+                self._error(500, "internal", f"Błąd serwera: {type(e).__name__}")
+
+        def _static(self):
+            url = urllib.parse.urlsplit(self.path)
+            rel = urllib.parse.unquote(url.path).lstrip("/")
+            if not dist.is_dir():
+                if rel in ("", "index.html"):
+                    return self._send(200, PLACEHOLDER.encode(), "text/html; charset=utf-8")
+                return self._send(404, b"not found", "text/plain; charset=utf-8")
+            root = dist.resolve()
+            target = (root / rel).resolve() if rel else root / "index.html"
+            if root not in target.parents and target != root / "index.html":
+                return self._send(404, b"not found", "text/plain; charset=utf-8")
+            if target.is_dir():
+                target = target / "index.html"
+            if not target.is_file():
+                if "." in rel.rsplit("/", 1)[-1]:
+                    return self._send(404, b"not found", "text/plain; charset=utf-8")
+                target = root / "index.html"          # client-side routes
+                if not target.is_file():
+                    return self._send(200, PLACEHOLDER.encode(), "text/html; charset=utf-8")
+            ctype = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+            if ctype.startswith("text/") or ctype in ("application/javascript", "application/json"):
+                ctype += "; charset=utf-8"
+            cache = "no-cache" if target.name == "index.html" else "public, max-age=3600"
+            self._send(200, target.read_bytes(), ctype, {"Cache-Control": cache})
+
+        def do_GET(self):
+            if self.path.startswith("/api/") or self.path == "/api":
+                return self._api("GET")
+            self._static()
+
+        def do_HEAD(self):
+            self.do_GET()
+
+        def do_POST(self):
+            if self.path.startswith("/api/"):
+                return self._api("POST")
+            self._error(405, "method_not_allowed", "Niedozwolona metoda.")
+
+        def do_PUT(self):
+            self._api("PUT")
+
+        def do_DELETE(self):
+            self._api("DELETE")
+
+    return Handler
+
+
+def make_server(conf: Config, host: str, port: int, app: App | None = None, quiet: bool = False) -> ThreadingHTTPServer:
+    app = app or App(conf)
+    httpd = ThreadingHTTPServer((host, port), make_handler(app, quiet))
+    httpd.daemon_threads = True
+    httpd.app = app
+    return httpd
+
+
+def serve(conf: Config, host: str = "127.0.0.1", port: int = 8791) -> None:
+    httpd = make_server(conf, host, port)
+    print(f"Code City {VERSION} on http://{host}:{port}/ (projects: {', '.join(p.key for p in conf.projects)})",
+          flush=True)
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        httpd.server_close()
+        httpd.app.store.close()
+
+
+__all__ = ["App", "make_server", "serve", "HTTPStatus"]

@@ -1,0 +1,177 @@
+// The 3D stage: renderer, scene, layers, render loop (on demand) and picking.
+import * as THREE from 'three';
+import type { Building, Gate, Route, World } from '../types';
+import type { Theme } from './theme';
+import { BuildingLayer } from './buildings';
+import { CityLayer, TILE_H } from './cities';
+import { RoadLayer } from './roads';
+import { CartLayer } from './carts';
+import { ScaffoldLayer } from './scaffold';
+import { MarkerLayer } from './markers';
+import { buildTerrain } from './terrain';
+import { CameraRig } from '../camera/rig';
+
+export type Pick =
+  | { type: 'building'; building: Building; point: THREE.Vector3 }
+  | { type: 'gate'; gate: Gate; point: THREE.Vector3 }
+  | { type: 'route'; route: Route; point: THREE.Vector3; via: 'cart' | 'road' }
+  | { type: 'ground'; point: THREE.Vector3 };
+
+export class WebGLUnavailable extends Error {}
+
+export class Stage {
+  renderer: THREE.WebGLRenderer;
+  scene = new THREE.Scene();
+  camera = new THREE.PerspectiveCamera(45, 1, 0.5, 5000);
+  rig: CameraRig;
+  buildings!: BuildingLayer;
+  cities!: CityLayer;
+  roads!: RoadLayer;
+  carts!: CartLayer;
+  scaffold!: ScaffoldLayer;
+  markers!: MarkerLayer;
+  private worldGroup = new THREE.Group();
+  private ray = new THREE.Raycaster();
+  private dirty = true;
+  private last = performance.now();
+  private lastRender = 0;
+  private hemi: THREE.HemisphereLight;
+  private sun: THREE.DirectionalLight;
+  /** per-frame hooks: before render (dt) and after a camera change */
+  onTick: ((dt: number) => boolean)[] = [];
+  onView: (() => void)[] = [];
+  private lastViewKey = '';
+  frames = 0;
+
+  constructor(private host: HTMLElement, public reducedMotion: () => boolean) {
+    try {
+      this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    } catch {
+      throw new WebGLUnavailable('WebGL niedostępny');
+    }
+    if (!this.renderer.getContext()) throw new WebGLUnavailable('WebGL niedostępny');
+    this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+    this.renderer.domElement.className = 'stage-canvas';
+    host.appendChild(this.renderer.domElement);
+    this.hemi = new THREE.HemisphereLight(0xffffff, 0x888888, 1.5);
+    this.sun = new THREE.DirectionalLight(0xffffff, 2);
+    this.sun.position.set(-0.6, 1, 0.45);
+    this.scene.add(this.hemi, this.sun, this.worldGroup);
+    this.rig = new CameraRig(this.camera, { minX: 0, minZ: 0, maxX: 100, maxZ: 100 });
+    new ResizeObserver(() => this.resize()).observe(host);
+    this.resize();
+    requestAnimationFrame(this.loop);
+  }
+
+  resize(): void {
+    const w = this.host.clientWidth || 1, h = this.host.clientHeight || 1;
+    this.renderer.setSize(w, h, false);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.wake();
+  }
+
+  load(world: World, theme: Theme): void {
+    this.unload();
+    this.scene.background = new THREE.Color(theme.sky);
+    const span = Math.max(world.bounds.maxX - world.bounds.minX, world.bounds.maxZ - world.bounds.minZ, 100);
+    this.scene.fog = new THREE.Fog(theme.fog, span * 1.6, span * 4.5);
+    this.hemi.color.setHex(theme.hemiSky);
+    this.hemi.groundColor.setHex(theme.hemiGround);
+    this.hemi.intensity = theme.hemi;
+    this.sun.color.setHex(theme.sunColor);
+    this.sun.intensity = theme.sun;
+    this.worldGroup.add(buildTerrain(world, theme));
+    this.cities = new CityLayer(world.cities, world.districts, world.gates, theme);
+    this.buildings = new BuildingLayer(world.buildings, theme);
+    this.buildings.group.position.y = TILE_H;
+    this.buildingList = world.buildings;
+    this.roads = new RoadLayer(world.routes, theme);
+    this.carts = new CartLayer(world.routes);
+    this.scaffold = new ScaffoldLayer(world.buildings, this.reducedMotion);
+    this.markers = new MarkerLayer(world.buildings);
+    this.worldGroup.add(this.cities.group, this.buildings.group, this.roads.group, this.carts.group, this.scaffold.mesh, this.markers.group);
+    this.rig.setBounds(world.bounds);
+    this.wake();
+  }
+
+  private unload(): void {
+    if (!this.buildings) return;
+    for (const l of [this.buildings, this.cities, this.roads, this.carts, this.scaffold, this.markers]) l.dispose();
+    this.worldGroup.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh) { m.geometry?.dispose(); }
+    });
+    this.worldGroup.clear();
+  }
+
+  wake(): void { this.dirty = true; }
+
+  private loop = (now: number) => {
+    requestAnimationFrame(this.loop);
+    const dt = Math.min(0.1, (now - this.last) / 1000);
+    this.last = now;
+    let busy = false;
+    for (const f of this.onTick) busy = f(dt) || busy;
+    if (this.buildings) {
+      if (this.scaffold.update(this.reducedMotion() ? 10 : dt)) busy = true;
+      if (this.carts.active) {
+        // ambient traffic is throttled to ~30 fps
+        if (now - this.lastRender > 30 || busy || this.rig.moving) { this.carts.update(this.reducedMotion() ? 0 : dt); busy = true; }
+      }
+    }
+    const moving = this.rig.moving;
+    this.rig.update(dt);
+    if (!(this.dirty || busy || moving)) return;
+    this.dirty = false;
+    this.lastRender = now;
+    this.renderer.render(this.scene, this.camera);
+    this.frames++;
+    const c = this.rig.cur;
+    const key = `${c.tx.toFixed(2)},${c.tz.toFixed(2)},${c.r.toFixed(2)},${c.yaw.toFixed(4)},${c.pitch.toFixed(4)},${this.host.clientWidth}x${this.host.clientHeight}`;
+    if (key !== this.lastViewKey) { this.lastViewKey = key; for (const f of this.onView) f(); }
+  };
+
+  /** Pick the object under a canvas pixel. Gates win over carts, carts over buildings, buildings over roads. */
+  pick(x: number, y: number): Pick | null {
+    const w = this.host.clientWidth, h = this.host.clientHeight;
+    this.ray.setFromCamera(new THREE.Vector2((x / w) * 2 - 1, -(y / h) * 2 + 1), this.camera);
+    const targets: THREE.Object3D[] = [this.cities.group, this.carts.body, this.carts.crate, this.carts.sack, ...this.buildings.meshes, this.roads.mesh];
+    const hits = this.ray.intersectObjects(targets, true);
+    let best: Pick | null = null;
+    let bestRank = 99;
+    for (const hit of hits.slice(0, 12)) {
+      const gate = this.cities.gateOf(hit);
+      if (gate && bestRank > 0) { best = { type: 'gate', gate, point: hit.point }; bestRank = 0; continue; }
+      const cart = this.carts.routeOf(hit);
+      if (cart && bestRank > 1) { best = { type: 'route', route: cart, point: hit.point, via: 'cart' }; bestRank = 1; continue; }
+      const bi = this.buildings.ownerOf(hit);
+      if (bi >= 0 && bestRank > 2) { best = { type: 'building', building: this.buildingList[bi], point: hit.point }; bestRank = 2; continue; }
+      const road = this.roads.routeOf(hit);
+      if (road && bestRank > 3) { best = { type: 'route', route: road, point: hit.point, via: 'road' }; bestRank = 3; }
+      if (best && hit.distance > hits[0].distance + 30) break;
+    }
+    if (best) return best;
+    const g = this.rig.groundAt((x / w) * 2 - 1, -(y / h) * 2 + 1);
+    return g ? { type: 'ground', point: g } : null;
+  }
+
+  buildingList: Building[] = [];
+
+  /** World point to canvas pixels. */
+  project(x: number, y: number, z: number): { sx: number; sy: number; visible: boolean; depth: number } {
+    const v = new THREE.Vector3(x, y, z).project(this.camera);
+    const w = this.host.clientWidth, h = this.host.clientHeight;
+    const visible = v.z > -1 && v.z < 1 && v.x > -1.15 && v.x < 1.15 && v.y > -1.15 && v.y < 1.15;
+    return { sx: (v.x + 1) * 0.5 * w, sy: (1 - v.y) * 0.5 * h, visible, depth: v.z };
+  }
+
+  /** Approximate on-screen size (px) of a ground rectangle. */
+  screenSize(rect: { x: number; z: number; w: number; d: number }): number {
+    const a = this.project(rect.x, 0, rect.z), b = this.project(rect.x + rect.w, 0, rect.z + rect.d);
+    const c = this.project(rect.x + rect.w, 0, rect.z), d = this.project(rect.x, 0, rect.z + rect.d);
+    return Math.max(Math.hypot(a.sx - b.sx, a.sy - b.sy), Math.hypot(c.sx - d.sx, c.sy - d.sy));
+  }
+
+  get drawCalls(): number { return this.renderer.info.render.calls; }
+}

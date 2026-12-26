@@ -1,0 +1,32 @@
+// Inline SVG icons drawn as paths (no icon fonts, no assets).
+const P: Record<string, string> = {
+  bug: '<ellipse cx="12" cy="13" rx="5" ry="6.5"/><path d="M12 6.5V20M7 10l-3-2M17 10l3-2M7 14H3.5M17 14h3.5M7.5 18l-3 2M16.5 18l3 2M9.5 6.8 8 4M14.5 6.8 16 4" fill="none"/>',
+  smell: '<path d="M6 19c0-4 4-4 4-8s-2-5-2-7M12 19c0-4 4-4 4-8s-2-5-2-7M18 19c0-3 2-3 2-6" fill="none"/>',
+  architecture: '<path d="M3 20h18M5 20V10l7-5 7 5v10M9 20v-6h6v6" fill="none"/>',
+  tests: '<path d="M9 3h6M10 3v6l-5 10a1 1 0 0 0 1 1.5h12a1 1 0 0 0 1-1.5L14 9V3" fill="none"/><path d="M7.5 15h9" fill="none"/>',
+  security: '<path d="M12 3 5 6v5c0 4.5 3 8 7 10 4-2 7-5.5 7-10V6z" fill="none"/><path d="M9 12l2 2 4-4" fill="none"/>',
+  docs: '<path d="M6 3h8l4 4v14H6z" fill="none"/><path d="M14 3v4h4M9 12h6M9 16h6" fill="none"/>',
+  other: '<circle cx="12" cy="12" r="8" fill="none"/><path d="M12 8v5M12 16v.5" fill="none"/>',
+  complexity: '<path d="M4 12c2-6 4 6 6 0s4 6 6 0 3-3 4-1" fill="none"/>',
+  size: '<rect x="5" y="4" width="14" height="16" rx="1" fill="none"/><path d="M8 8h8M8 12h8M8 16h5" fill="none"/>',
+  cycle: '<path d="M5 12a7 7 0 0 1 12-5l2 2M19 12a7 7 0 0 1-12 5l-2-2" fill="none"/><path d="M19 4v5h-5M5 20v-5h5" fill="none"/>',
+  layer: '<path d="m12 4 8 4-8 4-8-4zM4 12l8 4 8-4M4 16l8 4 8-4" fill="none"/>',
+  coupling: '<path d="M9 15l6-6M7 11l-2 2a3 3 0 0 0 4 4l2-2M13 7l2-2a3 3 0 0 1 4 4l-2 2" fill="none"/>',
+  fix: '<path d="M14 6a4 4 0 0 0 5 5l-8 8a2 2 0 0 1-3-3z" fill="none"/>',
+  defer: '<circle cx="12" cy="12" r="8" fill="none"/><path d="M12 7v5l3 2" fill="none"/>',
+  accept: '<path d="M5 12l5 5 9-10" fill="none"/>',
+  compass: '<path d="M12 3l3 9h-6z"/><path d="M12 21l-3-9h6z" opacity=".35"/>',
+  close: '<path d="M6 6l12 12M18 6 6 18" fill="none"/>',
+};
+
+export function icon(name: string, cls = 'ico'): string {
+  const body = P[name] ?? P.other;
+  return `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="currentColor">${body}</svg>`;
+}
+
+export function iconEl(name: string, cls = 'ico'): HTMLSpanElement {
+  const s = document.createElement('span');
+  s.className = 'ico-wrap';
+  s.innerHTML = icon(name, cls);
+  return s;
+}

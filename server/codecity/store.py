@@ -1,0 +1,111 @@
+"""Code City's own SQLite state: analysis cache, persisted geography, player decisions."""
+from __future__ import annotations
+
+import json
+import sqlite3
+import threading
+import time
+from pathlib import Path
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS analysis_cache (blob TEXT, version TEXT, kind TEXT, data TEXT,
+    PRIMARY KEY (blob, version, kind));
+CREATE TABLE IF NOT EXISTS cities (project TEXT, name TEXT, x REAL, z REAL, w REAL, d REAL, d0 REAL,
+    annex_x REAL, annex_z REAL, annex_row REAL, created_at REAL, PRIMARY KEY (project, name));
+CREATE TABLE IF NOT EXISTS districts (project TEXT, id TEXT, city TEXT, name TEXT, rules TEXT,
+    x REAL, z REAL, w REAL, d REAL, cols INTEGER, rows INTEGER, created_at REAL, PRIMARY KEY (project, id));
+CREATE TABLE IF NOT EXISTS placements (project TEXT, path TEXT, district TEXT, lot INTEGER, size REAL,
+    present INTEGER, created_at REAL, removed_at REAL, PRIMARY KEY (project, path));
+CREATE INDEX IF NOT EXISTS placements_lot ON placements (project, district, lot);
+CREATE TABLE IF NOT EXISTS gates (project TEXT, id TEXT, city TEXT, side TEXT, slot INTEGER, x REAL, z REAL,
+    width REAL, created_at REAL, PRIMARY KEY (project, id));
+CREATE TABLE IF NOT EXISTS turns (project TEXT, pr TEXT, phase TEXT, updated_at REAL, PRIMARY KEY (project, pr));
+CREATE TABLE IF NOT EXISTS decisions (project TEXT, pr TEXT, event TEXT, action TEXT, updated_at REAL,
+    PRIMARY KEY (project, pr, event));
+"""
+
+
+class Store:
+    def __init__(self, path: str | Path):
+        path = Path(path)
+        if str(path) != ":memory:":
+            path.parent.mkdir(parents=True, exist_ok=True)
+        self.lock = threading.RLock()
+        self.conn = sqlite3.connect(str(path), check_same_thread=False, isolation_level=None)
+        self.conn.execute("PRAGMA journal_mode=WAL")
+        self.conn.execute("PRAGMA synchronous=NORMAL")
+        self.conn.executescript(SCHEMA)
+
+    def close(self):
+        with self.lock:
+            self.conn.close()
+
+    def q(self, sql: str, args=()) -> list[tuple]:
+        with self.lock:
+            return self.conn.execute(sql, args).fetchall()
+
+    def x(self, sql: str, args=()) -> None:
+        with self.lock:
+            self.conn.execute(sql, args)
+
+    def tx(self):
+        return _Tx(self)
+
+    # -- analysis cache -------------------------------------------------------------------------------------------
+    def cache_get_many(self, blobs: list[str], version: str, kind: str) -> dict[str, dict]:
+        out = {}
+        with self.lock:
+            for i in range(0, len(blobs), 500):
+                chunk = blobs[i:i + 500]
+                qs = ",".join("?" * len(chunk))
+                for blob, data in self.conn.execute(
+                        f"SELECT blob, data FROM analysis_cache WHERE version=? AND kind=? AND blob IN ({qs})",
+                        [version, kind, *chunk]):
+                    out[blob] = json.loads(data)
+        return out
+
+    def cache_put_many(self, rows: list[tuple[str, dict]], version: str, kind: str) -> None:
+        with self.lock:
+            self.conn.execute("BEGIN")
+            self.conn.executemany("INSERT OR REPLACE INTO analysis_cache VALUES (?,?,?,?)",
+                                  [(b, version, kind, json.dumps(d, separators=(",", ":"))) for b, d in rows])
+            self.conn.execute("COMMIT")
+
+    # -- turn -----------------------------------------------------------------------------------------------------
+    def phase(self, project: str, pr: str) -> str:
+        rows = self.q("SELECT phase FROM turns WHERE project=? AND pr=?", (project, pr))
+        return rows[0][0] if rows else "build"
+
+    def set_phase(self, project: str, pr: str, phase: str) -> None:
+        self.x("INSERT OR REPLACE INTO turns VALUES (?,?,?,?)", (project, pr, phase, time.time()))
+
+    def decisions(self, project: str, pr: str) -> dict[str, str]:
+        return dict(self.q("SELECT event, action FROM decisions WHERE project=? AND pr=?", (project, pr)))
+
+    def set_decision(self, project: str, pr: str, event: str, action: str | None) -> None:
+        if action is None:
+            self.x("DELETE FROM decisions WHERE project=? AND pr=? AND event=?", (project, pr, event))
+        else:
+            self.x("INSERT OR REPLACE INTO decisions VALUES (?,?,?,?,?)", (project, pr, event, action, time.time()))
+
+    def reset_turn(self, project: str, pr: str) -> None:
+        with self.tx():
+            self.conn.execute("DELETE FROM decisions WHERE project=? AND pr=?", (project, pr))
+            self.conn.execute("INSERT OR REPLACE INTO turns VALUES (?,?,?,?)", (project, pr, "build", time.time()))
+
+
+class _Tx:
+    def __init__(self, store: Store):
+        self.store = store
+
+    def __enter__(self):
+        self.store.lock.acquire()
+        self.store.conn.execute("BEGIN")
+        return self.store.conn
+
+    def __exit__(self, exc_type, exc, tb):
+        try:
+            self.store.conn.execute("ROLLBACK" if exc_type else "COMMIT")
+        finally:
+            self.store.lock.release()
+        return False
