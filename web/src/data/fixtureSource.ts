@@ -19,17 +19,19 @@ export class FixtureSource implements DataSource {
   mode = 'fixture' as const;
   private w: World | null = null;
   private kv: KV;
-  constructor(kv?: KV) {
+  /** `world` replaces the invented shop (used by the hidden model catalogue, `?catalog=1`). */
+  constructor(kv?: KV, private custom?: { key: string; name: string; world: () => World }) {
     let store = kv;
     if (!store) {
       try { store = globalThis.localStorage; store.getItem('x'); } catch { store = undefined; }
     }
     this.kv = store ?? memoryKV();
   }
-  private get worldData(): World { return (this.w ??= buildFixtureWorld()); }
-  private check(key: string) { if (key !== 'kramik') throw new ApiError('not_found', 'Nie ma takiego projektu.', 404); }
+  private get worldData(): World { return (this.w ??= this.custom ? this.custom.world() : buildFixtureWorld()); }
+  private check(key: string) { if (key !== (this.custom?.key ?? 'kramik')) throw new ApiError('not_found', 'Nie ma takiego projektu.', 404); }
 
   async projects(): Promise<ProjectSummary[]> {
+    if (this.custom) return [{ key: this.custom.key, name: this.custom.name, ref: 'main', sha: 'katalog', hasFriday: false, prCount: 0 }];
     return [{ key: 'kramik', name: 'Kramik (sklep demo)', ref: 'main', sha: 'f1x7ur3a0c0de', hasFriday: true, prCount: FIXTURE_PRS.length }];
   }
   async world(key: string): Promise<World> { this.check(key); return structuredClone(this.worldData); }

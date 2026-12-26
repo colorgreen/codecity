@@ -45,12 +45,19 @@ export function bannerAtlas(names: string[], night: boolean): THREE.CanvasTextur
 export function scaffoldTexture(): THREE.CanvasTexture {
   const [c, g] = canvas(128, 128);
   g.clearRect(0, 0, 128, 128);
-  g.strokeStyle = '#c8a064';
-  g.lineWidth = 7;
-  g.strokeRect(4, 4, 120, 120);
-  g.lineWidth = 5;
+  // poles at the edges and the middle, two plank decks and a cross brace, in bright timber orange
+  g.strokeStyle = '#f0a02a';
+  g.lineWidth = 10;
+  g.strokeRect(5, 5, 118, 118);
   g.beginPath();
-  g.moveTo(0, 64); g.lineTo(128, 64);
+  g.moveTo(64, 0); g.lineTo(64, 128);
+  g.stroke();
+  g.fillStyle = '#ffc04a';
+  g.fillRect(0, 40, 128, 10);
+  g.fillRect(0, 84, 128, 10);
+  g.strokeStyle = '#d9822a';
+  g.lineWidth = 6;
+  g.beginPath();
   g.moveTo(8, 120); g.lineTo(120, 8);
   g.stroke();
   const t = new THREE.CanvasTexture(c);

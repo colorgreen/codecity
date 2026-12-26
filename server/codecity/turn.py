@@ -20,6 +20,12 @@ _KIND_RULES = (
     ("architecture", r"architekt|warstw|layer|coupling|zależn|depend|cykl|cycle|moduł|module"),
     ("smell", r"złożon|complex|duplik|duplicat|refaktor|refactor|nazw|naming|czytel|readab"),
 )
+_LAYER_OF_KIND = {
+    **dict.fromkeys(("model", "schema", "repository"), "data"),
+    **dict.fromkeys(("service", "job", "integration", "security", "util", "config", "entry"), "logic"),
+    "controller": "api",
+    **dict.fromkeys(("page", "component", "layout", "hook", "store", "client", "types"), "ui"),
+}
 _DATA_PATH = re.compile(r"(^|/)(models?|entities|migrations?|alembic|schema|schemas|db|database)(/|\.py$|$)|"
                         r"\.sql$", re.I)
 _API_PATH = re.compile(r"(^|/)(api|routes|routers|endpoints|views|controllers)(/|$)|_api\.py$", re.I)
@@ -282,9 +288,11 @@ def layer_of(path: str, built: BuiltWorld, project) -> str:
             if comp is None or len(c.path) > len(comp.path):
                 comp = c
     role = comp.role if comp else None
-    if kind == "granary" or (role != "frontend" and _DATA_PATH.search(path)):
+    if kind is not None:       # a known building: its kind decides, `infra` and `other` are the rest
+        return _LAYER_OF_KIND.get(kind, "other")
+    if role != "frontend" and _DATA_PATH.search(path):
         return "data"
-    if kind == "gatehouse" or (role == "backend" and _API_PATH.search(path)):
+    if role == "backend" and _API_PATH.search(path):
         return "api"
     if role == "frontend":
         return "ui"

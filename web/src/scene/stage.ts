@@ -35,6 +35,8 @@ export class Stage {
   private dirty = true;
   private last = performance.now();
   private lastRender = 0;
+  /** time of the last decoration step (sails, smoke) */
+  private decorAt = 0;
   private hemi: THREE.HemisphereLight;
   private sun: THREE.DirectionalLight;
   /** per-frame hooks: before render (dt) and after a camera change */
@@ -84,13 +86,14 @@ export class Stage {
     this.worldGroup.add(buildTerrain(world, theme));
     this.cities = new CityLayer(world.cities, world.districts, world.gates, theme, world.routes);
     this.buildings = new BuildingLayer(world.buildings, theme);
+    this.decorAt = 0;
     this.buildings.group.position.y = TILE_H;
     this.buildingList = world.buildings;
     this.roads = new RoadLayer(world.routes, theme);
     this.carts = new CartLayer(world.routes);
     this.scaffold = new ScaffoldLayer(world.buildings, this.reducedMotion);
     this.markers = new MarkerLayer(world.buildings);
-    this.worldGroup.add(this.cities.group, this.buildings.group, this.roads.group, this.carts.group, this.scaffold.mesh, this.markers.group);
+    this.worldGroup.add(this.cities.group, this.buildings.group, this.roads.group, this.carts.group, this.scaffold.group, this.markers.group);
     this.rig.setBounds(world.bounds);
     this.wake();
   }
@@ -122,6 +125,15 @@ export class Stage {
     }
     const moving = this.rig.moving;
     this.rig.update(dt);
+    // decoration moves with every rendered frame, and on its own only at ~6 fps so idling stays cheap
+    if (this.buildings?.animated && !this.reducedMotion() && !document.hidden) {
+      const due = now - this.decorAt > 160;
+      if (this.dirty || busy || moving || due) {
+        this.buildings.animate(Math.min(0.2, (now - (this.decorAt || now)) / 1000));
+        this.decorAt = now;
+        if (due) busy = true;
+      }
+    }
     if (!(this.dirty || busy || moving)) return;
     this.dirty = false;
     this.lastRender = now;
@@ -157,6 +169,15 @@ export class Stage {
   }
 
   buildingList: Building[] = [];
+
+  /** Index of the building under a canvas pixel (buildings only, for hover), or -1. */
+  pickBuilding(x: number, y: number): number {
+    if (!this.buildings) return -1;
+    const w = this.host.clientWidth, h = this.host.clientHeight;
+    this.ray.setFromCamera(new THREE.Vector2((x / w) * 2 - 1, -(y / h) * 2 + 1), this.camera);
+    const hit = this.ray.intersectObjects(this.buildings.meshes, false)[0];
+    return hit ? this.buildings.ownerOf(hit) : -1;
+  }
 
   /** World point to canvas pixels. */
   project(x: number, y: number, z: number): { sx: number; sy: number; visible: boolean; depth: number } {

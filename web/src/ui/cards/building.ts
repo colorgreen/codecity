@@ -2,7 +2,8 @@
 import type { App } from '../../app/app';
 import { h, num } from '../dom';
 import { chip, facts, link, section } from '../panel';
-import { KIND_LABELS } from '../../logic/lens';
+import { KIND_INFO } from '../../logic/kinds';
+import { KIND_COLORS, toCss } from '../../logic/lens';
 import { bLink, linkList, methodChip } from './common';
 
 const FLAG: Record<string, string> = { overCc: 'złożoność > 10', big: 'ponad 400 linii', cycle: 'cykl importów', layer: 'łamie warstwy' };
@@ -18,9 +19,11 @@ export function buildingCard(app: App, id: string): boolean {
   const changes = turn?.steps.flatMap((s) => s.changes).filter((c) => c.buildingId === id) ?? [];
   const content: (Node | null)[] = [
     h('p', { class: 'mono path-line' }, b.path),
-    h('div', { class: 'chips' }, chip(KIND_LABELS[b.kind]), ...b.flags.map((f) => chip(FLAG[f] ?? f, 'warn')),
+    h('p', { class: 'kind-line' }, h('span', { class: 'sw', style: `background:${toCss(KIND_COLORS[b.kind] ?? KIND_COLORS.other)}` }),
+      h('b', null, (KIND_INFO[b.kind] ?? KIND_INFO.other).name), ' · ', (KIND_INFO[b.kind] ?? KIND_INFO.other).role),
+    h('div', { class: 'chips' }, ...b.flags.map((f) => chip(FLAG[f] ?? f, 'warn')),
       b.hasTests === true ? chip('ma testy', 'ok') : b.hasTests === false ? chip('bez testów', 'warn') : null),
-    facts([['Miasto', city?.name], ['Dzielnica', dist?.name], ['Linie (NLOC)', num(b.nloc)], ['Funkcje', num(b.functions)],
+    facts([['Miasto', city?.name], ['Dzielnica', dist?.name], ['Linie (NLOC)', num(b.nloc)], ['Wielkość', `${b.size} z 4`], ['Funkcje', num(b.functions)],
       ['Maks. złożoność', num(b.maxCc)], ['Commity (60 dni)', num(b.churn)]]),
   ];
   if (changes.length) content.push(section('W tym pull requeście', h('ul', { class: 'links' }, ...changes.map((c) =>

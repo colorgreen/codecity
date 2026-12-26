@@ -65,6 +65,7 @@ export class App {
       escape: () => (this.sel ? this.deselect() : this.closePanel()),
       manual: () => { if (this.follow !== null) { this.follow = null; this.hud.render(); } },
       wake: () => this.stage.wake(),
+      hover: (x, y) => this.hoverAt(x, y),
     });
     this.stage.onTick.push((dt) => { this.input.update(dt); return this.input.active; });
     installShortcuts(this);
@@ -168,6 +169,23 @@ export class App {
     else if (p.type === 'route') this.select({ t: 'r', id: p.route.id }, dbl);
     else if (dbl) flyToBox(this, p.point.x - 30, p.point.z - 30, p.point.x + 30, p.point.z + 30);
     else if (this.sel) this.deselect();
+  }
+
+  private hoverTimer = 0;
+  private hoverPos: { x: number; y: number } | null = null;
+  /** Hover highlight of the building under the mouse, throttled (raycasts are not free on big worlds). */
+  private hoverAt(x: number, y: number): void {
+    this.hoverPos = { x, y };
+    if (this.hoverTimer) return;
+    this.hoverTimer = window.setTimeout(() => {
+      this.hoverTimer = 0;
+      if (!this.world || !this.hoverPos || this.input.active) return;
+      const bi = this.stage.pickBuilding(this.hoverPos.x, this.hoverPos.y);
+      if (this.stage.buildings.setHover(bi)) {
+        this.stage.renderer.domElement.style.cursor = bi >= 0 ? 'pointer' : '';
+        this.stage.wake();
+      }
+    }, 90);
   }
 
   preset(id: keyof typeof PRESETS): void {

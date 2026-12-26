@@ -5,15 +5,36 @@ import { rng, hashStr } from '../logic/rng';
 import { CITIES, ENTITIES, GATES, IMPORTS, SCHEMAS, type FileSpec } from './fixtureCatalog';
 import { outward } from '../logic/walls';
 
-const LOT = 9;
+const LOT = 8;
 const MARGIN = 7;
 
-function kindOf(path: string, role: string): BuildingKind {
-  if (/models\.py$/.test(path)) return 'granary';
-  if (/router\.py$/.test(path)) return 'gatehouse';
-  if (role === 'frontend') return 'stall';
-  if (role === 'infra') return 'house';
-  return 'workshop';
+/** File role by path, roughly like the server's heuristics (explicit kinds in the catalogue win). */
+export function kindOf(path: string, role: string): BuildingKind {
+  const name = path.split('/').pop()!;
+  if (role === 'infra') return /\.py$/.test(name) ? 'other' : 'infra';
+  if (/models\.py$/.test(name)) return 'model';
+  if (/router\.py$/.test(name)) return 'controller';
+  if (/schemas\.py$/.test(name)) return 'schema';
+  if (/repository\.py$/.test(name)) return 'repository';
+  if (/service\.py$/.test(name)) return 'service';
+  if (/^main\./.test(name)) return 'entry';
+  if (role === 'frontend') {
+    if (path.includes('/pages/')) return 'page';
+    if (path.includes('/components/')) return 'component';
+    if (path.includes('/layouts/') || /^App\./.test(name)) return 'layout';
+    if (path.includes('/hooks/') || /^use[A-Z]/.test(name)) return 'hook';
+    if (path.includes('/store/')) return 'store';
+    if (path.includes('/api/')) return 'client';
+    if (/^types\./.test(name)) return 'types';
+    return 'util';
+  }
+  if (path.includes('/core/')) return 'util';
+  return 'service';
+}
+
+/** Footprint edge by size class, as the server lays lots out (2.5, 3.5, 4.5, 5.5). */
+export function sizeClassOf(nloc: number): 1 | 2 | 3 | 4 {
+  return nloc < 80 ? 1 : nloc < 200 ? 2 : nloc < 400 ? 3 : 4;
 }
 
 export const idOf = (path: string) => 'b-' + path.replace(/[^a-zA-Z0-9]+/g, '-').toLowerCase();
@@ -22,9 +43,14 @@ export function buildFixtureWorld(): World {
   const cities: City[] = [];
   const districts: District[] = [];
   const buildings: Building[] = [];
-  const origins: Record<string, [number, number]> = { 'c-api': [0, 0], 'c-web': [190, 6], 'c-ops': [30, 150] };
+  // compact land: the shop's frontend east of the backend (roads need about 40 m between them), operations below
+  const origin = (id: string): [number, number] => {
+    const api = cities.find((c) => c.id === 'c-api')?.rect;
+    if (!api || id === 'c-api') return [0, 0];
+    return id === 'c-web' ? [api.x + api.w + 40, 4] : [30, api.z + api.d + 24];
+  };
   for (const spec of CITIES) {
-    const [ox, oz] = origins[spec.id];
+    const [ox, oz] = origin(spec.id);
     let cx = ox + MARGIN, cz = oz + MARGIN, rowDepth = 0, maxX = cx;
     spec.districts.forEach((ds, di) => {
       const n = ds.files.length;
@@ -36,16 +62,15 @@ export function buildFixtureWorld(): World {
       ds.files.forEach((f, i) => {
         const fs: FileSpec = typeof f === 'string' ? { path: f } : f;
         const r = rng(hashStr(fs.path));
-        const nloc = fs.nloc ?? Math.round(30 + r() * 240);
+        const nloc = fs.nloc ?? Math.round(30 + r() * 390);
         const functions = fs.functions ?? Math.max(1, Math.round(nloc / (18 + r() * 14)));
         const kind = fs.kind ?? kindOf(fs.path, spec.role);
-        const size = Math.min(7.4, 3.2 + Math.sqrt(nloc) / 5);
+        const size = sizeClassOf(nloc);
         const col = i % cols, row = Math.floor(i / cols);
-        const w = kind === 'tower' ? 3.4 : size, d = kind === 'tower' ? 3.4 : size * (0.8 + r() * 0.2);
+        const w = size + 1.5, d = w;
         buildings.push({
-          id: idOf(fs.path), cityId: spec.id, districtId: did, path: fs.path, name: fs.path.split('/').pop()!, kind,
+          id: idOf(fs.path), cityId: spec.id, districtId: did, path: fs.path, name: fs.path.split('/').pop()!, kind, size,
           x: rect.x + 1 + col * LOT + (LOT - w) / 2, z: rect.z + 1 + row * LOT + (LOT - d) / 2, w, d,
-          h: kind === 'tower' ? 14 + functions * 0.6 : kind === 'hall' ? 9 + functions * 0.5 : Math.min(18, 2.5 + functions * 0.9),
           nloc, functions, maxCc: fs.maxCc ?? Math.round(1 + r() * 8), churn: fs.churn ?? Math.round(r() * r() * 12),
           hasTests: spec.role === 'infra' ? null : r() > 0.4, flags: [],
         });
@@ -127,7 +152,7 @@ export function buildFixtureWorld(): World {
   const zs = cities.flatMap((c) => [c.rect.z, c.rect.z + c.rect.d]);
   return {
     project: { key: 'kramik', name: 'Kramik (sklep demo)', ref: 'main', sha: 'f1x7ur3a0c0de', scannedAt: '2026-12-20T10:00:00Z' },
-    bounds: { minX: Math.min(...xs) - 30, minZ: Math.min(...zs) - 30, maxX: Math.max(...xs) + 30, maxZ: Math.max(...zs) + 30 },
+    bounds: { minX: Math.min(...xs) - 20, minZ: Math.min(...zs) - 20, maxX: Math.max(...xs) + 20, maxZ: Math.max(...zs) + 20 },
     cities, districts, buildings, gates, entities, schemas, roads, routes, smells,
     stats: { files: buildings.length, nloc: buildings.reduce((s, b) => s + b.nloc, 0),
       functions: buildings.reduce((s, b) => s + b.functions, 0), endpoints: gates.reduce((s, g) => s + g.endpoints.length, 0),
@@ -145,7 +170,7 @@ function buildSmells(byPath: (p: string) => Building | undefined): Smell[] {
     one('sm-1', 'complexity', 'bad', 'orders/service.py', 'create_order: złożoność 17', 'Funkcja ma 17 ścieżek (limit 10).', 112, 'create_order', 17, 10),
     one('sm-2', 'size', 'warn', 'catalog/search.py', 'Plik ma 520 linii', 'Plik przekracza 400 linii.', null, null, 520, 400),
     one('sm-3', 'cycle', 'bad', 'cart/service.py', 'Cykl importów koszyk ↔ zamówienia', 'cart/service.py i orders/service.py importują się nawzajem.', 3, null, null, null, ['orders/service.py']),
-    one('sm-4', 'layer', 'warn', 'orders/router.py', 'Strażnica pisze encję Order', 'Router zapisuje Order bezpośrednio, z pominięciem serwisu.', 77, 'cancel_order', null, null),
+    one('sm-4', 'layer', 'warn', 'orders/router.py', 'Komora celna pisze encję Order', 'Router zapisuje Order bezpośrednio, z pominięciem serwisu.', 77, 'cancel_order', null, null),
     one('sm-5', 'coupling', 'warn', 'scripts/seed.py', 'Import między miastami', 'ops/scripts/seed.py importuje api/app/core/db.py.', 2, null, null, null),
     one('sm-6', 'complexity', 'warn', 'pages/CheckoutPage.tsx', 'CheckoutPage: złożoność 12', 'Komponent ma 12 ścieżek (limit 10).', 40, 'CheckoutPage', 12, 10),
     one('sm-7', 'complexity', 'warn', 'cart/discounts.py', 'apply_discount: złożoność 14', 'Funkcja ma 14 ścieżek (limit 10).', 31, 'apply_discount', 14, 10),

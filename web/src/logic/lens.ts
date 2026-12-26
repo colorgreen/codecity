@@ -1,5 +1,6 @@
 // Colour lenses for buildings. Colours are plain hex numbers so the logic stays testable without three.
 import type { Building, BuildingKind } from '../types';
+import { KIND_INFO, KINDS } from './kinds';
 
 export type Lens = 'kind' | 'complexity' | 'size' | 'activity';
 export const LENSES: { id: Lens; label: string }[] = [
@@ -9,14 +10,10 @@ export const LENSES: { id: Lens; label: string }[] = [
   { id: 'activity', label: 'Aktywność' },
 ];
 
-export const KIND_COLORS: Record<BuildingKind, number> = {
-  workshop: 0xc98b5a, gatehouse: 0x9aa3ad, granary: 0xe0b84a, stall: 0x6fa8dc,
-  tower: 0x8e7cc3, hall: 0xd86f5b, house: 0xc8c0b0,
-};
-export const KIND_LABELS: Record<BuildingKind, string> = {
-  workshop: 'warsztat (logika)', gatehouse: 'strażnica (endpointy)', granary: 'spichlerz (encje)',
-  stall: 'kram (front)', tower: 'wieża (rdzeń)', hall: 'ratusz (wejście)', house: 'dom (inne)',
-};
+/** Lens colour of each kind (the model's dominant accent); the models themselves keep their own palettes. */
+export const KIND_COLORS: Record<BuildingKind, number> = Object.fromEntries(KINDS.map((k) => [k, KIND_INFO[k].color])) as Record<BuildingKind, number>;
+/** Polish label of a kind: model name and file role. */
+export const KIND_LABELS: Record<BuildingKind, string> = Object.fromEntries(KINDS.map((k) => [k, `${KIND_INFO[k].name} (${KIND_INFO[k].role})`])) as Record<BuildingKind, string>;
 
 function lerp(a: number, b: number, t: number): number {
   const ar = (a >> 16) & 255, ag = (a >> 8) & 255, ab = a & 255;
@@ -48,7 +45,7 @@ export function lensValue(b: Building, lens: Lens): number {
 }
 
 export function lensColor(b: Building, lens: Lens): number {
-  if (lens === 'kind') return KIND_COLORS[b.kind] ?? KIND_COLORS.house;
+  if (lens === 'kind') return KIND_COLORS[b.kind] ?? KIND_COLORS.other;
   return ramp(RAMPS[lens], lensValue(b, lens));
 }
 

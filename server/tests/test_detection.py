@@ -42,7 +42,7 @@ class DetectionTest(unittest.TestCase):
         self.assertIs(eps[("GET", "/api/items")][0], gate)
         self.assertEqual(len(gate["endpoints"]), 3)
         self.assertIn(gate["side"], ("N", "E", "W"))
-        self.assertEqual(self.by_path["backend/app/api/items.py"]["kind"], "gatehouse")
+        self.assertEqual(self.by_path["backend/app/api/items.py"]["kind"], "controller")
 
     def test_schemas_on_endpoints(self):
         schemas = {s["id"]: s for s in self.w["schemas"]}
@@ -64,7 +64,7 @@ class DetectionTest(unittest.TestCase):
         self.assertTrue(item["id"]["pk"])
         self.assertEqual(item["owner_id"]["fk"], "users.id")
         self.assertTrue({f["name"]: f for f in ents["User"]["fields"]}["id"]["pk"])
-        self.assertEqual(self.by_path["backend/app/models/item.py"]["kind"], "granary")
+        self.assertEqual(self.by_path["backend/app/models/item.py"]["kind"], "model")
         items_api = self.by_path["backend/app/api/items.py"]["id"]
         self.assertIn(items_api, ents["Item"]["writers"])
         self.assertIn(self.by_path["backend/app/services/item_service.py"]["id"], ents["Item"]["readers"])
@@ -110,9 +110,9 @@ class DetectionTest(unittest.TestCase):
         self.assertTrue(self.by_path["backend/app/services/item_service.py"]["hasTests"])
         self.assertFalse(self.by_path["backend/app/services/a.py"]["hasTests"])
         self.assertTrue(self.by_path["frontend/src/features/items/page.tsx"]["hasTests"])
-        self.assertEqual(self.by_path["frontend/src/main.tsx"]["kind"], "hall")
-        self.assertEqual(self.by_path["backend/app/main.py"]["kind"], "hall")
-        self.assertEqual(self.by_path["frontend/src/features/items/api.ts"]["kind"], "stall")
+        self.assertEqual(self.by_path["frontend/src/main.tsx"]["kind"], "entry")
+        self.assertEqual(self.by_path["backend/app/main.py"]["kind"], "entry")
+        self.assertEqual(self.by_path["frontend/src/features/items/api.ts"]["kind"], "client")
         kinds = {}
         for s in self.w["smells"]:
             kinds.setdefault(s["kind"], []).append(s)

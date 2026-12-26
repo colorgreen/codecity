@@ -42,7 +42,7 @@ const EVENTS_42: TurnEvent[] = [
     fix: 'Dodaj limit prób na użytkownika i IP (np. 5 na 10 minut).', evidence: 'Brak dekoratora limitu przy POST /api/cart/discount.' }),
   ev({ id: 'ev-3', source: 'smell', kind: 'smell', severity: 'warn', title: 'apply_discount: złożoność 14 (limit 10)', file: 'api/app/cart/discounts.py', line: 31,
     detail: 'Sześć zagnieżdżonych warunków na typ i ważność kodu.', fix: 'Wydziel walidację kodu do osobnej funkcji.', verdict: null }),
-  ev({ id: 'ev-4', source: 'codemap', kind: 'architecture', severity: 'warn', title: 'Strażnica zapisuje DiscountCode z pominięciem serwisu', file: 'api/app/cart/router.py', line: 12,
+  ev({ id: 'ev-4', source: 'codemap', kind: 'architecture', severity: 'warn', title: 'Komora celna zapisuje DiscountCode z pominięciem serwisu', file: 'api/app/cart/router.py', line: 12,
     detail: 'Router zmniejsza uses_left bezpośrednio na encji.', fix: 'Przenieś zużycie kodu do cart/service.py.', verdict: 'unclear',
     evidence: 'Import DiscountCode w router.py:12.' }),
   ev({ id: 'ev-5', kind: 'tests', severity: 'info', title: 'Brak testu na wygasły kod', file: 'api/app/cart/discounts.py', line: 54,

@@ -13,11 +13,21 @@ export interface City {
 }
 export interface District { id: string; cityId: string; name: string; rect: Rect }
 
-export type BuildingKind = 'workshop' | 'gatehouse' | 'granary' | 'stall' | 'tower' | 'hall' | 'house';
+/** Role of a source file (docs/contract.md, table of BuildingKind). */
+export type BuildingKind =
+  | 'controller' | 'service' | 'model' | 'schema' | 'repository' | 'integration' | 'job' | 'security' | 'config' | 'entry'
+  | 'util' | 'page' | 'component' | 'layout' | 'hook' | 'store' | 'client' | 'types' | 'infra' | 'other';
+/** Kinds an older server may still send; the client maps them (logic/kinds.ts). */
+export type LegacyBuildingKind = 'workshop' | 'gatehouse' | 'granary' | 'stall' | 'tower' | 'hall' | 'house';
+export type SizeClass = 1 | 2 | 3 | 4;
 export type BuildingFlag = 'overCc' | 'big' | 'cycle' | 'layer';
 export interface Building {
   id: string; cityId: string; districtId: string; path: string; name: string; kind: BuildingKind;
-  x: number; z: number; w: number; d: number; h: number;
+  /** size class from nloc; the footprint w, d follows it (derived from w when an older server omits it) */
+  size: SizeClass;
+  x: number; z: number; w: number; d: number;
+  /** sent by older servers; ignored by the client (height carries no metric) */
+  h?: number;
   nloc: number; functions: number; maxCc: number; churn: number;
   hasTests: boolean | null; flags: BuildingFlag[];
 }

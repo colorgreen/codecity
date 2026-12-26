@@ -1,5 +1,6 @@
 // Search over buildings, gates, endpoints, entities and schemas of a world.
 import type { World } from '../types';
+import { KIND_INFO, kindSearchText } from './kinds';
 
 export type HitType = 'building' | 'gate' | 'endpoint' | 'entity' | 'schema';
 export interface SearchEntry { type: HitType; id: string; label: string; sub: string; text: string }
@@ -16,7 +17,10 @@ export function norm(s: string): string {
 
 export function buildIndex(world: World): SearchEntry[] {
   const out: SearchEntry[] = [];
-  for (const b of world.buildings) out.push({ type: 'building', id: b.id, label: b.name, sub: b.path, text: norm(b.path) });
+  for (const b of world.buildings) {
+    // the kind's Polish name and role are searchable too ("kościół", "młyn", "endpointy")
+    out.push({ type: 'building', id: b.id, label: b.name, sub: `${KIND_INFO[b.kind]?.name ?? 'dom'} · ${b.path}`, text: norm(`${b.path} ${kindSearchText(b.kind)}`) });
+  }
   for (const g of world.gates) {
     out.push({ type: 'gate', id: g.id, label: g.name, sub: `${g.endpoints.length} furtek`, text: norm(g.name) });
     for (const e of g.endpoints) {

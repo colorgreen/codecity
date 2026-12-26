@@ -4,6 +4,7 @@ import { lensColor } from '../logic/lens';
 import { TILE_H, WALL_H } from '../scene/cities';
 import type { BubbleData } from '../ui/bubbles';
 import type { Turn } from '../types';
+import { modelTop } from '../logic/kinds';
 
 export const COL = { sel: 0xffd21f, writer: 0xff7a1a, reader: 0x2f8fff, caller: 0x22c3c3, change: 0xffb547, defer: 0xf08c2b, accept: 0x7f93b0 };
 const AMBIENT_ROUTES = 24;
@@ -102,7 +103,7 @@ export function syncScene(app: App): void {
   }
   stage.markers.pennants(pennants);
   stage.markers.ring(rings);
-  stage.buildings.paint((b) => lensColor(b, app.lens), focus, accent);
+  stage.buildings.paint(app.lens === 'kind' ? null : (b) => lensColor(b, app.lens), focus, accent);
   app.bubbles.set(bubbleItems(app));
 }
 
@@ -111,7 +112,7 @@ export function bubbleItems(app: App): BubbleData[] {
   const out: BubbleData[] = [];
   const at = (bid: string) => {
     const b = idx.building(bid);
-    return b ? { x: b.x + b.w / 2, y: TILE_H + b.h + 2.5, z: b.z + b.d / 2, cityId: b.cityId, districtId: b.districtId } : null;
+    return b ? { x: b.x + b.w / 2, y: TILE_H + modelTop(b) + 1.2, z: b.z + b.d / 2, cityId: b.cityId, districtId: b.districtId } : null;
   };
   if (!turn) {
     for (const s of world.smells) {

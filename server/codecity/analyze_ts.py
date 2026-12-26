@@ -173,6 +173,16 @@ def _fields(body: str) -> list[dict]:
     return out[:80]
 
 
+_EXPORT_DECL = re.compile(r"\bexport\s+(?:default\s+)?(?:async\s+)?(?:function\*?|const|let|var|class)\s+(\w+)")
+_EXPORT_LIST = re.compile(r"\bexport\s*\{([^}]*)\}")
+_JSX = re.compile(r"</[A-Za-z][\w.]*\s*>|/>|(?:\breturn|=>|\()\s*\(?\s*<[A-Za-z>]")
+_TYPE_ONLY_DECL = re.compile(r"^\s*(?:export\s+)?(?:declare\s+)?(?:interface|type|enum)\s+\w+", re.M)
+_RUNTIME = re.compile(r"\b(?:function|class|const|let|var)\b|\bexport\s+default\b")
+_STATE = re.compile(r"\b(?:createContext|createSlice|createStore|configureStore|defineStore|useReducer|createReducer|"
+                    r"atom|makeAutoObservable)\s*[(<]|from\s+['\"](?:zustand|redux|@reduxjs/toolkit|pinia|jotai|recoil|"
+                    r"mobx|vuex)")
+
+
 def analyze(source: str) -> dict:
     src = strip_comments(source)
     offsets = [m.start() for m in re.finditer("\n", src)]
@@ -251,9 +261,18 @@ def analyze(source: str) -> dict:
         types.append({"name": name, "line": _line_of(offsets, m.start()) + 1, "fields": _fields(src[start + 1:end])})
 
     main = bool(re.search(r"\b(createRoot|ReactDOM\.render|hydrateRoot|createApp)\s*\(", src))
+    exports = []
+    for m in _EXPORT_DECL.finditer(src):
+        exports.append(m.group(1))
+    for m in _EXPORT_LIST.finditer(src):
+        exports += [x for x in re.findall(_IDENT, re.sub(r"\bas\s+\w+", "", m.group(1)))]
+    default_export = bool(re.search(r"\bexport\s+default\b", src))
+    jsx = bool(_JSX.search(src))
+    only_types = bool((types or _TYPE_ONLY_DECL.search(src)) and not _RUNTIME.search(src))
+    state = bool(_STATE.search(src))
     return {"imports": imports, "bases": bases, "exported_bases": exported, "prop_bases": props, "calls": calls,
-            "types": types,
-            "main": main}
+            "types": types, "main": main, "exports": exports[:40], "default_export": default_export, "jsx": jsx,
+            "only_types": only_types, "state": state}
 
 
 def fallback_functions(source: str) -> list[dict]:

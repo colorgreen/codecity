@@ -47,10 +47,6 @@ def size_class(lines: int) -> float:
     return 5.5
 
 
-def height_for(functions: int) -> float:
-    return round(min(60.0, 3.0 + 1.2 * (max(0, functions) ** 0.75)), 2)
-
-
 @dataclass
 class Rect:
     x: float

@@ -30,6 +30,17 @@ class DistrictRule:
     match: list[str]
 
 
+BUILDING_KINDS = ("controller", "service", "model", "schema", "repository", "integration", "job", "security",
+                  "config", "entry", "util", "page", "component", "layout", "hook", "store", "client", "types",
+                  "infra", "other")
+
+
+@dataclass
+class RoleRule:
+    match: list[str]
+    kind: str
+
+
 @dataclass
 class Project:
     key: str
@@ -39,6 +50,7 @@ class Project:
     friday_repo: str | None
     components: list[Component]
     districts: list[DistrictRule] = field(default_factory=list)
+    roles: list[RoleRule] = field(default_factory=list)
 
 
 @dataclass
@@ -92,9 +104,15 @@ def parse(data: dict, app_root: Path = APP_ROOT) -> Config:
             raise ConfigError(f"project {key!r} has no components")
         districts = [DistrictRule(city=str(d["city"]), name=str(d["name"]), match=[str(m) for m in d.get("match") or []])
                      for d in raw.get("districts") or []]
+        roles = []
+        for r in raw.get("roles") or []:
+            kind = str(r.get("kind") or "")
+            if kind not in BUILDING_KINDS:
+                raise ConfigError(f"project {key!r}: unknown role kind {kind!r}")
+            roles.append(RoleRule(match=[str(m) for m in r.get("match") or []], kind=kind))
         projects.append(Project(key=key, name=str(raw.get("name") or key), repo=_resolve(app_root, str(raw["repo"])),
                                 ref=str(raw.get("ref") or "HEAD"), friday_repo=raw.get("friday_repo") or None,
-                                components=comps, districts=districts))
+                                components=comps, districts=districts, roles=roles))
     crews = int(game.get("crews", server.get("crews", 3)))
     return Config(
         host=str(server.get("host") or "127.0.0.1"),

@@ -1,6 +1,7 @@
 // Mouse, touch and keyboard input for the camera rig.
 import * as THREE from 'three';
 import type { CameraRig } from './rig';
+import { browserStore, dragRotation, keyRotation, readInvert, writeInvert } from './prefs';
 
 export interface InputHooks {
   click(x: number, y: number): void;
@@ -10,10 +11,10 @@ export interface InputHooks {
   /** called on any user camera manipulation (e.g. to stop follow mode) */
   manual(): void;
   wake(): void;
+  /** pointer moving over the scene with no button pressed (hover) */
+  hover?(x: number, y: number): void;
 }
 
-const ROT_SPEED = 0.006;
-const TILT_SPEED = 0.005;
 
 export class CameraInput {
   private pointers = new Map<number, { x: number; y: number }>();
@@ -23,6 +24,13 @@ export class CameraInput {
   private keys = new Set<string>();
   private lastPinch = { d: 0, a: 0, mx: 0, my: 0 };
   private vel = { yaw: 0, pitch: 0 };
+  /** inverted orbit rotation (the default); persisted in localStorage */
+  invert = readInvert(browserStore());
+
+  setInvert(v: boolean): void {
+    this.invert = v;
+    writeInvert(browserStore(), v);
+  }
 
   constructor(private el: HTMLElement, private rig: CameraRig, private hooks: InputHooks) {
     el.addEventListener('pointerdown', this.onDown);
@@ -72,14 +80,14 @@ export class CameraInput {
 
   private onMove = (e: PointerEvent) => {
     const prev = this.pointers.get(e.pointerId);
-    if (!prev) return;
+    if (!prev) { if (e.buttons === 0 && e.pointerType === 'mouse') { const q = this.local(e); this.hooks.hover?.(q.x, q.y); } return; }
     const p = this.local(e);
     this.pointers.set(e.pointerId, p);
     if (Math.hypot(p.x - this.down.x, p.y - this.down.y) > 5) this.down.moved = true;
     if (!this.down.moved) return;
     this.hooks.manual();
     if (this.mode === 'rotate') {
-      const dyaw = -(p.x - prev.x) * ROT_SPEED, dpitch = -(p.y - prev.y) * TILT_SPEED;
+      const { yaw: dyaw, pitch: dpitch } = dragRotation(p.x - prev.x, p.y - prev.y, this.invert);
       this.rig.nudge({ yaw: dyaw, pitch: dpitch });
       this.vel = { yaw: dyaw, pitch: dpitch };
     } else if (this.mode === 'pan') {
@@ -153,10 +161,9 @@ export class CameraInput {
     const d: { tx: number; tz: number; yaw: number; pitch: number; r: number } = {
       tx: (fx * f + rx * s) * speed, tz: (fz * f + rz * s) * speed, yaw: 0, pitch: 0, r: 1,
     };
-    if (k.has('q')) d.yaw += 1.4 * dt;
-    if (k.has('e')) d.yaw -= 1.4 * dt;
-    if (k.has('r') || k.has('pageup')) d.pitch += 0.9 * dt;
-    if (k.has('f') || k.has('pagedown')) d.pitch -= 0.9 * dt;
+    const rot = keyRotation({ q: k.has('q'), e: k.has('e'), r: k.has('r') || k.has('pageup'), f: k.has('f') || k.has('pagedown') }, this.invert);
+    d.yaw += rot.yaw * dt;
+    d.pitch += rot.pitch * dt;
     if (k.has('+') || k.has('=')) d.r *= Math.exp(-1.6 * dt);
     if (k.has('-') || k.has('_')) d.r *= Math.exp(1.6 * dt);
     this.rig.nudge(d);

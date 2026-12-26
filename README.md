@@ -49,6 +49,7 @@ components = [
   { name = "ui",  role = "frontend", path = "ui/src",  stack = "node-web" },
 ]
 # districts = [{ city = "api", name = "Płatności", match = ["payments/**"] }]   # optional, first match wins
+# roles = [{ match = ["api/legacy/*.py"], kind = "integration" }]                # optional, first match wins
 ```
 
 Hypothetical pull requests can be added as `local/scenarios/<project key>/*.json` with `{pr, steps?, events}` in the
@@ -78,8 +79,8 @@ the number of commits touching the file in the 60 days before the ref's commit (
 Districts are directory groups (split until a city has about 4 to 14 districts, the rest merged into "inne") or the
 configured globs; each district is created with about 50% spare lots. A new file takes a never-used lot in its
 district, then a lot left by a deleted file, then an annex district in a reserved band at the city's +Z edge (the city
-grows only towards +Z, so the N, E and W walls never move). Footprint comes from the file's size class at first
-placement, height from its current number of functions. Gates get a persisted slot on the wall facing the cities that
+grows only towards +Z, so the N, E and W walls never move). The footprint comes from the file's size at first
+placement and never changes; `size` (1 to 4) is that footprint class. Height carries no metric. Gates get a persisted slot on the wall facing the cities that
 call them (N when there are no callers yet). Routes are polylines: caller, street, own wall, road between the cities,
 gate, street, handler.
 
@@ -102,8 +103,16 @@ gate, street, handler.
   by segment (`{id}` ↔ `${id}`, an optional common prefix such as `/api` added by a client wrapper). Exported
   interfaces and object types are schemas; a generic `api.get<T>()` gives the route's response cargo when the backend
   declares none.
+- Roles (`Building.kind`, one of the 20 kinds of the contract): first an explicit `roles` rule of the project
+  (`match` = globs on the repo path, first rule wins, `kind` must be a contract kind); then content signals (defines
+  endpoints = `controller`, entities = `model`, only schemas = `schema`, only types = `types`, a frontend file that calls
+  endpoints = `client`, exports a JSX component = `component`, state libraries = `store`, `use*` exports = `hook`); then
+  conventions of the file name (last word, so `order_service.py`, `OrderService.java`, `orders-page.tsx` all work) and
+  of the nearest directory (`controllers/`, `services/`, `repositories/`, `jobs/`, `pages/`, `components/`, `hooks/`...);
+  then imports (HTTP/SDK clients, database drivers, schedulers, crypto) and, for backend code with functions,
+  `service`; everything else is `other` (empty `__init__.py`, barrels, stylesheets). Files of a component with role `infra` are `infra`. Changing rules or detectors reclassifies buildings but never moves them.
 - Smells: function CC above 10, file of 400 or more lines of code (nloc, blank and comment lines excluded), import
-  cycles (one per strongly connected component), a gatehouse writing an entity directly (`layer`), imports between
+  cycles (one per strongly connected component), a `controller` writing an entity directly (`layer`), imports between
   cities (`coupling`). Test files are not buildings; a building has tests when a test file imports it or is named
   after it.
 

@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import type { Building, Route } from '../types';
 import type { Theme } from './theme';
+import { modelTop } from '../logic/kinds';
 
 export const ROAD_Y = 0.38;
 
@@ -82,7 +83,7 @@ export class RoadLayer {
     }
     this.streets.clear();
     if (!from) return;
-    const top = (b: Building) => new THREE.Vector3(b.x + b.w / 2, b.h + 0.8, b.z + b.d / 2);
+    const top = (b: Building) => new THREE.Vector3(b.x + b.w / 2, modelTop(b) + 0.8, b.z + b.d / 2);
     const add = (a: Building, b: Building, color: number) => {
       const p0 = top(a), p2 = top(b);
       const mid = p0.clone().lerp(p2, 0.5);

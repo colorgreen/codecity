@@ -3,6 +3,7 @@ import './style.css';
 import { App } from './app/app';
 import { apiHealthy, HttpSource, type DataSource } from './data/source';
 import { FixtureSource } from './data/fixtureSource';
+import { buildCatalogWorld } from './data/catalogWorld';
 import { readUrl } from './app/state';
 import { h } from './ui/dom';
 import { WebGLUnavailable } from './scene/stage';
@@ -32,7 +33,11 @@ async function boot(): Promise<void> {
   const url = readUrl();
   let source: DataSource;
   let notice: string | null = null;
-  if (url.fixture) {
+  if (url.catalog) {
+    // hidden developer aid: every building model side by side
+    source = new FixtureSource(undefined, { key: 'katalog', name: 'Katalog budynków', world: buildCatalogWorld });
+    notice = 'Katalog modeli';
+  } else if (url.fixture) {
     source = new FixtureSource();
     notice = 'Dane przykładowe';
   } else if (await apiHealthy()) {

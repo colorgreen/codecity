@@ -1,24 +1,55 @@
-// Scaffolding that rises around changed buildings during a turn and comes down when the work is accepted.
+// Construction sites on changed buildings during a turn: a sand pad, a bright scaffolding cage around the model and a
+// yellow crane at the lot corner (visible from the overview). They rise with the step and come down after acceptance.
 import * as THREE from 'three';
 import type { Building } from '../types';
 import { setTRS, unitBox } from './geometries';
 import { scaffoldTexture } from './textures';
 import { TILE_H } from './cities';
+import { modelScale, modelTop } from '../logic/kinds';
+import { ModelBuilder } from './models';
+
+/** Crane in a unit frame: mast up to y = 1 at the origin, jib along +x to x = 1. */
+function craneGeometry(): THREE.BufferGeometry {
+  const m = new ModelBuilder();
+  const Y = 0xf2b51c, D = 0x3a3a3e;
+  m.box(0, 0, 0, 0.07, 1.0, 0.07, Y);
+  for (let i = 1; i < 6; i++) m.box(0, i / 6, 0, 0.085, 0.012, 0.085, D);
+  m.box(0, 0.98, 0, 0.1, 0.06, 0.1, D);
+  m.box(0.37, 1.0, 0, 1.26, 0.045, 0.05, Y);
+  m.box(-0.2, 0.94, 0, 0.12, 0.08, 0.08, D);
+  m.add(new THREE.ConeGeometry(0.05, 0.2, 4), Y, new THREE.Matrix4().makeTranslation(0, 1.12, 0));
+  m.box(0.82, 0.62, 0, 0.008, 0.38, 0.008, D);
+  m.box(0.82, 0.58, 0, 0.05, 0.05, 0.05, D);
+  return m.build();
+}
 
 export class ScaffoldLayer {
-  mesh: THREE.InstancedMesh;
+  group = new THREE.Group();
+  private cage: THREE.InstancedMesh;
+  private crane: THREE.InstancedMesh;
+  private pad: THREE.InstancedMesh;
   private progress = new Map<number, number>();
   private target = new Map<number, number>();
   private order: number[] = [];
 
   constructor(private buildings: Building[], private instant: () => boolean) {
+    const n = Math.max(1, buildings.length);
     const tex = scaffoldTexture();
-    const mat = new THREE.MeshLambertMaterial({ map: tex, transparent: true, alphaTest: 0.4, side: THREE.DoubleSide, color: 0xffe0a8 });
-    this.mesh = new THREE.InstancedMesh(unitBox(), mat, Math.max(1, buildings.length));
-    this.mesh.count = 0;
-    this.mesh.frustumCulled = false;
-    this.mesh.name = 'scaffold';
+    const cageMat = new THREE.MeshLambertMaterial({ map: tex, transparent: true, alphaTest: 0.35, side: THREE.DoubleSide, color: 0xffffff, emissive: 0x3a2400 });
+    this.cage = new THREE.InstancedMesh(unitBox(), cageMat, n);
+    this.crane = new THREE.InstancedMesh(craneGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true, emissive: 0x2a1c00 }), n);
+    this.pad = new THREE.InstancedMesh(unitBox(), new THREE.MeshLambertMaterial({ color: 0xd9b27a }), n);
+    for (const [m, name] of [[this.cage, 'scaffold'], [this.crane, 'crane'], [this.pad, 'site']] as const) {
+      m.count = 0;
+      m.frustumCulled = false;
+      m.name = name;
+      m.visible = false;
+      this.group.add(m);
+    }
   }
+
+  /** The cage (kept for callers that add the layer by its main mesh). */
+  get mesh(): THREE.InstancedMesh { return this.cage; }
 
   /** Buildings (indexes) that should carry scaffolding. */
   set(indexes: Iterable<number>): void {
@@ -48,23 +79,46 @@ export class ScaffoldLayer {
 
   private layout(): void {
     this.order = [];
+    const q = new THREE.Quaternion(), m = new THREE.Matrix4(), up = new THREE.Vector3(0, 1, 0);
+    // one crane per district (on its largest site) keeps busy districts readable
+    const craneOf = new Map<string, number>();
+    for (const bi of this.progress.keys()) {
+      const b = this.buildings[bi], cur = craneOf.get(b.districtId);
+      if (cur === undefined || b.w > this.buildings[cur].w) craneOf.set(b.districtId, bi);
+    }
+    let cranes = 0;
     for (const [bi, p] of this.progress) {
       if (p <= 0.001 && (this.target.get(bi) ?? 0) === 0) { this.progress.delete(bi); this.target.delete(bi); continue; }
       const b = this.buildings[bi];
       const i = this.order.length;
-      const h = (b.h + 1.2) * Math.max(0.02, p);
-      setTRS(this.mesh, i, b.x + b.w / 2, TILE_H, b.z + b.d / 2, b.w + 1.2, h, b.d + 1.2);
+      const cx = b.x + b.w / 2, cz = b.z + b.d / 2;
+      const s = modelScale(b), top = modelTop(b);
+      const e = Math.max(0.02, p);
+      setTRS(this.pad, i, cx, TILE_H - 0.05, cz, b.w + 1.6, 0.1, b.d + 1.6);
+      setTRS(this.cage, i, cx, TILE_H, cz, b.w + 0.7, (top + 0.5) * e, b.d + 0.7);
+      // crane at the south-west lot corner, jib over the building
+      const H = Math.max(top + s * 0.9, 6) * e, L = Math.max(b.w, b.d) * 1.15 + 1.5;
+      q.setFromAxisAngle(up, Math.PI / 4 + (bi % 3) * 0.25 - 0.25);
+      if (craneOf.get(b.districtId) === bi) {
+        m.compose(new THREE.Vector3(b.x - 0.5, TILE_H, b.z + b.d + 0.5), q, new THREE.Vector3(L, H, L));
+        this.crane.setMatrixAt(cranes++, m);
+      }
       this.order.push(bi);
     }
-    this.mesh.count = this.order.length;
-    this.mesh.instanceMatrix.needsUpdate = true;
+    for (const mesh of [this.cage, this.crane, this.pad]) {
+      mesh.count = mesh === this.crane ? cranes : this.order.length;
+      mesh.visible = mesh.count > 0;
+      mesh.instanceMatrix.needsUpdate = true;
+    }
   }
 
   dispose(): void {
-    this.mesh.geometry.dispose();
-    const m = this.mesh.material as THREE.MeshLambertMaterial;
-    m.map?.dispose();
-    m.dispose();
-    this.mesh.dispose();
+    for (const mesh of [this.cage, this.crane, this.pad]) {
+      mesh.geometry.dispose();
+      const mat = mesh.material as THREE.MeshLambertMaterial;
+      mat.map?.dispose();
+      mat.dispose();
+      mesh.dispose();
+    }
   }
 }

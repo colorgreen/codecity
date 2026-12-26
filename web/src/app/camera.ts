@@ -2,6 +2,7 @@
 import type { App } from './app';
 import type { Sel } from './state';
 import { PITCH_MAX } from '../camera/rig';
+import { modelScale, modelTop } from '../logic/kinds';
 
 /** Screen rectangle not covered by the HUD, panel or turn bar, assuming the panel state after the fly. */
 function freeRect(app: App, W: number, H: number): { x0: number; y0: number; x1: number; y1: number } {
@@ -94,7 +95,11 @@ export function flyToSel(app: App, sel: Sel): void {
   // look at a gate from outside the wall
   const gate = sel.t === 'g' ? app.idx!.gates.get(sel.id) : sel.t === 'ep' ? app.idx!.endpoints.get(sel.id)?.gate : undefined;
   const yaw = gate ? { N: Math.PI, S: 0, E: Math.PI / 2, W: -Math.PI / 2 }[gate.side] : undefined;
-  flyToBox(app, ...box, sel.t === 'b' || sel.t === 'ev' || sel.t === 'sm' ? 70 : 85, yaw);
+    // buildings are at most a few metres tall now: a building fly-to only needs a close view that still shows its
+  // neighbours; a tall landmark asks for a bit more distance
+  const b = sel.t === 'b' ? app.idx!.building(sel.id) : null;
+  const near = b ? Math.max(42, modelTop(b) * 4.5) : 52;
+  flyToBox(app, ...box, sel.t === 'b' || sel.t === 'ev' || sel.t === 'sm' ? near : 85, yaw);
 }
 
 export const PRESETS = {
@@ -111,7 +116,11 @@ export const PRESETS = {
     const rig = app.stage.rig;
     const a = app.sel ? boxOf(anchorsOf(app, app.sel)) : null;
     const tx = a ? (a[0] + a[2]) / 2 : rig.cur.tx, tz = a ? (a[1] + a[3]) / 2 : rig.cur.tz;
-    rig.flyTo({ tx, tz, r: 34, pitch: PITCH_MAX - 0.05 }, app.reduced);
+    // stand a few lots away from the selected building, eyes at about a third of its height (2.2 m at least)
+    const b = app.sel?.t === 'b' ? app.idx?.building(app.sel.id) : null;
+    const r = b ? Math.min(40, Math.max(20, modelScale(b) * 6)) : 34;
+    const eye = b ? Math.max(2.2, modelTop(b) * 0.35) : 2.6;
+    rig.flyTo({ tx, tz, r, pitch: Math.min(PITCH_MAX - 0.05, Math.acos(Math.min(1, eye / r))) }, app.reduced);
   },
   north(app: App) { app.stage.rig.flyTo({ yaw: 0 }, app.reduced); },
 };

@@ -1,84 +1,169 @@
-// Buildings as instanced low-poly shapes, one InstancedMesh per part shape (about 8 draw calls in total).
+// Buildings: one procedural model per kind (scene/models.ts), each kind one InstancedMesh, scaled uniformly to the
+// footprint. Per-instance colour and tint carry the lens colours, dimming, selection and hover; windmill sails and
+// chimney smoke are two more instanced meshes animated cheaply (off under prefers-reduced-motion).
 import * as THREE from 'three';
-import type { Building } from '../types';
+import type { Building, BuildingKind } from '../types';
 import type { Theme } from './theme';
-import { setTRS, unitBox, unitCone, unitCylinder, unitPrism, unitPyramid } from './geometries';
+import { MILL_HUB, SMOKE, modelGeometry, sailsGeometry } from './models';
+import { modelScale } from '../logic/kinds';
+import { hashStr } from '../logic/rng';
 
-type PartKey = 'body' | 'cylBody' | 'slab' | 'prism' | 'cone' | 'pyr' | 'pole' | 'flag';
-interface Part { key: PartKey; x: number; y: number; z: number; sx: number; sy: number; sz: number; rot?: number }
+/** Model rotations by hash: the front faces the default camera or one side, never straight away from it. */
+const ROTS = [0, 0, Math.PI / 2, -Math.PI / 2];
+const PUFFS = 3;
+const UP = new THREE.Vector3(0, 1, 0);
 
-/** Parts of one building, in world coordinates. */
-export function partsOf(b: Building): Part[] {
-  const cx = b.x + b.w / 2, cz = b.z + b.d / 2, h = Math.max(1, b.h);
-  const ridgeRot = b.w >= b.d ? 0 : Math.PI / 2;
-  const L = Math.max(b.w, b.d), S = Math.min(b.w, b.d);
-  switch (b.kind) {
-    case 'workshop': return [
-      { key: 'body', x: cx, y: 0, z: cz, sx: b.w, sy: h * 0.68, sz: b.d },
-      { key: 'prism', x: cx, y: h * 0.68, z: cz, sx: L * 1.04, sy: h * 0.32 + 0.4, sz: S * 1.08, rot: ridgeRot }];
-    case 'gatehouse': return [
-      { key: 'body', x: cx, y: 0, z: cz, sx: b.w, sy: h, sz: b.d },
-      { key: 'slab', x: cx, y: h, z: cz, sx: b.w * 1.08, sy: 0.5, sz: b.d * 1.08 },
-      { key: 'pole', x: b.x + b.w * 0.25, y: h + 0.5, z: b.z + b.d * 0.25, sx: 0.18, sy: 3.4, sz: 0.18 },
-      { key: 'flag', x: b.x + b.w * 0.25 + 0.75, y: h + 2.9, z: b.z + b.d * 0.25, sx: 1.5, sy: 0.9, sz: 0.06 }];
-    case 'granary': return [
-      { key: 'cylBody', x: cx, y: 0, z: cz, sx: S, sy: h * 0.65, sz: S },
-      { key: 'cone', x: cx, y: h * 0.65, z: cz, sx: S * 1.15, sy: h * 0.35 + 1.2, sz: S * 1.15 }];
-    case 'stall': return [
-      { key: 'body', x: cx, y: 0, z: cz, sx: b.w * 0.86, sy: h, sz: b.d * 0.86 },
-      { key: 'slab', x: cx, y: h, z: cz, sx: b.w * 1.06, sy: 0.35, sz: b.d * 1.06 }];
-    case 'tower': return [
-      { key: 'body', x: cx, y: 0, z: cz, sx: S * 0.62, sy: h * 0.86, sz: S * 0.62 },
-      { key: 'pyr', x: cx, y: h * 0.86, z: cz, sx: S * 0.8, sy: h * 0.14 + 1.6, sz: S * 0.8 }];
-    case 'hall': return [
-      { key: 'body', x: cx, y: 0, z: cz, sx: b.w, sy: h * 0.55, sz: b.d },
-      { key: 'prism', x: cx, y: h * 0.55, z: cz, sx: L * 1.03, sy: h * 0.22 + 0.5, sz: S * 1.06, rot: ridgeRot },
-      { key: 'pyr', x: cx, y: h * 0.55, z: cz, sx: S * 0.22, sy: h * 0.45 + 4, sz: S * 0.22 }];
-    default: return [{ key: 'body', x: cx, y: 0, z: cz, sx: b.w, sy: h, sz: b.d }];
-  }
+export function buildingRotation(b: Pick<Building, 'id'>): number { return ROTS[hashStr(b.id) % ROTS.length]; }
+
+/** Model-to-world matrix (relative to the district tiles) of a building. */
+export function buildingMatrix(b: Building, out = new THREE.Matrix4()): THREE.Matrix4 {
+  const s = modelScale(b);
+  return out.compose(new THREE.Vector3(b.x + b.w / 2, 0, b.z + b.d / 2),
+    new THREE.Quaternion().setFromAxisAngle(UP, buildingRotation(b)), new THREE.Vector3(s, s, s));
 }
 
-const BODY_KEYS: PartKey[] = ['body', 'cylBody'];
+/** Lambert with vertex colours; `instanceTint` blends an instance from its own colours to the instance colour. */
+export function buildingMaterial(night: boolean): THREE.MeshLambertMaterial {
+  const mat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, emissive: night ? 0x1a1712 : 0x000000 });
+  const uNight = { value: night ? 1 : 0 };
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.uNight = uNight;
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float glow;\nattribute float instanceTint;\nvarying float vGlow;')
+      .replace('#include <color_vertex>', `
+        vColor = vec4(color, 1.0);
+        #ifdef USE_INSTANCING_COLOR
+          float lum = dot(color, vec3(0.2126, 0.7152, 0.0722));
+          vec3 tinted = instanceColor.rgb * (0.45 + 1.1 * sqrt(lum));
+          vColor.rgb = mix(color, tinted, instanceTint);
+        #endif
+        vGlow = glow * (1.0 - instanceTint);`);
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform float uNight;\nvarying float vGlow;')
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vGlow * uNight * vec3(1.0, 0.72, 0.36);');
+  };
+  mat.customProgramCacheKey = () => 'codecity-building';
+  return mat;
+}
+
+interface Slot { mesh: THREE.InstancedMesh; i: number }
 
 export class BuildingLayer {
   group = new THREE.Group();
+  /** pickable meshes (one per kind present) */
   meshes: THREE.InstancedMesh[] = [];
-  /** for each mesh: instance index -> building index */
   private owners = new Map<THREE.InstancedMesh, number[]>();
-  private bodyIdx = new Map<THREE.InstancedMesh, number[]>();
-  private bodyColors: number[] = [];
-  private fixedColor = new Map<THREE.InstancedMesh, number>();
+  private slots: Slot[] = [];
+  private tints = new Map<THREE.InstancedMesh, THREE.InstancedBufferAttribute>();
+  private material: THREE.MeshLambertMaterial;
+  private matrices: THREE.Matrix4[];
+  private base: { color: number; tint: number }[] = [];
+  private hover = -1;
+  // decoration
+  private sails: THREE.InstancedMesh | null = null;
+  private sailOwners: number[] = [];
+  private sailAngle = 0;
+  private smoke: THREE.InstancedMesh | null = null;
+  private smokeSrc: THREE.Vector3[] = [];
+  private smokeScale: number[] = [];
+  private time = 0;
 
   constructor(private buildings: Building[], private theme: Theme) {
-    const byKey = new Map<PartKey, { b: number; p: Part }[]>();
+    this.material = buildingMaterial(theme.name === 'night');
+    this.matrices = buildings.map((b) => buildingMatrix(b));
+    const byKind = new Map<BuildingKind, number[]>();
     buildings.forEach((b, bi) => {
-      for (const p of partsOf(b)) {
-        if (!byKey.has(p.key)) byKey.set(p.key, []);
-        byKey.get(p.key)!.push({ b: bi, p });
-      }
+      if (!byKind.has(b.kind)) byKind.set(b.kind, []);
+      byKind.get(b.kind)!.push(bi);
     });
-    const geo: Record<PartKey, THREE.BufferGeometry> = {
-      body: unitBox(), cylBody: unitCylinder(), slab: unitBox(), prism: unitPrism(), cone: unitCone(),
-      pyr: unitPyramid(), pole: unitBox(), flag: unitBox(),
-    };
-    const emissive = theme.name === 'night' ? 0x2a2620 : 0x000000;
-    for (const [key, list] of byKey) {
-      const mat = new THREE.MeshLambertMaterial({ color: 0xffffff, emissive });
-      const mesh = new THREE.InstancedMesh(geo[key], mat, list.length);
-      mesh.name = 'building-' + key;
-      list.forEach(({ p }, i) => setTRS(mesh, i, p.x, p.y, p.z, p.sx, p.sy, p.sz, p.rot ?? 0));
-      const fixed = key === 'flag' ? 0xc0392b : key === 'pole' ? 0x5a4a3a : key === 'cone' ? 0xb0763a
-        : key === 'pyr' ? theme.roofTower : theme.roof;
-      list.forEach((_, i) => mesh.setColorAt(i, new THREE.Color(fixed)));
-      this.fixedColor.set(mesh, fixed);
+    const white = new THREE.Color(0xffffff);
+    for (const [kind, list] of byKind) {
+      const geo = modelGeometry(kind);
+      const tint = new THREE.InstancedBufferAttribute(new Float32Array(list.length), 1);
+      geo.setAttribute('instanceTint', tint);
+      const mesh = new THREE.InstancedMesh(geo, this.material, list.length);
+      mesh.name = 'building-' + kind;
+      list.forEach((bi, i) => {
+        mesh.setMatrixAt(i, this.matrices[bi]);
+        mesh.setColorAt(i, white);
+        this.slots[bi] = { mesh, i };
+      });
       mesh.instanceMatrix.needsUpdate = true;
-      mesh.computeBoundingSphere();
       mesh.computeBoundingBox();
-      this.owners.set(mesh, list.map((x) => x.b));
-      if (BODY_KEYS.includes(key)) this.bodyIdx.set(mesh, list.map((x) => x.b));
+      mesh.computeBoundingSphere();
+      this.owners.set(mesh, list);
+      this.tints.set(mesh, tint);
       this.meshes.push(mesh);
       this.group.add(mesh);
     }
+    this.buildDecor();
+  }
+
+  private buildDecor(): void {
+    const mills = this.buildings.map((b, i) => (b.kind === 'job' ? i : -1)).filter((i) => i >= 0);
+    if (mills.length) {
+      this.sails = new THREE.InstancedMesh(sailsGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }), mills.length);
+      this.sails.name = 'sails';
+      this.sailOwners = mills;
+      this.sails.frustumCulled = false;
+      this.group.add(this.sails);
+      this.layoutSails();
+    }
+    const v = new THREE.Vector3();
+    this.buildings.forEach((b, bi) => {
+      const src = SMOKE[b.kind];
+      if (!src) return;
+      v.set(...src).applyMatrix4(this.matrices[bi]);
+      this.smokeSrc.push(v.clone());
+      this.smokeScale.push(modelScale(b));
+    });
+    if (this.smokeSrc.length) {
+      const mat = new THREE.MeshBasicMaterial({ color: this.theme.name === 'night' ? 0x8a8c96 : 0xf2efe9, transparent: true, opacity: 0.5, depthWrite: false });
+      this.smoke = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.5, 1), mat, this.smokeSrc.length * PUFFS);
+      this.smoke.name = 'smoke';
+      this.smoke.frustumCulled = false;
+      this.group.add(this.smoke);
+      this.layoutSmoke();
+    }
+  }
+
+  /** True when there is something to animate. */
+  get animated(): boolean { return !!(this.sails || this.smoke); }
+
+  /** Advance decoration (sails, smoke) by dt seconds. */
+  animate(dt: number): void {
+    if (!this.animated) return;
+    this.time += dt;
+    this.sailAngle -= dt * 0.9;
+    if (this.sails) this.layoutSails();
+    if (this.smoke) this.layoutSmoke();
+  }
+
+  private layoutSails(): void {
+    const m = new THREE.Matrix4(), local = new THREE.Matrix4();
+    this.sailOwners.forEach((bi, i) => {
+      local.makeRotationZ(this.sailAngle + (hashStr(this.buildings[bi].id) % 7));
+      local.setPosition(MILL_HUB[0], MILL_HUB[1], MILL_HUB[2]);
+      m.multiplyMatrices(this.matrices[bi], local);
+      this.sails!.setMatrixAt(i, m);
+    });
+    this.sails!.instanceMatrix.needsUpdate = true;
+  }
+
+  private layoutSmoke(): void {
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3();
+    this.smokeSrc.forEach((src, k) => {
+      const sc = this.smokeScale[k];
+      for (let j = 0; j < PUFFS; j++) {
+        const t = (this.time * 0.35 + j / PUFFS + (k % 5) * 0.13) % 1;
+        const size = sc * (0.05 + 0.12 * t) * (t > 0.75 ? (1 - t) / 0.25 : 1);
+        p.set(src.x + sc * 0.14 * t, src.y + 0.05 + sc * 0.6 * t, src.z - sc * 0.05 * t);
+        q.setFromAxisAngle(UP, t * 3 + j);
+        m.compose(p, q, s.set(size, size * 0.85, size));
+        this.smoke!.setMatrixAt(k * PUFFS + j, m);
+      }
+    });
+    this.smoke!.instanceMatrix.needsUpdate = true;
   }
 
   /** Index of the building hit by a raycast intersection, or -1. */
@@ -88,35 +173,60 @@ export class BuildingLayer {
   }
 
   /**
-   * Paint bodies with the lens colour; when a focus set is given the rest is dimmed.
-   * `accent` maps building index to an override colour (selection, readers, writers).
+   * Colour the buildings. `colorOf` null keeps each model's own colours (the "Rodzaj" lens); otherwise the whole
+   * building is tinted by the lens colour. With a focus set the rest is dimmed; `accent` overrides colours
+   * (selection, readers, writers).
    */
-  paint(colorOf: (b: Building) => number, focus: Set<number> | null, accent: Map<number, number>): void {
+  paint(colorOf: ((b: Building) => number) | null, focus: Set<number> | null, accent: Map<number, number>): void {
     const grey = new THREE.Color(this.theme.name === 'night' ? 0x3a3a3a : 0xbdbdbd);
-    const c = new THREE.Color();
-    this.bodyColors = this.buildings.map(colorOf);
-    for (const [mesh, idx] of this.bodyIdx) {
-      idx.forEach((bi, i) => {
-        c.setHex(accent.get(bi) ?? this.bodyColors[bi]);
-        if (focus && !focus.has(bi) && !accent.has(bi)) c.lerp(grey, 0.7);
-        mesh.setColorAt(i, c);
-      });
-      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    const c = new THREE.Color(), g = new THREE.Color();
+    this.base = this.buildings.map((b, bi) => {
+      let color = 0xffffff, tint = 0;
+      if (accent.has(bi)) { color = accent.get(bi)!; tint = 0.62; }
+      else if (colorOf) { color = colorOf(b); tint = 1; }
+      if (focus && !focus.has(bi) && !accent.has(bi)) {
+        if (tint === 0) { color = grey.getHex(); tint = 0.7; }
+        else color = c.setHex(color).lerp(g.copy(grey), 0.7).getHex();
+      }
+      return { color, tint };
+    });
+    this.buildings.forEach((_, bi) => this.write(bi));
+    this.flush();
+  }
+
+  /** Highlight the building under the pointer (-1 for none). Returns true when something changed. */
+  setHover(bi: number): boolean {
+    if (bi === this.hover) return false;
+    const prev = this.hover;
+    this.hover = bi;
+    if (prev >= 0) this.write(prev);
+    if (bi >= 0) this.write(bi);
+    this.flush();
+    return true;
+  }
+
+  private write(bi: number): void {
+    const slot = this.slots[bi], base = this.base[bi];
+    if (!slot || !base) return;
+    const c = new THREE.Color(base.color);
+    let tint = base.tint;
+    if (bi === this.hover) {
+      if (tint === 0) { c.setHex(0xfff0c0); tint = 0.35; } else c.lerp(new THREE.Color(0xffffff), 0.35);
     }
-    // roofs, flags and spires follow the dimming too
-    for (const [mesh, idx] of this.owners) {
-      if (this.bodyIdx.has(mesh)) continue;
-      const base = this.fixedColor.get(mesh) ?? 0xffffff;
-      idx.forEach((bi, i) => {
-        c.setHex(base);
-        if (focus && !focus.has(bi) && !accent.has(bi)) c.lerp(grey, 0.7);
-        mesh.setColorAt(i, c);
-      });
-      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    slot.mesh.setColorAt(slot.i, c);
+    this.tints.get(slot.mesh)!.setX(slot.i, tint);
+  }
+
+  private flush(): void {
+    for (const m of this.meshes) {
+      if (m.instanceColor) m.instanceColor.needsUpdate = true;
+      this.tints.get(m)!.needsUpdate = true;
     }
   }
 
   dispose(): void {
-    for (const m of this.meshes) { m.geometry.dispose(); (m.material as THREE.Material).dispose(); m.dispose(); }
+    for (const m of this.meshes) { m.geometry.dispose(); m.dispose(); }
+    this.material.dispose();
+    for (const m of [this.sails, this.smoke]) if (m) { m.geometry.dispose(); (m.material as THREE.Material).dispose(); m.dispose(); }
   }
 }

@@ -11,19 +11,17 @@ import time
 from dataclasses import dataclass, field
 
 from . import analysis
+from . import kinds as kinds_mod
 from .config import Project
 from .gitrepo import GitRepo, TreeEntry
-from .layout import (CITY_GAP, LOT, MARGIN, Layout, LayoutResult, building_id, height_for, short_hash)
+from .layout import (CITY_GAP, LOT, MARGIN, Layout, LayoutResult, building_id, short_hash)
 from .store import Store
 
 CC_LIMIT = 10
 SIZE_LIMIT = 400
 _STDLIB = set(getattr(sys, "stdlib_module_names", ()))
-_TOWER = re.compile(r"^(config|settings|security|auth|database|db|deps|dependencies|middleware|limiter|logging|"
-                    r"telemetry|env|constants|roles|permissions|session|errors|exceptions|routing|router|routes|"
-                    r"store|http|client)\b", re.I)
-_HALL_PY = ("main.py", "app.py", "server.py", "__main__.py", "asgi.py", "wsgi.py", "manage.py")
-_HALL_TS = ("main.tsx", "main.ts", "index.tsx", "index.ts", "App.tsx", "app.tsx", "main.js", "index.js")
+# footprint (persisted at first placement from the file's size) -> size class of the contract
+SIZE_OF_FOOTPRINT = {2.5: 1, 3.5: 2, 4.5: 3, 5.5: 4}
 _SCHEMA_ROOTS = {"BaseModel", "TypedDict", "NamedTuple", "Schema", "Struct"}
 
 
@@ -510,36 +508,23 @@ class WorldBuilder:
         api_prefix = _common_prefix([e["_segs"] for e in endpoints])
         routes_raw = self._match_calls(files, endpoints, api_prefix, ts_schema_by_name, imports_out)
 
-        # ---- kinds
+        # ---- kinds (role of each file, see kinds.py)
         ent_files = {e["_path"] for e in entities}
         route_files = {e["_path"] for e in endpoints}
+        path_of_bid = {b: pth for pth, b in bid.items()}
+        caller_files = {path_of_bid[r["fromBuildingId"]] for r in routes_raw if r["fromBuildingId"] in path_of_bid}
+        py_schema_files: dict[str, int] = {}
+        for s in schemas:
+            if s["_path"].endswith(".py"):
+                py_schema_files[s["_path"]] = py_schema_files.get(s["_path"], 0) + 1
         kinds = {}
         for path, f in files.items():
-            comp = comps[f["component"]]
-            name = path.rsplit("/", 1)[-1]
-            if path in ent_files:
-                k = "granary"
-            elif path in route_files:
-                k = "gatehouse"
-            elif _TOWER.match(name) or (f.get("py") or {}).get("main"):
-                k = "tower"
-            elif comp.role == "backend":
-                k = "workshop"
-            elif comp.role == "frontend":
-                k = "stall"
-            else:
-                k = "house"
-            kinds[path] = k
-        for c in p.components:
-            cands = [x for x in files if city_of[x] == c.name and kinds[x] not in ("granary", "gatehouse") and
-                     (x.rsplit("/", 1)[-1] in _HALL_PY + _HALL_TS or (files[x].get("ts") or {}).get("main"))]
-            if cands:
-                order = _HALL_PY + _HALL_TS
-
-                def rank(x):
-                    nm = x.rsplit("/", 1)[-1]
-                    return (x.count("/"), order.index(nm) if nm in order else 99, x)
-                kinds[min(cands, key=rank)] = "hall"
+            py = f.get("py") or {}
+            only_schemas = (py_schema_files.get(path, 0) > 0 and not py.get("topfuncs") and
+                            len(py.get("classes") or []) - py_schema_files[path] <= 1)
+            kinds[path] = kinds_mod.classify(path, f, comps[f["component"]], rules=p.roles, is_entity=path in ent_files,
+                                             is_route=path in route_files, calls_endpoints=path in caller_files,
+                                             schema_only=only_schemas)
 
         # ---- smells
         smells, flags = self._smells(files, bid, city_of, strong_out, imports_out, kinds, entities)
@@ -598,8 +583,8 @@ class WorldBuilder:
                 continue
             funcs = f.get("functions") or []
             b = {"id": pb.id, "cityId": pb.city_id, "districtId": pb.district_id, "path": path,
-                 "name": path.rsplit("/", 1)[-1], "kind": kinds[path], "x": pb.x, "z": pb.z, "w": pb.w, "d": pb.d,
-                 "h": height_for(len(funcs)), "nloc": f.get("nloc", 0), "functions": len(funcs),
+                 "name": path.rsplit("/", 1)[-1], "kind": kinds[path], "size": SIZE_OF_FOOTPRINT.get(pb.w, 1),
+                 "x": pb.x, "z": pb.z, "w": pb.w, "d": pb.d, "nloc": f.get("nloc", 0), "functions": len(funcs),
                  "maxCc": max((x["cc"] for x in funcs), default=0), "churn": sc.churn.get(path, 0),
                  "hasTests": (path in tested) if f["component"] in city_has_tests else None,
                  "flags": sorted(flags.get(path, set()))}
@@ -890,7 +875,7 @@ class WorldBuilder:
         for e in entities:
             for w in e["writers"]:
                 wp = path_of.get(w)
-                if wp and kinds.get(wp) == "gatehouse":
+                if wp and kinds.get(wp) == "controller":
                     written.setdefault(wp, []).append(e["name"])
         for wp, names in sorted(written.items()):
             flag(wp, "layer")

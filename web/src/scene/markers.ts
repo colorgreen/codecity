@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import type { Building } from '../types';
 import { setTRS, unitBox, unitRing } from './geometries';
 import { TILE_H } from './cities';
+import { modelScale, modelTop } from '../logic/kinds';
 
 const CAP = 400;
 
@@ -63,9 +64,11 @@ export class MarkerLayer {
       const b = this.buildings[bi];
       const k = perB.get(bi) ?? 0;
       perB.set(bi, k + 1);
-      const x = b.x + b.w * 0.75 - k * 0.9, z = b.z + b.d * 0.75, top = TILE_H + b.h + 0.6;
-      setTRS(this.poles, i, x, top - 0.6, z, 0.16, 3.2, 0.16);
-      setTRS(this.flags, i, x + 0.6, top + 1.8, z, 1.2, 0.75, 0.08);
+      // a pole from the lot through the roof (never floating above a lower part of the model), flag above the top
+      const x = b.x + b.w * 0.5 + (k - 0.5) * 0.9, z = b.z + b.d * 0.5, top = TILE_H + modelTop(b) + 0.3;
+      const pole = 2.2 + modelScale(b) * 0.2;
+      setTRS(this.poles, i, x, TILE_H, z, 0.16, top - TILE_H + pole, 0.16);
+      setTRS(this.flags, i, x + 0.6, top + pole - 0.8, z, 1.2, 0.75, 0.08);
       this.flags.setColorAt(i++, c.setHex(color));
     }
     this.poles.count = this.flags.count = i;

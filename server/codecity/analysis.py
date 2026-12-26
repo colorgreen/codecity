@@ -15,7 +15,7 @@ except Exception:  # noqa: BLE001 - any import problem = fallback
     lizard = None
     HAVE_LIZARD = False
 
-ANALYZER_VERSION = f"9{'L' if HAVE_LIZARD else 'F'}"
+ANALYZER_VERSION = f"10{'L' if HAVE_LIZARD else 'F'}"
 
 PY_EXT = {".py"}
 TS_EXT = {".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"}

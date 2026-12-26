@@ -1,4 +1,5 @@
 // Data source: the real HTTP API or the built-in fixture. Both speak the contract shapes.
+import { normalizeBuilding, normalizeWorld } from '../logic/kinds';
 import type { Action, BuildingDetail, Phase, ProjectSummary, PrSummary, SourceExcerpt, Turn, World } from '../types';
 
 export class ApiError extends Error {
@@ -45,8 +46,9 @@ export class HttpSource implements DataSource {
   constructor(private base = 'api') {}
   private p(key: string) { return `${this.base}/projects/${enc(key)}`; }
   projects() { return call<ProjectSummary[]>('GET', `${this.base}/projects`); }
-  world(key: string) { return call<World>('GET', `${this.p(key)}/world`); }
-  building(key: string, id: string) { return call<BuildingDetail>('GET', `${this.p(key)}/building?id=${enc(id)}`); }
+  /** Worlds and buildings are normalised: an older server's kinds are mapped, a missing size is derived from w. */
+  async world(key: string) { return normalizeWorld(await call<World>('GET', `${this.p(key)}/world`)); }
+  async building(key: string, id: string) { return normalizeBuilding(await call<BuildingDetail>('GET', `${this.p(key)}/building?id=${enc(id)}`)); }
   source(key: string, path: string, line: number, context = 8) {
     return call<SourceExcerpt>('GET', `${this.p(key)}/source?path=${enc(path)}&line=${line}&context=${context}`);
   }
