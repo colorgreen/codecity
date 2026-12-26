@@ -17,6 +17,7 @@ _BASE_PROP = re.compile(rf"[{{,]\s*({_IDENT})\s*:\s*(?=['\"`]/)")
 _REF_ARG = re.compile(rf"\s*({_IDENT})\s*(\([^()]*\))?\s*[,)]")
 _TYPE_DECL = re.compile(rf"\bexport\s+(?:declare\s+)?(?:interface\s+({_IDENT})\s*(?:<[^{{]*?>)?\s*(?:extends\s+[^{{]+)?\{{"
                         rf"|type\s+({_IDENT})\s*(?:<[^=]*?>)?\s*=\s*\{{)")
+_TYPE_OTHER = re.compile(rf"\bexport\s+(?:declare\s+)?(?:const\s+)?(type|enum)\s+({_IDENT})\b")
 _METHOD_KW = re.compile(r"""\bmethod\s*:\s*['"`](\w+)['"`]""")
 _METHOD_LIT = re.compile(r"""['"`](GET|POST|PUT|PATCH|DELETE)['"`]""")
 _FN_FALLBACK = re.compile(r"\bfunction\b|=>")
@@ -150,12 +151,13 @@ def _line_of(offsets: list[int], pos: int) -> int:
 
 
 def _fields(body: str) -> list[dict]:
-    fields, depth, cur = [], 0, ""
+    fields, depth, cur, prev = [], 0, "", ""
     for ch in body:
         if ch in "{[(<":
             depth += 1
-        elif ch in "}])>":
-            depth -= 1
+        elif ch in "}])" or (ch == ">" and prev != "="):
+            depth = max(0, depth - 1)
+        prev = ch
         if depth == 0 and ch in ";,\n":
             fields.append(cur)
             cur = ""
@@ -183,15 +185,17 @@ _STATE = re.compile(r"\b(?:createContext|createSlice|createStore|configureStore|
                     r"mobx|vuex)")
 
 
-def analyze(source: str) -> dict:
+def analyze(source: str, name: str = "") -> dict:
+    """Facts of one file; `name` is the file name (used to pick the main export)."""
     src = strip_comments(source)
     offsets = [m.start() for m in re.finditer("\n", src)]
     imports = []
     for m in _IMPORT_FROM.finditer(src):
-        names = re.findall(_IDENT, m.group(3).replace(" as ", " "))
+        clause = m.group(3).strip()
+        names = [n for n in re.findall(_IDENT, re.sub(r"\bas\s+[\w$]+", "", clause)) if n not in ("type", "typeof")]
         imports.append({"spec": m.group(4), "line": _line_of(offsets, m.start()) + 1,
-                        "type": bool(m.group(2)) or (m.group(3).strip().startswith("{ type") and False),
-                        "names": names[:30], "lazy": False})
+                        "type": bool(m.group(2)), "names": names[:60], "lazy": False,
+                        "reexport": m.group(1) == "export", "star": clause.startswith("*")})
     for m in _IMPORT_BARE.finditer(src):
         imports.append({"spec": m.group(1), "line": _line_of(offsets, m.start()) + 1, "type": False, "names": [],
                         "lazy": False})
@@ -209,12 +213,12 @@ def analyze(source: str) -> dict:
                 if m.group(1):
                     exported.append(m.group(2))
 
-    props: list[str] = []
+    prop_bases: list[str] = []
     for m in _BASE_PROP.finditer(src):      # object property holding a path: { base: `/x/${id}` }
         lit, _ = read_literal(src, m.end())
         if lit is not None and lit.startswith("/") and m.group(1) not in bases:
             bases[m.group(1)] = lit
-            props.append(m.group(1))
+            prop_bases.append(m.group(1))
 
     calls = []
     for m in _CALL.finditer(src):
@@ -254,11 +258,30 @@ def analyze(source: str) -> dict:
                       "generic": generic})
 
     types = []
+    seen_types = set()
     for m in _TYPE_DECL.finditer(src):
         name = m.group(1) or m.group(2)
         start = m.end() - 1
         end = _matching_paren(src, start, limit=20000)
-        types.append({"name": name, "line": _line_of(offsets, m.start()) + 1, "fields": _fields(src[start + 1:end])})
+        seen_types.add(name)
+        types.append({"name": name, "line": _line_of(offsets, m.start()) + 1, "fields": _fields(src[start + 1:end]),
+                      "decl": "interface" if m.group(1) else "type"})
+    for m in _TYPE_OTHER.finditer(src):          # other exported type aliases and enums (no object body)
+        name = m.group(2)
+        if name in seen_types:
+            continue
+        seen_types.add(name)
+        fields = []
+        if m.group(1) == "enum":
+            b = src.find("{", m.end())
+            if b >= 0:
+                e = _matching_paren(src, b, limit=20000)
+                for part in src[b + 1:e].split(","):
+                    nm = re.match(r"\s*['\"]?([\w$-]+)", part)
+                    if nm:
+                        fields.append({"name": nm.group(1), "type": "enum", "optional": False})
+        types.append({"name": name, "line": _line_of(offsets, m.start()) + 1, "fields": fields[:80],
+                      "decl": m.group(1)})
 
     main = bool(re.search(r"\b(createRoot|ReactDOM\.render|hydrateRoot|createApp)\s*\(", src))
     exports = []
@@ -268,11 +291,299 @@ def analyze(source: str) -> dict:
         exports += [x for x in re.findall(_IDENT, re.sub(r"\bas\s+\w+", "", m.group(1)))]
     default_export = bool(re.search(r"\bexport\s+default\b", src))
     jsx = bool(_JSX.search(src))
-    only_types = bool((types or _TYPE_ONLY_DECL.search(src)) and not _RUNTIME.search(src))
+    runtime = bool(_RUNTIME.search(src))
+    only_types = bool((types or _TYPE_ONLY_DECL.search(src)) and not runtime)
+    barrel = bool(any(i.get("reexport") for i in imports) and not runtime and not types)
     state = bool(_STATE.search(src))
-    return {"imports": imports, "bases": bases, "exported_bases": exported, "prop_bases": props, "calls": calls,
+    items, props, props_type, props_of = _exports_and_props(src, offsets, name, jsx)
+    return {"imports": imports, "bases": bases, "exported_bases": exported, "prop_bases": prop_bases, "calls": calls,
             "types": types, "main": main, "exports": exports[:40], "default_export": default_export, "jsx": jsx,
-            "only_types": only_types, "state": state}
+            "only_types": only_types, "barrel": barrel, "state": state, "export_items": items[:60],
+            "props": props, "props_type": props_type, "props_of": props_of}
+
+
+# ----------------------------------------------------------------------------------------------- exports and props
+_EXP_FUNC = re.compile(rf"\bexport\s+(default\s+)?(?:async\s+)?function\*?\s*({_IDENT})?\s*(?:<[^(]*?>)?\s*\(")
+_EXP_CLASS = re.compile(rf"\bexport\s+(default\s+)?(?:abstract\s+)?class\s+({_IDENT})?(?:\s*<[^{{]*?>)?"
+                        rf"(?:\s+extends\s+([\w$.]+))?")
+_EXP_VAR = re.compile(rf"\bexport\s+(?:const|let|var)\s+({_IDENT})\s*(?::\s*([^=]{{1,160}}?))?\s*=(?![=>])\s*")
+_EXP_TYPE = re.compile(rf"\bexport\s+(?:declare\s+)?(?:const\s+)?(?:interface|type|enum)\s+({_IDENT})")
+_EXP_DEFAULT = re.compile(rf"\bexport\s+default\s+(?:(?:React\.)?(?:memo|observer)\s*\(\s*)?({_IDENT})\s*\)?\s*;?[ \t]*$",
+                          re.M)
+_EXP_LIST = re.compile(r"\bexport\s*(type\s*)?\{([^}]*)\}(\s*from\b)?")
+_LOC_FUNC = re.compile(rf"(?<![\w$.])function\s+({_IDENT})\s*(?:<[^(]*?>)?\s*\(")
+_LOC_VAR = re.compile(rf"(?<![\w$.])(?:const|let|var)\s+({_IDENT})\s*(?::\s*([^=]{{1,160}}?))?\s*=(?![=>])\s*")
+_LOC_CLASS = re.compile(rf"(?<![\w$.])class\s+({_IDENT})(?:\s*<[^{{]*?>)?(?:\s+extends\s+([\w$.]+))?")
+_LOC_IFACE = re.compile(rf"(?<![\w$.])interface\s+({_IDENT})\s*(?:<[^{{]*?>)?\s*(?:extends\s+[^{{]+)?\{{")
+_LOC_TYPE = re.compile(rf"(?<![\w$.])type\s+({_IDENT})\s*(?:<[^=]*?>)?\s*=\s*")
+_ARROW_HEAD = re.compile(rf"(?:async\s+)?(?:<[^>]*>\s*)?(\(|{_IDENT}\s*=>)")
+_WRAPPER = re.compile(rf"(?:React\.)?(memo|forwardRef|observer)\s*(<(?:[^<>]|<[^<>]*>)*>)?\s*\(\s*")
+_TYPE_WRAPPERS = {"Readonly", "Partial", "Required", "PropsWithChildren", "React", "PropsWithRef", "Omit", "Pick",
+                  "NonNullable", "ComponentProps", "ComponentPropsWithoutRef", "ComponentPropsWithRef", "Record",
+                  "Array", "Promise", "string", "number", "boolean", "any", "unknown", "void", "null", "undefined",
+                  "keyof", "typeof", "HTMLAttributes", "ReactNode", "JSX"}
+
+
+def _split_top(text: str, sep: str) -> list[str]:
+    """Split at `sep` outside brackets, braces, parentheses, generics and strings."""
+    out, depth, cur, i = [], 0, [], 0
+    while i < len(text):
+        c = text[i]
+        if c in "'\"`":
+            lit, j = read_literal(text, i)
+            cur.append(text[i:j])
+            i = j
+            continue
+        if c in "([{<":
+            depth += 1
+        elif c in ")]}" or (c == ">" and (i == 0 or text[i - 1] != "=")):
+            depth = max(0, depth - 1)
+        if c == sep and depth == 0:
+            out.append("".join(cur))
+            cur = []
+        else:
+            cur.append(c)
+        i += 1
+    out.append("".join(cur))
+    return out
+
+
+def _param(text: str) -> dict | None:
+    text = " ".join(text.split())
+    text = re.sub(r"^(?:public|private|protected|readonly|override)\s+(?:readonly\s+)?", "", text)
+    if not text:
+        return None
+    head = _split_top(text, "=")
+    optional = len(head) > 1
+    left = head[0].strip()
+    parts = _split_top(left, ":")
+    name = parts[0].strip()
+    typ = ":".join(parts[1:]).strip() if len(parts) > 1 else "?"
+    if name.endswith("?"):
+        name, optional = name[:-1], True
+    if name.startswith("{") or name.startswith("["):
+        name = name[0] + "…" + ("}" if name[0] == "{" else "]")
+    if name.startswith("..."):
+        optional = True
+    typ = typ if len(typ) <= 60 else typ[:59] + "…"
+    return {"name": name[:40], "type": typ or "?", "optional": optional}
+
+
+def _params(text: str | None) -> list[dict]:
+    if not text or not text.strip():
+        return []
+    return [p for p in (_param(x) for x in _split_top(text, ",")) if p][:30]
+
+
+def _paren_text(src: str, open_idx: int) -> str | None:
+    if open_idx >= len(src) or src[open_idx] != "(":
+        return None
+    close = _matching_paren(src, open_idx, limit=4000)
+    return src[open_idx + 1:close]
+
+
+def _decl_from_rhs(src: str, i: int) -> dict:
+    """Shape of the value assigned at src[i]: arrow/function (with params), wrapper call, or plain const."""
+    i = _skip_ws(src, i)
+    w = _WRAPPER.match(src, i)
+    generic = None
+    if w:
+        generic = w.group(2)
+        i = _skip_ws(src, w.end())
+    f = re.compile(rf"(?:async\s+)?function\*?\s*({_IDENT})?\s*(?:<[^(]*?>)?\s*\(").match(src, i)
+    if f:
+        return {"fn": True, "params": _paren_text(src, f.end() - 1), "generic": generic, "wrapped": bool(w)}
+    a = _ARROW_HEAD.match(src, i)
+    if a:
+        if a.group(1) == "(":
+            open_idx = a.end() - 1
+            close = _matching_paren(src, open_idx, limit=4000)
+            rest = src[close + 1:close + 200]
+            if re.match(r"\s*(?::\s*[^=]{1,120}?)?\s*=>", rest):
+                return {"fn": True, "params": src[open_idx + 1:close], "generic": generic, "wrapped": bool(w)}
+        else:
+            return {"fn": True, "params": a.group(1).split("=")[0].strip(), "generic": generic, "wrapped": bool(w)}
+    return {"fn": bool(w), "params": None, "generic": generic, "wrapped": bool(w)}
+
+
+def _local_types(src: str) -> dict[str, list[dict]]:
+    out = {}
+    for m in _LOC_IFACE.finditer(src):
+        start = m.end() - 1
+        out.setdefault(m.group(1), _fields(src[start + 1:_matching_paren(src, start, limit=20000)]))
+    for m in _LOC_TYPE.finditer(src):
+        j = m.end()
+        stop = j
+        depth = 0
+        while stop < len(src) and stop - j < 400:
+            ch = src[stop]
+            if ch == "{" and depth == 0:
+                end = _matching_paren(src, stop, limit=20000)
+                out.setdefault(m.group(1), _fields(src[stop + 1:end]))
+                break
+            if ch in "(<[":
+                depth += 1
+            elif ch in ")>]":
+                depth -= 1
+            elif ch in ";\n" and depth <= 0 and stop > j:
+                break
+            stop += 1
+    return out
+
+
+def _norm(name: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", name.lower())
+
+
+def _exports_and_props(src: str, offsets, file_name: str, jsx: bool):
+    """Exports [{name, kind, line}] and the props of the main exported component (or the parameters of the main
+    exported function / class constructor). Props whose type is declared elsewhere return only `props_type`."""
+    line = lambda pos: _line_of(offsets, pos) + 1          # noqa: E731
+    decls: dict[str, dict] = {}
+    for m in _LOC_FUNC.finditer(src):
+        decls.setdefault(m.group(1), {"kind": "function", "line": line(m.start()), "fn": True,
+                                      "params": _paren_text(src, m.end() - 1), "annot": None, "generic": None})
+    for m in _LOC_CLASS.finditer(src):
+        decls.setdefault(m.group(1), {"kind": "class", "line": line(m.start()), "fn": False, "params": None,
+                                      "annot": None, "generic": None, "extends": m.group(2), "pos": m.end()})
+    for m in _LOC_VAR.finditer(src):
+        d = _decl_from_rhs(src, m.end())
+        decls.setdefault(m.group(1), {"kind": "function" if d["fn"] else "const", "line": line(m.start()),
+                                      "fn": d["fn"], "params": d["params"], "annot": m.group(2),
+                                      "generic": d["generic"]})
+    items: list[dict] = []
+    default_name = None
+    seen = set()
+
+    def add(name, kind, pos):
+        if name and name not in seen:
+            seen.add(name)
+            items.append({"name": name, "kind": kind, "line": line(pos)})
+
+    for m in _EXP_FUNC.finditer(src):
+        name = m.group(2) or "default"
+        if m.group(2) is None:
+            decls.setdefault("default", {"kind": "function", "line": line(m.start()), "fn": True,
+                                         "params": _paren_text(src, m.end() - 1), "annot": None, "generic": None})
+        add(name, "function", m.start())
+        if m.group(1):
+            default_name = name
+    for m in _EXP_CLASS.finditer(src):
+        name = m.group(2) or "default"
+        add(name, "class", m.start())
+        if m.group(1):
+            default_name = name
+    for m in _EXP_VAR.finditer(src):
+        d = decls.get(m.group(1)) or {}
+        add(m.group(1), "function" if d.get("fn") else "const", m.start())
+    for m in _EXP_TYPE.finditer(src):
+        add(m.group(1), "type", m.start())
+    for m in _EXP_LIST.finditer(src):
+        if m.group(3):
+            continue                                  # `export { x } from`: a re-export, not declared here
+        for part in m.group(2).split(","):
+            bits = part.split()
+            if not bits or bits[0] == "type" and len(bits) == 1:
+                continue
+            if bits[0] == "type":
+                bits = bits[1:]
+            local = bits[0]
+            public = bits[2] if len(bits) >= 3 and bits[1] == "as" else local
+            d = decls.get(local)
+            kind = "type" if m.group(1) or part.strip().startswith("type ") else \
+                (d["kind"] if d else "const")
+            if public == "default":
+                default_name = local
+                public = local
+            add(public, kind, m.start())
+    for m in _EXP_DEFAULT.finditer(src):
+        if m.group(1) in decls:
+            default_name = m.group(1)
+            d = decls[m.group(1)]
+            add(m.group(1), d["kind"], m.start())
+
+    def is_component(name):
+        d = decls.get(name)
+        if not d or not name[:1].isupper():
+            return False
+        if d["kind"] == "class":
+            return bool(d.get("extends") and re.search(r"Component$", d["extends"]))
+        return bool(jsx and d.get("fn"))
+
+    for it in items:
+        if it["kind"] in ("function", "class", "const") and is_component(it["name"]):
+            it["kind"] = "component"
+    stem = _norm(file_name.split(".", 1)[0]) if file_name else ""
+    comps = [it["name"] for it in items if it["kind"] == "component"]
+    main = None
+    if comps:
+        if default_name in comps:
+            main = default_name
+        else:
+            main = next((c for c in comps if _norm(c) == stem), comps[0])
+    if main is None:
+        fns = [it["name"] for it in items if it["kind"] in ("function", "class") and it["name"] in decls]
+        if fns:
+            if default_name in fns:
+                main = default_name
+            else:
+                main = next((f for f in fns if _norm(f) == stem), None) or \
+                    next((f for f in fns if decls[f]["kind"] == "function"), fns[0])
+    if main is None:
+        return items, [], None, None
+    d = decls[main]
+    if main in comps:
+        props, ptype = _component_props(d, _local_types(src))
+        return items, props, ptype, main
+    if d["kind"] == "class":
+        m = re.compile(r"\bconstructor\s*\(").search(src, d.get("pos", 0))
+        if m and (m.start() - d.get("pos", 0)) < 20000:
+            return items, _params(_paren_text(src, m.end() - 1)), None, main
+        return items, [], None, main
+    return items, _params(d.get("params")), None, main
+
+
+def _component_props(d: dict, local: dict[str, list[dict]]) -> tuple[list[dict], str | None]:
+    type_text = None
+    destruct = None
+    params = _split_top(d.get("params") or "", ",")
+    first = params[0].strip() if params else ""
+    if first:
+        parts = _split_top(first, ":")
+        if len(parts) > 1:
+            type_text = ":".join(parts[1:]).strip()
+            type_text = _split_top(type_text, "=")[0].strip()
+        else:
+            destruct = parts[0].strip()
+    if not type_text and d.get("annot"):
+        m = re.search(r"(?:React\.)?(?:FC|FunctionComponent|VFC|ComponentType|NamedExoticComponent)\s*<(.+)>\s*$",
+                      d["annot"].strip(), re.S)
+        if m:
+            type_text = m.group(1).strip()
+    if not type_text and d.get("generic"):
+        g = _split_top(d["generic"].strip()[1:-1], ",")
+        if len(g) >= 2:
+            type_text = g[1].strip()
+    if type_text:
+        if type_text.startswith("{"):
+            return _fields(type_text[1:type_text.rfind("}")]), None
+        for name in re.findall(_IDENT, type_text):
+            if name in _TYPE_WRAPPERS or not name[:1].isupper():
+                continue
+            if name in local:
+                return local[name], name
+            return [], name
+    if destruct and destruct.startswith("{"):
+        out = []
+        for part in _split_top(destruct.strip()[1:-1], ","):
+            p = part.strip()
+            if not p or p.startswith("..."):
+                continue
+            nm = re.match(rf"({_IDENT})", p)
+            if nm:
+                out.append({"name": nm.group(1), "type": "?", "optional": "=" in p})
+        return out[:60], None
+    return [], None
 
 
 def fallback_functions(source: str) -> list[dict]:

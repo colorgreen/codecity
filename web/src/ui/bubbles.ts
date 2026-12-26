@@ -1,4 +1,4 @@
-// Clickable notification bubbles over the 3D scene, aggregated by city and district when far.
+// Clickable notification bubbles over the 3D scene, aggregated by city and along the estate tree when far.
 import { aggregate, type BubbleItem, type PlacedBubble } from '../logic/aggregate';
 import type { Stage } from '../scene/stage';
 import type { WorldIndex } from '../logic/worldIndex';
@@ -11,7 +11,7 @@ export interface BubbleData extends BubbleItem {
   title: string;
   state: BubbleState;
   compact: boolean;
-  /** shown only when the camera is close to its district (warn smells outside a turn) */
+  /** shown only when the camera is close to its estate (warn smells outside a turn) */
   closeOnly?: boolean;
 }
 
@@ -46,14 +46,15 @@ export class BubbleOverlay {
   update(): void {
     const idx = this.index();
     if (!idx) return;
-    const near = (id: string) => { const d = idx.districts.get(id); return !d || this.stage.screenSize(d.rect) > CLOSE_PX; };
-    const placed = aggregate(this.items.filter((i) => !i.closeOnly || near(i.districtId)), {
+    const deepest = (i: BubbleData) => i.areaChain[i.areaChain.length - 1];
+    const near = (id: string | undefined) => { const a = idx.area(id); return !a || this.stage.screenSize(a.rect) > CLOSE_PX; };
+    const placed = aggregate(this.items.filter((i) => !i.closeOnly || near(deepest(i))), {
       project: (x, y, z) => this.stage.project(x, y, z),
       sizeOf: (level, id) => {
-        const r = level === 'city' ? idx.cities.get(id)?.rect : idx.districts.get(id)?.rect;
+        const r = level === 'city' ? idx.cities.get(id)?.rect : idx.area(id)?.rect;
         return r ? this.stage.screenSize(r) : 9999;
       },
-      cityPx: 230, districtPx: 150, minGap: 46,
+      cityPx: 230, areaPx: 150, minGap: 46,
     });
     const seen = new Set<string>();
     this.rects = [];
@@ -62,7 +63,7 @@ export class BubbleOverlay {
     const wide = new Set<string>();
     placed.forEach((p, i) => {
       const f = p.items[0];
-      if (p.items.length !== 1 || f.compact || !near(f.districtId)) return;
+      if (p.items.length !== 1 || f.compact || !near(deepest(f))) return;
       const w = titleWidth(f.title);
       const box = { x0: p.sx - w / 2, x1: p.sx + w / 2, y0: p.sy - 36, y1: p.sy };
       if (boxes.some((b, j) => j !== i && b.x0 < box.x1 && b.x1 > box.x0 && b.y0 < box.y1 && b.y1 > box.y0)) return;
@@ -108,7 +109,7 @@ export class BubbleOverlay {
       n.dataset.sig = sig;
       n.className = cls;
       const stIcon = single ? STATE_ICON[first.state] : undefined;
-      const where = p.level === 'city' ? idx.cities.get(first.cityId)?.name : p.level === 'district' ? idx.districts.get(first.districtId)?.name : undefined;
+      const where = p.level === 'city' ? idx.cities.get(first.cityId)?.name : p.level === 'area' ? idx.tree.label(p.groupId) : undefined;
       n.innerHTML = icon(first.kind, 'b-ico') +
         (close ? `<span class="b-title">${escapeHtml(first.title)}</span>` : '') +
         (stIcon ? `<span class="b-state">${icon(stIcon)}</span>` : '') +

@@ -161,8 +161,13 @@ export class TurnController {
   flyToStep(): void {
     const st = this.turn?.steps[this.step];
     if (!st) return;
-    const ids = st.changes.map((c) => c.buildingId).filter((x): x is string => !!x);
-    if (!ids.length) return;
+    const ids = st.changes.map((c) => c.buildingId).filter((x): x is string => !!x && !!this.app.idx?.building(x));
+    // a step that only changes data shapes: show the buildings using them (the roads carrying them are highlighted)
+    if (!ids.length) {
+      const users = [...new Set(st.changes.flatMap((c) => c.shapeIds ?? []).flatMap((id) => this.app.idx?.shapes.get(id)?.users ?? []))];
+      if (users.length) this.flyToIds(users);
+      return;
+    }
     if (ids.length === 1) { flyToSel(this.app, { t: 'b', id: ids[0] }); return; }
     this.flyToIds(ids);
   }

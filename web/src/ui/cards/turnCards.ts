@@ -4,7 +4,7 @@ import type { TurnEvent } from '../../types';
 import { h, plural } from '../dom';
 import { link, section } from '../panel';
 import { icon } from '../icons';
-import { changeRow } from './common';
+import { changeRow, shapeBlock } from './common';
 
 const LAYER: Record<string, string> = { data: 'dane', logic: 'logika', api: 'API', ui: 'interfejs', tests: 'testy', other: 'inne' };
 const DEC: Record<string, string> = { fix: 'ekipa', defer: 'remont', accept: 'przyjęte' };
@@ -13,10 +13,16 @@ export function stepCard(app: App): void {
   const t = app.turnCtl.turn!, i = app.turnCtl.step, st = t.steps[i];
   if (!st) { app.panel.show('Budowa', 'Brak kroków budowy', h('p', { class: 'muted' }, 'Ten pull request nie ma zmian do pokazania.')); return; }
   const onMap = st.changes.filter((c) => c.buildingId && app.idx!.building(c.buildingId));
-  const offMap = st.changes.filter((c) => !c.buildingId || !app.idx!.building(c.buildingId));
+  const cargo = st.changes.filter((c) => !(c.buildingId && app.idx!.building(c.buildingId)) && c.shapeIds?.length);
+  const offMap = st.changes.filter((c) => !(c.buildingId && app.idx!.building(c.buildingId)) && !c.shapeIds?.length);
+  const shapes = [...new Set(st.changes.flatMap((c) => c.shapeIds ?? []))];
   app.panel.show(`Budowa · krok ${i + 1} z ${t.steps.length} · warstwa: ${LAYER[st.layer] ?? st.layer}`, st.title,
     t.review ? h('p', { class: 'muted small' }, 'Review: ' + t.review.summary) : null,
-    section('Zmiany na mapie (rusztowania)', onMap.length ? h('ul', { class: 'changes' }, ...onMap.map((c) => changeRow(app, c))) : h('p', { class: 'muted' }, 'brak')),
+    shapes.length ? section(`Zmiany ładunków (${shapes.length})`,
+      h('p', { class: 'muted small' }, 'Kształty danych zmienione w tym kroku; drogi i ulice, które je wiozą, są podświetlone na mapie.'),
+      cargo.length ? h('ul', { class: 'changes' }, ...cargo.map((c) => changeRow(app, c))) : null,
+      ...shapes.map((sid) => shapeBlock(app, sid))) : null,
+    section('Zmiany na mapie (rusztowania)', onMap.length ? h('ul', { class: 'changes' }, ...onMap.map((c) => changeRow(app, c))) : h('p', { class: 'muted' }, shapes.length ? 'brak: ten krok zmienia tylko ładunki' : 'brak')),
     offMap.length ? section('Zmiany bez budynku', h('ul', { class: 'changes' }, ...offMap.map((c) => changeRow(app, c)))) : null,
     h('ol', { class: 'step-list' }, ...t.steps.map((s, k) => h('li', { class: k === i ? 'on' : k < i ? 'done' : '' },
       link(s.title, () => app.turnCtl.setStep(k), s.title)))));

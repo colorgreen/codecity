@@ -23,16 +23,8 @@ class Component:
     stack: str
 
 
-@dataclass
-class DistrictRule:
-    city: str
-    name: str
-    match: list[str]
-
-
-BUILDING_KINDS = ("controller", "service", "model", "schema", "repository", "integration", "job", "security",
-                  "config", "entry", "util", "page", "component", "layout", "hook", "store", "client", "types",
-                  "infra", "other")
+BUILDING_KINDS = ("controller", "service", "repository", "integration", "job", "security", "config", "entry", "util",
+                  "page", "component", "layout", "hook", "store", "client", "infra", "other")
 
 
 @dataclass
@@ -49,7 +41,6 @@ class Project:
     ref: str
     friday_repo: str | None
     components: list[Component]
-    districts: list[DistrictRule] = field(default_factory=list)
     roles: list[RoleRule] = field(default_factory=list)
 
 
@@ -102,8 +93,7 @@ def parse(data: dict, app_root: Path = APP_ROOT) -> Config:
                                    path=str(c.get("path") or "").strip("/"), stack=str(c.get("stack") or "")))
         if not comps:
             raise ConfigError(f"project {key!r} has no components")
-        districts = [DistrictRule(city=str(d["city"]), name=str(d["name"]), match=[str(m) for m in d.get("match") or []])
-                     for d in raw.get("districts") or []]
+        # `districts` (layout version 1) is ignored: areas always follow the directory tree
         roles = []
         for r in raw.get("roles") or []:
             kind = str(r.get("kind") or "")
@@ -112,7 +102,7 @@ def parse(data: dict, app_root: Path = APP_ROOT) -> Config:
             roles.append(RoleRule(match=[str(m) for m in r.get("match") or []], kind=kind))
         projects.append(Project(key=key, name=str(raw.get("name") or key), repo=_resolve(app_root, str(raw["repo"])),
                                 ref=str(raw.get("ref") or "HEAD"), friday_repo=raw.get("friday_repo") or None,
-                                components=comps, districts=districts, roles=roles))
+                                components=comps, roles=roles))
     crews = int(game.get("crews", server.get("crews", 3)))
     return Config(
         host=str(server.get("host") or "127.0.0.1"),

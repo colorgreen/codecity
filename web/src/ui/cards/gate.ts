@@ -2,7 +2,7 @@
 import type { App } from '../../app/app';
 import { h } from '../dom';
 import { facts, link, section } from '../panel';
-import { bLink, methodChip, schemaBlock } from './common';
+import { bLink, methodChip, shapeBlock } from './common';
 
 const SIDE: Record<string, string> = { N: 'północ', E: 'wschód', S: 'południe', W: 'zachód' };
 
@@ -26,7 +26,7 @@ export function gateCard(app: App, gateId: string, endpointId: string | null): b
     const routes = idx.routesOfEndpoint(sel.id);
     content.push(section(`${sel.method} ${sel.path}`,
       facts([['Funkcja', h('span', { class: 'mono' }, `${sel.function}()`)], ['Plik', bLink(app, g.buildingId)], ['Linia', String(sel.line)]]),
-      h('div', { class: 'cargo-pair' }, schemaBlock(app, sel.request, 'Żądanie'), schemaBlock(app, sel.response, 'Odpowiedź')),
+      h('div', { class: 'cargo-pair' }, shapeBlock(app, sel.request, 'Żądanie'), shapeBlock(app, sel.response, 'Odpowiedź')),
       h('h4', null, `Wołający (${sel.callers.length})`),
       sel.callers.length ? h('ul', { class: 'links' }, ...sel.callers.map((id) => h('li', null, bLink(app, id))))
         : h('p', { class: 'muted' }, 'Żaden plik frontu nie woła tej furtki.'),

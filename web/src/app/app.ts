@@ -19,6 +19,9 @@ import { showCard } from '../ui/cards/router';
 import { CameraInput } from '../camera/input';
 import { installShortcuts } from './shortcuts';
 import { flyToSel, flyToBox, PRESETS } from './camera';
+import { SelBar } from '../ui/selbar';
+import { PrefabController } from './prefab';
+import { closePopovers } from '../ui/popovers';
 
 export class App {
   stage: Stage;
@@ -37,8 +40,12 @@ export class App {
   lens: Lens = 'kind';
   sel: Sel | null = null;
   details = new Map<string, BuildingDetail>();
-  streets = false;
-  follow: number | null = null;
+  /** the building or estate whose streets are shown (kept while one of its streets is selected) */
+  streetContext: Sel | null = null;
+  /** id of the route whose first cart the camera follows */
+  follow: string | null = null;
+  selbar: SelBar;
+  prefab: PrefabController;
   theme: Theme = currentTheme();
   reduced = prefersReducedMotion();
   /** set by cards that need traffic on a specific route list */
@@ -53,7 +60,10 @@ export class App {
     this.hud = new Hud(root, this);
     this.turnbar = new TurnBar(root, this);
     this.turnCtl = new TurnController(this);
+    this.selbar = new SelBar(root, this);
+    this.prefab = new PrefabController(root, this);
     this.panel.onClose = () => this.closePanel();
+    this.labels.onPick = (id) => this.select({ t: 'a', id });
     this.bubbles.onPick = (b) => this.select({ t: b.ref.type === 'event' ? 'ev' : 'sm', id: b.ref.id });
     this.bubbles.onGroup = (items) => this.select({ t: 'grp', id: items[0].id, ids: items.map((i) => i.ref.type + ':' + i.ref.id) });
     this.stage.onView.push(() => { this.bubbles.update(); this.labels.update(this.bubbles.rects); this.hud.updateCompass(); });
@@ -62,7 +72,7 @@ export class App {
       click: (x, y) => this.clickAt(x, y, false),
       dblclick: (x, y) => this.clickAt(x, y, true),
       home: () => this.preset('land'),
-      escape: () => (this.sel ? this.deselect() : this.closePanel()),
+      escape: () => { if (closePopovers()) return; if (this.prefab.open) { this.prefab.exit(); return; } if (this.sel) this.deselect(); else this.closePanel(); },
       manual: () => { if (this.follow !== null) { this.follow = null; this.hud.render(); } },
       wake: () => this.stage.wake(),
       hover: (x, y) => this.hoverAt(x, y),
@@ -80,10 +90,11 @@ export class App {
     this.projects = await this.source.projects();
     if (!this.projects.length) throw new Error('Serwer nie zna żadnego projektu (sprawdź local/config.toml).');
     const key = this.projects.some((p) => p.key === url.project) ? url.project! : this.projects[0].key;
-    await this.loadProject(key, url.sel, url.pr);
+    await this.loadProject(key, url.sel, url.pr, url.inside ?? null);
   }
 
-  async loadProject(key: string, sel: Sel | null = null, pr: string | null = null): Promise<void> {
+  async loadProject(key: string, sel: Sel | null = null, pr: string | null = null, inside: string | null = null): Promise<void> {
+    if (this.prefab.open) this.prefab.exit();
     this.hud.setLoading('Wczytuję mapę…');
     this.key = key;
     this.turnCtl.clear();
@@ -100,6 +111,7 @@ export class App {
     if (pr) await this.turnCtl.open(pr, true).catch((e) => toast(String(e.message ?? e), 'error'));
     if (sel) this.select(sel, true);
     this.sync();
+    if (inside && this.idx.building(inside)) void this.prefab.enter(inside, true);
   }
 
   rebuildScene(): void {
@@ -115,32 +127,41 @@ export class App {
   sync(): void {
     if (!this.world || !this.idx) return;
     syncScene(this);
+    this.labels.selected = this.sel?.t === 'a' ? this.sel.id : null;
     this.labels.update(this.bubbles.rects);
     showCard(this);
     this.hud.render();
     this.turnbar.render();
-    writeUrl({ project: this.key, pr: this.turnCtl.turn?.pr.id ?? null, sel: this.sel, fixture: readUrl().fixture });
+    this.selbar.render();
+    this.prefab.render();
+    writeUrl({ project: this.key, pr: this.turnCtl.turn?.pr.id ?? null, sel: this.sel, fixture: readUrl().fixture, inside: this.prefab.buildingId });
     this.stage.wake();
   }
 
   select(sel: Sel, fly = true): void {
+    const isNew = this.sel?.t !== sel.t || this.sel?.id !== sel.id;
     this.sel = sel;
-    this.streets = false;
+    if (sel.t === 'b' || sel.t === 'a') this.streetContext = sel;
+    else if (sel.t !== 'st') this.streetContext = null;
     this.extraRoutes = [];
+    // on phones a new selection starts with the compact bar; the sheet opens on demand
+    if (isNew) this.panel.startMin = window.innerWidth <= 760;
     if (sel.t === 'b') void this.loadDetail(sel.id);
+    if (sel.t === 'st') for (const id of sel.ids ?? [sel.id]) { const r = this.idx?.roads.get(id); if (r) void this.loadDetail(r.to); }
     if (fly) flyToSel(this, sel);
     this.sync();
   }
 
   deselect(): void {
     this.sel = null;
-    this.streets = false;
+    this.streetContext = null;
     this.follow = null;
     this.sync();
   }
 
   closePanel(): void {
     this.sel = null;
+    this.streetContext = null;
     this.follow = null;
     this.turnCtl.panelDismissed = true;
     this.panel.hide();
@@ -153,7 +174,7 @@ export class App {
     try {
       const d = await this.source.building(this.key, id);
       this.details.set(id, d);
-      if (this.sel?.t === 'b' && this.sel.id === id) this.sync();
+      if ((this.sel?.t === 'b' && this.sel.id === id) || this.sel?.t === 'st' || this.prefab.buildingId === id) this.sync();
       return d;
     } catch (e) {
       toast('Nie udało się wczytać budynku: ' + (e as Error).message, 'error');
@@ -164,28 +185,35 @@ export class App {
   private clickAt(x: number, y: number, dbl: boolean): void {
     const p = this.stage.pick(x, y);
     if (!p) return;
-    if (p.type === 'building') this.select({ t: 'b', id: p.building.id }, dbl);
-    else if (p.type === 'gate') this.select({ t: 'g', id: p.gate.id }, dbl);
+    if (p.type === 'building') {
+      if (dbl) { void this.prefab.enter(p.building.id); return; }
+      this.select({ t: 'b', id: p.building.id }, false);
+    } else if (p.type === 'gate') this.select({ t: 'g', id: p.gate.id }, dbl);
     else if (p.type === 'route') this.select({ t: 'r', id: p.route.id }, dbl);
+    else if (p.type === 'street') this.select({ t: 'st', id: p.item.roadIds[0] ?? p.item.id, ids: p.item.roadIds.length > 1 ? p.item.roadIds : undefined }, dbl);
+    else if (p.type === 'area') this.select({ t: 'a', id: p.areaId }, dbl);
     else if (dbl) flyToBox(this, p.point.x - 30, p.point.z - 30, p.point.x + 30, p.point.z + 30);
     else if (this.sel) this.deselect();
   }
 
   private hoverTimer = 0;
   private hoverPos: { x: number; y: number } | null = null;
-  /** Hover highlight of the building under the mouse, throttled (raycasts are not free on big worlds). */
+  /** Hover highlight of the building, road or street under the mouse, throttled (raycasts are not free on big worlds). */
   private hoverAt(x: number, y: number): void {
     this.hoverPos = { x, y };
     if (this.hoverTimer) return;
     this.hoverTimer = window.setTimeout(() => {
       this.hoverTimer = 0;
-      if (!this.world || !this.hoverPos || this.input.active) return;
-      const bi = this.stage.pickBuilding(this.hoverPos.x, this.hoverPos.y);
-      if (this.stage.buildings.setHover(bi)) {
-        this.stage.renderer.domElement.style.cursor = bi >= 0 ? 'pointer' : '';
+      if (!this.world || !this.hoverPos || this.input.active || this.prefab.open) return;
+      const h = this.stage.pickHover(this.hoverPos.x, this.hoverPos.y);
+      const a = this.stage.buildings.setHover(h?.type === 'building' ? h.bi : -1);
+      const b = this.stage.roads.setHover(h?.type === 'route' ? h.id : null);
+      const c = this.stage.streets.setHover(h?.type === 'street' ? h.id : null);
+      if (a || b || c) {
+        this.stage.renderer.domElement.style.cursor = h ? 'pointer' : '';
         this.stage.wake();
       }
-    }, 90);
+    }, 70);
   }
 
   preset(id: keyof typeof PRESETS): void {
@@ -195,7 +223,7 @@ export class App {
   }
 
   private followTick(): boolean {
-    if (this.follow === null || !this.world) return false;
+    if (this.follow === null || !this.world || this.prefab.open) return false;
     const pos = this.stage.carts.firstOn(this.follow);
     if (!pos) return false;
     const r = this.stage.rig;
@@ -203,8 +231,8 @@ export class App {
     return true;
   }
 
-  startFollow(ri: number): void {
-    this.follow = ri;
+  startFollow(routeId: string): void {
+    this.follow = routeId;
     const r = this.stage.rig;
     r.flyTo({ r: 70, pitch: Math.max(r.cur.pitch, 0.95) }, this.reduced);
     this.sync();

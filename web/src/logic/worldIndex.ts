@@ -1,14 +1,15 @@
-// Lookups over a World: ids to objects, routes per gate, endpoint and building.
-import type { Building, City, District, Endpoint, Entity, Gate, Route, Schema, World } from '../types';
+// Lookups over a World: ids to objects, routes per gate, endpoint and building, the area tree, shapes and roads.
+import type { Area, Building, City, Endpoint, Gate, Road, Route, Shape, World } from '../types';
+import { AreaTree } from './areas';
 
 export class WorldIndex {
   bIndex = new Map<string, number>();
   gates = new Map<string, Gate>();
   endpoints = new Map<string, { gate: Gate; ep: Endpoint }>();
-  entities = new Map<string, Entity>();
-  schemas = new Map<string, Schema>();
+  shapes = new Map<string, Shape>();
   cities = new Map<string, City>();
-  districts = new Map<string, District>();
+  roads = new Map<string, Road>();
+  tree: AreaTree;
   routeIndex = new Map<string, number>();
   private byGate = new Map<string, number[]>();
   private byEndpoint = new Map<string, number[]>();
@@ -24,10 +25,10 @@ export class WorldIndex {
       list.push(g);
       this.gateByBuilding.set(g.buildingId, list);
     }
-    for (const e of world.entities) this.entities.set(e.id, e);
-    for (const s of world.schemas) this.schemas.set(s.id, s);
+    for (const s of world.shapes) this.shapes.set(s.id, s);
     for (const c of world.cities) this.cities.set(c.id, c);
-    for (const d of world.districts) this.districts.set(d.id, d);
+    for (const r of world.roads) this.roads.set(r.id, r);
+    this.tree = new AreaTree(world.areas, world.buildings);
     const push = (m: Map<string, number[]>, k: string, i: number) => { const l = m.get(k); if (l) l.push(i); else m.set(k, [i]); };
     world.routes.forEach((r, i) => {
       this.routeIndex.set(r.id, i);
@@ -43,6 +44,9 @@ export class WorldIndex {
     const i = this.bIndex.get(id);
     return i === undefined ? undefined : this.world.buildings[i];
   }
+  area(id: string | null | undefined): Area | undefined { return this.tree.area(id); }
+  /** Deepest area of a building. */
+  areaOf = (bid: string): string | undefined => this.building(bid)?.areaId;
   route(id: string): Route | undefined {
     const i = this.routeIndex.get(id);
     return i === undefined ? undefined : this.world.routes[i];
@@ -50,6 +54,15 @@ export class WorldIndex {
   routesOfGate(id: string): number[] { return this.byGate.get(id) ?? []; }
   routesOfEndpoint(id: string): number[] { return this.byEndpoint.get(id) ?? []; }
   routesOfBuilding(id: string): number[] { return this.byBuilding.get(id) ?? []; }
+  /** Routes leaving or reaching any building of an estate's subtree. */
+  routesOfArea(id: string): number[] {
+    const inside = this.tree.subtree(id);
+    const out: number[] = [];
+    this.world.routes.forEach((r, i) => {
+      if (inside.has(this.areaOf(r.fromBuildingId) ?? '') || inside.has(this.areaOf(r.toBuildingId) ?? '')) out.push(i);
+    });
+    return out;
+  }
 
   centre(b: Building): { x: number; z: number } { return { x: b.x + b.w / 2, z: b.z + b.d / 2 }; }
 

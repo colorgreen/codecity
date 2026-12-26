@@ -6,6 +6,7 @@ import { LENSES, type Lens } from '../logic/lens';
 import { SearchBox } from './searchBox';
 import { Legend } from './legend';
 import { openPrPicker } from './prPicker';
+import { CameraSettings } from './cameraSettings';
 
 export class Hud {
   private projectSel: HTMLSelectElement;
@@ -19,6 +20,7 @@ export class Hud {
   private search: SearchBox;
   private legend: Legend;
   private followChip: HTMLElement;
+  controls: CameraSettings;
 
   constructor(root: HTMLElement, private app: App) {
     this.projectSel = h('select', { class: 'sel', 'aria-label': 'Projekt', onchange: () => void app.loadProject(this.projectSel.value) });
@@ -45,9 +47,10 @@ export class Hud {
       btn('Plan', 'Plan z góry', () => app.preset('plan')),
       btn('Izometria', 'Widok izometryczny', () => app.preset('iso')),
       btn('Z ulicy', 'Widok z poziomu ulicy', () => app.preset('street')));
-    const corner = h('div', { class: 'corner' }, this.compass, views, this.legend.button);
+    this.controls = new CameraSettings(app);
+    const corner = h('div', { class: 'corner' }, this.compass, views, h('div', { class: 'corner-row' }, this.controls.button, this.legend.button));
     this.loading = h('div', { class: 'loading', role: 'status' }, h('div', { class: 'spinner' }), h('span', null, 'Wczytuję…'));
-    root.append(top, corner, this.legend.el, this.stats, this.followChip, this.loading);
+    root.append(top, corner, this.legend.el, this.controls.el, this.stats, this.followChip, this.loading);
     if (app.notice) { this.notice.textContent = app.notice; this.notice.hidden = false; }
   }
 
@@ -76,7 +79,8 @@ export class Hud {
     const s = app.world?.stats;
     if (s) {
       this.stats.textContent = `${num(s.files)} ${plural(s.files, 'budynek', 'budynki', 'budynków')} · ${num(s.nloc)} linii · ` +
-        `${num(s.endpoints)} ${plural(s.endpoints, 'furtka', 'furtki', 'furtek')} · ${num(s.entities)} ${plural(s.entities, 'encja', 'encje', 'encji')} · ` +
+        `${num(app.world!.areas.length)} ${plural(app.world!.areas.length, 'osiedle', 'osiedla', 'osiedli')} · ${num(s.endpoints)} ${plural(s.endpoints, 'furtka', 'furtki', 'furtek')} · ` +
+        `${num(s.shapes)} ${plural(s.shapes, 'ładunek', 'ładunki', 'ładunków')} · ` +
         `${num(s.routes)} ${plural(s.routes, 'droga', 'drogi', 'dróg')} · CC>10: ${num(s.overCc)}`;
       this.stats.title = `Ref ${app.world!.project.ref} (${app.world!.project.sha.slice(0, 8)})`;
     }

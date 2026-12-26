@@ -4,7 +4,7 @@ import type { Action, SourceExcerpt, TurnEvent } from '../../types';
 import { h, plural, usd } from '../dom';
 import { chip, facts, section } from '../panel';
 import { icon } from '../icons';
-import { bLink } from './common';
+import { bLink, shapeBlock } from './common';
 import { crewsLeft } from '../../logic/turnRules';
 
 const KIND: Record<string, string> = { bug: 'błąd', smell: 'zapach kodu', architecture: 'architektura', tests: 'testy', security: 'bezpieczeństwo',
@@ -16,13 +16,14 @@ const DECISION: Record<Action, string> = { fix: 'wysłana ekipa', defer: 'odło�
 
 const excerpts = new Map<string, SourceExcerpt | 'error' | 'loading'>();
 
-function excerpt(app: App, file: string, line: number | null): HTMLElement | null {
+/** Source lines around a line (fetched once per file and line, then cached). */
+export function excerpt(app: App, file: string, line: number | null, context = 6): HTMLElement | null {
   if (!file || line === null) return null;
-  const key = `${app.key}|${file}|${line}`;
+  const key = `${app.key}|${file}|${line}|${context}`;
   const got = excerpts.get(key);
   if (!got) {
     excerpts.set(key, 'loading');
-    app.source.source(app.key, file, line, 6)
+    app.source.source(app.key, file, line, context)
       .then((x) => excerpts.set(key, x)).catch(() => excerpts.set(key, 'error')).finally(() => app.sync());
   }
   if (!got || got === 'loading') return h('p', { class: 'muted' }, 'Wczytuję fragment kodu…');
@@ -77,8 +78,11 @@ export function eventCard(app: App, id: string): boolean {
     e.fix ? section('Proponowana poprawka', h('p', null, e.fix)) : null,
     decisionBlock(app, e),
     e.evidence ? section('Dowód', h('p', { class: 'evidence' }, e.evidence)) : null,
+    e.shapeIds?.length ? section(`Zmiana ładunku (${e.shapeIds.length})`,
+      h('p', { class: 'muted small' }, 'Plik definiuje kształty danych; drogi i ulice, które je wiozą, są podświetlone na mapie.'),
+      ...e.shapeIds.map((sid) => shapeBlock(app, sid))) : null,
     section('Miejsce', facts([['Plik', h('span', { class: 'mono' }, e.file + (e.line !== null ? ':' + e.line : ''))],
-      ['Budynek', e.buildingId ? bLink(app, e.buildingId) : h('span', { class: 'muted' }, 'poza mapą')]]),
+      ['Budynek', e.buildingId ? bLink(app, e.buildingId) : h('span', { class: 'muted' }, e.shapeIds?.length ? 'plik tylko z danymi: ładunek, nie budynek' : 'poza mapą')]]),
     excerpt(app, e.file, e.line)));
   return true;
 }

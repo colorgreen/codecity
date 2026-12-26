@@ -1,10 +1,12 @@
-// Legend: building colours under the current lens, map symbols and keyboard help.
+// Legend: building colours under the current lens, estates, cargo, map symbols and keyboard help. A popover: Escape
+// and a click outside close it.
 import type { App } from '../app/app';
 import { h } from './dom';
 import { KIND_COLORS, LENS_LEGEND, RAMPS, toCss, ramp } from '../logic/lens';
 import { KIND_INFO, KINDS } from '../logic/kinds';
 import { COL } from '../app/sceneSync';
 import { kindThumbnails } from '../scene/thumbs';
+import { trackPopover } from './popovers';
 
 export class Legend {
   el: HTMLElement;
@@ -18,10 +20,20 @@ export class Legend {
     this.el = h('div', { class: 'legend', hidden: true, role: 'dialog', 'aria-label': 'Legenda' }, this.body);
   }
 
+  private untrack: (() => void) | null = null;
+
   toggle(): void {
-    this.el.hidden = !this.el.hidden;
-    this.button.setAttribute('aria-expanded', String(!this.el.hidden));
+    if (!this.el.hidden) { this.untrack?.(); this.hide(); return; }
+    this.el.hidden = false;
+    this.button.setAttribute('aria-expanded', 'true');
+    this.untrack = trackPopover(this.el, this.button, () => this.hide());
     this.render(true);
+  }
+
+  private hide(): void {
+    this.untrack = null;
+    this.el.hidden = true;
+    this.button.setAttribute('aria-expanded', 'false');
   }
 
   render(force = false): void {
@@ -41,32 +53,29 @@ export class Legend {
         h('span', { class: 'ramp-l' }, h('span', null, LENS_LEGEND[lens][0]), h('span', null, LENS_LEGEND[lens][1])));
     this.body.replaceChildren(
       h('h3', null, 'Budynki'),
-      h('p', { class: 'muted' }, 'Kształt budynku = rola pliku, wielkość = rozmiar pliku (wysokość niczego nie mierzy). Miasto = komponent, brama w murze = grupa endpointów.'),
+      h('p', { class: 'muted' }, 'Kształt budynku = rola pliku, wielkość = rozmiar pliku (wysokość niczego nie mierzy). Miasto = komponent, osiedle = katalog, brama w murze = grupa endpointów. Encje, schematy i typy nie są budynkami: jeżdżą wozami jako ładunek.'),
       ...(colours ? [colours, h('p', { class: 'muted' }, 'Soczewka barwi całe budynki; kształty nadal pokazują rolę pliku.')] : []),
       kinds,
-      h('h3', null, 'Na mapie'),
+      h('h3', null, 'Osiedla'),
       h('ul', { class: 'lg-list' },
-        sw('#f0a830', 'wóz ze skrzynią: żądanie'), sw('#2bb3a0', 'wóz z workiem: odpowiedź'),
-        sw(this.app.theme.road, 'droga: wywołanie endpointu'), sw(COL.writer, 'pisze do encji', 'ring'), sw(COL.reader, 'czyta encję', 'ring'),
+        sw(this.app.theme.plots[0], 'dzielnica (katalog główny)'), sw(this.app.theme.plots[1], 'osiedle (podkatalog)'),
+        sw(this.app.theme.plots[2], 'mini-osiedle (głębiej)'), sw(this.app.theme.paved[0], 'centrum: wspólne budynki', 'paved'),
+        sw(this.app.theme.hedge, 'żywopłot: granica dzielnicy'), sw(this.app.theme.fence, 'płotek: granica osiedla')),
+      h('h3', null, 'Ładunki i drogi'),
+      h('ul', { class: 'lg-list' },
+        sw('#d9b45a', 'spichlerz na wozie: encja'), sw('#8fa85e', 'skrzynie na wozie: schemat (DTO)'), sw('#7a2e45', 'biblioteczka na wozie: typ'),
+        sw(this.app.theme.road, 'droga przez bramę: wywołanie endpointu'), sw(this.app.theme.street[0], 'ulica: importuje'), sw(this.app.theme.street[1], 'ulica: importowany przez'),
+        sw('#d9822a', 'szprycha: osiedle używa wspólnego budynku'), sw('#c77dd6', 'ulica z wybranym ładunkiem'),
+        sw(this.app.theme.plinth, 'cokół i chorągiew z liczbą osiedli: budynek współdzielony'),
+        sw(COL.writer, 'pisze encję', 'ring'), sw(COL.reader, 'czyta encję', 'ring'), sw(COL.user, 'używa ładunku', 'ring'),
         sw(COL.caller, 'woła wybrany endpoint', 'ring'), sw('#f0a02a', 'rusztowanie i dźwig: zmiana w PR'),
         sw('#d9433a', 'dymek: poważne'), sw('#f0b429', 'dymek: ostrzeżenie'), sw('#6b8fb5', 'dymek: informacja')),
-      h('h3', null, 'Sterowanie kamerą'),
-      h('label', { class: 'lg-check' },
-        h('input', { type: 'checkbox', checked: this.app.input.invert.h, onchange: (e: Event) => { this.app.input.setInvert('h', (e.target as HTMLInputElement).checked); } }),
-        ' Odwróć obrót w poziomie'),
-      h('label', { class: 'lg-check' },
-        h('input', { type: 'checkbox', checked: this.app.input.invert.v, onchange: (e: Event) => { this.app.input.setInvert('v', (e.target as HTMLInputElement).checked); } }),
-        ' Odwróć obrót w pionie'),
-      h('label', { class: 'lg-check' },
-        h('input', { type: 'checkbox', checked: this.app.input.panInvert.h, onchange: (e: Event) => { this.app.input.setPanInvert('h', (e.target as HTMLInputElement).checked); } }),
-        ' Odwróć przesuwanie w poziomie'),
-      h('label', { class: 'lg-check' },
-        h('input', { type: 'checkbox', checked: this.app.input.panInvert.v, onchange: (e: Event) => { this.app.input.setPanInvert('v', (e.target as HTMLInputElement).checked); } }),
-        ' Odwróć przesuwanie w pionie'),
+      h('h3', null, 'Klawisze'),
       h('ul', { class: 'keys' },
         h('li', null, h('kbd', null, 'lewy'), ' obrót, ', h('kbd', null, 'prawy'), '/', h('kbd', null, 'Shift'), ' przesuwanie, ', h('kbd', null, 'kółko'), ' zoom do kursora'),
         h('li', null, h('kbd', null, 'W A S D'), '/strzałki przesuwanie, ', h('kbd', null, 'Q E'), ' obrót, ', h('kbd', null, 'R F'), ' pochylenie, ', h('kbd', null, '+ −'), ' zoom'),
-        h('li', null, h('kbd', null, 'Home'), ' cała kraina, ', h('kbd', null, 'Esc'), ' odznacz, ', h('kbd', null, '/'), ' szukaj, podwójne kliknięcie: przelot'),
+        h('li', null, h('kbd', null, 'Home'), ' cała kraina, ', h('kbd', null, 'Esc'), ' zamknij lub odznacz, ', h('kbd', null, '/'), ' szukaj'),
+        h('li', null, 'Podwójne kliknięcie budynku: wejście do środka (prefabrykat); kierunki kamery: przycisk „Sterowanie”'),
         h('li', null, 'Dotyk: jeden palec obrót, dwa palce przesuwanie i szczypanie'),
         h('li', null, 'Tura: ', h('kbd', null, 'N'), '/', h('kbd', null, 'P'), ' następny/poprzedni, ', h('kbd', null, '1'), ' ekipa, ', h('kbd', null, '2'), ' remont, ', h('kbd', null, '3'), ' przyjmij, ', h('kbd', null, '0'), ' cofnij, ', h('kbd', null, 'Spacja'), ' auto')));
   }

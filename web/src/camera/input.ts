@@ -1,7 +1,7 @@
 // Mouse, touch and keyboard input for the camera rig.
 import * as THREE from 'three';
 import type { CameraRig } from './rig';
-import { browserStore, dragRotation, keyRotation, panStep, readInvert, readPanInvert, writeInvert, writePanInvert, type PanInvert, type RotateInvert } from './prefs';
+import { browserStore, dragRotation, effectivePan, effectiveRotate, keyRotation, panStep, readFlips, resetFlips, writeFlip, type CameraFlips, type FlipAxis, type PanInvert, type RotateInvert } from './prefs';
 
 export interface InputHooks {
   click(x: number, y: number): void;
@@ -24,21 +24,33 @@ export class CameraInput {
   private keys = new Set<string>();
   private lastPinch = { d: 0, a: 0, mx: 0, my: 0 };
   private vel = { yaw: 0, pitch: 0 };
-  /** per-axis inverted orbit rotation; persisted in localStorage */
-  invert: RotateInvert = readInvert(browserStore());
+  /** per-axis flips relative to the defaults; persisted in localStorage (camera/prefs.ts) */
+  flips: CameraFlips = readFlips(browserStore());
+  /** effective rotation and pan directions, always derived from `flips` */
+  invert: RotateInvert = effectiveRotate(this.flips);
+  panInvert: PanInvert = effectivePan(this.flips);
 
-  setInvert(axis: 'h' | 'v', v: boolean): void {
-    this.invert = { ...this.invert, [axis]: v };
-    writeInvert(browserStore(), axis, v);
+  /** Flip one axis; applies at once to the live controller (and stops any inertia of the old direction). */
+  setFlip(axis: FlipAxis, v: boolean): void {
+    this.flips = { ...this.flips, [axis]: v };
+    writeFlip(browserStore(), axis, v);
+    this.applyFlips();
   }
 
-  /** per-axis inverted drag panning; persisted in localStorage */
-  panInvert: PanInvert = readPanInvert(browserStore());
-
-  setPanInvert(axis: 'h' | 'v', v: boolean): void {
-    this.panInvert = { ...this.panInvert, [axis]: v };
-    writePanInvert(browserStore(), axis, v);
+  resetFlips(): void {
+    this.flips = resetFlips(browserStore());
+    this.applyFlips();
   }
+
+  private applyFlips(): void {
+    this.invert = effectiveRotate(this.flips);
+    this.panInvert = effectivePan(this.flips);
+    this.vel = { yaw: 0, pitch: 0 };
+    this.rig.goal = { ...this.rig.cur };
+  }
+
+  /** While false (e.g. in the prefab view) the map camera ignores pointer and keyboard input. */
+  enabled = true;
 
   constructor(private el: HTMLElement, private rig: CameraRig, private hooks: InputHooks) {
     el.addEventListener('pointerdown', this.onDown);
@@ -61,6 +73,7 @@ export class CameraInput {
   private local(e: PointerEvent) { const r = this.el.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }
 
   private onDown = (e: PointerEvent) => {
+    if (!this.enabled) return;
     this.el.setPointerCapture(e.pointerId);
     const p = this.local(e);
     this.pointers.set(e.pointerId, p);
@@ -133,6 +146,7 @@ export class CameraInput {
 
   private onWheel = (e: WheelEvent) => {
     e.preventDefault();
+    if (!this.enabled) return;
     const dy = e.deltaMode === 1 ? e.deltaY * 30 : e.deltaY;
     const factor = Math.exp(Math.max(-300, Math.min(300, dy)) * 0.0018);
     this.rig.zoomAt(factor, this.ground(e.offsetX, e.offsetY));
@@ -145,8 +159,9 @@ export class CameraInput {
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const k = e.key.toLowerCase();
-    if (k === 'home') { e.preventDefault(); this.hooks.home(); return; }
     if (k === 'escape') { this.hooks.escape(); return; }
+    if (!this.enabled) return;
+    if (k === 'home') { e.preventDefault(); this.hooks.home(); return; }
     if (['w', 'a', 's', 'd', 'q', 'e', 'r', 'f', '+', '=', '-', '_', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'pageup', 'pagedown'].includes(k)) {
       if (k.startsWith('arrow') || k.startsWith('page')) e.preventDefault();
       this.keys.add(k);

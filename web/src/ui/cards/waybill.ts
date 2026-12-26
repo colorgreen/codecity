@@ -2,7 +2,7 @@
 import type { App } from '../../app/app';
 import { h } from '../dom';
 import { facts, link, section } from '../panel';
-import { bLink, methodChip, schemaBlock } from './common';
+import { bLink, methodChip, shapeBlock } from './common';
 
 export function waybillCard(app: App, routeId: string): boolean {
   const idx = app.idx!, r = idx.route(routeId);
@@ -11,7 +11,7 @@ export function waybillCard(app: App, routeId: string): boolean {
   const g = idx.gates.get(r.gateId);
   const ri = idx.routeIndex.get(r.id)!;
   const others = idx.routesOfEndpoint(r.endpointId).filter((x) => x !== ri);
-  const following = app.follow === ri;
+  const following = app.follow === r.id;
   const content: (Node | null)[] = [
     h('p', { class: 'waybill-head' }, e ? methodChip(e.ep.method) : null, ' ', h('span', { class: 'mono' }, e?.ep.path ?? r.endpointId)),
     facts([
@@ -21,15 +21,15 @@ export function waybillCard(app: App, routeId: string): boolean {
       ['Wołających', e ? String(e.ep.callers.length) : null],
     ]),
     section('Ładunek', h('div', { class: 'cargo-pair' },
-      schemaBlock(app, r.cargo.request, 'Tam (żądanie)'), schemaBlock(app, r.cargo.response, 'Z powrotem (odpowiedź)'))),
-    h('p', { class: 'muted small' }, 'Wóz ze skrzynią wiezie żądanie do bramy, wóz z workiem wraca z odpowiedzią.'),
+      shapeBlock(app, r.cargo?.request ?? null, 'Tam (żądanie)'), shapeBlock(app, r.cargo?.response ?? null, 'Z powrotem (odpowiedź)'))),
+    h('p', { class: 'muted small' }, 'Wóz wiezie żądanie do bramy i wraca z odpowiedzią; ładunek na wozie pokazuje rodzaj danych (spichlerz: encja, skrzynie: schemat, biblioteczka: typ), pusty wóz nie wiezie danych.'),
     h('div', { class: 'row-btns' },
       h('button', { class: 'btn' + (following ? ' active' : ''), type: 'button', 'aria-pressed': String(following),
-        onclick: () => (following ? (app.follow = null, app.sync()) : app.startFollow(ri)) }, following ? 'Przestań jechać za wozem' : 'Jedź za wozem'),
+        onclick: () => (following ? (app.follow = null, app.sync()) : app.startFollow(r.id)) }, following ? 'Przestań jechać za wozem' : 'Jedź za wozem'),
       e ? h('button', { class: 'btn', type: 'button', onclick: () => app.select({ t: 'ep', id: e.ep.id }) }, 'Furtka w bramie') : null),
   ];
   if (others.length) content.push(section(`Ta sama furtka woła też (${others.length})`, h('ul', { class: 'links' },
     ...others.map((o) => h('li', null, link(idx.building(app.world!.routes[o].fromBuildingId)?.path ?? '?', () => app.select({ t: 'r', id: app.world!.routes[o].id })))))));
-  app.panel.show('List przewozowy', e ? `${e.ep.method} ${e.ep.path}` : r.id, ...content);
+  app.panel.show('Droga · list przewozowy', e ? `${e.ep.method} ${e.ep.path}` : r.id, ...content);
   return true;
 }

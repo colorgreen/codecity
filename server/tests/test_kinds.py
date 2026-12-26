@@ -41,6 +41,20 @@ class OrderIn(BaseModel):
 class OrderOut(BaseModel):
     id: int
 ''',
+    "backend/app/models/ledger.py": '''from sqlalchemy.orm import DeclarativeBase
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class Entry(Base):
+    __tablename__ = "entries"
+
+
+def balance(db):
+    return db.query(Entry).count()
+''',
     "backend/app/services/order_service.py": "def total(items):\n    return sum(items)\n",
     "backend/app/repositories/order_repo.py": "def find(db, i):\n    return db.get(i)\n",
     "backend/app/billing_gateway.py": "import requests\n\n\ndef charge(x):\n    return requests.post('u', json=x)\n",
@@ -63,6 +77,7 @@ class OrderOut(BaseModel):
     "frontend/src/api.ts": "export function load() {\n  return fetch('/api/orders')\n}\n",
     "frontend/src/types.ts": "export interface Order {\n  id: number\n}\n",
     "frontend/src/shapes.ts": "export type Row = { id: number }\n",
+    "frontend/src/types/money.ts": "export type Money = { amount: number }\nexport const ZERO = 0\n",
     "frontend/src/lib/format.ts": "export function fmt(x: number) {\n  return String(x)\n}\n",
     # ops
     "ops/deploy.sh": "echo hi\n",
@@ -72,8 +87,7 @@ EXPECTED = {
     "backend/app/__init__.py": "other",
     "backend/app/main.py": "entry",
     "backend/app/api/orders.py": "controller",
-    "backend/app/models/order.py": "model",
-    "backend/app/shapes.py": "schema",
+    "backend/app/models/ledger.py": "repository",
     "backend/app/services/order_service.py": "service",
     "backend/app/repositories/order_repo.py": "repository",
     "backend/app/billing_gateway.py": "integration",
@@ -92,8 +106,7 @@ EXPECTED = {
     "frontend/src/hooks/useOrders.ts": "hook",
     "frontend/src/state/cart.ts": "store",
     "frontend/src/api.ts": "client",
-    "frontend/src/types.ts": "types",
-    "frontend/src/shapes.ts": "types",
+    "frontend/src/types/money.ts": "util",
     "frontend/src/lib/format.ts": "util",
     "ops/deploy.sh": "infra",
 }
@@ -130,6 +143,18 @@ class KindsTest(unittest.TestCase):
             for path, kind in EXPECTED.items():
                 self.assertEqual(by[path]["kind"], kind, path)
             self.assertEqual(set(EXPECTED.values()), set(cfg.BUILDING_KINDS))
+            self.assertEqual(len(cfg.BUILDING_KINDS), 17)
+            for gone in ("model", "schema", "types"):
+                self.assertNotIn(gone, cfg.BUILDING_KINDS)
+            # data-only files are shapes, not buildings
+            for path in ("backend/app/models/order.py", "backend/app/shapes.py", "frontend/src/types.ts",
+                         "frontend/src/shapes.ts"):
+                self.assertNotIn(path, by)
+            kinds = {(s["file"], s["name"]): s["kind"] for s in w["shapes"]}
+            self.assertEqual(kinds[("backend/app/models/order.py", "Order")], "entity")
+            self.assertEqual(kinds[("backend/app/shapes.py", "OrderIn")], "schema")
+            self.assertEqual(kinds[("frontend/src/types.ts", "Order")], "type")
+            self.assertEqual(kinds[("frontend/src/types/money.ts", "Money")], "type")   # shapes of a building too
             for b in w["buildings"]:
                 self.assertIn(b["kind"], cfg.BUILDING_KINDS)
                 self.assertIn(b["size"], (1, 2, 3, 4))
@@ -158,11 +183,11 @@ class KindsTest(unittest.TestCase):
             self.assertEqual(after["backend/app/helpers.py"]["kind"], "security")     # first rule wins
             self.assertEqual(after["frontend/src/pages/OrdersPage.tsx"]["kind"], "security")
             self.assertEqual(after["backend/app/config.py"]["kind"], "job")
-            self.assertEqual(after["frontend/src/types.ts"]["kind"], before["frontend/src/types.ts"]["kind"])
+            self.assertEqual(after["frontend/src/lib/format.ts"]["kind"], before["frontend/src/lib/format.ts"]["kind"])
             self.assertEqual(set(after), set(before))
             for path, b in before.items():
-                self.assertEqual({k: after[path][k] for k in ("id", "x", "z", "w", "d", "districtId", "size")},
-                                 {k: b[k] for k in ("id", "x", "z", "w", "d", "districtId", "size")}, path)
+                self.assertEqual({k: after[path][k] for k in ("id", "x", "z", "w", "d", "areaId", "size")},
+                                 {k: b[k] for k in ("id", "x", "z", "w", "d", "areaId", "size")}, path)
 
     def test_unknown_role_kind_is_a_config_error(self):
         with TempDir() as root:

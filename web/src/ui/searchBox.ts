@@ -1,10 +1,10 @@
-// Search box: finds buildings, gates, endpoints, entities and schemas and flies to them.
+// Search box: finds buildings, estates, gates, endpoints and data shapes and flies to them.
 import type { App } from '../app/app';
 import { search, typeLabel, type SearchHit } from '../logic/search';
 import { h } from './dom';
 import type { SelType } from '../app/state';
 
-const SEL_OF: Record<SearchHit['type'], SelType> = { building: 'b', gate: 'g', endpoint: 'ep', entity: 'en', schema: 'sc' };
+const SEL_OF: Record<SearchHit['type'], SelType> = { building: 'b', area: 'a', gate: 'g', endpoint: 'ep', shape: 'sh' };
 
 export class SearchBox {
   el: HTMLElement;
@@ -15,7 +15,7 @@ export class SearchBox {
 
   constructor(private app: App) {
     this.input = h('input', {
-      type: 'search', class: 'search-in', placeholder: 'Szukaj: plik, brama, endpoint, encja…  ( / )', 'aria-label': 'Szukaj na mapie',
+      type: 'search', class: 'search-in', placeholder: 'Szukaj: plik, osiedle, endpoint, ładunek…  ( / )', 'aria-label': 'Szukaj na mapie',
       autocomplete: 'off', role: 'combobox', 'aria-expanded': 'false', 'aria-controls': 'search-list',
       oninput: () => this.run(), onkeydown: (e: Event) => this.key(e as KeyboardEvent), onfocus: () => this.run(),
     });

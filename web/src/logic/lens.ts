@@ -2,12 +2,13 @@
 import type { Building, BuildingKind } from '../types';
 import { KIND_INFO, KINDS } from './kinds';
 
-export type Lens = 'kind' | 'complexity' | 'size' | 'activity';
+export type Lens = 'kind' | 'complexity' | 'size' | 'activity' | 'shared';
 export const LENSES: { id: Lens; label: string }[] = [
   { id: 'kind', label: 'Rodzaj' },
   { id: 'complexity', label: 'Złożoność' },
   { id: 'size', label: 'Rozmiar' },
   { id: 'activity', label: 'Aktywność' },
+  { id: 'shared', label: 'Współdzielenie' },
 ];
 
 /** Lens colour of each kind (the model's dominant accent); the models themselves keep their own palettes. */
@@ -32,6 +33,7 @@ export const RAMPS: Record<Exclude<Lens, 'kind'>, [number, number, number]> = {
   complexity: [0x5cb85c, 0xf0c040, 0xd9433a],
   size: [0xd8e6f0, 0x6a9fd0, 0x23407a],
   activity: [0xb9b4ad, 0xc77dd6, 0x7b1fa2],
+  shared: [0xd7d2c8, 0xf0b429, 0xc2410c],
 };
 
 /** Normalised value 0..1 a building gets under a lens. */
@@ -40,6 +42,7 @@ export function lensValue(b: Building, lens: Lens): number {
     case 'complexity': return Math.min(1, Math.max(0, (b.maxCc - 1) / 19)); // 1 .. 20+
     case 'size': return Math.min(1, Math.log10(1 + b.nloc) / Math.log10(1201)); // 0 .. 1200 lines
     case 'activity': return Math.min(1, Math.sqrt(b.churn / 20)); // 0 .. 20 commits
+    case 'shared': return Math.min(1, (b.usedBy?.length ?? 0) / 5); // 0 .. 5+ estates
     default: return 0;
   }
 }
@@ -53,6 +56,7 @@ export const LENS_LEGEND: Record<Exclude<Lens, 'kind'>, [string, string]> = {
   complexity: ['CC ≤ 1', 'CC ≥ 20'],
   size: ['0 linii', '1200+ linii'],
   activity: ['0 commitów', '20+ commitów (60 dni)'],
+  shared: ['tylko swoje osiedle', '5+ osiedli'],
 };
 
 export function toCss(c: number): string { return '#' + c.toString(16).padStart(6, '0'); }

@@ -3,7 +3,9 @@ import type { App } from '../../app/app';
 import { buildingCard } from './building';
 import { gateCard } from './gate';
 import { waybillCard } from './waybill';
-import { entityCard, schemaCard } from './entity';
+import { shapeCard } from './shape';
+import { areaCard } from './area';
+import { streetCard } from './street';
 import { eventCard, smellCard } from './event';
 import { groupCard, overviewCard, stepCard } from './turnCards';
 
@@ -14,8 +16,9 @@ export function showCard(app: App): void {
       : s.t === 'g' ? gateCard(app, s.id, null)
         : s.t === 'ep' ? gateCard(app, app.idx!.endpoints.get(s.id)?.gate.id ?? '', s.id)
           : s.t === 'r' ? waybillCard(app, s.id)
-            : s.t === 'en' ? entityCard(app, s.id)
-              : s.t === 'sc' ? schemaCard(app, s.id)
+            : s.t === 'sh' ? shapeCard(app, s.id)
+              : s.t === 'a' ? areaCard(app, s.id)
+                : s.t === 'st' ? streetCard(app, s.id, s.ids)
                 : s.t === 'ev' ? eventCard(app, s.id)
                   : s.t === 'sm' ? smellCard(app, s.id)
                     : groupCard(app, s.ids ?? []);

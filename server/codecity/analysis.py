@@ -15,7 +15,9 @@ except Exception:  # noqa: BLE001 - any import problem = fallback
     lizard = None
     HAVE_LIZARD = False
 
-ANALYZER_VERSION = f"10{'L' if HAVE_LIZARD else 'F'}"
+ANALYZER_NUMBER = "11"
+ANALYZER_VERSION = f"{ANALYZER_NUMBER}{'L' if HAVE_LIZARD else 'F'}"
+ANALYZER_VERSIONS = [ANALYZER_NUMBER + "L", ANALYZER_NUMBER + "F"]     # current results (with / without lizard)
 
 PY_EXT = {".py"}
 TS_EXT = {".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"}
@@ -95,10 +97,11 @@ def analyze_blob(path: str, data: bytes, metrics: bool = True) -> dict:
                                                   "metrics": "none"}
     lang = lang_of(path)
     res["lang"] = lang
+    name = path.rsplit("/", 1)[-1]
     if lang == "py":
-        res["py"] = analyze_py.analyze(source)
+        res["py"] = analyze_py.analyze(source, name)
     elif lang == "ts":
-        res["ts"] = analyze_ts.analyze(source)
+        res["ts"] = analyze_ts.analyze(source, name)
     return res
 
 

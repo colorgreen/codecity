@@ -1,13 +1,24 @@
-// City and district name labels as a DOM overlay, decluttered so they never overlap.
+// City and estate name labels as a DOM overlay. Level of detail follows the estate tree (district names from far,
+// estate names at medium distance, mini-estate names close up) and labels are decluttered so they never overlap.
+// A label is clickable: it selects its estate.
 import type { Stage } from '../scene/stage';
 import type { World } from '../types';
 import { WALL_H } from '../scene/cities';
+import { areaLabelWanted, areaLevel } from '../logic/areas';
+import { plotTop } from '../scene/areas';
 
-interface Label { el: HTMLDivElement; x: number; y: number; z: number; prio: number; rect?: { x: number; z: number; w: number; d: number }; minPx: number }
+interface Label {
+  el: HTMLElement; x: number; y: number; z: number; prio: number; depth: number; areaId: string | null;
+  rect?: { x: number; z: number; w: number; d: number };
+}
+type Box = { x0: number; y0: number; x1: number; y1: number };
 
 export class LabelOverlay {
   el: HTMLDivElement;
   private labels: Label[] = [];
+  onPick: (areaId: string) => void = () => {};
+  /** area whose label is shown as selected */
+  selected: string | null = null;
 
   constructor(host: HTMLElement, private stage: Stage) {
     this.el = document.createElement('div');
@@ -23,39 +34,55 @@ export class LabelOverlay {
       el.className = 'lbl city role-' + c.role;
       el.textContent = c.name;
       this.el.append(el);
-      this.labels.push({ el, x: c.rect.x + c.rect.w / 2, y: WALL_H + 9, z: c.rect.z, prio: 2, minPx: 0 });
+      this.labels.push({ el, x: c.rect.x + c.rect.w / 2, y: WALL_H + 9, z: c.rect.z, prio: 9, depth: -1, areaId: null });
     }
-    for (const d of world.districts) {
-      const el = document.createElement('div');
-      el.className = 'lbl district';
-      el.textContent = d.name;
+    for (const a of world.areas) {
+      const lvl = areaLevel(a.depth);
+      const el = document.createElement('button');
+      el.type = 'button';
+      el.className = `lbl area lvl-${lvl}${a.central ? ' central' : ''}`;
+      el.textContent = a.name;
+      el.title = `${a.path || a.name} · kliknij, żeby zaznaczyć`;
+      el.addEventListener('click', (e) => { e.stopPropagation(); this.onPick(a.id); });
       this.el.append(el);
-      this.labels.push({ el, x: d.rect.x + d.rect.w / 2, y: 0.5, z: d.rect.z + d.rect.d - 1.2, prio: 1, rect: d.rect, minPx: 110 });
+      // districts sign at their back (north) edge, estates in their middle (or near the back edge when they hold
+      // sub-estates, so the name does not land between the sub-estate signs), mini estates at their front edge
+      const nested = world.areas.some((x) => x.parentId === a.id);
+      const z = lvl === 'district' ? a.rect.z + 0.6 : lvl === 'estate' ? (nested ? a.rect.z + 1.2 : a.rect.z + a.rect.d / 2) : a.rect.z + a.rect.d - 0.6;
+      this.labels.push({ el, x: a.rect.x + a.rect.w / 2, y: plotTop(a.depth) + 0.3, z, prio: 8 - Math.min(3, a.depth), depth: a.depth, areaId: a.id, rect: a.rect });
     }
   }
 
-  update(obstacles: { x0: number; y0: number; x1: number; y1: number }[] = []): void {
-    const placed: { x0: number; y0: number; x1: number; y1: number }[] = [];
-    // at street level district names would show through walls: hide them
+  update(obstacles: Box[] = []): void {
+    const placed: Box[] = [];
+    // at street level estate names would show through walls: only districts remain
     const low = this.stage.rig.cur.pitch > 1.2;
+    const host = this.el.getBoundingClientRect();
+    const viewPx = Math.hypot(host.width, host.height);
     const vis = this.labels
       .map((l) => ({ l, p: this.stage.project(l.x, l.y, l.z) }))
-      .filter(({ l, p }) => p.visible && (!l.rect || (!low && this.stage.screenSize(l.rect) >= l.minPx)))
-      .sort((a, b) => b.l.prio - a.l.prio || a.p.depth - b.p.depth);
+      .filter(({ l, p }) => p.visible && (!l.rect || ((!low || l.depth === 0) && areaLabelWanted(l.depth, this.stage.screenSize(l.rect), viewPx))))
+      .sort((a, b) => Number(b.l.areaId === this.selected) - Number(a.l.areaId === this.selected) || b.l.prio - a.l.prio || a.p.depth - b.p.depth);
     const shown = new Set<Label>();
+    const hits = (box: Box, list: Box[]) => list.some((b) => b.x0 < box.x1 && b.x1 > box.x0 && b.y0 < box.y1 && b.y1 > box.y0);
     for (const { l, p } of vis) {
-      const w = (l.el.textContent?.length ?? 4) * (l.prio === 2 ? 9.5 : 7) + 18;
-      const hgt = l.prio === 2 ? 26 : 20;
-      const hits = (box: { x0: number; y0: number; x1: number; y1: number }, list: typeof placed) =>
-        list.some((b) => b.x0 < box.x1 && b.x1 > box.x0 && b.y0 < box.y1 && b.y1 > box.y0);
+      const city = l.depth < 0;
+      const w = (l.el.textContent?.length ?? 4) * (city ? 9.5 : l.depth === 0 ? 7.6 : 6.6) + 18;
+      const hgt = city ? 26 : l.depth === 0 ? 22 : 19;
       let box = { x0: p.sx - w / 2, y0: p.sy - hgt, x1: p.sx + w / 2, y1: p.sy };
-      // city names step upwards out of the way of bubbles; district names just hide
-      for (let k = 0; l.prio === 2 && k < 4 && hits(box, obstacles); k++) box = { ...box, y0: box.y0 - 22, y1: box.y1 - 22 };
-      if (hits(box, placed) || (l.prio === 1 && hits(box, obstacles))) continue;
-      placed.push(box);
+      // city names step upwards out of the way of bubbles; estate names just hide
+      for (let k = 0; city && k < 4 && hits(box, obstacles); k++) box = { ...box, y0: box.y0 - 22, y1: box.y1 - 22 };
+      if (hits(box, placed) || (!city && hits(box, obstacles))) continue;
+      placed.push({ x0: box.x0 - 3, y0: box.y0 - 2, x1: box.x1 + 3, y1: box.y1 + 2 });
       shown.add(l);
       l.el.style.transform = `translate(${p.sx.toFixed(1)}px, ${box.y1.toFixed(1)}px)`;
     }
-    for (const l of this.labels) l.el.classList.toggle('hidden', !shown.has(l));
+    for (const l of this.labels) {
+      l.el.classList.toggle('hidden', !shown.has(l));
+      if (l.areaId) l.el.classList.toggle('on', l.areaId === this.selected);
+    }
   }
+
+  /** Ids of the estates whose names are visible now (for tests and checks). */
+  visibleAreas(): string[] { return this.labels.filter((l) => l.areaId && !l.el.classList.contains('hidden')).map((l) => l.areaId!); }
 }

@@ -6,6 +6,9 @@ import { BuildingLayer } from './buildings';
 import { CityLayer, TILE_H } from './cities';
 import { RoadLayer } from './roads';
 import { CartLayer } from './carts';
+import { AreaLayer } from './areas';
+import { StreetLayer, type StreetItem } from './streets';
+import { SharedLayer } from './shared';
 import { ScaffoldLayer } from './scaffold';
 import { MarkerLayer } from './markers';
 import { buildTerrain } from './terrain';
@@ -15,7 +18,12 @@ export type Pick =
   | { type: 'building'; building: Building; point: THREE.Vector3 }
   | { type: 'gate'; gate: Gate; point: THREE.Vector3 }
   | { type: 'route'; route: Route; point: THREE.Vector3; via: 'cart' | 'road' }
+  | { type: 'street'; item: StreetItem; point: THREE.Vector3 }
+  | { type: 'area'; areaId: string; point: THREE.Vector3 }
   | { type: 'ground'; point: THREE.Vector3 };
+
+/** What the pointer hovers: a building (index), a road or a street. */
+export type Hover = { type: 'building'; bi: number } | { type: 'route'; id: string } | { type: 'street'; id: string } | null;
 
 export class WebGLUnavailable extends Error {}
 
@@ -30,6 +38,10 @@ export class Stage {
   carts!: CartLayer;
   scaffold!: ScaffoldLayer;
   markers!: MarkerLayer;
+  areas!: AreaLayer;
+  streets!: StreetLayer;
+  shared!: SharedLayer;
+  private routeList: Route[] = [];
   private worldGroup = new THREE.Group();
   private ray = new THREE.Raycaster();
   private dirty = true;
@@ -84,23 +96,28 @@ export class Stage {
     this.sun.color.setHex(theme.sunColor);
     this.sun.intensity = theme.sun;
     this.worldGroup.add(buildTerrain(world, theme));
-    this.cities = new CityLayer(world.cities, world.districts, world.gates, theme, world.routes);
+    this.cities = new CityLayer(world.cities, world.gates, theme, world.routes);
+    this.areas = new AreaLayer(world.areas, theme, world.routes);
+    this.shared = new SharedLayer(world.buildings, theme);
+    this.streets = new StreetLayer(theme);
+    this.routeList = world.routes;
     this.buildings = new BuildingLayer(world.buildings, theme);
     this.decorAt = 0;
     this.buildings.group.position.y = TILE_H;
     this.buildingList = world.buildings;
     this.roads = new RoadLayer(world.routes, theme);
-    this.carts = new CartLayer(world.routes);
+    this.carts = new CartLayer();
     this.scaffold = new ScaffoldLayer(world.buildings, this.reducedMotion);
     this.markers = new MarkerLayer(world.buildings);
-    this.worldGroup.add(this.cities.group, this.buildings.group, this.roads.group, this.carts.group, this.scaffold.group, this.markers.group);
+    this.worldGroup.add(this.cities.group, this.areas.group, this.shared.group, this.buildings.group, this.roads.group, this.streets.group,
+      this.carts.group, this.scaffold.group, this.markers.group);
     this.rig.setBounds(world.bounds);
     this.wake();
   }
 
   private unload(): void {
     if (!this.buildings) return;
-    for (const l of [this.buildings, this.cities, this.roads, this.carts, this.scaffold, this.markers]) l.dispose();
+    for (const l of [this.buildings, this.cities, this.areas, this.shared, this.streets, this.roads, this.carts, this.scaffold, this.markers]) l.dispose();
     this.worldGroup.traverse((o) => {
       const m = o as THREE.Mesh;
       if (m.isMesh) { m.geometry?.dispose(); }
@@ -144,40 +161,66 @@ export class Stage {
     if (key !== this.lastViewKey) { this.lastViewKey = key; for (const f of this.onView) f(); }
   };
 
-  /** Pick the object under a canvas pixel. Gates win over carts, carts over buildings, buildings over roads. */
-  pick(x: number, y: number): Pick | null {
+  private rayAt(x: number, y: number): void {
     const w = this.host.clientWidth, h = this.host.clientHeight;
     this.ray.setFromCamera(new THREE.Vector2((x / w) * 2 - 1, -(y / h) * 2 + 1), this.camera);
-    const targets: THREE.Object3D[] = [this.cities.group, this.carts.body, this.carts.crate, this.carts.sack, ...this.buildings.meshes, this.roads.mesh];
-    const hits = this.ray.intersectObjects(targets, true);
+  }
+
+  /**
+   * Pick the object under a canvas pixel. Gates win over carts, carts over buildings, buildings over streets,
+   * streets over roads and roads over estate plots.
+   */
+  pick(x: number, y: number): Pick | null {
+    this.rayAt(x, y);
+    const street = this.streets.pickMesh;
+    const targets: THREE.Object3D[] = [...this.cities.pickables, ...this.carts.meshes, ...this.buildings.meshes, this.roads.pick, this.areas.plots, ...(street ? [street] : [])];
+    const hits = this.ray.intersectObjects(targets, false);
     let best: Pick | null = null;
     let bestRank = 99;
-    for (const hit of hits.slice(0, 12)) {
+    for (const hit of hits.slice(0, 16)) {
       const gate = this.cities.gateOf(hit);
       if (gate && bestRank > 0) { best = { type: 'gate', gate, point: hit.point }; bestRank = 0; continue; }
-      const cart = this.carts.routeOf(hit);
-      if (cart && bestRank > 1) { best = { type: 'route', route: cart, point: hit.point, via: 'cart' }; bestRank = 1; continue; }
+      const cart = this.carts.ownerOf(hit);
+      if (cart && bestRank > 1) {
+        const route = cart.type === 'route' ? this.routeList.find((r) => r.id === cart.id) : undefined;
+        const item = cart.type === 'street' ? this.streets.items.find((i) => i.id === cart.id) : undefined;
+        if (route) { best = { type: 'route', route, point: hit.point, via: 'cart' }; bestRank = 1; continue; }
+        if (item) { best = { type: 'street', item, point: hit.point }; bestRank = 1; continue; }
+      }
       const bi = this.buildings.ownerOf(hit);
       if (bi >= 0 && bestRank > 2) { best = { type: 'building', building: this.buildingList[bi], point: hit.point }; bestRank = 2; continue; }
+      const it = this.streets.itemOf(hit);
+      if (it && bestRank > 3) { best = { type: 'street', item: it, point: hit.point }; bestRank = 3; continue; }
       const road = this.roads.routeOf(hit);
-      if (road && bestRank > 3) { best = { type: 'route', route: road, point: hit.point, via: 'road' }; bestRank = 3; }
+      if (road && bestRank > 4) { best = { type: 'route', route: road, point: hit.point, via: 'road' }; bestRank = 4; continue; }
+      const area = this.areas.areaOf(hit);
+      if (area && bestRank > 5) { best = { type: 'area', areaId: area, point: hit.point }; bestRank = 5; }
       if (best && hit.distance > hits[0].distance + 30) break;
     }
     if (best) return best;
-    const g = this.rig.groundAt((x / w) * 2 - 1, -(y / h) * 2 + 1);
+    const g = this.rig.groundAt((x / this.host.clientWidth) * 2 - 1, -(y / this.host.clientHeight) * 2 + 1);
     return g ? { type: 'ground', point: g } : null;
   }
 
-  buildingList: Building[] = [];
-
-  /** Index of the building under a canvas pixel (buildings only, for hover), or -1. */
-  pickBuilding(x: number, y: number): number {
-    if (!this.buildings) return -1;
-    const w = this.host.clientWidth, h = this.host.clientHeight;
-    this.ray.setFromCamera(new THREE.Vector2((x / w) * 2 - 1, -(y / h) * 2 + 1), this.camera);
-    const hit = this.ray.intersectObjects(this.buildings.meshes, false)[0];
-    return hit ? this.buildings.ownerOf(hit) : -1;
+  /** Hover target under a canvas pixel: buildings first, then streets, then roads. */
+  pickHover(x: number, y: number): Hover {
+    if (!this.buildings) return null;
+    this.rayAt(x, y);
+    const street = this.streets.pickMesh;
+    const hits = this.ray.intersectObjects([...this.buildings.meshes, this.roads.pick, ...(street ? [street] : [])], false);
+    let best: Hover = null, rank = 9;
+    for (const hit of hits.slice(0, 8)) {
+      const bi = this.buildings.ownerOf(hit);
+      if (bi >= 0) { if (rank > 0) { best = { type: 'building', bi }; rank = 0; } continue; }
+      const it = this.streets.itemOf(hit);
+      if (it && rank > 1) { best = { type: 'street', id: it.id }; rank = 1; continue; }
+      const r = this.roads.routeOf(hit);
+      if (r && rank > 2) { best = { type: 'route', id: r.id }; rank = 2; }
+    }
+    return best;
   }
+
+  buildingList: Building[] = [];
 
   /** World point to canvas pixels. */
   project(x: number, y: number, z: number): { sx: number; sy: number; visible: boolean; depth: number } {

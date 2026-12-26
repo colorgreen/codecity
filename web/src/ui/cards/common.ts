@@ -2,7 +2,8 @@
 import type { App } from '../../app/app';
 import { h } from '../dom';
 import { link } from '../panel';
-import type { Change } from '../../types';
+import type { Change, Shape, ShapeKind } from '../../types';
+import { LEVEL_NAME, areaLevel } from '../../logic/areas';
 
 export function bLink(app: App, id: string | null | undefined, label?: string): HTMLElement {
   const b = app.idx!.building(id);
@@ -10,19 +11,50 @@ export function bLink(app: App, id: string | null | undefined, label?: string): 
   return link(label ?? b.path, () => app.select({ t: 'b', id: b.id }), b.path, 'path');
 }
 
+/** Link to an estate, labelled with its breadcrumb. */
+export function aLink(app: App, id: string | null | undefined, label?: string): HTMLElement {
+  const a = app.idx!.area(id);
+  if (!a) return h('span', { class: 'muted' }, label ?? 'poza osiedlem');
+  return link(label ?? app.idx!.tree.label(a.id), () => app.select({ t: 'a', id: a.id }), `${LEVEL_NAME[areaLevel(a.depth)]} ${a.path}`, 'area-link');
+}
+
 export function linkList(app: App, ids: string[], empty = 'brak'): HTMLElement {
   if (!ids.length) return h('p', { class: 'muted' }, empty);
   return h('ul', { class: 'links' }, ...ids.map((id) => h('li', null, bLink(app, id))));
 }
 
-export function schemaBlock(app: App, id: string | null, role: string): HTMLElement {
-  if (!id) return h('div', { class: 'cargo empty' }, h('h4', null, role), h('p', { class: 'muted' }, 'bez ładunku'));
-  const s = app.idx!.schemas.get(id);
-  if (!s) return h('div', { class: 'cargo' }, h('h4', null, role), h('p', { class: 'muted' }, id));
-  return h('div', { class: 'cargo' },
-    h('h4', null, role, ': ', link(s.name, () => app.select({ t: 'sc', id: s.id }), 'Pokaż schemat ' + s.name)),
-    h('table', { class: 'fields' }, h('tbody', null, ...s.fields.map((f) => h('tr', null,
-      h('td', { class: 'mono' }, f.name + (f.optional ? '?' : '')), h('td', { class: 'mono muted' }, f.type))))));
+export const SHAPE_KIND: Record<ShapeKind, string> = { entity: 'encja', schema: 'schemat', type: 'typ' };
+export const SHAPE_ICON: Record<ShapeKind, string> = { entity: 'entity', schema: 'schema', type: 'type' };
+
+export function shapeChip(kind: ShapeKind): HTMLElement { return h('span', { class: 'chip shape-' + kind }, SHAPE_KIND[kind] ?? kind); }
+
+/** Fields of a shape: name, type, optional, key flags. */
+export function fieldTable(s: Pick<Shape, 'fields'>): HTMLElement {
+  if (!s.fields.length) return h('p', { class: 'muted small' }, 'brak pól');
+  return h('table', { class: 'fields' }, h('tbody', null, ...s.fields.map((f) => h('tr', null,
+    h('td', { class: 'mono' }, f.name, f.optional ? h('span', { class: 'opt', title: 'opcjonalne' }, '?') : null),
+    h('td', { class: 'mono muted' }, f.type),
+    h('td', { class: 'keys-col' }, f.pk ? h('span', { class: 'chip ok', title: 'klucz główny' }, 'PK') : null,
+      f.fk ? h('span', { class: 'chip', title: 'klucz obcy' }, 'FK → ' + f.fk) : null)))));
+}
+
+/** A shape as a block: name (link to its card), kind and fields. `role` labels it (e.g. "Żądanie"). */
+export function shapeBlock(app: App, id: string | null, role?: string): HTMLElement {
+  if (!id) return h('div', { class: 'cargo empty' }, role ? h('h4', null, role) : null, h('p', { class: 'muted' }, 'bez ładunku'));
+  const s = app.idx!.shapes.get(id);
+  if (!s) return h('div', { class: 'cargo' }, role ? h('h4', null, role) : null, h('p', { class: 'muted' }, id));
+  return h('div', { class: 'cargo shape-' + s.kind },
+    h('h4', null, role ? role + ': ' : '', link(s.name, () => app.select({ t: 'sh', id: s.id }), 'Karta ładunku ' + s.name), ' ', shapeChip(s.kind)),
+    fieldTable(s));
+}
+
+/** A compact list of shapes as links with their kind. */
+export function shapeLinks(app: App, ids: string[], empty = 'brak ładunków'): HTMLElement {
+  if (!ids.length) return h('p', { class: 'muted' }, empty);
+  return h('ul', { class: 'links shape-links' }, ...ids.map((id) => {
+    const s = app.idx!.shapes.get(id);
+    return h('li', null, s ? shapeChip(s.kind) : null, ' ', link(s?.name ?? id, () => app.select({ t: 'sh', id }), s ? `${s.name} (${s.fields.length} pól)` : id));
+  }));
 }
 
 const STATUS: Record<Change['status'], string> = { added: 'nowy', modified: 'zmieniony', deleted: 'usunięty', renamed: 'przeniesiony', unknown: 'zmiana' };
@@ -32,7 +64,11 @@ export function changeRow(app: App, c: Change): HTMLElement {
     h('span', { class: 'chip' }, STATUS[c.status]), ' ',
     c.buildingId && app.idx!.building(c.buildingId) ? bLink(app, c.buildingId, c.path) : h('span', { class: 'mono' }, c.path),
     ' ', c.additions !== null ? h('span', { class: 'add' }, '+' + c.additions) : null,
-    ' ', c.deletions !== null ? h('span', { class: 'del' }, '−' + c.deletions) : null);
+    ' ', c.deletions !== null ? h('span', { class: 'del' }, '−' + c.deletions) : null,
+    c.shapeIds?.length ? h('div', { class: 'cargo-change' }, h('span', { class: 'muted small' }, 'ładunki: '), ...c.shapeIds.map((id) => {
+      const s = app.idx!.shapes.get(id);
+      return h('span', null, s ? shapeChip(s.kind) : null, ' ', link(s?.name ?? id, () => app.select({ t: 'sh', id })), ' ');
+    })) : null);
 }
 
 export function methodChip(m: string): HTMLElement { return h('span', { class: 'method m-' + m.toLowerCase() }, m); }

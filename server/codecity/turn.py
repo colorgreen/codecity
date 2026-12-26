@@ -21,10 +21,10 @@ _KIND_RULES = (
     ("smell", r"złożon|complex|duplik|duplicat|refaktor|refactor|nazw|naming|czytel|readab"),
 )
 _LAYER_OF_KIND = {
-    **dict.fromkeys(("model", "schema", "repository"), "data"),
+    "repository": "data",
     **dict.fromkeys(("service", "job", "integration", "security", "util", "config", "entry"), "logic"),
     "controller": "api",
-    **dict.fromkeys(("page", "component", "layout", "hook", "store", "client", "types"), "ui"),
+    **dict.fromkeys(("page", "component", "layout", "hook", "store", "client"), "ui"),
 }
 _DATA_PATH = re.compile(r"(^|/)(models?|entities|migrations?|alembic|schema|schemas|db|database)(/|\.py$|$)|"
                         r"\.sql$", re.I)
@@ -114,7 +114,8 @@ class TurnService:
                     events.append(self._review_event(rv, i, f, built))
             changed_ids = {c["buildingId"] for st in steps for c in st["changes"]
                            if c["buildingId"] and c["status"] != "deleted"}
-            events += self._smell_events(built, changed_ids, set())
+            changed_paths = {c["path"] for st in steps for c in st["changes"] if c["status"] != "deleted"}
+            events += self._smell_events(built, changed_ids, set(), changed_paths=changed_paths)
         avg = self.friday.avg_fixup_cost(project.friday_repo) if self.has_friday(project) else None
         return self._with_state(project, pr_id, {"pr": pr, "review": review, "steps": steps, "events": events,
                                                  "budget": {"crews": self.conf.crews, "avgFixupUsd": avg}})
@@ -212,7 +213,8 @@ class TurnService:
                     path = c.get("path") or ""
                     changes.append({"path": path, "buildingId": c.get("buildingId") or built.by_path.get(path),
                                     "status": c.get("status") or "modified", "additions": c.get("additions"),
-                                    "deletions": c.get("deletions")})
+                                    "deletions": c.get("deletions"),
+                                    "shapeIds": list(built.shapes_by_file.get(path, []))})
                 steps.append({"index": i, "title": st.get("title") or f"Etap {i + 1}",
                               "layer": st.get("layer") if st.get("layer") in LAYERS else "other", "changes": changes})
             return steps
@@ -228,7 +230,7 @@ class TurnService:
     # -- events -----------------------------------------------------------------------------------------------------
     def _locate(self, built: BuiltWorld, path):
         bid = built.by_path.get(path) if path else None
-        city = built.details[bid]["cityId"] if bid else None
+        city = built.details[bid]["cityId"] if bid else built.city_of_file.get(path) if path else None
         return bid, city
 
     def _review_event(self, rv, i, f, built) -> dict:
@@ -245,6 +247,7 @@ class TurnService:
                 "kind": classify_kind(f"{title} {f.get('detail') or ''}"),
                 "severity": map_severity(f.get("severity")), "title": title, "detail": f.get("detail") or "",
                 "fix": f.get("fix") or "", "file": path, "line": line, "buildingId": bid, "cityId": city,
+                "shapeIds": list(built.shapes_by_file.get(path, [])) if path else [],
                 "verdict": check.get("verdict"), "evidence": check.get("evidence")}
 
     def _scenario_event(self, e, built) -> dict:
@@ -256,30 +259,39 @@ class TurnService:
         return {"id": e["id"], "source": "scenario", "kind": kind, "severity": sev, "title": e.get("title") or "",
                 "detail": e.get("detail") or "", "fix": e.get("fix") or "", "file": path, "line": e.get("line"),
                 "buildingId": e.get("buildingId") or bid, "cityId": e.get("cityId") or city,
+                "shapeIds": list(built.shapes_by_file.get(path, [])) if path else [],
                 "verdict": e.get("verdict") if e.get("verdict") in ("confirmed", "refuted", "unclear") else None,
                 "evidence": e.get("evidence")}
 
     @staticmethod
-    def _smell_events(built: BuiltWorld, changed: set[str], taken: set[str], cap: int = 12) -> list[dict]:
-        hits = [s for s in built.smells if changed.intersection(s["buildingIds"]) and s["id"] not in taken]
+    def _smell_events(built: BuiltWorld, changed: set[str], taken: set[str], cap: int = 12,
+                      changed_paths: set[str] | None = None) -> list[dict]:
+        changed_paths = changed_paths or set()
+        hits = [s for s in built.smells if (changed.intersection(s["buildingIds"]) or s["file"] in changed_paths)
+                and s["id"] not in taken]
         hits.sort(key=lambda s: (s["severity"] != "bad", -(s.get("value") or 0), s["id"]))
         fixes = {"complexity": "Podziel funkcję na mniejsze kroki.", "size": "Wydziel część pliku do osobnego modułu.",
                  "cycle": "Przenieś wspólny kod do modułu, z którego korzystają oba pliki.",
                  "layer": "Przenieś zapis do warstwy usług.", "coupling": "Komunikuj się przez API zamiast importu."}
         out = []
         for s in hits[:cap]:
-            bid = next(b for b in s["buildingIds"] if b in changed)
+            bid = next((b for b in s["buildingIds"] if b in changed), None)
+            path = built.paths.get(bid) if bid else s["file"]
             out.append({"id": s["id"], "source": "smell",
                         "kind": "smell" if s["kind"] in ("complexity", "size") else "architecture",
                         "severity": s["severity"], "title": s["title"], "detail": s["detail"],
-                        "fix": fixes.get(s["kind"], ""), "file": built.paths.get(bid), "line": s.get("line"),
-                        "buildingId": bid, "cityId": built.details[bid]["cityId"], "verdict": None, "evidence": None})
+                        "fix": fixes.get(s["kind"], ""), "file": path, "line": s.get("line"),
+                        "buildingId": bid,
+                        "cityId": built.details[bid]["cityId"] if bid else built.city_of_file.get(path),
+                        "shapeIds": list(built.shapes_by_file.get(path, [])), "verdict": None, "evidence": None})
         return out
 
 
 def layer_of(path: str, built: BuiltWorld, project) -> str:
     if is_test_path(path):
         return "tests"
+    if path in built.data_only:
+        return "data"              # a data-only file: shapes (cargo), no building
     bid = built.by_path.get(path)
     kind = built.details[bid]["kind"] if bid else None
     comp = None
@@ -306,7 +318,8 @@ def build_steps(changes: list[Change], built: BuiltWorld, project) -> list[dict]
     for c in changes:
         groups.setdefault(layer_of(c.path, built, project), []).append(
             {"path": c.path, "buildingId": built.by_path.get(c.path), "status": c.status,
-             "additions": c.additions, "deletions": c.deletions})
+             "additions": c.additions, "deletions": c.deletions,
+             "shapeIds": list(built.shapes_by_file.get(c.path, []))})
     steps = []
     for layer in LAYERS:
         if layer in groups:

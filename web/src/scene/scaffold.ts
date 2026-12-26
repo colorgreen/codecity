@@ -80,11 +80,11 @@ export class ScaffoldLayer {
   private layout(): void {
     this.order = [];
     const q = new THREE.Quaternion(), m = new THREE.Matrix4(), up = new THREE.Vector3(0, 1, 0);
-    // one crane per district (on its largest site) keeps busy districts readable
+    // one crane per estate (on its largest site) keeps busy estates readable
     const craneOf = new Map<string, number>();
     for (const bi of this.progress.keys()) {
-      const b = this.buildings[bi], cur = craneOf.get(b.districtId);
-      if (cur === undefined || b.w > this.buildings[cur].w) craneOf.set(b.districtId, bi);
+      const b = this.buildings[bi], cur = craneOf.get(b.areaId);
+      if (cur === undefined || b.w > this.buildings[cur].w) craneOf.set(b.areaId, bi);
     }
     let cranes = 0;
     for (const [bi, p] of this.progress) {
@@ -99,7 +99,7 @@ export class ScaffoldLayer {
       // crane at the south-west lot corner, jib over the building
       const H = Math.max(top + s * 0.9, 6) * e, L = Math.max(b.w, b.d) * 1.15 + 1.5;
       q.setFromAxisAngle(up, Math.PI / 4 + (bi % 3) * 0.25 - 0.25);
-      if (craneOf.get(b.districtId) === bi) {
+      if (craneOf.get(b.areaId) === bi) {
         m.compose(new THREE.Vector3(b.x - 0.5, TILE_H, b.z + b.d + 0.5), q, new THREE.Vector3(L, H, L));
         this.crane.setMatrixAt(cranes++, m);
       }

@@ -1,12 +1,15 @@
 """Role of a file (`Building.kind`, see docs/contract.md): explicit `roles` rules, then content signals, then path and
-name conventions, otherwise `other`. Pure functions of the path and the analysed facts: no project-specific names."""
+name conventions, otherwise `other`. Pure functions of the path and the analysed facts: no project-specific names.
+
+Data-only files (entities, DTO/schema classes, type declarations) are not buildings and never reach `classify`
+(see `world.py`); a file with entities and real logic is a `repository` unless a stronger signal applies."""
 from __future__ import annotations
 
 import fnmatch
 import re
 
-KINDS = ("controller", "service", "model", "schema", "repository", "integration", "job", "security", "config",
-         "entry", "util", "page", "component", "layout", "hook", "store", "client", "types", "infra", "other")
+KINDS = ("controller", "service", "repository", "integration", "job", "security", "config", "entry", "util", "page",
+         "component", "layout", "hook", "store", "client", "infra", "other")
 
 _WORDS = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z0-9]+")
 
@@ -20,8 +23,6 @@ _BACK_NAME = _table({
     "controller": "controller controllers router routers routes route endpoints endpoint handler handlers views api resource resources",
     "service": "service services manager usecase usecases workflow interactor",
     "repository": "repository repositories repo repos dao queries query store storage migration migrations crud database db session sessions engine connection",
-    "model": "entity entities model models orm table tables",
-    "schema": "schema schemas dto dtos request requests response responses payload serializer serializers",
     "integration": "client clients gateway adapter adapters connector integration integrations exporter exporters "
                    "importer importers parser parsers webhook sdk",
     "job": "job jobs task tasks worker workers scheduler cron consumer listener subscriber command commands cli daemon "
@@ -35,8 +36,6 @@ _BACK_NAME = _table({
 _BACK_DIR = _table({
     "controller": "controllers api routes routers endpoints handlers views resources",
     "service": "services domain usecases logic managers",
-    "model": "models entities orm tables",
-    "schema": "schemas dto dtos",
     "repository": "repositories repos dao db database migrations alembic queries store storage crud",
     "job": "jobs tasks workers scheduler cron commands cli",
     "integration": "integrations clients adapters connectors exporters importers parsers external gateways",
@@ -50,8 +49,8 @@ _FRONT_NAME = _table({
     "store": "store stores slice reducer reducers context contexts atoms",
     "hook": "hook hooks",
     "client": "api client clients service services queries query mutations requests http fetcher endpoints sdk",
-    "types": "types type interfaces dto schema schemas",
-    "util": "util utils helper helpers format formatter formatting lib fixtures fixture mocks mock",
+    "util": "util utils helper helpers format formatter formatting lib fixtures fixture mocks mock types type "
+            "interfaces dto schema schemas models model",
     "config": "config constants const env settings theme tokens",
     "component": "stories story",
 })
@@ -62,8 +61,7 @@ _FRONT_DIR = _table({
     "store": "store stores state context contexts redux",
     "client": "api clients services queries",
     "component": "components ui widgets design-system stories",
-    "types": "types interfaces",
-    "util": "utils util helpers lib shared",
+    "util": "utils util helpers lib shared types interfaces models",
     "config": "config constants",
 })
 _FRONT_CLIENT_WORDS = {w for w, k in _FRONT_NAME.items() if k == "client"}
@@ -98,8 +96,7 @@ def role_override(path: str, rules) -> str | None:
     return None
 
 
-def classify(path: str, f: dict, comp, *, rules=(), is_entity=False, is_route=False, calls_endpoints=False,
-             schema_only=False) -> str:
+def classify(path: str, f: dict, comp, *, rules=(), is_entity=False, is_route=False, calls_endpoints=False) -> str:
     """Kind of one building. `comp` is the owning component (role, path)."""
     forced = role_override(path, rules)
     if forced:
@@ -122,12 +119,10 @@ def classify(path: str, f: dict, comp, *, rules=(), is_entity=False, is_route=Fa
     if role != "frontend" and name.rsplit(".", 1)[0].lower() in _ENTRY_NAMES and "/" not in rel and not is_entity:
         return "entry"
     # content signals shared by both sides
-    if is_entity:
-        return "model"
     if is_route:
         return "controller"
-    if schema_only:
-        return "schema"
+    if is_entity:
+        return "repository"          # entities plus real logic (data-only entity files are not buildings)
     if role == "frontend":
         return _frontend(name, ext, dirs, words, last, f, ts, calls_endpoints)
     return _backend(name, ext, dirs, words, last, f, py, ts)
@@ -144,8 +139,6 @@ def _hooks_only(ts: dict) -> bool:
 
 def _frontend(name, ext, dirs, words, last, f, ts, calls_endpoints) -> str:
     jsx = _jsx_file(ext, ts)
-    if ts.get("only_types") and not jsx:
-        return "types"
     hookish = (len(words) > 1 and words[0] == "use") or _hooks_only(ts)
     if "stories" in words or "story" in words:
         return "component"
@@ -167,7 +160,7 @@ def _frontend(name, ext, dirs, words, last, f, ts, calls_endpoints) -> str:
             if d in _FRONT_DIR:
                 kind = _FRONT_DIR[d]
                 break
-    if jsx and kind in ("config", "util", "client", "types"):
+    if jsx and kind in ("config", "util", "client"):
         kind = "component"           # a component named after what it shows (`tax-settings`, `price-format`)
     if kind in ("component", "page", "layout") and not jsx:
         kind = "util" if not ts.get("state") else "store"

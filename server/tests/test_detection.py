@@ -45,26 +45,32 @@ class DetectionTest(unittest.TestCase):
         self.assertEqual(self.by_path["backend/app/api/items.py"]["kind"], "controller")
 
     def test_schemas_on_endpoints(self):
-        schemas = {s["id"]: s for s in self.w["schemas"]}
+        schemas = {s["id"]: s for s in self.w["shapes"]}
         _, ep = self.endpoints()[("POST", "/api/items/{item_id}/tags")]
         self.assertEqual(schemas[ep["request"]]["name"], "ItemIn")
         self.assertEqual(schemas[ep["response"]]["name"], "ItemOut")
         fields = {f["name"]: f for f in schemas[ep["request"]]["fields"]}
         self.assertFalse(fields["name"]["optional"])
         self.assertTrue(fields["price"]["optional"])
-        ts = [s for s in self.w["schemas"] if s["name"] == "ItemView"]
+        self.assertEqual(schemas[ep["request"]]["kind"], "schema")
+        ts = [s for s in self.w["shapes"] if s["name"] == "ItemView"]
         self.assertEqual(len(ts), 1)
+        self.assertEqual(ts[0]["kind"], "type")
         self.assertEqual({f["name"]: f["optional"] for f in ts[0]["fields"]}, {"id": False, "name": True, "tags": False})
-        self.assertTrue(any(s["name"] == "UserView" for s in self.w["schemas"]))
+        self.assertTrue(any(s["name"] == "UserView" for s in self.w["shapes"]))
 
     def test_entities(self):
-        ents = {e["name"]: e for e in self.w["entities"]}
+        ents = {e["name"]: e for e in self.w["shapes"] if e["kind"] == "entity"}
         self.assertEqual(set(ents), {"Item", "User"})
         item = {f["name"]: f for f in ents["Item"]["fields"]}
         self.assertTrue(item["id"]["pk"])
         self.assertEqual(item["owner_id"]["fk"], "users.id")
         self.assertTrue({f["name"]: f for f in ents["User"]["fields"]}["id"]["pk"])
-        self.assertEqual(self.by_path["backend/app/models/item.py"]["kind"], "model")
+        self.assertEqual(ents["Item"]["file"], "backend/app/models/item.py")
+        # data-only files (entities, their declarative base, the re-exporting package) are not buildings
+        for path in ("backend/app/models/item.py", "backend/app/models/user.py", "backend/app/models/base.py",
+                     "backend/app/models/__init__.py"):
+            self.assertNotIn(path, self.by_path)
         items_api = self.by_path["backend/app/api/items.py"]["id"]
         self.assertIn(items_api, ents["Item"]["writers"])
         self.assertIn(self.by_path["backend/app/services/item_service.py"]["id"], ents["Item"]["readers"])
@@ -88,7 +94,7 @@ class DetectionTest(unittest.TestCase):
             gate = next(g for g in self.w["gates"] if g["id"] == r["gateId"])
             self.assertIn([gate["x"], gate["z"]], r["points"])
         tag = next(r for r in self.w["routes"] if eps[r["endpointId"]][1].endswith("/tags"))
-        names = {s["id"]: s["name"] for s in self.w["schemas"]}
+        names = {s["id"]: s["name"] for s in self.w["shapes"]}
         self.assertEqual(names[tag["cargo"]["request"]], "ItemIn")
         self.assertEqual(names[tag["cargo"]["response"]], "ItemOut")
         callers = self.endpoints()[("GET", "/api/items")][1]["callers"]
@@ -136,16 +142,20 @@ class DetectionTest(unittest.TestCase):
             self.assertTrue(is_sensitive(p), p)
         self.assertFalse(is_sensitive("backend/app/api/items.py"))
 
-    def test_districts_and_cities(self):
+    def test_areas_and_cities(self):
         cities = {c["name"]: c for c in self.w["cities"]}
         self.assertEqual(set(cities), {"backend", "frontend"})
         a, b = cities["backend"]["rect"], cities["frontend"]["rect"]
         self.assertGreater(b["x"], a["x"] + a["w"])         # side by side with a road gap
-        for d in self.w["districts"]:
+        for d in self.w["areas"]:
             c = next(c for c in self.w["cities"] if c["id"] == d["cityId"])["rect"]
             r = d["rect"]
             self.assertTrue(c["x"] <= r["x"] and r["x"] + r["w"] <= c["x"] + c["w"])
             self.assertTrue(c["z"] <= r["z"] and r["z"] + r["d"] <= c["z"] + c["d"])
+        paths = {a["path"]: a for a in self.w["areas"]}
+        self.assertEqual(paths["backend/app/api"]["parentId"], paths["backend/app"]["id"])
+        self.assertEqual(paths["backend/app/api"]["depth"], 1)
+        self.assertEqual(self.by_path["backend/app/api/items.py"]["areaId"], paths["backend/app/api"]["id"])
 
     def test_git_layer_refuses_writing_commands(self):
         g = GitRepo(self.repo)

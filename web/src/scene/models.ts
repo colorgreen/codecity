@@ -4,7 +4,7 @@
 // uniformly to the building's footprint, so its height never encodes a metric.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { BuildingKind } from '../types';
+import type { BuildingKind, ShapeKind } from '../types';
 import { KIND_INFO } from '../logic/kinds';
 
 // restrained medieval palette
@@ -205,23 +205,23 @@ function factory(m: ModelBuilder): void {
   m.box(0.3, 0.9, -0.22, 0.145, 0.04, 0.145, P.stoneL);
 }
 
-/** model: spichlerz, round granary on a stone ring with a steep thatched cone roof. */
+/** cargo of an entity: spichlerz, round granary on a stone ring with a steep thatched cone roof. */
 function granary(m: ModelBuilder): void {
   m.cyl(0, 0, 0, 0.42, 0.41, 0.07, P.stoneD, 12);
   m.cyl(0, 0.07, 0, 0.36, 0.36, 0.5, 0xc29454, 12);
   m.cyl(0, 0.22, 0, 0.368, 0.368, 0.035, P.wood, 12).cyl(0, 0.44, 0, 0.368, 0.368, 0.035, P.wood, 12);
   m.box(0, 0.07, 0.355, 0.13, 0.24, 0.03, P.timber);
   m.box(0, 0.39, 0.355, 0.08, 0.08, 0.02, P.win, 1);
-  m.cone(0, 0.55, 0, 0.47, 0.5, K('model'), 12);
+  m.cone(0, 0.55, 0, 0.47, 0.5, 0xd9b45a, 12);
   m.cyl(0, 1.04, 0, 0.03, 0.015, 0.06, P.timber, 5);
 }
 
-/** schema: skład skrzyń, lean-to shed over stacked crates, more crates in the open yard. */
+/** cargo of a schema: skład skrzyń, lean-to shed over stacked crates, more crates in the open yard. */
 function crateShed(m: ModelBuilder): void {
   m.box(0, 0, -0.44, 0.92, 0.5, 0.03, P.woodG);
   for (const x of [-0.43, 0.43]) { m.box(x, 0, -0.44, 0.04, 0.56, 0.04, P.timber); m.box(x, 0, 0.0, 0.04, 0.42, 0.04, P.timber); }
   m.box(0, 0, -0.44, 0.04, 0.56, 0.04, P.timber);
-  slope(m, 0, 0.98, -0.5, 0.08, 0.57, 0.42, 0.035, K('schema'));
+  slope(m, 0, 0.98, -0.5, 0.08, 0.57, 0.42, 0.035, 0x8fa85e);
   const tones = [P.woodL, 0xa87b48, 0xc9a06a, 0x9c7040];
   const crate = (x: number, y: number, z: number, s: number, i: number) => {
     m.box(x, y, z, s, s, s, tones[i % tones.length]);
@@ -466,7 +466,7 @@ function cartDepot(m: ModelBuilder): void {
   m.add(new THREE.SphereGeometry(0.065, 7, 4), 0x2bb3a0, tr([0.11, 0.18, cz], [0, 0, 0], [1, 0.75, 1]));
 }
 
-/** types: biblioteka, classical library on a podium with a portico of columns and a pediment. */
+/** cargo of a type: biblioteka, classical library on a podium with a portico of columns and a pediment. */
 function library(m: ModelBuilder): void {
   m.box(0, 0, 0, 0.92, 0.05, 0.76, P.stoneD);
   m.box(0, 0.05, 0.02, 0.86, 0.05, 0.7, P.stoneL);
@@ -475,7 +475,7 @@ function library(m: ModelBuilder): void {
   for (let i = 0; i < 5; i++) m.cyl(-0.32 + i * 0.16, 0.1, 0.27, 0.035, 0.032, 0.36, 0xf3eddf, 8);
   m.box(0, 0.1, 0.132, 0.2, 0.26, 0.012, P.dark);
   m.box(0, 0.46, 0.08, 0.84, 0.06, 0.62, 0xd9cfb8);
-  m.gable(0, 0.52, 0.06, 0.66, 0.86, 0.22, K('types'), false);
+  m.gable(0, 0.52, 0.06, 0.66, 0.86, 0.22, 0x7a2e45, false);
   m.profile([[-0.36, 0], [0.36, 0], [0, 0.17]], 0.01, 0xe9e1cf, tr([0, 0.54, 0.395]));
   m.box(0, 0.72, 0.39, 0.05, 0.1, 0.03, 0xe9e1cf);
 }
@@ -505,9 +505,9 @@ function house(m: ModelBuilder): void {
 }
 
 const BUILDERS: Record<BuildingKind, (m: ModelBuilder) => void> = {
-  controller: customs, service: factory, model: granary, schema: crateShed, repository: warehouse,
+  controller: customs, service: factory, repository: warehouse,
   integration: lighthouse, job: windmill, security: watchtower, config: townHall, entry: keep, util: toolShed,
-  page: inn, component: stall, layout: church, hook: smithy, store: vault, client: cartDepot, types: library,
+  page: inn, component: stall, layout: church, hook: smithy, store: vault, client: cartDepot,
   infra: well, other: house,
 };
 
@@ -520,3 +520,15 @@ export function modelGeometry(kind: BuildingKind): THREE.BufferGeometry {
 
 /** Smoke emitters (chimney tops) in model coordinates, per kind. */
 export const SMOKE: Partial<Record<BuildingKind, V3>> = { service: FACTORY_SMOKE, hook: SMITHY_SMOKE };
+
+const CARGO: Record<ShapeKind, (m: ModelBuilder) => void> = { entity: granary, schema: crateShed, type: library };
+
+/**
+ * Cargo icon of a data shape kind (the retired data buildings, now loads on carts): entity = granary, schema = crates,
+ * type = library. Unit footprint like the building models.
+ */
+export function cargoGeometry(kind: ShapeKind): THREE.BufferGeometry {
+  const m = new ModelBuilder();
+  (CARGO[kind] ?? crateShed)(m);
+  return m.build();
+}

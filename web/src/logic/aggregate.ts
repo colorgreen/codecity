@@ -1,5 +1,6 @@
-// Bubble aggregation: group by city when far, by district when nearer, single anchors when close,
-// then merge whatever still overlaps on screen so bubbles never pile up.
+// Bubble aggregation over the area tree: a whole city collapses into one bubble when far; nearer, items collapse into
+// the highest estate on their chain that is still too small on screen to show them apart; close up they sit on their
+// own anchors. Whatever still overlaps on screen is merged, so bubbles never pile up.
 
 export type Sev = 'bad' | 'warn' | 'info';
 export const SEV_RANK: Record<Sev, number> = { bad: 3, warn: 2, info: 1 };
@@ -8,7 +9,8 @@ export interface BubbleItem {
   id: string;
   anchorKey: string; // items with the same anchor always share a bubble
   cityId: string;
-  districtId: string;
+  /** area ids from the district down to the deepest area of the anchor (may be empty) */
+  areaChain: string[];
   x: number; y: number; z: number;
   severity: Sev;
   /** Decided or otherwise quiet items rank lower than open ones. */
@@ -17,18 +19,22 @@ export interface BubbleItem {
 
 export interface ScreenPoint { sx: number; sy: number; visible: boolean }
 
+export type BubbleLevel = 'city' | 'area' | 'anchor';
+
 export interface AggregateView {
   project(x: number, y: number, z: number): ScreenPoint;
-  /** On-screen size in px of a city or district (for choosing the aggregation level). */
-  sizeOf(level: 'city' | 'district', id: string): number;
-  cityPx: number;     // below this a whole city collapses into one bubble
-  districtPx: number; // below this a district collapses into one bubble
-  minGap: number;     // minimum distance between bubble centres in px
+  /** On-screen size in px of a city or an area (for choosing the aggregation level). */
+  sizeOf(level: 'city' | 'area', id: string): number;
+  cityPx: number; // below this a whole city collapses into one bubble
+  areaPx: number; // below this an estate collapses into one bubble
+  minGap: number; // minimum distance between bubble centres in px
 }
 
 export interface PlacedBubble<T extends BubbleItem = BubbleItem> {
   key: string;
-  level: 'city' | 'district' | 'anchor';
+  level: BubbleLevel;
+  /** the city or area the bubble stands for (level city / area) */
+  groupId: string | null;
   items: T[];
   sx: number; sy: number;
   severity: Sev;
@@ -41,18 +47,21 @@ function worst<T extends BubbleItem>(items: T[]): Sev {
   return best;
 }
 
-export function groupKey(item: BubbleItem, view: AggregateView): { key: string; level: PlacedBubble['level'] } {
-  if (view.sizeOf('city', item.cityId) < view.cityPx) return { key: 'c:' + item.cityId, level: 'city' };
-  if (view.sizeOf('district', item.districtId) < view.districtPx) return { key: 'd:' + item.districtId, level: 'district' };
-  return { key: 'a:' + item.anchorKey, level: 'anchor' };
+/** Nearest ancestor that fits: walk the chain from the district down and stop at the first estate too small to split. */
+export function groupKey(item: BubbleItem, view: AggregateView): { key: string; level: BubbleLevel; groupId: string | null } {
+  if (view.sizeOf('city', item.cityId) < view.cityPx) return { key: 'c:' + item.cityId, level: 'city', groupId: item.cityId };
+  for (const id of item.areaChain) {
+    if (view.sizeOf('area', id) < view.areaPx) return { key: 'a:' + id, level: 'area', groupId: id };
+  }
+  return { key: 'p:' + item.anchorKey, level: 'anchor', groupId: null };
 }
 
 export function aggregate<T extends BubbleItem>(items: T[], view: AggregateView): PlacedBubble<T>[] {
-  const groups = new Map<string, { level: PlacedBubble['level']; items: T[] }>();
+  const groups = new Map<string, { level: BubbleLevel; groupId: string | null; items: T[] }>();
   for (const it of items) {
-    const { key, level } = groupKey(it, view);
+    const { key, level, groupId } = groupKey(it, view);
     const g = groups.get(key);
-    if (g) g.items.push(it); else groups.set(key, { level, items: [it] });
+    if (g) g.items.push(it); else groups.set(key, { level, groupId, items: [it] });
   }
   const candidates: PlacedBubble<T>[] = [];
   for (const [key, g] of groups) {
@@ -61,7 +70,7 @@ export function aggregate<T extends BubbleItem>(items: T[], view: AggregateView)
     const p = view.project(x / g.items.length, y, z / g.items.length);
     if (!p.visible) continue;
     candidates.push({
-      key, level: g.level, items: g.items, sx: p.sx, sy: p.sy,
+      key, level: g.level, groupId: g.groupId, items: g.items, sx: p.sx, sy: p.sy,
       severity: worst(g.items), open: g.items.filter((i) => !i.quiet).length,
     });
   }
@@ -79,7 +88,7 @@ export function aggregate<T extends BubbleItem>(items: T[], view: AggregateView)
       hit.items = hit.items.concat(c.items);
       hit.severity = worst(hit.items);
       hit.open += c.open;
-      if (hit.level === 'anchor') hit.level = c.level === 'anchor' ? 'district' : c.level;
+      if (hit.level === 'anchor') { hit.level = c.level === 'anchor' ? 'area' : c.level; hit.groupId = c.groupId; }
     } else {
       placed.push({ ...c, items: c.items.slice() });
     }

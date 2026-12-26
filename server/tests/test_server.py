@@ -62,14 +62,15 @@ class ServerTest(unittest.TestCase):
         st, w, headers = self.call("/api/projects/demo/world", headers={"Accept-Encoding": "gzip"})
         self.assertEqual(st, 200)
         self.assertEqual(headers.get("Content-Encoding"), "gzip")
-        for key in ("project", "bounds", "cities", "districts", "buildings", "gates", "entities", "schemas", "roads",
+        for key in ("project", "bounds", "cities", "areas", "buildings", "gates", "shapes", "roads",
                     "routes", "smells", "stats"):
             self.assertIn(key, w)
         bid = w["buildings"][0]["id"]
         st, d, _ = self.call(f"/api/projects/demo/building?id={bid}")
         self.assertEqual(st, 200)
-        for key in ("functions", "importsOut", "importsIn", "entities", "schemas", "endpoints"):
+        for key in ("functions", "importsOut", "importsIn", "exports", "props", "shapes", "endpoints"):
             self.assertIn(key, d)
+        self.assertNotIn("lines", d)
         self.assertEqual(self.call("/api/projects/demo/building?id=nope")[0], 404)
         self.assertEqual(self.call("/api/projects/none/world")[0], 404)
         st, err, _ = self.call("/api/nothing")

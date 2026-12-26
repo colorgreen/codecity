@@ -1,5 +1,5 @@
 // Data source: the real HTTP API or the built-in fixture. Both speak the contract shapes.
-import { normalizeBuilding, normalizeWorld } from '../logic/kinds';
+import { normalizeDetail, normalizeTurn, normalizeWorld } from './normalize';
 import type { Action, BuildingDetail, Phase, ProjectSummary, PrSummary, SourceExcerpt, Turn, World } from '../types';
 
 export class ApiError extends Error {
@@ -48,19 +48,19 @@ export class HttpSource implements DataSource {
   projects() { return call<ProjectSummary[]>('GET', `${this.base}/projects`); }
   /** Worlds and buildings are normalised: an older server's kinds are mapped, a missing size is derived from w. */
   async world(key: string) { return normalizeWorld(await call<World>('GET', `${this.p(key)}/world`)); }
-  async building(key: string, id: string) { return normalizeBuilding(await call<BuildingDetail>('GET', `${this.p(key)}/building?id=${enc(id)}`)); }
+  async building(key: string, id: string) { return normalizeDetail(await call<BuildingDetail>('GET', `${this.p(key)}/building?id=${enc(id)}`)); }
   source(key: string, path: string, line: number, context = 8) {
     return call<SourceExcerpt>('GET', `${this.p(key)}/source?path=${enc(path)}&line=${line}&context=${context}`);
   }
   prs(key: string, withFindings: boolean) {
     return call<PrSummary[]>('GET', `${this.p(key)}/prs?limit=200${withFindings ? '&withFindings=1' : ''}`);
   }
-  turn(key: string, prId: string) { return call<Turn>('GET', `${this.p(key)}/prs/${enc(prId)}/turn`); }
-  decide(key: string, prId: string, eventId: string, action: Action | null) {
-    return call<Turn>('POST', `${this.p(key)}/prs/${enc(prId)}/decisions`, { eventId, action });
+  async turn(key: string, prId: string) { return normalizeTurn(await call<Turn>('GET', `${this.p(key)}/prs/${enc(prId)}/turn`)); }
+  async decide(key: string, prId: string, eventId: string, action: Action | null) {
+    return normalizeTurn(await call<Turn>('POST', `${this.p(key)}/prs/${enc(prId)}/decisions`, { eventId, action }));
   }
-  phase(key: string, prId: string, phase: Phase) { return call<Turn>('POST', `${this.p(key)}/prs/${enc(prId)}/phase`, { phase }); }
-  reset(key: string, prId: string) { return call<Turn>('POST', `${this.p(key)}/prs/${enc(prId)}/reset`); }
+  async phase(key: string, prId: string, phase: Phase) { return normalizeTurn(await call<Turn>('POST', `${this.p(key)}/prs/${enc(prId)}/phase`, { phase })); }
+  async reset(key: string, prId: string) { return normalizeTurn(await call<Turn>('POST', `${this.p(key)}/prs/${enc(prId)}/reset`)); }
 }
 
 /** True when the API answers /api/health within a short timeout. */

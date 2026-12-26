@@ -38,14 +38,15 @@ export class CameraRig {
     const b = this.bounds;
     const span = Math.max(b.maxX - b.minX, (b.maxZ - b.minZ) * 1.3, 50);
     const a = this.camera.aspect || 1.6;
-    const k = a < 1.4 ? Math.min(2.0, 1.4 / a) : 1; // narrow screens need more distance
+    const k = a < 1.4 ? Math.min(3.2, 1.4 / a) : 1; // narrow screens need more distance
     return { tx: (b.minX + b.maxX) / 2, tz: (b.minZ + b.maxZ) / 2 + span * 0.03, r: span * 0.82 * k, yaw: 0, pitch: 0.72 };
   }
 
   clamp(v: View): View {
     const b = this.bounds;
     const mx = (b.maxX - b.minX) * 0.15 + 20, mz = (b.maxZ - b.minZ) * 0.15 + 20;
-    const r = Math.min(this.maxR, Math.max(MIN_R, v.r));
+    // the whole land must stay reachable on a narrow portrait screen, too
+    const r = Math.min(Math.max(this.maxR, this.home().r * 1.05), Math.max(MIN_R, v.r));
     // keep the eye above the ground
     const pMax = Math.min(PITCH_MAX, Math.acos(Math.min(1, MIN_EYE / r)));
     return {

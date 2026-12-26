@@ -65,3 +65,53 @@ export function scaffoldTexture(): THREE.CanvasTexture {
   t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }
+
+/** Cobblestone paving of the central quarter, tiling (one tile = 4 m). */
+export function cobbleTexture(base: number, joint: number): THREE.CanvasTexture {
+  const [c, g] = canvas(128, 128);
+  const hex = (n: number) => '#' + n.toString(16).padStart(6, '0');
+  g.fillStyle = hex(joint);
+  g.fillRect(0, 0, 128, 128);
+  const col = new THREE.Color(base);
+  for (let row = 0; row < 8; row++) {
+    for (let k = -1; k < 5; k++) {
+      const x = k * 32 + (row % 2) * 16, y = row * 16;
+      const t = ((row * 7 + k * 13) % 5) / 5;
+      g.fillStyle = '#' + col.clone().offsetHSL(0, 0, (t - 0.5) * 0.06).getHexString();
+      g.beginPath();
+      g.roundRect(x + 1.5, y + 1.5, 29, 13, 3);
+      g.fill();
+    }
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
+}
+
+export const BADGE_COLS = 4, BADGE_PX = 64;
+
+/** Square badges with a number each ("12", "9+"...), BADGE_COLS per row, for the banners of shared buildings. */
+export function badgeAtlas(labels: string[], night: boolean): THREE.CanvasTexture {
+  const rows = Math.max(1, Math.ceil(labels.length / BADGE_COLS));
+  const [c, g] = canvas(BADGE_PX * BADGE_COLS, BADGE_PX * rows);
+  labels.forEach((text, i) => {
+    const x = (i % BADGE_COLS) * BADGE_PX, y = Math.floor(i / BADGE_COLS) * BADGE_PX;
+    g.fillStyle = night ? '#b5641d' : '#d9822a';
+    g.beginPath();
+    g.moveTo(x + 2, y + 2); g.lineTo(x + 62, y + 2); g.lineTo(x + 62, y + 50); g.lineTo(x + 32, y + 62); g.lineTo(x + 2, y + 50); g.closePath();
+    g.fill();
+    g.strokeStyle = '#fff3d6';
+    g.lineWidth = 3;
+    g.stroke();
+    g.fillStyle = '#ffffff';
+    g.font = `bold ${text.length > 2 ? 24 : 32}px system-ui, sans-serif`;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText(text, x + 32, y + 28);
+  });
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}

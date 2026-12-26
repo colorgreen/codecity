@@ -1,6 +1,6 @@
-// City walls with corner towers, gatehouses with banners, district tiles.
+// City floors, walls with corner towers and gatehouses with banners (estates are drawn by scene/areas.ts).
 import * as THREE from 'three';
-import type { City, District, Gate, Route } from '../types';
+import type { City, Gate, Route } from '../types';
 import type { Theme } from './theme';
 import { posterns, wallSegments } from '../logic/walls';
 import { setTRS, unitBox, unitCone, unitCylinder } from './geometries';
@@ -16,22 +16,17 @@ export class CityLayer {
   private disposables: { dispose(): void }[] = [];
   private banners: THREE.Mesh[] = [];
 
-  constructor(cities: City[], districts: District[], private gates: Gate[], theme: Theme, routes: Route[] = []) {
+  constructor(cities: City[], private gates: Gate[], theme: Theme, routes: Route[] = []) {
     const lambert = (color: number) => this.keep(new THREE.MeshLambertMaterial({ color }));
-    // city floor and district tiles
+    // city floor
     const box = this.keep(unitBox());
     const floor = new THREE.InstancedMesh(box, lambert(0xffffff), cities.length);
     cities.forEach((c, i) => {
       setTRS(floor, i, c.rect.x + c.rect.w / 2, 0, c.rect.z + c.rect.d / 2, c.rect.w, 0.12, c.rect.d);
       floor.setColorAt(i, new THREE.Color(theme.district[1]).lerp(new THREE.Color(theme.ground), 0.55));
     });
-    const tiles = new THREE.InstancedMesh(box, lambert(0xffffff), Math.max(1, districts.length));
-    districts.forEach((d, i) => {
-      setTRS(tiles, i, d.rect.x + d.rect.w / 2, 0, d.rect.z + d.rect.d / 2, d.rect.w, TILE_H, d.rect.d);
-      tiles.setColorAt(i, new THREE.Color(theme.district[i % 2]));
-    });
-    tiles.count = districts.length;
-    this.group.add(floor, tiles);
+    floor.name = 'city-floor';
+    this.group.add(floor);
 
     // walls, crenellations and towers
     const posts = posterns(cities, gates, routes);
@@ -95,6 +90,9 @@ export class CityLayer {
   }
 
   private keep<T extends { dispose(): void }>(x: T): T { this.disposables.push(x); return x; }
+
+  /** Objects that can be clicked: the gate pick boxes and the banners. */
+  get pickables(): THREE.Object3D[] { return [this.gatePick, ...this.banners]; }
 
   gateOf(hit: THREE.Intersection): Gate | null {
     if (hit.object === this.gatePick && hit.instanceId !== undefined) return this.gates[hit.instanceId] ?? null;

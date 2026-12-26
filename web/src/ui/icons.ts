@@ -17,6 +17,13 @@ const P: Record<string, string> = {
   accept: '<path d="M5 12l5 5 9-10" fill="none"/>',
   compass: '<path d="M12 3l3 9h-6z"/><path d="M12 21l-3-9h6z" opacity=".35"/>',
   close: '<path d="M6 6l12 12M18 6 6 18" fill="none"/>',
+  area: '<path d="M3 6h8v6H3zM13 6h8v14h-8zM3 14h8v6H3z" fill="none"/>',
+  road: '<path d="M8 3 5 21M16 3l3 18M12 4v3M12 10v3M12 16v3" fill="none"/>',
+  street: '<path d="M4 18h6V8h10" fill="none"/><circle cx="4" cy="18" r="2"/><circle cx="20" cy="8" r="2"/>',
+  gate: '<path d="M4 21V9l8-5 8 5v12M9 21v-6a3 3 0 0 1 6 0v6" fill="none"/>',
+  entity: '<path d="M5 10h14v10H5zM4 10l8-6 8 6" fill="none"/>',
+  schema: '<path d="M4 8h7v6H4zM13 8h7v6h-7zM8 14h8v6H8z" fill="none"/>',
+  type: '<path d="M5 4h4v16H5zM10 4h4v16h-4zM15 5l3.5-1 3 15-3.5 1z" fill="none"/>',
 };
 
 export function icon(name: string, cls = 'ico'): string {

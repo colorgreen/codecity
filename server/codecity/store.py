@@ -1,4 +1,8 @@
-"""Code City's own SQLite state: analysis cache, persisted geography, player decisions."""
+"""Code City's own SQLite state: analysis cache, persisted geography, player decisions.
+
+Geography (cities, areas, lots, placements, gates) is versioned per project in `layout_meta` and discarded when the
+layout model changes (`layout.LAYOUT_VERSION`); the `districts` table is a leftover of layout version 1. Turns and
+decisions never depend on the geography and are kept."""
 from __future__ import annotations
 
 import json
@@ -19,6 +23,11 @@ CREATE TABLE IF NOT EXISTS placements (project TEXT, path TEXT, district TEXT, l
 CREATE INDEX IF NOT EXISTS placements_lot ON placements (project, district, lot);
 CREATE TABLE IF NOT EXISTS gates (project TEXT, id TEXT, city TEXT, side TEXT, slot INTEGER, x REAL, z REAL,
     width REAL, created_at REAL, PRIMARY KEY (project, id));
+CREATE TABLE IF NOT EXISTS areas (project TEXT, id TEXT, city TEXT, path TEXT, name TEXT, parent TEXT,
+    x REAL, z REAL, w REAL, d REAL, central INTEGER, annex INTEGER, created_at REAL, PRIMARY KEY (project, id));
+CREATE TABLE IF NOT EXISTS lots (project TEXT, area TEXT, idx INTEGER, x REAL, z REAL, w REAL, d REAL,
+    PRIMARY KEY (project, area, idx));
+CREATE TABLE IF NOT EXISTS layout_meta (project TEXT PRIMARY KEY, version INTEGER, updated_at REAL);
 CREATE TABLE IF NOT EXISTS turns (project TEXT, pr TEXT, phase TEXT, updated_at REAL, PRIMARY KEY (project, pr));
 CREATE TABLE IF NOT EXISTS decisions (project TEXT, pr TEXT, event TEXT, action TEXT, updated_at REAL,
     PRIMARY KEY (project, pr, event));
@@ -70,6 +79,13 @@ class Store:
             self.conn.executemany("INSERT OR REPLACE INTO analysis_cache VALUES (?,?,?,?)",
                                   [(b, version, kind, json.dumps(d, separators=(",", ":"))) for b, d in rows])
             self.conn.execute("COMMIT")
+
+    def cache_prune(self, keep: list[str]) -> int:
+        """Drop analysis results of other analyzer versions (they can never be read again)."""
+        with self.lock:
+            qs = ",".join("?" * len(keep))
+            cur = self.conn.execute(f"DELETE FROM analysis_cache WHERE version NOT IN ({qs})", keep)
+            return cur.rowcount
 
     # -- turn -----------------------------------------------------------------------------------------------------
     def phase(self, project: str, pr: str) -> str:

@@ -84,6 +84,8 @@ class _Visitor(ast.NodeVisitor):
         self.routes: list[dict] = []
         self.classes: list[dict] = []
         self.functions: dict[str, int] = {}
+        self.params: dict[str, list[dict]] = {}      # top-level function / class -> parameters (constructor)
+        self.consts: list[tuple[str, int]] = []
         self.names: set[str] = set()
         self.writes_orm = False
         self.main = False
@@ -122,6 +124,7 @@ class _Visitor(ast.NodeVisitor):
     def _visit_func(self, node):
         if self._depth == 0:
             self.functions.setdefault(node.name, node.lineno)
+            self.params.setdefault(node.name, _params(node))
         for dec in node.decorator_list:
             self._route_decorator(dec, node)
         self._depth += 1
@@ -170,12 +173,20 @@ class _Visitor(ast.NodeVisitor):
     def visit_ClassDef(self, node):
         if self._depth == 0:
             self.classes.append(_class_facts(node))
+            init = next((n for n in node.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and
+                         n.name == "__init__"), None)
+            if init is not None:
+                self.params.setdefault(node.name, _params(init))
         self._depth += 1
         self.generic_visit(node)
         self._depth -= 1
 
     # assignments: routers
     def visit_Assign(self, node):
+        if self._depth == 0:
+            for t in node.targets:
+                if isinstance(t, ast.Name) and t.id.isupper() and not t.id.startswith("_"):
+                    self.consts.append((t.id, node.lineno))
         if isinstance(node.value, ast.Call):
             ctor = _last(_name(node.value.func))
             if ctor in _ROUTER_CTORS:
@@ -215,6 +226,26 @@ class _Visitor(ast.NodeVisitor):
         if node.attr[:1].isupper():
             self.names.add(node.attr)
         self.generic_visit(node)
+
+
+def _params(fn) -> list[dict]:
+    a = fn.args
+    pos = a.posonlyargs + a.args
+    defaults = [None] * (len(pos) - len(a.defaults)) + list(a.defaults)
+    out = []
+    for arg, dft in zip(pos, defaults):
+        if arg.arg in ("self", "cls"):
+            continue
+        out.append({"name": arg.arg, "type": _short(arg.annotation) if arg.annotation is not None else "?",
+                    "optional": dft is not None})
+    if a.vararg:
+        out.append({"name": "*" + a.vararg.arg, "type": "?", "optional": True})
+    for arg, dft in zip(a.kwonlyargs, a.kw_defaults):
+        out.append({"name": arg.arg, "type": _short(arg.annotation) if arg.annotation is not None else "?",
+                    "optional": dft is not None})
+    if a.kwarg:
+        out.append({"name": "**" + a.kwarg.arg, "type": "?", "optional": True})
+    return out[:30]
 
 
 def _handler_name(node) -> str | None:
@@ -322,7 +353,8 @@ def _sql_facts(tree: ast.AST) -> tuple[list[str], list[str], list[dict]]:
             tables.setdefault(m.group(1), {"name": m.group(1), "fields": _sql_columns(body)})
         for m in _SQL_ALTER.finditer(s):
             t = tables.setdefault(m.group(1), {"name": m.group(1), "fields": [], "altered": True})
-            t["fields"].append({"name": m.group(2), "type": m.group(3) or "?", "pk": False, "fk": None})
+            t["fields"].append({"name": m.group(2), "type": m.group(3) or "?", "pk": False, "fk": None,
+                                "optional": True})
         for m in _SQL_WRITE.finditer(s):
             writes.add(m.group(1))
         for m in _SQL_READ.finditer(s):
@@ -370,26 +402,45 @@ def _sql_columns(body: str) -> list[dict]:
                     for f in out:
                         if f["name"] == name:
                             f["pk"] = True
+                            f["optional"] = False
             continue
         up = c.upper()
         fk = None
         if "REFERENCES" in up:
             fk = c[up.index("REFERENCES") + 10:].strip().split("(")[0].strip().strip('"`') or None
+        pk = "PRIMARY KEY" in up
         out.append({"name": words[0].strip('"`'), "type": words[1] if len(words) > 1 else "?",
-                    "pk": "PRIMARY KEY" in up, "fk": fk})
+                    "pk": pk, "fk": fk, "optional": not (pk or "NOT NULL" in up)})
     return out[:80]
 
 
-def analyze(source: str) -> dict:
+def _norm(name: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", name.lower())
+
+
+def analyze(source: str, name: str = "") -> dict:
     try:
         tree = ast.parse(source)
     except (SyntaxError, ValueError):
         return {"parsed": False, "imports": [], "routers": [], "includes": [], "routes": [], "classes": [],
                 "names": [], "writes_orm": False, "main": False, "sql_writes": [], "sql_reads": [], "sql_tables": [],
-                "topfuncs": {}}
+                "topfuncs": {}, "exports": [], "params": [], "params_of": None}
     v = _Visitor()
     v.visit(tree)
     writes, reads, tables = _sql_facts(tree)
+    exports = [{"name": n, "kind": "function", "line": ln} for n, ln in v.functions.items() if not n.startswith("_")]
+    exports += [{"name": c["name"], "kind": "class", "line": c["line"]} for c in v.classes
+                if not c["name"].startswith("_")]
+    exports += [{"name": n, "kind": "const", "line": ln} for n, ln in v.consts]
+    exports.sort(key=lambda e: e["line"])
+    # main export: named after the file, else the only public class, else the first public function / class
+    stem = _norm(name.rsplit(".", 1)[0]) if name else ""
+    callables = [e for e in exports if e["kind"] in ("function", "class")]
+    classes = [e for e in callables if e["kind"] == "class"]
+    main = next((e for e in callables if _norm(e["name"]) == stem), None) or \
+        (classes[0] if len(classes) == 1 else None) or (callables[0] if callables else None)
     return {"parsed": True, "imports": v.imports, "routers": v.routers, "includes": v.includes, "routes": v.routes,
             "classes": v.classes, "names": sorted(v.names), "writes_orm": v.writes_orm, "main": v.main,
-            "sql_writes": writes, "sql_reads": reads, "sql_tables": tables, "topfuncs": v.functions}
+            "sql_writes": writes, "sql_reads": reads, "sql_tables": tables, "topfuncs": v.functions,
+            "exports": exports[:60], "params": v.params.get(main["name"], []) if main else [],
+            "params_of": main["name"] if main else None}

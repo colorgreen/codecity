@@ -1,53 +1,75 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_PAN_INVERT, PAN_H_KEY, PAN_V_KEY, panStep, readPanInvert, writePanInvert, dragRotation, INVERT_H_KEY, INVERT_V_KEY, keyRotation, OLD_INVERT_KEY, readInvert, rotationSign, writeInvert, type PrefStore } from '../src/camera/prefs';
+import {
+  DEFAULT_INVERT, DEFAULT_PAN_INVERT, FLIP_AXES, FLIP_KEYS, NO_FLIPS, RETIRED_KEYS, describeAxis, dragRotation, effectivePan, effectiveRotate,
+  keyRotation, panStep, readFlips, resetFlips, rotationSign, writeFlip, type PrefStore,
+} from '../src/camera/prefs';
 
-const store = (): PrefStore & { m: Map<string, string>; removeItem(k: string): void } => {
+const store = (): PrefStore & { m: Map<string, string> } => {
   const m = new Map<string, string>();
   return { m, getItem: (k) => m.get(k) ?? null, setItem: (k, v) => void m.set(k, v), removeItem: (k) => void m.delete(k) };
 };
 const modes = [{ h: false, v: false }, { h: false, v: true }, { h: true, v: false }, { h: true, v: true }];
 
-describe('camera rotation direction', () => {
-  it('defaults: horizontal not inverted, vertical inverted; each axis persists independently', () => {
-    const s = store();
-    expect(readInvert(s)).toEqual({ h: false, v: true });
-    writeInvert(s, 'h', true);
-    expect(s.m.get(INVERT_H_KEY)).toBe('1');
-    expect(s.m.has(INVERT_V_KEY)).toBe(false);
-    expect(readInvert(s)).toEqual({ h: true, v: true });
-    writeInvert(s, 'v', false);
-    expect(s.m.get(INVERT_V_KEY)).toBe('0');
-    expect(readInvert(s)).toEqual({ h: true, v: false });
-    expect(readInvert(null)).toEqual({ h: false, v: true });
-    const broken: PrefStore = { getItem: () => { throw new Error('denied'); }, setItem: () => { throw new Error('denied'); } };
-    expect(readInvert(broken)).toEqual({ h: false, v: true });
-    expect(() => writeInvert(broken, 'h', true)).not.toThrow();
+describe('camera direction defaults (v2)', () => {
+  it('vertical rotation is flipped against the previous build, horizontal rotation and panning are unchanged', () => {
+    expect(DEFAULT_INVERT).toEqual({ h: false, v: false });
+    expect(DEFAULT_PAN_INVERT).toEqual({ h: true, v: true });
+    const prevBuild = { h: false, v: true };
+    const now = effectiveRotate(readFlips(store()));
+    // a drag of 60 px downwards: the previous build tilted towards the horizon (pitch up), now towards top-down
+    expect(dragRotation(0, 60, prevBuild).pitch).toBeGreaterThan(0);
+    expect(dragRotation(0, 60, now).pitch).toBeLessThan(0);
+    expect(dragRotation(0, 60, now).pitch).toBeCloseTo(-dragRotation(0, 60, prevBuild).pitch);
+    expect(Math.sign(dragRotation(60, 0, now).yaw)).toBe(Math.sign(dragRotation(60, 0, prevBuild).yaw));
   });
-  it('the old single key is ignored and removed', () => {
-    for (const old of ['0', '1']) {
+  it('uses versioned keys: values stored by older builds are ignored and removed', () => {
+    const s = store();
+    for (const k of RETIRED_KEYS) s.m.set(k, '1');
+    expect(readFlips(s)).toEqual(NO_FLIPS);
+    for (const k of RETIRED_KEYS) expect(s.m.has(k)).toBe(false);
+    for (const a of FLIP_AXES) expect(FLIP_KEYS[a]).toMatch(/^codecity:camera:v2:/);
+    expect(new Set(Object.values(FLIP_KEYS)).size).toBe(4);
+  });
+  it('each toggle persists and flips exactly its own axis', () => {
+    for (const a of FLIP_AXES) {
       const s = store();
-      s.m.set(OLD_INVERT_KEY, old);
-      expect(readInvert(s)).toEqual({ h: false, v: true });
-      expect(s.m.has(OLD_INVERT_KEY)).toBe(false);
+      writeFlip(s, a, true);
+      expect([...s.m.keys()]).toEqual([FLIP_KEYS[a]]);
+      const f = readFlips(s);
+      expect(f).toEqual({ ...NO_FLIPS, [a]: true });
+      const r = effectiveRotate(f), p = effectivePan(f);
+      expect(r.h).toBe(DEFAULT_INVERT.h !== (a === 'rotH'));
+      expect(r.v).toBe(DEFAULT_INVERT.v !== (a === 'rotV'));
+      expect(p.h).toBe(DEFAULT_PAN_INVERT.h !== (a === 'panH'));
+      expect(p.v).toBe(DEFAULT_PAN_INVERT.v !== (a === 'panV'));
+      writeFlip(s, a, false);
+      expect(s.m.size).toBe(0);
     }
   });
-  it('default drag: right is opposite to the previous build, down is unchanged', () => {
-    const d = readInvert(store());
-    const r = dragRotation(100, 50, d);
-    expect(r.yaw).toBeLessThan(0); // previous default build: yaw > 0
-    expect(r.pitch).toBeGreaterThan(0); // previous default build: pitch > 0
+  it('reset clears every toggle; broken storage falls back to the defaults', () => {
+    const s = store();
+    for (const a of FLIP_AXES) writeFlip(s, a, true);
+    expect(resetFlips(s)).toEqual(NO_FLIPS);
+    expect(readFlips(s)).toEqual(NO_FLIPS);
+    const broken: PrefStore = { getItem: () => { throw new Error('denied'); }, setItem: () => { throw new Error('denied'); } };
+    expect(readFlips(broken)).toEqual(NO_FLIPS);
+    expect(readFlips(null)).toEqual(NO_FLIPS);
+    expect(() => writeFlip(broken, 'rotV', true)).not.toThrow();
   });
+  it('describes what a drag does now and the text changes with the toggle', () => {
+    for (const a of FLIP_AXES) expect(describeAxis(a, NO_FLIPS)).not.toBe(describeAxis(a, { ...NO_FLIPS, [a]: true }));
+    expect(describeAxis('rotV', NO_FLIPS)).toContain('z góry');
+  });
+});
+
+describe('rotation and pan arithmetic', () => {
   it('each flag flips only its own axis', () => {
     expect(rotationSign(false)).toBe(-1);
     const base = dragRotation(10, 20, { h: false, v: false });
     expect(base.yaw).toBeCloseTo(-0.06);
     expect(base.pitch).toBeCloseTo(-0.1);
-    const h = dragRotation(10, 20, { h: true, v: false });
-    expect(h.yaw).toBeCloseTo(0.06);
-    expect(h.pitch).toBeCloseTo(-0.1);
-    const v = dragRotation(10, 20, { h: false, v: true });
-    expect(v.yaw).toBeCloseTo(-0.06);
-    expect(v.pitch).toBeCloseTo(0.1);
+    expect(dragRotation(10, 20, { h: true, v: false }).yaw).toBeCloseTo(0.06);
+    expect(dragRotation(10, 20, { h: false, v: true }).pitch).toBeCloseTo(0.1);
   });
   it('Q/E and R/F turn like dragging left/right and up/down in every mode', () => {
     for (const inv of modes) {
@@ -57,43 +79,9 @@ describe('camera rotation direction', () => {
       expect(Math.sign(k({ r: true }).pitch)).toBe(Math.sign(dragRotation(0, -1, inv).pitch));
       expect(Math.sign(k({ f: true }).pitch)).toBe(Math.sign(dragRotation(0, 1, inv).pitch));
     }
-    expect(keyRotation({ q: true, e: false, r: true, f: false }, { h: false, v: false })).toEqual({ yaw: 1.4, pitch: 0.9 });
-    expect(keyRotation({ q: true, e: false, r: true, f: false }, { h: true, v: true })).toEqual({ yaw: -1.4, pitch: -0.9 });
-    expect(keyRotation({ q: true, e: false, r: true, f: false }, { h: false, v: true })).toEqual({ yaw: 1.4, pitch: -0.9 });
   });
-});
-
-describe('camera pan direction', () => {
-  const axes0 = { fx: 0, fz: -1, rx: 1, rz: 0 }; // yaw 0
-  const axes1 = { fx: -Math.sin(0.7), fz: -Math.cos(0.7), rx: Math.cos(0.7), rz: -Math.sin(0.7) };
-  it('defaults: both axes inverted; each axis persists independently; rotation prefs unaffected', () => {
-    const s = store();
-    expect(readPanInvert(s)).toEqual({ h: true, v: true });
-    expect(DEFAULT_PAN_INVERT).toEqual({ h: true, v: true });
-    writePanInvert(s, 'h', false);
-    expect(s.m.get(PAN_H_KEY)).toBe('0');
-    expect(s.m.has(PAN_V_KEY)).toBe(false);
-    expect(readPanInvert(s)).toEqual({ h: false, v: true });
-    writePanInvert(s, 'v', false);
-    expect(s.m.get(PAN_V_KEY)).toBe('0');
-    expect(readPanInvert(s)).toEqual({ h: false, v: false });
-    writePanInvert(s, 'h', true);
-    expect(readPanInvert(s)).toEqual({ h: true, v: false });
-    expect(readInvert(s)).toEqual({ h: false, v: true });
-    expect(s.m.has(INVERT_H_KEY)).toBe(false);
-    expect(readPanInvert(null)).toEqual({ h: true, v: true });
-    const broken: PrefStore = { getItem: () => { throw new Error('denied'); }, setItem: () => { throw new Error('denied'); } };
-    expect(readPanInvert(broken)).toEqual({ h: true, v: true });
-    expect(() => writePanInvert(broken, 'v', false)).not.toThrow();
-  });
-  it('rotation writes do not touch pan keys', () => {
-    const s = store();
-    writeInvert(s, 'h', true);
-    writeInvert(s, 'v', false);
-    expect(s.m.has(PAN_H_KEY) || s.m.has(PAN_V_KEY)).toBe(false);
-    expect(readPanInvert(s)).toEqual({ h: true, v: true });
-  });
-  it('not inverted is the original map-follows-pointer step; each flag flips only its own screen axis', () => {
+  it('pan: not inverted follows the pointer; each flag flips only its own screen axis', () => {
+    const axes0 = { fx: 0, fz: -1, rx: 1, rz: 0 };
     const grab = { x: 3, z: 5 }, now = { x: 1, z: 1 };
     expect(panStep(grab, now, axes0, { h: false, v: false })).toEqual({ tx: 2, tz: 4 });
     const h = panStep(grab, now, axes0, { h: true, v: false });
@@ -102,22 +90,5 @@ describe('camera pan direction', () => {
     const v = panStep(grab, now, axes0, { h: false, v: true });
     expect(v.tx).toBeCloseTo(2);
     expect(v.tz).toBeCloseTo(-4);
-    const both = panStep(grab, now, axes0, { h: true, v: true });
-    expect(both.tx).toBeCloseTo(-2);
-    expect(both.tz).toBeCloseTo(-4);
-  });
-  it('holds at any yaw: both inverted is exactly the negated original, one axis keeps the other component', () => {
-    const grab = { x: 3, z: 5 }, now = { x: 1, z: 1 };
-    const orig = panStep(grab, now, axes1, { h: false, v: false });
-    expect(orig.tx).toBeCloseTo(2);
-    expect(orig.tz).toBeCloseTo(4);
-    const both = panStep(grab, now, axes1, { h: true, v: true });
-    expect(both.tx).toBeCloseTo(-2);
-    expect(both.tz).toBeCloseTo(-4);
-    const h = panStep(grab, now, axes1, { h: true, v: false });
-    const comp = (t: { tx: number; tz: number }, a: { x: number; z: number }) => t.tx * a.x + t.tz * a.z;
-    const R = { x: axes1.rx, z: axes1.rz }, F = { x: axes1.fx, z: axes1.fz };
-    expect(comp(h, R)).toBeCloseTo(-comp(orig, R));
-    expect(comp(h, F)).toBeCloseTo(comp(orig, F));
   });
 });

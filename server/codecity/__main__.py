@@ -30,14 +30,20 @@ def _scan(args) -> int:
         kinds[b["kind"]] = kinds.get(b["kind"], 0) + 1
     print(f"project {project.key} @ {project.ref} = {sc.sha[:12]}")
     print(f"scan {sc.timings['total']:.2f}s (analyzed {sc.analyzed}, cached {sc.cached}), world {total:.2f}s total")
-    print(f"cities {len(w['cities'])}, districts {len(w['districts'])}, buildings {len(w['buildings'])} "
+    print(f"cities {len(w['cities'])}, areas {len(w['areas'])}, buildings {len(w['buildings'])} "
           f"({', '.join(f'{k} {v}' for k, v in sorted(kinds.items()))})")
     for c in w["cities"]:
-        nd = sum(1 for d in w["districts"] if d["cityId"] == c["id"])
-        print(f"  city {c['name']} ({c['role']}): {c['stats']['buildings']} buildings, {nd} districts, "
-              f"nloc {c['stats']['nloc']}")
-    print(f"gates {len(w['gates'])}, endpoints {w['stats']['endpoints']}, schemas {len(w['schemas'])}, "
-          f"entities {len(w['entities'])}, routes {len(w['routes'])}, roads {len(w['roads'])}")
+        na = sum(1 for d in w["areas"] if d["cityId"] == c["id"])
+        r = c["rect"]
+        print(f"  city {c['name']} ({c['role']}): {c['stats']['buildings']} buildings, {na} areas, "
+              f"nloc {c['stats']['nloc']}, rect {r['w']:.0f} x {r['d']:.0f}")
+    shapes: dict[str, int] = {}
+    for s in w["shapes"]:
+        shapes[s["kind"]] = shapes.get(s["kind"], 0) + 1
+    print(f"gates {len(w['gates'])}, endpoints {w['stats']['endpoints']}, shapes {len(w['shapes'])} "
+          f"({', '.join(f'{k} {v}' for k, v in sorted(shapes.items()))}), routes {len(w['routes'])}, "
+          f"roads {len(w['roads'])} ({sum(1 for r in w['roads'] if r['cargo'])} with cargo), "
+          f"shared buildings {sum(1 for b in w['buildings'] if b['shared'])}")
     print(f"functions {w['stats']['functions']}, overCc {w['stats']['overCc']}, smells {len(w['smells'])} "
           f"({', '.join(f'{k} {v}' for k, v in sorted(by_kind.items()))})")
     store.close()

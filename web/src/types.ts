@@ -1,4 +1,4 @@
-// Shapes of the HTTP API, exactly as in docs/contract.md.
+// Shapes of the HTTP API, exactly as in docs/contract.md. Older servers are made to conform in data/normalize.ts.
 
 export interface Rect { x: number; z: number; w: number; d: number }
 
@@ -11,18 +11,28 @@ export interface City {
   id: string; name: string; role: CityRole; stack: string; rect: Rect;
   stats: { buildings: number; nloc: number };
 }
-export interface District { id: string; cityId: string; name: string; rect: Rect }
+
+/** A directory estate (osiedle). depth 0 = district (top-level area of a city). */
+export interface Area {
+  id: string; cityId: string; parentId: string | null; name: string; path: string; depth: number;
+  rect: Rect;
+  /** number of buildings in the whole subtree */
+  buildings: number;
+  /** part of the city's central quarter */
+  central: boolean;
+}
 
 /** Role of a source file (docs/contract.md, table of BuildingKind). */
 export type BuildingKind =
-  | 'controller' | 'service' | 'model' | 'schema' | 'repository' | 'integration' | 'job' | 'security' | 'config' | 'entry'
-  | 'util' | 'page' | 'component' | 'layout' | 'hook' | 'store' | 'client' | 'types' | 'infra' | 'other';
-/** Kinds an older server may still send; the client maps them (logic/kinds.ts). */
-export type LegacyBuildingKind = 'workshop' | 'gatehouse' | 'granary' | 'stall' | 'tower' | 'hall' | 'house';
+  | 'controller' | 'service' | 'repository' | 'integration' | 'job' | 'security' | 'config' | 'entry'
+  | 'util' | 'page' | 'component' | 'layout' | 'hook' | 'store' | 'client' | 'infra' | 'other';
 export type SizeClass = 1 | 2 | 3 | 4;
 export type BuildingFlag = 'overCc' | 'big' | 'cycle' | 'layer';
 export interface Building {
-  id: string; cityId: string; districtId: string; path: string; name: string; kind: BuildingKind;
+  id: string; cityId: string;
+  /** the deepest area containing the building */
+  areaId: string;
+  path: string; name: string; kind: BuildingKind;
   /** size class from nloc; the footprint w, d follows it (derived from w when an older server omits it) */
   size: SizeClass;
   x: number; z: number; w: number; d: number;
@@ -30,6 +40,10 @@ export interface Building {
   h?: number;
   nloc: number; functions: number; maxCc: number; churn: number;
   hasTests: boolean | null; flags: BuildingFlag[];
+  /** used from two or more other estates */
+  shared: boolean;
+  /** other areas (deepest) whose buildings import this one */
+  usedBy: string[];
 }
 
 export type Side = 'N' | 'E' | 'S' | 'W';
@@ -44,15 +58,21 @@ export interface Gate {
   buildingId: string; endpoints: Endpoint[];
 }
 
-export interface EntityField { name: string; type: string; pk: boolean; fk: string | boolean | null }
-export interface Entity {
-  id: string; name: string; buildingId: string; fields: EntityField[]; writers: string[]; readers: string[];
+export type ShapeKind = 'entity' | 'schema' | 'type';
+export interface ShapeField { name: string; type: string; optional: boolean; pk: boolean; fk: string | null }
+/** A data shape (database entity, DTO/schema, type declaration). It is cargo, not a building. */
+export interface Shape {
+  id: string; name: string; kind: ShapeKind; file: string; line: number | null;
+  fields: ShapeField[];
+  /** entity only: who writes / reads it */
+  writers: string[]; readers: string[];
+  /** every building that references the shape */
+  users: string[];
 }
-export interface SchemaField { name: string; type: string; optional: boolean }
-export interface Schema { id: string; name: string; buildingId: string; fields: SchemaField[] }
 
-export type RoadScope = 'district' | 'city' | 'cross-city';
-export interface Road { id: string; from: string; to: string; scope: RoadScope }
+export type RoadScope = 'area' | 'city' | 'cross-city';
+/** An import: `from` imports `to`. Shown on demand as a street. */
+export interface Road { id: string; from: string; to: string; scope: RoadScope; cargo: string[] }
 export interface Route {
   id: string; fromBuildingId: string; gateId: string; endpointId: string; toBuildingId: string;
   points: [number, number][];
@@ -67,20 +87,27 @@ export interface Smell {
 }
 
 export interface WorldStats {
-  files: number; nloc: number; functions: number; endpoints: number; entities: number; routes: number; overCc: number;
+  files: number; nloc: number; functions: number; endpoints: number; shapes: number; entities: number; routes: number; overCc: number;
 }
 export interface World {
   project: { key: string; name: string; ref: string; sha: string; scannedAt: string };
   bounds: { minX: number; minZ: number; maxX: number; maxZ: number };
-  cities: City[]; districts: District[]; buildings: Building[]; gates: Gate[];
-  entities: Entity[]; schemas: Schema[]; roads: Road[]; routes: Route[]; smells: Smell[];
+  cities: City[]; areas: Area[]; buildings: Building[]; gates: Gate[];
+  shapes: Shape[]; roads: Road[]; routes: Route[]; smells: Smell[];
   stats: WorldStats;
 }
 
 export interface FunctionInfo { name: string; line: number; nloc: number; cc: number }
+export type ExportKind = 'component' | 'function' | 'class' | 'const' | 'type';
+export interface ExportInfo { name: string; kind: ExportKind; line: number }
+export interface PropInfo { name: string; type: string; optional: boolean }
 export interface BuildingDetail extends Omit<Building, 'functions'> {
   functions: FunctionInfo[];
-  importsOut: string[]; importsIn: string[]; entities: string[]; schemas: string[]; endpoints: string[];
+  importsOut: string[]; importsIn: string[];
+  exports: ExportInfo[];
+  /** props of the main exported component, or the parameters of the main exported function/class */
+  props: PropInfo[];
+  shapes: string[]; endpoints: string[];
 }
 
 export interface SourceExcerpt { path: string; start: number; lines: string[] }
@@ -97,6 +124,8 @@ export type StepLayer = 'data' | 'logic' | 'api' | 'ui' | 'tests' | 'other';
 export type ChangeStatus = 'added' | 'modified' | 'deleted' | 'renamed' | 'unknown';
 export interface Change {
   path: string; buildingId: string | null; status: ChangeStatus; additions: number | null; deletions: number | null;
+  /** shapes defined in the changed file (cargo changes) */
+  shapeIds: string[];
 }
 export interface Step { index: number; title: string; layer: StepLayer; changes: Change[] }
 export type EventKind = 'bug' | 'smell' | 'architecture' | 'tests' | 'security' | 'docs' | 'other';
@@ -105,6 +134,8 @@ export interface TurnEvent {
   id: string; source: 'review' | 'codemap' | 'smell' | 'scenario'; kind: EventKind; severity: Severity;
   title: string; detail: string; fix: string; file: string; line: number | null;
   buildingId: string | null; cityId: string | null;
+  /** shapes defined in `file`, if any */
+  shapeIds: string[];
   verdict: 'confirmed' | 'refuted' | 'unclear' | null; evidence: string | null;
 }
 export interface TurnSummary { fixed: number; deferred: number; accepted: number; open: number; crewsUsed: number }

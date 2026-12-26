@@ -13,10 +13,10 @@ describe('search', () => {
     const hits = search(idx, 'post cart/discount');
     expect(hits[0]).toMatchObject({ type: 'endpoint', label: 'POST /api/cart/discount' });
   });
-  it('finds gates, entities and schemas', () => {
+  it('finds gates and data shapes', () => {
     expect(search(idx, '/api/orders').some((h) => h.type === 'gate')).toBe(true);
-    expect(search(idx, 'DiscountCode')[0]).toMatchObject({ type: 'entity' });
-    expect(search(idx, 'CartOut')[0]).toMatchObject({ type: 'schema' });
+    expect(search(idx, 'DiscountCode')[0]).toMatchObject({ type: 'shape' });
+    expect(search(idx, 'CartOut')[0]).toMatchObject({ type: 'shape' });
   });
   it('requires every token and limits results', () => {
     expect(search(idx, 'cart zzzz')).toEqual([]);

@@ -1,9 +1,10 @@
 # Code City
 
 Code City shows a software project as a land of walled cities in 3D and lets you play the review of one pull request
-as a turn of a game. Components are cities, directory groups are districts, source files are buildings, groups of API
-endpoints are gates in the city wall, frontend calls are roads with carts that drive through the gates, ORM entities are
-granaries, and review findings and code smells are notification bubbles above buildings. The binding description of
+as a turn of a game. Components are cities, the directory tree inside a component is a tree of nested estates (the
+top-level ones are districts), source files are buildings, groups of API endpoints are gates in the city wall, frontend
+calls are roads with carts that drive through the gates, data shapes (entities, DTO/schemas, type declarations) are the
+cargo travelling on roads and streets, and review findings and code smells are notification bubbles above buildings. The binding description of
 the metaphor, the HTTP API and the JSON shapes is [docs/contract.md](docs/contract.md).
 
 The repository has two parts: `server/` (Python 3, standard library only, `lizard` optional) and `web/` (the 3D client).
@@ -48,8 +49,8 @@ components = [
   { name = "api", role = "backend",  path = "api",     stack = "python" },
   { name = "ui",  role = "frontend", path = "ui/src",  stack = "node-web" },
 ]
-# districts = [{ city = "api", name = "Płatności", match = ["payments/**"] }]   # optional, first match wins
 # roles = [{ match = ["api/legacy/*.py"], kind = "integration" }]                # optional, first match wins
+# (areas always follow the directory tree; a `districts` key of older configs is ignored)
 ```
 
 Hypothetical pull requests can be added as `local/scenarios/<project key>/*.json` with `{pr, steps?, events}` in the
@@ -75,14 +76,21 @@ gzip-compressed when the client accepts it.
 analysed once per blob sha and analyser version (cached in `state_db`), in parallel processes on a cold scan. Churn is
 the number of commits touching the file in the 60 days before the ref's commit (`git log`).
 
-**Geography.** Each city gets a fixed rectangle when first seen; cities stand side by side along X with a road gap.
-Districts are directory groups (split until a city has about 4 to 14 districts, the rest merged into "inne") or the
-configured globs; each district is created with about 50% spare lots. A new file takes a never-used lot in its
-district, then a lot left by a deleted file, then an annex district in a reserved band at the city's +Z edge (the city
-grows only towards +Z, so the N, E and W walls never move). The footprint comes from the file's size at first
-placement and never changes; `size` (1 to 4) is that footprint class. Height carries no metric. Gates get a persisted slot on the wall facing the cities that
-call them (N when there are no callers yet). Routes are polylines: caller, street, own wall, road between the cities,
-gate, street, handler.
+**Geography** (`layout.py`, persisted per project in `state_db`). Areas follow the directory tree: a directory whose
+subtree has two or more buildings is an area, single-child chains collapse into one area named by the joined path
+(`deep/er`), a lone file stands in its parent's area, files in the component root form the root area. An area holds
+its own lots and its child areas; lots are the footprint plus 1 m, each area keeps about 25% spare lots (at least
+one), siblings are separated by 2 m lanes (3 m between districts), and blocks are packed greedily around the largest
+one. Top-level areas whose buildings are mostly shared form the central quarter: at the first layout of a city they go
+in the middle and the other districts in rows and columns around them (`Area.central`, never changed later). Growth
+never moves anything: a new file takes a never-used lot of its directory's area, then a lot left by a deleted file,
+then a new lot in free room of that area, then an annex area; two or more new files in a new directory get a new
+area in free room of the nearest existing ancestor area, else an annex at the city's +Z edge (cities grow only
+towards +Z, so the N, E and W walls and their gates never move). The footprint (`size` 1 to 4) comes from the lines of
+code at first placement. Changing the layout model bumps `LAYOUT_VERSION`: the geography of each project is then
+discarded and rebuilt once (decisions and turns are kept). Gates get a persisted slot on the wall facing the calling
+cities. Routes walk a grid around building footprints to the ring road inside the wall (lanes preferred over streets
+between lots), leave through a point on their own wall, run between the cities and pass exactly through the gate.
 
 **Detectors** (heuristic, degrade gracefully; an unknown stack still gives buildings with line counts):
 
@@ -101,11 +109,21 @@ gate, street, handler.
   name, a `method:` option or a method literal; `${base(id)}`-style path helpers defined in the same file, exported from
   an imported file or returned in an object by an imported hook are substituted. Paths are matched to endpoints segment
   by segment (`{id}` ↔ `${id}`, an optional common prefix such as `/api` added by a client wrapper). Exported
-  interfaces and object types are schemas; a generic `api.get<T>()` gives the route's response cargo when the backend
+  interfaces, type aliases and enums are `type` shapes; a generic `api.get<T>()` gives the route's response cargo when the backend
   declares none.
-- Roles (`Building.kind`, one of the 20 kinds of the contract): first an explicit `roles` rule of the project
+- Shapes and data-only files: SQLAlchemy entities and SQL tables (`entity`), Pydantic/`TypedDict`/dataclass classes
+  (`schema`), exported TS interfaces, type aliases and enums (`type`). A file that holds only shapes (plus enums or the
+  declarative base), and a package/barrel that only re-exports such files, is not a building. Imports of it give no
+  road; the importer becomes a `user` of the shapes it imports by name (followed through re-exports), or of all its
+  shapes when no names are known. `Road.cargo` = shapes used by both ends; entity writers are users that write
+  through the ORM session or whose SQL writes the table. `usedBy` = other deepest areas importing a building;
+  `shared` = two or more.
+- Prefab (`BuildingDetail`): `exports` (TS export statements, Python public functions/classes/constants) and `props`:
+  for a React-style component the fields of its props type (inline, a local `interface`/`type`, or a shape it
+  imports), otherwise the parameters of the main exported function or class constructor.
+- Roles (`Building.kind`, one of the 17 kinds of the contract): first an explicit `roles` rule of the project
   (`match` = globs on the repo path, first rule wins, `kind` must be a contract kind); then content signals (defines
-  endpoints = `controller`, entities = `model`, only schemas = `schema`, only types = `types`, a frontend file that calls
+  endpoints = `controller`, entities with real logic = `repository`, a frontend file that calls
   endpoints = `client`, exports a JSX component = `component`, state libraries = `store`, `use*` exports = `hook`); then
   conventions of the file name (last word, so `order_service.py`, `OrderService.java`, `orders-page.tsx` all work) and
   of the nearest directory (`controllers/`, `services/`, `repositories/`, `jobs/`, `pages/`, `components/`, `hooks/`...);
@@ -113,14 +131,15 @@ gate, street, handler.
   `service`; everything else is `other` (empty `__init__.py`, barrels, stylesheets). Files of a component with role `infra` are `infra`. Changing rules or detectors reclassifies buildings but never moves them.
 - Smells: function CC above 10, file of 400 or more lines of code (nloc, blank and comment lines excluded), import
   cycles (one per strongly connected component), a `controller` writing an entity directly (`layer`), imports between
-  cities (`coupling`). Test files are not buildings; a building has tests when a test file imports it or is named
+  cities (`coupling`); smells in data-only files have empty `buildingIds`. Test files are not buildings; a building has tests when a test file imports it or is named
   after it.
 
 **Turn.** PRs come from Friday's `items`; changed files from `git diff <merge-base> <head>` when the head commit is in
 the clone, else from the squash commit `… (#N)` or merge commit `Merge pull request #N` on the ref, else from
 `items.files` with status `unknown`. Events are the findings of the latest review with findings (severity
 blocker → bad, major → warn, minor → info; verdicts from `finding_checks`) plus up to 12 smells located in changed
-buildings (scenarios have only their authored events). `budget.avgFixupUsd` is the average `fixup` cost in `model_runs`. Rules: at most `crews` events set to
+buildings or files (scenarios have only their authored events). Changes and events carry `shapeIds` of the shapes
+defined in their file; a changed data-only file has no building and goes to the `data` step. `budget.avgFixupUsd` is the average `fixup` cost in `model_runs`. Rules: at most `crews` events set to
 `fix`; phases go `build → inspect → result → accepted` one step at a time; decisions can change only in `build` and
 `inspect`; `result` needs a decision for every event not refuted; `reset` clears decisions and returns to `build`.
 

@@ -1,13 +1,14 @@
-// Search over buildings, gates, endpoints, entities and schemas of a world.
+// Search over buildings, estates, gates, endpoints and data shapes of a world.
 import type { World } from '../types';
 import { KIND_INFO, kindSearchText } from './kinds';
+import { LEVEL_NAME, areaLevel } from './areas';
 
-export type HitType = 'building' | 'gate' | 'endpoint' | 'entity' | 'schema';
+export type HitType = 'building' | 'area' | 'gate' | 'endpoint' | 'shape';
 export interface SearchEntry { type: HitType; id: string; label: string; sub: string; text: string }
 export interface SearchHit extends SearchEntry { score: number }
 
 const TYPE_LABEL: Record<HitType, string> = {
-  building: 'budynek', gate: 'brama', endpoint: 'furtka', entity: 'spichlerz', schema: 'ładunek',
+  building: 'budynek', area: 'osiedle', gate: 'brama', endpoint: 'furtka', shape: 'ładunek',
 };
 export function typeLabel(t: HitType): string { return TYPE_LABEL[t]; }
 
@@ -30,8 +31,14 @@ export function buildIndex(world: World): SearchEntry[] {
       });
     }
   }
-  for (const e of world.entities) out.push({ type: 'entity', id: e.id, label: e.name, sub: 'encja', text: norm(e.name) });
-  for (const s of world.schemas) out.push({ type: 'schema', id: s.id, label: s.name, sub: 'schemat', text: norm(s.name) });
+  const SHAPE: Record<string, string> = { entity: 'encja', schema: 'schemat', type: 'typ' };
+  for (const s of world.shapes) {
+    out.push({ type: 'shape', id: s.id, label: s.name, sub: `${SHAPE[s.kind] ?? 'ładunek'} · ${s.file}`, text: norm(`${s.name} ${SHAPE[s.kind] ?? ''} ladunek`) });
+  }
+  for (const a of world.areas) {
+    const lvl = LEVEL_NAME[areaLevel(a.depth)];
+    out.push({ type: 'area', id: a.id, label: a.name, sub: `${lvl} · ${a.path || a.name} · ${a.buildings} bud.`, text: norm(`${a.path} ${a.name} ${lvl} osiedle`) });
+  }
   return out;
 }
 

@@ -11,12 +11,15 @@ function freeRect(app: App, W: number, H: number): { x0: number; y0: number; x1:
   const fullPanel = app.sel !== null || (!!turn && !app.turnCtl.panelDismissed && !narrow);
   const bottomOf = (sel: string) => { const el = document.querySelector<HTMLElement>(sel); return el && !el.hidden ? el.getBoundingClientRect().bottom : 0; };
   let y0 = Math.max(bottomOf('.topbar'), 60) + 8, y1 = H - 10, x1 = W;
+  // the selection bar shows for every selection; its height is known once it has been laid out
+  const bar = document.querySelector<HTMLElement>('.selbar');
+  const barH = app.sel ? Math.max(bar && !bar.hidden ? bar.offsetHeight : 0, narrow ? 120 : 96) : 0;
   if (narrow) {
     if (turn) y0 = Math.max(y0, bottomOf('.turnbar') + 8 || y0 + 110);
-    y1 = fullPanel ? H * 0.48 : H - 72;
+    y1 = app.sel ? H - 64 - barH - 8 : fullPanel ? H * 0.48 : H - 72;
   } else {
     if (fullPanel) x1 = W - 416;
-    if (turn) y1 = H - 120;
+    y1 = H - 10 - (turn ? 110 : 0) - (barH ? barH + 8 : 0);
   }
   if (y1 - y0 < 120) y1 = y0 + 120;
   return { x0: 0, y0, x1, y1 };
@@ -73,12 +76,14 @@ export function anchorsOf(app: App, sel: Sel): { x: number; z: number }[] {
     case 'g': { const g = idx.gates.get(sel.id); return g ? [{ x: g.x - 8, z: g.z - 8 }, { x: g.x + 8, z: g.z + 8 }] : []; }
     case 'ep': { const e = idx.endpoints.get(sel.id); return e ? [{ x: e.gate.x - 8, z: e.gate.z - 8 }, { x: e.gate.x + 8, z: e.gate.z + 8 }] : []; }
     case 'r': { const r = idx.route(sel.id); return r ? r.points.map(([x, z]) => ({ x, z })) : []; }
-    case 'en': { const e = idx.entities.get(sel.id); return e ? bpts([e.buildingId, ...e.writers, ...e.readers]) : []; }
-    case 'sc': { const s = idx.schemas.get(sel.id); return s ? bpts([s.buildingId]) : []; }
+    case 'a': { const a = idx.area(sel.id); return a ? [{ x: a.rect.x, z: a.rect.z }, { x: a.rect.x + a.rect.w, z: a.rect.z + a.rect.d }] : []; }
+    case 'st': return bpts((sel.ids ?? [sel.id]).flatMap((id) => { const r = idx.roads.get(id); return r ? [r.from, r.to] : []; }));
+    case 'sh': { const s = idx.shapes.get(sel.id); return s ? bpts([...s.users, ...s.writers, ...s.readers]) : []; }
     case 'sm': { const s = app.world!.smells.find((x) => x.id === sel.id); return s ? bpts(s.buildingIds.slice(0, 1)) : []; }
     case 'ev': {
       const e = app.turnCtl.turn?.events.find((x) => x.id === sel.id);
-      if (!e?.buildingId) return [];
+      if (!e) return [];
+      if (!e.buildingId) return (e.shapeIds ?? []).flatMap((id) => anchorsOf(app, { t: 'sh', id }));
       const g = idx.gateForLine(e.buildingId, e.line);
       return g ? [{ x: g.x - 8, z: g.z - 8 }, { x: g.x + 8, z: g.z + 8 }] : bpts([e.buildingId]);
     }
@@ -99,7 +104,7 @@ export function flyToSel(app: App, sel: Sel): void {
   // neighbours; a tall landmark asks for a bit more distance
   const b = sel.t === 'b' ? app.idx!.building(sel.id) : null;
   const near = b ? Math.max(42, modelTop(b) * 4.5) : 52;
-  flyToBox(app, ...box, sel.t === 'b' || sel.t === 'ev' || sel.t === 'sm' ? near : 85, yaw);
+  flyToBox(app, ...box, sel.t === 'b' || sel.t === 'ev' || sel.t === 'sm' ? near : sel.t === 'a' ? 40 : 85, yaw);
 }
 
 export const PRESETS = {

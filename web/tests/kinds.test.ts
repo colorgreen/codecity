@@ -1,15 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { KINDS, KIND_INFO, KIND_TOP, LANDMARKS, normalizeBuilding, normalizeKind, normalizeWorld, sizeFromWidth, modelTop } from '../src/logic/kinds';
+import { KINDS, KIND_INFO, KIND_TOP, LANDMARKS, normalizeBuilding, normalizeKind, sizeFromWidth, modelTop } from '../src/logic/kinds';
+import { normalizeWorld } from '../src/data/normalize';
 import { buildFixtureWorld } from '../src/data/fixtureWorld';
 import { buildCatalogWorld } from '../src/data/catalogWorld';
 import { buildIndex, search } from '../src/logic/search';
 import type { Building, World } from '../src/types';
 
 describe('building kinds', () => {
-  it('has the twenty kinds of the contract with Polish names and roles', () => {
-    expect(KINDS).toHaveLength(20);
-    expect(KINDS).toEqual(['controller', 'service', 'model', 'schema', 'repository', 'integration', 'job', 'security', 'config',
-      'entry', 'util', 'page', 'component', 'layout', 'hook', 'store', 'client', 'types', 'infra', 'other']);
+  it('has the seventeen kinds of the contract with Polish names and roles (data-only kinds are cargo now)', () => {
+    expect(KINDS).toHaveLength(17);
+    expect(KINDS).toEqual(['controller', 'service', 'repository', 'integration', 'job', 'security', 'config',
+      'entry', 'util', 'page', 'component', 'layout', 'hook', 'store', 'client', 'infra', 'other']);
     expect(KIND_INFO.layout.name).toBe('kościół');
     expect(KIND_INFO.job.name).toBe('młyn');
     for (const k of KINDS) expect(KIND_INFO[k].role.length).toBeGreaterThan(3);
@@ -17,7 +18,8 @@ describe('building kinds', () => {
   it('maps the kinds of an older server and treats unknown kinds as other', () => {
     expect(normalizeKind('workshop')).toBe('service');
     expect(normalizeKind('gatehouse')).toBe('controller');
-    expect(normalizeKind('granary')).toBe('model');
+    expect(normalizeKind('granary')).toBe('other');
+    for (const k of ['model', 'schema', 'types']) expect(normalizeKind(k)).toBe('other');
     expect(normalizeKind('stall')).toBe('component');
     expect(normalizeKind('tower')).toBe('security');
     expect(normalizeKind('hall')).toBe('entry');
@@ -38,7 +40,7 @@ describe('building kinds', () => {
     expect(normalizeBuilding(old)).toMatchObject({ kind: 'service', size: 3 });
     const keep = { kind: 'page', size: 2, w: 5.5, d: 5.5 } as unknown as Building;
     expect(normalizeBuilding(keep)).toMatchObject({ kind: 'page', size: 2 });
-    const w = { buildings: [{ kind: 'hall', w: 2.5, d: 2.5 }, { kind: 'banana', w: 5.5, d: 5.5 }] } as unknown as World;
+    const w = { cities: [], buildings: [{ kind: 'hall', w: 2.5, d: 2.5 }, { kind: 'banana', w: 5.5, d: 5.5 }] } as unknown as World;
     expect(normalizeWorld(w).buildings.map((b) => [b.kind, b.size])).toEqual([['entry', 1], ['other', 4]]);
   });
   it('keeps heights calm: ordinary models at most 1.6 x their width, landmarks at most 2.2', () => {
@@ -62,8 +64,8 @@ describe('fixture worlds', () => {
   });
   it('the catalogue shows every kind in two sizes', () => {
     const w = buildCatalogWorld();
-    expect(w.buildings).toHaveLength(40);
-    expect(w.districts.map((d) => d.name)).toContain('wozownia');
+    expect(w.buildings).toHaveLength(34);
+    expect(w.areas.map((d) => d.name)).toContain('wozownia');
   });
   it('search finds buildings by kind name', () => {
     const idx = buildIndex(buildFixtureWorld());

@@ -1,5 +1,6 @@
 // Fixture data source: same contract, same turn rules, decisions kept in localStorage.
-import type { Action, BuildingDetail, Phase, ProjectSummary, PrSummary, SourceExcerpt, Turn, World } from '../types';
+import type { Action, Building, BuildingDetail, ExportInfo, FunctionInfo, Phase, PropInfo, ProjectSummary, PrSummary, SourceExcerpt, Turn, World } from '../types';
+import { PROPS } from './fixtureCatalog';
 import { ApiError, type DataSource } from './source';
 import { buildFixtureWorld } from './fixtureWorld';
 import { FIXTURE_PRS, fixtureTurn } from './fixtureTurn';
@@ -53,11 +54,11 @@ export class FixtureSource implements DataSource {
         cc: i === 0 ? b.maxCc : 1 + Math.floor(r() * Math.max(1, b.maxCc)),
       }));
     return {
-      ...b, functions,
+      ...structuredClone(b), functions,
       importsOut: w.roads.filter((x) => x.from === id).map((x) => x.to),
       importsIn: w.roads.filter((x) => x.to === id).map((x) => x.from),
-      entities: w.entities.filter((e) => e.buildingId === id).map((e) => e.id),
-      schemas: w.schemas.filter((s) => s.buildingId === id).map((s) => s.id),
+      exports: exportsOf(b, functions), props: propsOf(b, functions),
+      shapes: w.shapes.filter((s) => s.users.includes(id) || s.file === b.path).map((s) => s.id),
       endpoints: gate ? gate.endpoints.map((e) => e.id) : [],
     };
   }
@@ -113,4 +114,38 @@ export class FixtureSource implements DataSource {
     this.check(key); return this.wrap(() => setPhase(this.load(prId), phase));
   }
   async reset(key: string, prId: string): Promise<Turn> { this.check(key); return this.wrap(() => reset(this.load(prId))); }
+}
+
+const stemOf = (b: Building) => b.name.replace(/\..*$/, '');
+
+/** Exports of a fixture file: the component, hook, store or client functions, or the module's main functions. */
+function exportsOf(b: Building, fns: FunctionInfo[]): ExportInfo[] {
+  const stem = stemOf(b);
+  switch (b.kind) {
+    case 'page': case 'component': case 'layout':
+      return [{ name: stem, kind: 'component', line: 12 }, ...(b.kind === 'component' ? [{ name: stem + 'Props', kind: 'type' as const, line: 4 }] : [])];
+    case 'hook': return [{ name: stem, kind: 'function', line: 6 }];
+    case 'store': return [{ name: stem, kind: 'const', line: 9 }, { name: 'use' + stem[0].toUpperCase() + stem.slice(1), kind: 'function', line: 40 }];
+    case 'entry': return [];
+    default: {
+      const out: ExportInfo[] = fns.slice(0, 4).map((f) => ({ name: f.name, kind: 'function', line: f.line }));
+      if (b.kind === 'service' && b.path.endsWith('.py')) out.unshift({ name: stem[0].toUpperCase() + stem.slice(1) + 'Service', kind: 'class', line: 3 });
+      return out;
+    }
+  }
+}
+
+/** Props of the main component (or parameters of the main function): the catalogue's table, else generic ones. */
+function propsOf(b: Building, fns: FunctionInfo[]): PropInfo[] {
+  const key = Object.keys(PROPS).find((k) => b.path.endsWith('/' + k));
+  const parse = (spec: string): PropInfo => {
+    const i = spec.indexOf(':');
+    const name = spec.slice(0, i), type = spec.slice(i + 1);
+    return name.endsWith('?') ? { name: name.slice(0, -1), type, optional: true } : { name, type, optional: false };
+  };
+  if (key) return PROPS[key].map(parse);
+  if (b.kind === 'component') return [{ name: 'className', type: 'string', optional: true }, { name: 'children', type: 'ReactNode', optional: true }];
+  if (b.kind === 'page' || b.kind === 'layout' || b.kind === 'entry' || b.kind === 'infra') return [];
+  if (b.path.endsWith('.py') && fns.length) return [{ name: 'db', type: 'Session', optional: false }, { name: 'limit', type: 'int', optional: true }];
+  return fns.length ? [{ name: 'input', type: 'unknown', optional: false }] : [];
 }

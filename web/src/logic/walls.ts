@@ -101,3 +101,37 @@ export function posterns(cities: { id: string; rect: Rect }[], gates: Pick<Gate,
 export function outward(side: Side): [number, number] {
   return side === 'N' ? [0, -1] : side === 'S' ? [0, 1] : side === 'W' ? [-1, 0] : [1, 0];
 }
+
+/** Rectangle shrunk by `inset` on every side. */
+export function insetRect(r: Rect, inset: number): Rect {
+  return { x: r.x + inset, z: r.z + inset, w: Math.max(0, r.w - inset * 2), d: Math.max(0, r.d - inset * 2) };
+}
+
+/**
+ * Openings in a low estate border: one gap in the middle of every side (the estate's own entrance) and one wherever
+ * a polyline (route or street) crosses a side.
+ */
+export function borderOpenings(r: Rect, lines: [number, number][][], width = 2.6, entrance = 3): Pick<Gate, 'side' | 'x' | 'z' | 'width'>[] {
+  const out: Pick<Gate, 'side' | 'x' | 'z' | 'width'>[] = [
+    { side: 'N', x: r.x + r.w / 2, z: r.z, width: entrance }, { side: 'S', x: r.x + r.w / 2, z: r.z + r.d, width: entrance },
+    { side: 'W', x: r.x, z: r.z + r.d / 2, width: entrance }, { side: 'E', x: r.x + r.w, z: r.z + r.d / 2, width: entrance },
+  ];
+  const sides: { side: Side; fixed: 'x' | 'z'; at: number; lo: number; hi: number }[] = [
+    { side: 'N', fixed: 'z', at: r.z, lo: r.x, hi: r.x + r.w }, { side: 'S', fixed: 'z', at: r.z + r.d, lo: r.x, hi: r.x + r.w },
+    { side: 'W', fixed: 'x', at: r.x, lo: r.z, hi: r.z + r.d }, { side: 'E', fixed: 'x', at: r.x + r.w, lo: r.z, hi: r.z + r.d },
+  ];
+  for (const pts of lines) {
+    for (let i = 1; i < pts.length; i++) {
+      const [ax, az] = pts[i - 1], [bx, bz] = pts[i];
+      for (const s of sides) {
+        const a = s.fixed === 'x' ? ax : az, b = s.fixed === 'x' ? bx : bz;
+        if ((a - s.at) * (b - s.at) > 0 || a === b) continue;
+        const t = (s.at - a) / (b - a);
+        const along = s.fixed === 'x' ? az + (bz - az) * t : ax + (bx - ax) * t;
+        if (along < s.lo || along > s.hi) continue;
+        out.push(s.fixed === 'x' ? { side: s.side, x: s.at, z: along, width } : { side: s.side, x: along, z: s.at, width });
+      }
+    }
+  }
+  return out;
+}
