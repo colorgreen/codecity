@@ -53,6 +53,45 @@ export function keyRotation(keys: { q: boolean; e: boolean; r: boolean; f: boole
   return { yaw, pitch };
 }
 
+export const PAN_H_KEY = 'codecity:invertPanH';
+export const PAN_V_KEY = 'codecity:invertPanV';
+
+export interface PanInvert { h: boolean; v: boolean }
+
+/**
+ * Per-axis inversion of drag panning (mouse right/shift drag, two-finger touch drag; keyboard is not affected).
+ * "Not inverted" is the original direction (the map follows the pointer). Defaults (nothing stored): both axes
+ * inverted, as the owner asked.
+ */
+export const DEFAULT_PAN_INVERT: PanInvert = { h: true, v: true };
+
+export function readPanInvert(store: PrefStore | null | undefined): PanInvert {
+  try {
+    if (!store) return { ...DEFAULT_PAN_INVERT };
+    return { h: readFlag(store, PAN_H_KEY, DEFAULT_PAN_INVERT.h), v: readFlag(store, PAN_V_KEY, DEFAULT_PAN_INVERT.v) };
+  } catch {
+    return { ...DEFAULT_PAN_INVERT };
+  }
+}
+
+export function writePanInvert(store: PrefStore | null | undefined, axis: 'h' | 'v', invert: boolean): void {
+  try { store?.setItem(axis === 'h' ? PAN_H_KEY : PAN_V_KEY, invert ? '1' : '0'); } catch { /* private mode: keep it for this session only */ }
+}
+
+/**
+ * Target change for a drag whose ground point under the pointer moved from `now` to `grab` ("grab - now" is the
+ * original map-follows-pointer step). Split along the screen-right and screen-up ground axes; an inverted axis flips sign.
+ */
+export function panStep(
+  grab: { x: number; z: number }, now: { x: number; z: number },
+  axes: { fx: number; fz: number; rx: number; rz: number }, inv: PanInvert,
+): { tx: number; tz: number } {
+  const dx = grab.x - now.x, dz = grab.z - now.z;
+  const right = (dx * axes.rx + dz * axes.rz) * (inv.h ? -1 : 1);
+  const fwd = (dx * axes.fx + dz * axes.fz) * (inv.v ? -1 : 1);
+  return { tx: right * axes.rx + fwd * axes.fx, tz: right * axes.rz + fwd * axes.fz };
+}
+
 export function browserStore(): PrefStore | null {
   try { return globalThis.localStorage ?? null; } catch { return null; }
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dragRotation, INVERT_H_KEY, INVERT_V_KEY, keyRotation, OLD_INVERT_KEY, readInvert, rotationSign, writeInvert, type PrefStore } from '../src/camera/prefs';
+import { DEFAULT_PAN_INVERT, PAN_H_KEY, PAN_V_KEY, panStep, readPanInvert, writePanInvert, dragRotation, INVERT_H_KEY, INVERT_V_KEY, keyRotation, OLD_INVERT_KEY, readInvert, rotationSign, writeInvert, type PrefStore } from '../src/camera/prefs';
 
 const store = (): PrefStore & { m: Map<string, string>; removeItem(k: string): void } => {
   const m = new Map<string, string>();
@@ -60,5 +60,64 @@ describe('camera rotation direction', () => {
     expect(keyRotation({ q: true, e: false, r: true, f: false }, { h: false, v: false })).toEqual({ yaw: 1.4, pitch: 0.9 });
     expect(keyRotation({ q: true, e: false, r: true, f: false }, { h: true, v: true })).toEqual({ yaw: -1.4, pitch: -0.9 });
     expect(keyRotation({ q: true, e: false, r: true, f: false }, { h: false, v: true })).toEqual({ yaw: 1.4, pitch: -0.9 });
+  });
+});
+
+describe('camera pan direction', () => {
+  const axes0 = { fx: 0, fz: -1, rx: 1, rz: 0 }; // yaw 0
+  const axes1 = { fx: -Math.sin(0.7), fz: -Math.cos(0.7), rx: Math.cos(0.7), rz: -Math.sin(0.7) };
+  it('defaults: both axes inverted; each axis persists independently; rotation prefs unaffected', () => {
+    const s = store();
+    expect(readPanInvert(s)).toEqual({ h: true, v: true });
+    expect(DEFAULT_PAN_INVERT).toEqual({ h: true, v: true });
+    writePanInvert(s, 'h', false);
+    expect(s.m.get(PAN_H_KEY)).toBe('0');
+    expect(s.m.has(PAN_V_KEY)).toBe(false);
+    expect(readPanInvert(s)).toEqual({ h: false, v: true });
+    writePanInvert(s, 'v', false);
+    expect(s.m.get(PAN_V_KEY)).toBe('0');
+    expect(readPanInvert(s)).toEqual({ h: false, v: false });
+    writePanInvert(s, 'h', true);
+    expect(readPanInvert(s)).toEqual({ h: true, v: false });
+    expect(readInvert(s)).toEqual({ h: false, v: true });
+    expect(s.m.has(INVERT_H_KEY)).toBe(false);
+    expect(readPanInvert(null)).toEqual({ h: true, v: true });
+    const broken: PrefStore = { getItem: () => { throw new Error('denied'); }, setItem: () => { throw new Error('denied'); } };
+    expect(readPanInvert(broken)).toEqual({ h: true, v: true });
+    expect(() => writePanInvert(broken, 'v', false)).not.toThrow();
+  });
+  it('rotation writes do not touch pan keys', () => {
+    const s = store();
+    writeInvert(s, 'h', true);
+    writeInvert(s, 'v', false);
+    expect(s.m.has(PAN_H_KEY) || s.m.has(PAN_V_KEY)).toBe(false);
+    expect(readPanInvert(s)).toEqual({ h: true, v: true });
+  });
+  it('not inverted is the original map-follows-pointer step; each flag flips only its own screen axis', () => {
+    const grab = { x: 3, z: 5 }, now = { x: 1, z: 1 };
+    expect(panStep(grab, now, axes0, { h: false, v: false })).toEqual({ tx: 2, tz: 4 });
+    const h = panStep(grab, now, axes0, { h: true, v: false });
+    expect(h.tx).toBeCloseTo(-2);
+    expect(h.tz).toBeCloseTo(4);
+    const v = panStep(grab, now, axes0, { h: false, v: true });
+    expect(v.tx).toBeCloseTo(2);
+    expect(v.tz).toBeCloseTo(-4);
+    const both = panStep(grab, now, axes0, { h: true, v: true });
+    expect(both.tx).toBeCloseTo(-2);
+    expect(both.tz).toBeCloseTo(-4);
+  });
+  it('holds at any yaw: both inverted is exactly the negated original, one axis keeps the other component', () => {
+    const grab = { x: 3, z: 5 }, now = { x: 1, z: 1 };
+    const orig = panStep(grab, now, axes1, { h: false, v: false });
+    expect(orig.tx).toBeCloseTo(2);
+    expect(orig.tz).toBeCloseTo(4);
+    const both = panStep(grab, now, axes1, { h: true, v: true });
+    expect(both.tx).toBeCloseTo(-2);
+    expect(both.tz).toBeCloseTo(-4);
+    const h = panStep(grab, now, axes1, { h: true, v: false });
+    const comp = (t: { tx: number; tz: number }, a: { x: number; z: number }) => t.tx * a.x + t.tz * a.z;
+    const R = { x: axes1.rx, z: axes1.rz }, F = { x: axes1.fx, z: axes1.fz };
+    expect(comp(h, R)).toBeCloseTo(-comp(orig, R));
+    expect(comp(h, F)).toBeCloseTo(comp(orig, F));
   });
 });

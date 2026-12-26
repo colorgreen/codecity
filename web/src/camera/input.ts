@@ -1,7 +1,7 @@
 // Mouse, touch and keyboard input for the camera rig.
 import * as THREE from 'three';
 import type { CameraRig } from './rig';
-import { browserStore, dragRotation, keyRotation, readInvert, writeInvert, type RotateInvert } from './prefs';
+import { browserStore, dragRotation, keyRotation, panStep, readInvert, readPanInvert, writeInvert, writePanInvert, type PanInvert, type RotateInvert } from './prefs';
 
 export interface InputHooks {
   click(x: number, y: number): void;
@@ -30,6 +30,14 @@ export class CameraInput {
   setInvert(axis: 'h' | 'v', v: boolean): void {
     this.invert = { ...this.invert, [axis]: v };
     writeInvert(browserStore(), axis, v);
+  }
+
+  /** per-axis inverted drag panning; persisted in localStorage */
+  panInvert: PanInvert = readPanInvert(browserStore());
+
+  setPanInvert(axis: 'h' | 'v', v: boolean): void {
+    this.panInvert = { ...this.panInvert, [axis]: v };
+    writePanInvert(browserStore(), axis, v);
   }
 
   constructor(private el: HTMLElement, private rig: CameraRig, private hooks: InputHooks) {
@@ -74,8 +82,10 @@ export class CameraInput {
     if (!this.grab) return;
     const now = this.ground(x, y);
     if (!now) return;
-    this.rig.nudge({ tx: this.grab.x - now.x, tz: this.grab.z - now.z });
+    this.rig.nudge(panStep(this.grab, now, this.rig.axes(), this.panInvert));
     this.rig.apply();
+    // step by step: re-anchor to the ground under the pointer (an inverted axis would otherwise run away from a fixed anchor)
+    this.grab = this.ground(x, y) ?? now;
   }
 
   private onMove = (e: PointerEvent) => {
