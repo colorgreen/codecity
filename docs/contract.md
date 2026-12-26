@@ -1,0 +1,141 @@
+# Code City: contract between server and web client
+
+Code City shows a software project as a land of walled cities you can fly around in 3D, and lets you play the review of
+one pull request as a turn of a game. It is a standalone application: it shares no code with Friday. It reads
+repositories through read-only git commands and reads Friday's SQLite database read-only through one adapter module.
+
+## Metaphor
+
+| In the code | In the world |
+|---|---|
+| project (application) | the land |
+| component (backend, frontend, infra) | a walled city |
+| directory group inside a component | a district of the city |
+| source file | a building (kind = role of the file, footprint = size, height = number of functions) |
+| group of API endpoints (one router / path prefix) | a gate in the city wall; each endpoint is a wicket of that gate |
+| request / response schema of an endpoint | cargo of the carts driving through the gate |
+| call from a frontend file to an endpoint | a road from that building, out of its city, through the gate to the handler building, with carts |
+| database entity (ORM model) | a granary |
+| import between files | a street (shown on demand) |
+| pull request | a construction site: scaffolding on changed buildings |
+| review finding, code smell, architecture violation | a clickable notification bubble above the building |
+
+## Hard rules
+
+- Repositories are read only with git plumbing against a ref (`git ls-tree`, `git cat-file --batch`, `git show <ref>:<path>`,
+  `git log`, `git diff <a> <b>`). Never fetch, checkout, switch, stash, write or read the working tree.
+- Never read or serve files matching `.env*`, `certs/`, `*.key`, `*.pem`, `*.crt`, `*.psw`, `*secret*`, `*credentials*`.
+- Friday's database is opened with `file:<path>?mode=ro`. No writes, no schema changes, ever.
+- Player decisions are stored only in Code City's own SQLite file (`server.state_db`). They do not reach Friday.
+- No project-specific data in tracked files: tests use synthetic fixtures; real paths live in `local/` (git-ignored).
+- The server binds to `127.0.0.1` unless told otherwise. No external network calls at runtime. UI texts are in Polish.
+
+## Configuration (`local/config.toml`)
+
+`[server] host, port, state_db` · `[friday] db` (optional) · `[[project]] key, name, repo, ref, friday_repo (optional),
+components = [{name, role, path, stack}]`, optional `districts = [{city, name, match = ["glob", ...]}]` (first match wins;
+default districts = directory groups chosen so a city has roughly 4 to 14 districts).
+
+## Coordinates
+
+Ground is the XZ plane, Y is up, units are abstract "metres". Rectangles are `{x, z, w, d}` with `(x, z)` the minimum
+corner. The server computes every position; the client only renders. **Geography is stable**: positions are persisted in
+`state_db` per project. A new file gets a free lot in its district; nothing that already exists ever moves; a deleted
+file leaves an empty lot; a full district gets an annex at the city edge; cities are placed once. A rescan after new
+commits must not move any existing building (covered by a test).
+
+## HTTP API (JSON, camelCase, UTF-8)
+
+| Method and path | Result |
+|---|---|
+| `GET /api/health` | `{ok, version}` |
+| `GET /api/projects` | `[{key, name, ref, sha, hasFriday, prCount}]` |
+| `GET /api/projects/{key}/world` | `World` |
+| `GET /api/projects/{key}/building?id=` | `BuildingDetail` |
+| `GET /api/projects/{key}/source?path=&line=&context=` | `{path, start, lines: [string]}` (tracked, non-sensitive files only) |
+| `GET /api/projects/{key}/prs?limit=&withFindings=1` | `[PrSummary]`, newest first |
+| `GET /api/projects/{key}/prs/{prId}/turn` | `Turn` |
+| `POST /api/projects/{key}/prs/{prId}/decisions` body `{eventId, action}` | `Turn` (`action`: `fix`, `defer`, `accept` or `null` to clear) |
+| `POST /api/projects/{key}/prs/{prId}/phase` body `{phase}` | `Turn` |
+| `POST /api/projects/{key}/prs/{prId}/reset` | `Turn` |
+| `POST /api/projects/{key}/rescan` | `{sha, changed}` |
+
+Errors: `{error: {code, message}}` with a 4xx/5xx status. Everything else (`/`, assets) serves the built web client from
+`web/dist`.
+
+### World
+
+```
+World {
+  project: {key, name, ref, sha, scannedAt},
+  bounds: {minX, minZ, maxX, maxZ},
+  cities:    [City], districts: [District], buildings: [Building], gates: [Gate],
+  entities:  [Entity], schemas: [Schema], roads: [Road], routes: [Route], smells: [Smell],
+  stats: {files, nloc, functions, endpoints, entities, routes, overCc}
+}
+City      {id, name, role: "backend"|"frontend"|"infra"|"other", stack, rect, stats: {buildings, nloc}}
+District  {id, cityId, name, rect}
+Building  {id, cityId, districtId, path, name,
+           kind: "workshop"|"gatehouse"|"granary"|"stall"|"tower"|"hall"|"house",
+           x, z, w, d, h,                    // x,z = minimum corner; h = height
+           nloc, functions, maxCc, churn,    // churn = commits touching the file in the last 60 days before ref
+           hasTests: bool|null, flags: ["overCc"|"big"|"cycle"|"layer"]}
+Gate      {id, cityId, name, side: "N"|"E"|"S"|"W", x, z, width, buildingId,   // buildingId = file with the handlers
+           endpoints: [{id, method, path, function, line, request: schemaId|null, response: schemaId|null, callers}]}
+Entity    {id, name, buildingId, fields: [{name, type, pk, fk}], writers: [buildingId], readers: [buildingId]}
+Schema    {id, name, buildingId, fields: [{name, type, optional}]}
+Road      {id, from: buildingId, to: buildingId, scope: "district"|"city"|"cross-city"}        // imports
+Route     {id, fromBuildingId, gateId, endpointId, toBuildingId, points: [[x, z], ...],
+           cargo: {request: schemaId|null, response: schemaId|null}}
+Smell     {id, kind: "complexity"|"size"|"cycle"|"layer"|"coupling", severity: "warn"|"bad",
+           title, detail, buildingIds: [id], file, line: int|null, function: string|null, value, limit}
+BuildingDetail = Building + {functions: [{name, line, nloc, cc}], importsOut: [buildingId], importsIn: [buildingId],
+                             entities: [entityId], schemas: [schemaId], endpoints: [endpointId]}
+```
+
+Building kinds: `granary` defines database entities; `gatehouse` defines endpoints; `workshop` is other backend logic;
+`stall` is a frontend file; `tower` is cross-cutting core (config, security, entry points); `hall` is the main entry of a
+city; `house` is anything else. Test files are not buildings: they only set `hasTests` on the file they cover.
+
+Detection is heuristic and must degrade gracefully (an unknown stack still yields buildings with metrics). Minimum
+detectors: Python (`ast`): imports, FastAPI/Flask-style route decorators with router prefixes, Pydantic/dataclass
+schemas, SQLAlchemy entities; TypeScript/JavaScript (regex or light parsing): imports, `fetch`/axios/wrapper calls with
+string or template-literal paths matched to backend endpoints (`{id}` vs `${id}`), exported interfaces/types as schemas.
+Metrics come from `lizard` when installed (functions, nloc, cyclomatic complexity), with a simple line-count fallback.
+Smell limits: function CC above 10, file above 400 lines, import cycles, a gatehouse writing an entity directly
+(`layer`), a new or existing import crossing cities (`coupling`).
+
+### Pull requests and the turn
+
+```
+PrSummary {id, number: int|null, title, state, author, updatedAt, additions, deletions, files, findings,
+           verdict: string|null, source: "friday"|"scenario"}
+Turn {
+  pr: PrSummary + {headSha, baseRef},
+  review: {id, createdAt, verdict, summary, headSha} | null,     // the review the events come from
+  steps:  [Step],                                               // construction replay, foundations first
+  events: [Event],
+  budget: {crews: int, avgFixupUsd: number|null},                // avgFixupUsd = real average from Friday's model_runs
+  decisions: {eventId: "fix"|"defer"|"accept"},
+  phase: "build"|"inspect"|"result"|"accepted",
+  summary: {fixed, deferred, accepted, open, crewsUsed}
+}
+Step  {index, title, layer: "data"|"logic"|"api"|"ui"|"tests"|"other",
+       changes: [{path, buildingId: id|null, status: "added"|"modified"|"deleted"|"renamed"|"unknown",
+                  additions: int|null, deletions: int|null}]}
+Event {id, source: "review"|"codemap"|"smell"|"scenario",
+       kind: "bug"|"smell"|"architecture"|"tests"|"security"|"docs"|"other",
+       severity: "bad"|"warn"|"info", title, detail, fix, file, line: int|null,
+       buildingId: id|null, cityId: id|null,
+       verdict: "confirmed"|"refuted"|"unclear"|null, evidence: string|null}
+```
+
+Sources. `friday`: PRs from `items` (kind `pr`, repo = `friday_repo`); changed files from `items.files` and, when the
+commits exist in the clone, from `git diff`/`git show --name-status --numstat`; events from the latest row of `reviews`
+for that PR that has findings, joined with `finding_checks` verdicts; `smell` events are the world's smells located in
+buildings the PR changes. `scenario`: JSON files `local/scenarios/<project key>/*.json` holding `{pr, steps?, events}`
+in the shapes above (ids prefixed `s-`), for hypothetical pull requests; steps are derived when omitted.
+
+Rules of the turn (enforced by the server). At most `budget.crews` events may be set to `fix` (default 3, configurable).
+`phase` moves `build → inspect → result → accepted`; moving to `result` requires a decision for every event whose
+verdict is not `refuted`. `reset` clears decisions and returns to `build`.
