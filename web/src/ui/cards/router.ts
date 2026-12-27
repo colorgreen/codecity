@@ -34,7 +34,7 @@ export function showCard(app: App): void {
   }
   if (t && !app.turnCtl.panelDismissed) {
     // on phones the turn cards start as a minimised sheet so the construction site stays visible
-    p.startMin = window.innerWidth <= 760;
+    p.startMin = app.compact;
     if (t.phase === 'build') stepCard(app);
     else overviewCard(app);
     return;

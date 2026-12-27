@@ -7,6 +7,7 @@ import { SearchBox } from './searchBox';
 import { Legend } from './legend';
 import { openPrPicker } from './prPicker';
 import { CameraSettings } from './cameraSettings';
+import { MoreMenu } from './moreMenu';
 
 export class Hud {
   private projectSel: HTMLSelectElement;
@@ -24,6 +25,11 @@ export class Hud {
   private rescanBtn: HTMLButtonElement;
   private scanInfo: HTMLElement;
   controls: CameraSettings;
+  private top: HTMLElement;
+  private matrixBtn: HTMLButtonElement;
+  private chronBtn: HTMLButtonElement;
+  private searchBtn: HTMLButtonElement;
+  more: MoreMenu;
 
   constructor(root: HTMLElement, private app: App) {
     this.projectSel = h('select', { class: 'sel', 'aria-label': 'Projekt', onchange: () => void app.loadProject(this.projectSel.value) });
@@ -36,13 +42,27 @@ export class Hud {
       onclick: () => { app.layers.flows = !app.layers.flows; app.sync(); } }, h('span', { class: 'ico-wrap', html: icon('flow') }), h('span', { class: 'long' }, 'Przepływy'));
     this.rescanBtn = h('button', { class: 'btn rescan', type: 'button', title: 'Przelicz mapę z aktualnego stanu repozytorium', onclick: () => void app.rescan() });
     this.scanInfo = h('span', { class: 'scan-info muted' });
-    const top = h('header', { class: 'topbar' },
+    // the matrix and the chronicle on wide screens (on phones they live in the "⋯" menu)
+    this.matrixBtn = h('button', { class: 'btn layer-btn desk-only', type: 'button', title: 'Macierz zależności (M)', onclick: () => app.matrix.toggle() },
+      h('span', { class: 'ico-wrap', html: icon('grid') }), h('span', { class: 'long' }, 'Macierz'));
+    this.chronBtn = h('button', { class: 'btn layer-btn desk-only', type: 'button', title: 'Kronika: gdzie budowali agenci, tydzień po tygodniu (K)', onclick: () => void app.chronicle.toggle() },
+      h('span', { class: 'ico-wrap', html: icon('chronicle') }), h('span', { class: 'long' }, 'Kronika'));
+    // phones: a search icon that opens the field over the bar, and the "⋯" menu
+    this.searchBtn = h('button', { class: 'icon-btn search-btn', type: 'button', 'aria-label': 'Szukaj na mapie', title: 'Szukaj', html: icon('search'),
+      onclick: () => this.setSearching(true) });
+    const cancel = h('button', { class: 'icon-btn search-cancel', type: 'button', 'aria-label': 'Zamknij wyszukiwanie', html: icon('close'), onclick: () => this.setSearching(false) });
+    this.search.el.append(cancel);
+    this.search.onDone = () => this.setSearching(false);
+    this.more = new MoreMenu(app, () => ({ scan: this.scanInfo.textContent ?? '', notice: app.notice }));
+    this.top = h('header', { class: 'topbar' },
       h('div', { class: 'brand' }, h('span', { class: 'logo', 'aria-hidden': 'true' }), h('span', null, 'Code City')),
       h('label', { class: 'field project' }, h('span', { class: 'sr' }, 'Projekt'), this.projectSel),
       this.search.el,
       h('label', { class: 'field lens' }, h('span', { class: 'lbl-s' }, 'Soczewka'), this.lensSel),
-      this.flowsBtn, this.prBtn, this.rescanBtn, this.scanInfo, this.notice);
-    const btn = (label: string, title: string, f: () => void) => h('button', { class: 'btn view', type: 'button', title, onclick: f }, label);
+      this.flowsBtn, this.matrixBtn, this.chronBtn, this.prBtn, this.rescanBtn, this.scanInfo, this.notice, this.searchBtn, this.more.button);
+    const top = this.top;
+    const btn = (label: string, title: string, f: () => void, short?: string) => h('button', { class: 'btn view', type: 'button', title, 'aria-label': title, onclick: f },
+      h('span', { class: 'v-long' }, label), h('span', { class: 'v-short', 'aria-hidden': 'true' }, short ?? label.slice(0, 1)));
     this.needle = h('span', { class: 'needle', html: icon('compass') });
     this.compass = h('button', { class: 'compass', type: 'button', title: 'Obróć na północ', 'aria-label': 'Kompas: obróć na północ', onclick: () => app.preset('north') },
       this.needle, h('span', { class: 'n' }, 'N'));
@@ -50,15 +70,21 @@ export class Hud {
     this.stats = h('div', { class: 'stats' });
     this.followChip = h('button', { class: 'chip follow', type: 'button', hidden: true, onclick: () => { app.follow = null; app.sync(); } }, 'Jedziesz za wozem · zatrzymaj');
     const views = h('nav', { class: 'views', 'aria-label': 'Widoki' },
-      btn('Cała kraina', 'Cała kraina (Home)', () => app.preset('land')),
-      btn('Plan', 'Plan z góry', () => app.preset('plan')),
-      btn('Izometria', 'Widok izometryczny', () => app.preset('iso')),
-      btn('Z ulicy', 'Widok z poziomu ulicy', () => app.preset('street')));
+      btn('Cała kraina', 'Cała kraina (Home)', () => app.preset('land'), '⌂'),
+      btn('Plan', 'Plan z góry', () => app.preset('plan'), '▦'),
+      btn('Izometria', 'Widok izometryczny', () => app.preset('iso'), '◇'),
+      btn('Z ulicy', 'Widok z poziomu ulicy', () => app.preset('street'), '⛯'));
     this.controls = new CameraSettings(app);
     const corner = h('div', { class: 'corner' }, this.compass, views, h('div', { class: 'corner-row' }, this.controls.button, this.legend.button));
     this.loading = h('div', { class: 'loading', role: 'status' }, h('div', { class: 'spinner' }), h('span', null, 'Wczytuję…'));
-    root.append(top, corner, this.legend.el, this.controls.el, this.stats, this.followChip, this.loading);
+    root.append(top, this.more.el, corner, this.legend.el, this.controls.el, this.stats, this.followChip, this.loading);
     if (app.notice) { this.notice.textContent = app.notice; this.notice.hidden = false; }
+  }
+
+  /** Phones: the search field over the top bar while searching. */
+  setSearching(on: boolean): void {
+    this.top.classList.toggle('searching', on);
+    if (on) this.search.focus();
   }
 
   setLoading(msg: string | null): void {
@@ -111,6 +137,11 @@ export class Hud {
       this.scanInfo.textContent = [sha, at ? timeShort(at) : ''].filter(Boolean).join(' · ');
       this.scanInfo.title = at ? `Skan ${sha} z ${new Date(at).toLocaleString('pl-PL')}` : sha;
     }
+    this.chronBtn.hidden = !app.source.chronicle;
+    this.matrixBtn.setAttribute('aria-pressed', String(app.matrix.open && !app.matrix.min));
+    this.chronBtn.setAttribute('aria-pressed', String(app.chronicle.open));
+    this.projectSel.title = p ? `${p.name}${app.notice ? ' · ' + app.notice : ''}` : '';
+    if (this.more.open) this.more.render();
     this.legend.render();
   }
 

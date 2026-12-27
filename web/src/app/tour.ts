@@ -10,6 +10,8 @@ import { h, toast } from '../ui/dom';
 import { icon } from '../ui/icons';
 import { endCard, stopCard, type TourCallbacks } from '../ui/tourCard';
 import { anchorsOf, flyToBox, homeView } from './camera';
+import { swipeOf } from '../logic/layout';
+import { mainCluster } from '../logic/insights';
 
 export class TourController {
   m = new TourMachine();
@@ -26,8 +28,34 @@ export class TourController {
     this.chip = h('button', { class: 'chip tour-chip', type: 'button', hidden: true, onclick: () => this.back2walk() },
       h('span', { class: 'ico-wrap', html: icon('walk') }), 'Wróć do obchodu', h('kbd', null, 'O'));
     root.append(this.el, this.chip);
+    this.swipe();
     // the walk's keys win over the camera's arrows while the card is up
     window.addEventListener('keydown', (e) => this.key(e), true);
+  }
+
+  /** Touch: a horizontal swipe on the stop card goes to the next stop (left, "Dalej" without a rating) or back (right). */
+  private swipe(): void {
+    // touch events, not pointer events: the browser cancels the pointer as soon as it starts panning the card's own scroll
+    let st: { x: number; y: number; t: number; id: number } | null = null;
+    this.el.addEventListener('touchstart', (e) => {
+      const t = e.changedTouches[0];
+      if (e.touches.length > 1 || !t || (e.target as Element).closest('input, textarea, select')) { st = null; return; }
+      st = { x: t.clientX, y: t.clientY, t: performance.now(), id: t.identifier };
+    }, { passive: true });
+    this.el.addEventListener('touchend', (e) => {
+      const t = st && Array.from(e.changedTouches).find((x) => x.identifier === st!.id);
+      if (!st || !t) return;
+      const dir = swipeOf(t.clientX - st.x, t.clientY - st.y, performance.now() - st.t);
+      st = null;
+      if (!dir || !this.m.walking && this.m.phase !== 'end') return;
+      // a swipe is not a tap on the button under the finger
+      const swallow = (c: Event) => { c.stopImmediatePropagation(); c.preventDefault(); };
+      this.el.addEventListener('click', swallow, { capture: true, once: true });
+      setTimeout(() => this.el.removeEventListener('click', swallow, { capture: true }), 400);
+      if (dir === 'next' && this.m.walking) void this.judge('skip');
+      else if (dir === 'back' && (this.m.index > 0 || this.m.phase === 'end')) { this.m.back(); this.enter(); }
+    }, { passive: true });
+    this.el.addEventListener('touchcancel', () => { st = null; });
   }
 
   get active(): boolean { return this.m.active; }
@@ -47,6 +75,14 @@ export class TourController {
     this.saved = { flows: this.app.layers.flows };
     this.m.start(ins.tour);
     this.enter();
+  }
+
+  /** "Zacznij od nowa" on the end screen: the walk again from its first stop, with today's stops. */
+  restart(): void {
+    const flows = this.saved;
+    this.start();
+    // the layers the owner had before the first round come back at the very end
+    if (flows) this.saved = flows;
   }
 
   /** Toggle from the button and the O key: start, or come back to a paused walk. */
@@ -125,13 +161,30 @@ export class TourController {
   /** Frame the subject with its surroundings. */
   private fly(): void {
     const app = this.app, s = this.stop;
-    if (!s) return;
+    if (!s) {
+      // the end screen: the whole land again
+      if (this.m.phase === 'end' && this.flownTo !== 'end') { this.flownTo = 'end'; app.stage.rig.flyTo(homeView(app), app.reduced); app.stage.wake(); }
+      return;
+    }
     const sel = this.subject(s);
     if (!sel) return;
     const key = s.id + '|' + this.m.index;
     if (key === this.flownTo) return;
     this.flownTo = key;
-    const pts = anchorsOf(app, sel);
+    let pts = anchorsOf(app, sel);
+    // a site or an agents' trouble whose PR touches many estates: frame the estate with most of its buildings
+    if (sel.t === 'site') {
+      const st = app.insights.sites.get(sel.id), idx = app.idx!;
+      const bs = (st?.buildingIds ?? []).map((id) => idx.building(id)).filter((b): b is NonNullable<typeof b> => !!b);
+      // an estate: the ranked one the building belongs to, else the level under its district
+      const estate = (aid: string) => app.insights.estateOfArea(aid)?.areaId ?? (() => { const c = idx.tree.chain(aid); return (c[1] ?? c[0])?.id ?? aid; })();
+      const main = mainCluster(bs, (b) => estate(b.areaId));
+      if (main && main.groups > 1) {
+        const a = idx.area(main.key);
+        pts = a ? [{ x: a.rect.x, z: a.rect.z }, { x: a.rect.x + a.rect.w, z: a.rect.z + a.rect.d }]
+          : main.items.flatMap((b) => [{ x: b.x, z: b.z }, { x: b.x + b.w, z: b.z + b.d }]);
+      }
+    }
     if (!pts.length) return;
     let x0 = Math.min(...pts.map((p) => p.x)), x1 = Math.max(...pts.map((p) => p.x));
     let z0 = Math.min(...pts.map((p) => p.z)), z1 = Math.max(...pts.map((p) => p.z));
@@ -160,7 +213,7 @@ export class TourController {
     const focusIn = this.el.contains(document.activeElement) && (document.activeElement as HTMLElement).tagName === 'INPUT';
     if (focusIn) return; // do not rebuild under the owner's typing
     this.el.classList.toggle('end', m.phase === 'end');
-    this.el.replaceChildren(m.phase === 'end' ? endCard(app, m, () => this.leave(), () => this.enter()) : stopCard(app, m, cb));
+    this.el.replaceChildren(m.phase === 'end' ? endCard(app, m, () => this.leave(), () => this.enter(), () => this.restart()) : stopCard(app, m, cb));
   }
 
   private async judge(j: 'useful' | 'noise' | 'skip'): Promise<void> {

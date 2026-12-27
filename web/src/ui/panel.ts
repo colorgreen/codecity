@@ -1,6 +1,7 @@
 // Side panel (desktop) / bottom sheet (narrow screens) that hosts one card at a time.
 import { clear, h } from './dom';
 import { icon } from './icons';
+import { dragToClose } from './sheet';
 
 export class Panel {
   el: HTMLElement;
@@ -16,11 +17,16 @@ export class Panel {
     this.titleEl = h('h2', { class: 'p-title', id: 'panel-title' });
     const closeBtn = h('button', { class: 'icon-btn p-close', type: 'button', title: 'Zamknij (Esc)', 'aria-label': 'Zamknij panel', onclick: () => this.onClose() });
     closeBtn.innerHTML = icon('close');
-    this.sheetToggle = h('button', { class: 'p-grip', type: 'button', 'aria-label': 'Zwiń lub rozwiń panel', onclick: () => this.el.classList.toggle('min') });
+    this.sheetToggle = h('button', { class: 'p-grip', type: 'button', 'aria-label': 'Zwiń lub rozwiń panel', onclick: (e: Event) => { e.stopPropagation(); this.el.classList.toggle('min'); } });
     this.head = h('div', { class: 'p-head' }, this.sheetToggle, h('div', { class: 'p-titles' }, this.kicker, this.titleEl), closeBtn);
     this.body = h('div', { class: 'p-body' });
     this.el = h('aside', { class: 'panel', 'aria-labelledby': 'panel-title', hidden: true }, this.head, this.body);
     host.append(this.el);
+    // phones: dragging the handle down folds the sheet to its title; the title of a folded sheet opens it again
+    dragToClose(this.el, this.sheetToggle, () => this.el.classList.add('min'));
+    this.head.addEventListener('click', (e) => {
+      if (this.el.classList.contains('min') && document.body.classList.contains('compact') && !(e.target as Element).closest('.p-close')) this.el.classList.remove('min');
+    });
   }
 
   get isOpen(): boolean { return !this.el.hidden; }

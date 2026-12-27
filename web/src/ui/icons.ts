@@ -41,6 +41,18 @@ const P: Record<string, string> = {
   walk: '<circle cx="13" cy="4.5" r="1.8"/><path d="M11 21l2-6-3-3 1-4 4 3 3 1M10 12l-3 2M13 15l3 6" fill="none"/>',
   copy: '<rect x="8" y="8" width="12" height="12" rx="2" fill="none"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3" fill="none"/>',
   type: '<path d="M5 4h4v16H5zM10 4h4v16h-4zM15 5l3.5-1 3 15-3.5 1z" fill="none"/>',
+  alert: '<path d="M12 7v6M12 16.5v.5" fill="none"/>',
+  search: '<circle cx="10.5" cy="10.5" r="6" fill="none"/><path d="M15 15l5 5" fill="none"/>',
+  more: '<circle cx="5.5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18.5" cy="12" r="1.6"/>',
+  lens: '<circle cx="12" cy="12" r="8" fill="none"/><path d="M12 4a8 8 0 0 1 0 16z"/>',
+  help: '<circle cx="12" cy="12" r="9" fill="none"/><path d="M9.3 9.4a2.8 2.8 0 0 1 5.4 1c0 1.9-2.7 2.4-2.7 4.1M12 17.6v.4" fill="none"/>',
+  chronicle: '<path d="M4 20h16M6 20v-6M10 20V9M14 20v-8M18 20V5" fill="none"/>',
+  pr: '<circle cx="6" cy="5.5" r="2" fill="none"/><circle cx="6" cy="18.5" r="2" fill="none"/><circle cx="18" cy="18.5" r="2" fill="none"/><path d="M6 7.5v9M18 16.5V9a3 3 0 0 0-3-3h-4M13 3.5 10.5 6 13 8.5" fill="none"/>',
+  legend: '<path d="M4 6h3M4 12h3M4 18h3M10 6h10M10 12h10M10 18h10" fill="none"/>',
+  home: '<path d="M4 11l8-7 8 7M6 9.5V20h12V9.5" fill="none"/>',
+  settings: '<circle cx="12" cy="12" r="3" fill="none"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1" fill="none"/>',
+  back: '<path d="M15 5l-7 7 7 7" fill="none"/>',
+  next: '<path d="M9 5l7 7-7 7" fill="none"/>',
 };
 
 export function icon(name: string, cls = 'ico'): string {

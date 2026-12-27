@@ -1,7 +1,7 @@
 // Makes whatever the server sends for /insights conform to the contract's Insights: missing lists become empty,
 // numbers default to 0, unknown levels and statuses fall back to quiet values, the ranking keeps only known
 // critical/bad estates. A body that is not an object yields null (the feature stays hidden).
-import type { AreaInsight, AreaRaw, AttentionLevel, Chronicle, ChronicleWeek, DecisionOption, FlowRule, Insights, IssueDraft, Outcome, OwnerDecision, Plan, ScoreParts, Site, SiteStatus, Stop } from '../types';
+import type { AreaInsight, AreaRaw, AttentionLevel, Chronicle, ChronicleWeek, DecisionOption, FlowRule, Insights, IssueDraft, Outcome, OutcomeCounts, OwnerDecision, Plan, ScoreParts, Site, SiteStatus, Stop } from '../types';
 import { PART_KEYS } from '../logic/insights';
 
 type Obj = Record<string, unknown>;
@@ -108,12 +108,21 @@ export function normalizePlan(v: unknown): Plan {
   return { rules, forbidden: [...new Set(ids(o.forbidden))], undecided: [...new Set(ids(o.undecided))] };
 }
 
+/** `outcomes: {clean, rework, trouble}` when the server sends it (all three numbers, none negative), else nothing. */
+function counts(v: unknown): { outcomes?: OutcomeCounts } {
+  if (!isObj(v)) return {};
+  const vals = [v.clean, v.rework, v.trouble];
+  if (!vals.every((x) => typeof x === 'number' && Number.isFinite(x) && x >= 0)) return {};
+  return { outcomes: { clean: v.clean as number, rework: v.rework as number, trouble: v.trouble as number } };
+}
+
 /** `GET .../chronicle`: weeks oldest first, counts default to 0. */
 export function normalizeChronicle(v: unknown): Chronicle {
   const o = isObj(v) ? v : {};
   const weeks: ChronicleWeek[] = arr(o.weeks).filter(isObj).map((w) => ({
     start: str(w.start), prs: n(w.prs), costUsd: n(w.costUsd), fixups: n(w.fixups), failedWork: n(w.failedWork),
-    areas: arr(w.areas).filter(isObj).map((a) => ({ areaId: str(a.areaId), files: n(a.files), prs: n(a.prs), outcome: outcome(a.outcome) })).filter((a) => a.areaId),
+    ...counts(w.outcomes),
+    areas: arr(w.areas).filter(isObj).map((a) => ({ areaId: str(a.areaId), files: n(a.files), prs: n(a.prs), outcome: outcome(a.outcome), ...counts(a.outcomes) })).filter((a) => a.areaId),
     buildingIds: ids(w.buildingIds).slice(0, 150),
     top: arr(w.top).filter(isObj).map((t) => ({ prId: str(t.prId), number: nOrNull(t.number), title: str(t.title), costUsd: n(t.costUsd), fixups: n(t.fixups), outcome: outcome(t.outcome) }))
       .filter((t) => t.prId).slice(0, 5),

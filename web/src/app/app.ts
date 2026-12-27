@@ -35,6 +35,7 @@ import { ChronicleBar } from '../ui/chronicle';
 import { MatrixPanel } from '../ui/matrix';
 import { HelpOverlay } from '../ui/help';
 import { SignOverlay } from '../ui/signs';
+import { layoutMode, type Layout } from '../logic/layout';
 
 export class App {
   stage: Stage;
@@ -84,10 +85,15 @@ export class App {
   reduced = prefersReducedMotion();
   /** set by cards that need traffic on a specific route list */
   extraRoutes: number[] = [];
+  /** arrangement of the UI for the window (logic/layout.ts) */
+  layout: Layout = layoutMode(window.innerWidth, window.innerHeight);
+  /** phones and tablets: compact top bar, sheets instead of side panels */
+  get compact(): boolean { return this.layout !== 'desktop'; }
 
   constructor(root: HTMLElement, public source: DataSource, public notice: string | null) {
     const sceneHost = root.querySelector<HTMLElement>('.scene')!;
-    this.stage = new Stage(sceneHost, () => this.reduced);
+    this.applyLayout();
+    this.stage = new Stage(sceneHost, () => this.reduced, () => this.compact);
     this.labels = new LabelOverlay(sceneHost, this.stage);
     this.bubbles = new BubbleOverlay(sceneHost, this.stage, () => this.idx);
     this.signs = new SignOverlay(sceneHost, this.stage);
@@ -139,9 +145,25 @@ export class App {
     });
     this.stage.onTick.push((dt) => { this.input.update(dt); return this.input.active; });
     installShortcuts(this);
+    window.addEventListener('resize', () => {
+      const next = layoutMode(window.innerWidth, window.innerHeight);
+      if (next === this.layout) return;
+      this.layout = next;
+      this.applyLayout();
+      this.stage.resize();
+      this.where.onLayout();
+      this.sync();
+    });
     const mq = (q: string, f: () => void) => matchMedia(q).addEventListener?.('change', f);
     mq('(prefers-color-scheme: dark)', () => { this.theme = currentTheme(); if (this.world) this.rebuildScene(); });
     mq('(prefers-reduced-motion: reduce)', () => { this.reduced = prefersReducedMotion(); this.sync(); });
+  }
+
+  /** Body classes the CSS arranges the UI by: `lay-desktop|lay-sheet|lay-land`, and `compact` for both small ones. */
+  private applyLayout(): void {
+    const b = document.body.classList;
+    for (const l of ['desktop', 'sheet', 'land']) b.toggle('lay-' + l, this.layout === l);
+    b.toggle('compact', this.compact);
   }
 
   async start(): Promise<void> {
@@ -224,11 +246,12 @@ export class App {
     if (sel.t === 'fl' && this.flowStreets !== sel.id) this.flowStreets = null;
     this.extraRoutes = [];
     // on phones a new selection starts with the compact bar; the sheet opens on demand
-    if (isNew) this.panel.startMin = window.innerWidth <= 760;
+    if (isNew) this.panel.startMin = false;
     if (sel.t === 'b') void this.loadDetail(sel.id);
     if (sel.t === 'st') for (const id of sel.ids ?? [sel.id]) { const r = this.idx?.roads.get(id); if (r) void this.loadDetail(r.to); }
-    if (fly) flyToSel(this, sel);
+    // lay the cards out first: the camera frames the subject into the part of the screen they leave free
     this.sync();
+    if (fly) flyToSel(this, sel);
   }
 
   /** Fetch the streets of the selection context unless they are already there or on the way. */

@@ -80,12 +80,17 @@ export class TourMachine {
     for (const s of this.stops) if (by.has(s.id)) s.rating = by.get(s.id) ?? null;
   }
 
-  summary(): { useful: number; noise: number; skipped: number; unseen: number; rules: number; drafts: number } {
-    const j = Object.values(this.log.judged);
+  /**
+   * What the walk achieved. A stop counts by its rating (given now, or earlier and kept); "Dalej" without a rating and
+   * stops never reached are `unrated` ("bez oceny") — going on is not a judgement.
+   */
+  summary(): { useful: number; noise: number; unrated: number; unseen: number; rules: number; drafts: number } {
+    const rating = (s: Stop) => { const j = this.log.judged[s.id]; return j === 'useful' || j === 'noise' ? j : s.rating ?? null; };
+    const r = this.stops.map(rating);
     const rules = new Map<string, string>();
-    for (const r of this.log.rules) rules.set(r.flowId, r.verdict);
+    for (const x of this.log.rules) rules.set(x.flowId, x.verdict);
     return {
-      useful: j.filter((x) => x === 'useful').length, noise: j.filter((x) => x === 'noise').length, skipped: j.filter((x) => x === 'skip').length,
+      useful: r.filter((x) => x === 'useful').length, noise: r.filter((x) => x === 'noise').length, unrated: r.filter((x) => !x).length,
       unseen: this.stops.filter((s) => !this.log.judged[s.id]).length,
       rules: [...rules.values()].filter((v) => v !== 'undo').length, drafts: this.log.drafts.length,
     };
@@ -97,3 +102,12 @@ export function hitRate(stats: { rated: number; useful: number } | null | undefi
   if (!stats || stats.rated <= 0) return null;
   return `Trafność obchodu: ${stats.useful} z ${stats.rated}`;
 }
+
+/** The end screen's line about the ratings: "Oceniono 4 z 6 przystanków (przydatne 3, szum 1, bez oceny 2)". */
+export function ratedLine(sm: { useful: number; noise: number; unrated: number }, total: number): string {
+  const rated = sm.useful + sm.noise;
+  return `Oceniono ${rated} z ${total} ${total === 1 ? 'przystanku' : 'przystanków'} (przydatne ${sm.useful}, szum ${sm.noise}${sm.unrated ? `, bez oceny ${sm.unrated}` : ''})`;
+}
+
+/** Rough length of a walk in minutes for the invitation: about 0.8 min a stop, at least 1. */
+export function walkMinutes(n: number): number { return Math.max(1, Math.round(n * 0.8)); }

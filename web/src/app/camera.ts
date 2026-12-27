@@ -1,34 +1,29 @@
 // Camera targets for selections and the preset views.
 import type { App } from './app';
 import type { Sel } from './state';
-import { PITCH_MAX } from '../camera/rig';
+import { PITCH_MAX, type View } from '../camera/rig';
+import { freeArea, type Box } from '../logic/layout';
 import { modelScale, modelTop } from '../logic/kinds';
 
-/** Screen rectangle not covered by the HUD, panel or turn bar, assuming the panel state after the fly. */
-function freeRect(app: App, W: number, H: number): { x0: number; y0: number; x1: number; y1: number } {
-  const narrow = W <= 760;
-  const turn = app.turnCtl.turn;
-  const touring = app.tour.walking;
-  const fullPanel = touring ? app.tour.panelWanted : app.sel !== null || (!!turn && !app.turnCtl.panelDismissed && !narrow);
-  const bottomOf = (sel: string) => { const el = document.querySelector<HTMLElement>(sel); return el && !el.hidden ? el.getBoundingClientRect().bottom : 0; };
-  let y0 = Math.max(bottomOf('.topbar'), 60) + 8, y1 = H - 10, x1 = W;
-  // the selection bar shows for every selection (the walk's card and the chronicle take its place); its height is
-  // known once it has been laid out
-  const bar = document.querySelector<HTMLElement>(touring ? '.tour-card' : app.chronicle.open ? '.chronicle' : '.selbar');
-  const barH = touring || app.chronicle.open ? (bar && !bar.hidden ? bar.offsetHeight + 8 : 0) : app.sel ? Math.max(bar && !bar.hidden ? bar.offsetHeight : 0, narrow ? 120 : 96) : 0;
-  // the owner's "Gdzie patrzeć" panel covers the left edge on wide screens (hidden during the walk)
-  const where = document.querySelector<HTMLElement>('.where');
-  const wr = where && !where.hidden ? where.getBoundingClientRect() : null;
-  const x0 = !narrow && wr && wr.width > 0 ? wr.right + 8 : 0;
-  if (narrow) {
-    if (turn) y0 = Math.max(y0, bottomOf('.turnbar') + 8 || y0 + 110);
-    y1 = app.sel ? H - 64 - barH - 8 : fullPanel ? H * 0.48 : H - 72;
-  } else {
-    if (fullPanel) x1 = W - 416;
-    y1 = H - 10 - (turn ? 110 : 0) - (barH ? barH + 8 : 0);
+/** UI that docks to a screen edge and covers the map (the top bar, the cards, the sheets, the bars). */
+const DOCKED = ['.topbar', '.turnbar', '.where', '.wh-chips', '.panel', '.selbar', '.tour-card', '.chronicle', '.matrix'];
+
+/** Screen rectangle not covered by the docked UI as it is laid out now (cards are laid out before the camera flies). */
+function freeRect(app: App, W: number, H: number): Box {
+  const boxes: Box[] = [];
+  for (const sel of DOCKED) {
+    for (const el of document.querySelectorAll<HTMLElement>(sel)) {
+      if (el.hidden || el.closest('[hidden]')) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 4 || r.height < 4 || getComputedStyle(el).display === 'none') continue;
+      boxes.push({ x0: r.left, y0: r.top, x1: r.right, y1: r.bottom });
+    }
   }
-  if (y1 - y0 < 120) y1 = y0 + 120;
-  return { x0, y0, x1, y1 };
+  const f = freeArea(W, H, boxes);
+  // the top bar alone: keep a little air under it
+  if (f.y0 < 60) f.y0 = Math.min(f.y1 - 120, 60);
+  void app;
+  return f;
 }
 
 /** The whole land, framed into the part of the screen the panels leave free. */
@@ -36,8 +31,16 @@ export function homeView(app: App) {
   const rig = app.stage.rig, h = rig.home();
   const el = app.stage.renderer.domElement;
   const W = el.clientWidth || 1, H = el.clientHeight || 1;
+  if (app.compact) {
+    const b = app.world?.bounds;
+    if (!b) return h;
+    // a phone in portrait: a wide land turns so its long side runs up the screen (west at the top)
+    const f = freeRect(app, W, H);
+    const wide = b.maxX - b.minX > (b.maxZ - b.minZ) * 1.5 && (f.x1 - f.x0) / (f.y1 - f.y0) < 0.8;
+    return viewForBox(app, b.minX, b.minZ, b.maxX, b.maxZ, 0, wide ? Math.PI / 2 : 0, app.layout === 'land' ? 0.6 : 0.42, 1.02);
+  }
   const where = document.querySelector<HTMLElement>('.where');
-  const left = W > 760 && where && !where.hidden ? where.getBoundingClientRect().right + 8 : 0;
+  const left = where && !where.hidden ? where.getBoundingClientRect().right + 8 : 0;
   if (!left) return h;
   const free = Math.max(0.4, (W - left) / W);
   const r = h.r / Math.max(free, 0.62);
@@ -47,11 +50,15 @@ export function homeView(app: App) {
   return { ...h, r, tx: h.tx - (left / 2 / W) * vw };
 }
 
-export function flyToBox(app: App, minX: number, minZ: number, maxX: number, maxZ: number, minR = 60, yawTo?: number): void {
+/**
+ * The camera view that fits a ground box into the free part of the screen. `yawTo` turns the camera (shortest way),
+ * `pitchTo` sets the tilt, `fit` is the margin around the box.
+ */
+function viewForBox(app: App, minX: number, minZ: number, maxX: number, maxZ: number, minR: number, yawTo?: number, pitchTo?: number, fit = 1.15): View {
   const rig = app.stage.rig;
   const el = app.stage.renderer.domElement;
   const W = el.clientWidth || 1, H = el.clientHeight || 1;
-  const narrow = W <= 760;
+  const narrow = app.compact;
   const f = freeRect(app, W, H);
   const tanHalf = Math.tan((app.stage.camera.fov * Math.PI) / 360);
   const wX = maxX - minX, wZ = maxZ - minZ;
@@ -61,10 +68,10 @@ export function flyToBox(app: App, minX: number, minZ: number, maxX: number, max
   if (yawTo === undefined && narrow && fw / fh < 1 && wX > wZ * 1.4 && wX > 60) yaw = nearestYaw(yaw, Math.PI / 2);
   const cy = Math.abs(Math.cos(yaw)), sy = Math.abs(Math.sin(yaw));
   const hor = cy * wX + sy * wZ, ver = sy * wX + cy * wZ;
-  const pitch = rig.cur.pitch < 0.35 ? rig.cur.pitch : Math.min(Math.max(rig.cur.pitch, 0.6), 1.1);
-  const fitW = (hor * 1.15) / (2 * tanHalf * (fw / H));
-  const fitH = (ver * 1.15 * Math.max(0.55, Math.cos(pitch))) / (2 * tanHalf * (fh / H));
-  const r = Math.min(rig.maxR, Math.max(minR * (narrow ? 1.6 : 1), fitW, fitH));
+  const pitch = pitchTo ?? (rig.cur.pitch < 0.35 ? rig.cur.pitch : Math.min(Math.max(rig.cur.pitch, 0.6), 1.1));
+  const fitW = (hor * fit) / (2 * tanHalf * (fw / H));
+  const fitH = (ver * fit * Math.max(0.55, Math.cos(pitch))) / (2 * tanHalf * (fh / H));
+  const r = Math.min(Math.max(rig.maxR, rig.home().r * 1.05), Math.max(minR * (narrow ? 1.6 : 1), fitW, fitH));
   let tx = (minX + maxX) / 2, tz = (minZ + maxZ) / 2;
   const fx = -Math.sin(yaw), fz = -Math.cos(yaw), rx = Math.cos(yaw), rz = -Math.sin(yaw);
   const vh = 2 * r * tanHalf, vw = vh * (W / H);
@@ -73,7 +80,11 @@ export function flyToBox(app: App, minX: number, minZ: number, maxX: number, max
   const dy = (H / 2 - (f.y0 + f.y1) / 2) / H * (vh / Math.max(0.4, Math.cos(pitch)));
   tx += rx * dx - fx * dy;
   tz += rz * dx - fz * dy;
-  rig.flyTo({ tx, tz, r, pitch, yaw }, app.reduced);
+  return { tx, tz, r, pitch, yaw };
+}
+
+export function flyToBox(app: App, minX: number, minZ: number, maxX: number, maxZ: number, minR = 60, yawTo?: number): void {
+  app.stage.rig.flyTo(viewForBox(app, minX, minZ, maxX, maxZ, minR, yawTo), app.reduced);
   app.stage.wake();
 }
 

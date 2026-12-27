@@ -1,4 +1,5 @@
 // Tiny DOM helpers (no framework).
+import { ToastQueue } from '../logic/toasts';
 type Child = Node | string | number | null | undefined | false;
 type Attrs = Record<string, string | number | boolean | ((e: Event) => void) | undefined | null>;
 
@@ -39,12 +40,52 @@ export function dateShort(iso: string): string {
   return isNaN(d.getTime()) ? iso : d.toLocaleDateString('pl-PL', { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
-/** Toast message at the bottom of the screen. */
+const toasts = new ToastQueue();
+const toastEls = new Map<number, HTMLElement>();
+let toastTimer = 0;
+
+function dropToast(id: number): void {
+  const el = toastEls.get(id);
+  toastEls.delete(id);
+  if (!el) return;
+  el.classList.add('out');
+  setTimeout(() => el.remove(), 400);
+}
+
+/** Wide screens: just above the bars docked at the bottom; phones: just under the top bar (and the turn bar). */
+function placeToasts(host: HTMLElement): void {
+  const shown = (sel: string) => [...document.querySelectorAll<HTMLElement>(sel)].filter((e) => !e.hidden && !e.closest('[hidden]') && e.offsetHeight > 0);
+  if (document.body.classList.contains('compact')) {
+    let top = 8;
+    for (const e of shown('.topbar, .turnbar')) top = Math.max(top, e.getBoundingClientRect().bottom + 6);
+    host.style.top = top + 'px'; host.style.bottom = 'auto';
+  } else {
+    let bottom = 14;
+    for (const e of shown('.selbar, .turnbar, .tour-card, .chronicle')) bottom = Math.max(bottom, window.innerHeight - e.getBoundingClientRect().top + 10);
+    host.style.bottom = bottom + 'px'; host.style.top = 'auto';
+  }
+}
+
+/**
+ * Short message: bottom-centre above the docked bars on wide screens, under the top bar on phones (CSS), at most two
+ * at once, each gone after a few seconds (errors stay a little longer). A tap dismisses it.
+ */
 export function toast(msg: string, kind: 'info' | 'error' = 'info'): void {
   let host = document.getElementById('toasts');
   if (!host) { host = h('div', { id: 'toasts', role: 'status', 'aria-live': 'polite' }); document.body.append(host); }
-  const t = h('div', { class: 'toast ' + kind }, msg);
-  host.append(t);
-  setTimeout(() => t.classList.add('out'), 3600);
-  setTimeout(() => t.remove(), 4200);
+  const { item, removed, fresh } = toasts.push(msg, kind, Date.now());
+  for (const id of removed) dropToast(id);
+  if (fresh) {
+    const t = h('div', { class: 'toast ' + kind, onclick: () => { toasts.remove(item.id); dropToast(item.id); } }, msg);
+    toastEls.set(item.id, t);
+    host.append(t);
+  }
+  placeToasts(host);
+  if (!toastTimer) {
+    toastTimer = window.setInterval(() => {
+      for (const id of toasts.expire(Date.now())) dropToast(id);
+      placeToasts(host!);
+      if (!toasts.items.length) { clearInterval(toastTimer); toastTimer = 0; }
+    }, 300);
+  }
 }

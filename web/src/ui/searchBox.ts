@@ -12,6 +12,8 @@ export class SearchBox {
   private list: HTMLUListElement;
   private hits: SearchHit[] = [];
   private active = 0;
+  /** a hit was chosen or the search was given up (phones fold the field away) */
+  onDone: () => void = () => {};
 
   constructor(private app: App) {
     this.input = h('input', {
@@ -48,12 +50,13 @@ export class SearchBox {
     if (e.key === 'ArrowDown') { e.preventDefault(); this.active = Math.min(this.hits.length - 1, this.active + 1); this.renderList(); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); this.active = Math.max(0, this.active - 1); this.renderList(); }
     else if (e.key === 'Enter') { e.preventDefault(); const hit = this.hits[this.active]; if (hit) this.choose(hit); }
-    else if (e.key === 'Escape') { this.close(); this.input.blur(); }
+    else if (e.key === 'Escape') { this.close(); this.input.blur(); this.onDone(); }
   }
 
   private choose(hit: SearchHit): void {
     this.close();
     this.input.blur();
+    this.onDone();
     this.app.select({ t: SEL_OF[hit.type], id: hit.id });
   }
 

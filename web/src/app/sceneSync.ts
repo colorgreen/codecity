@@ -14,7 +14,8 @@ import { flowsBetween, flowsOfArea, onSide, routesOfFlow, streetsOfFlow } from '
 import type { XZ } from '../logic/network';
 import type { Marker } from '../ui/attention';
 import { midpoint, type Sign } from '../ui/signs';
-import { agentWorkValues, clusterPoint, levelMarker, SITE_STATUS } from '../logic/insights';
+import { chronicleGround } from '../logic/chronicle';
+import { agentWorkValues, clusterPoint, decisionGroupLabel, groupByPlace, levelMarker, SITE_STATUS } from '../logic/insights';
 import { insightBuildingColor, insightGroundColor, isInsightLens } from '../logic/lens';
 
 export const COL = {
@@ -127,6 +128,8 @@ export function syncScene(app: App): void {
   const ring = (id: string, c: number) => { const i = bi(id); if (i !== undefined && !rings.has(i) && !accent.has(i)) rings.set(i, c); };
   stage.markers.select(null);
   stage.areas.select(null);
+  const gateSel = sel?.t === 'g' ? sel.id : sel?.t === 'ep' ? idx.endpoints.get(sel.id)?.gate.id : sel?.t === 'r' ? idx.endpoints.get(idx.route(sel.id)?.endpointId ?? '')?.gate.id : undefined;
+  stage.setBannerFocus(gateSel ? [gateSel] : []);
   if (sel?.t === 'b' && bi(sel.id) !== undefined) {
     accent.set(bi(sel.id)!, COL.sel);
     stage.markers.select(bi(sel.id)!);
@@ -238,7 +241,7 @@ export function syncScene(app: App): void {
   if (week) {
     // estates tinted by that week's outcome
     stage.buildings.paint(null, focus, accent, 0.6);
-    stage.areas.tint((a) => { const o = week.outcome.get(a.id); return o ? { color: o === 'trouble' ? 0xd2453a : o === 'rework' ? 0xe6a52a : 0x8fb592, mix: o === 'clean' ? 0.4 : 0.55 } : { color: 0xa8a49a, mix: 0.35 }; });
+    stage.areas.tint((a) => chronicleGround(week.outcome.get(a.id)));
   } else if (ins && isInsightLens(app.lens)) {
     const work = app.lens === 'agents' ? agentWorkValues(ins.areas) : null;
     const lens = app.lens;
@@ -296,10 +299,13 @@ export function signItems(app: App): Sign[] {
       const a = idx.area(areaId);
       if (!a) continue;
       const rep = week.repeat.has(areaId);
+      // the ground carries the outcome; only trouble (and repeat work when compared) gets a mark of its own
       if (o !== 'trouble' && !rep) continue;
+      const c = week.counts.get(areaId);
+      const tally = c ? ` (PR: ${c.trouble} z kłopotami, ${c.rework} z poprawkami, ${c.clean} czysto)` : '';
       out.push({ id: 'ch:' + areaId, x: a.rect.x + a.rect.w / 2, y: TILE_H + 2, z: a.rect.z + a.rect.d / 2, kind: rep ? 'repeat' + (o === 'trouble' ? ' trouble' : '') : 'trouble',
-        icon: rep ? 'repeat' : 'cross', text: rep ? 'znowu' : undefined,
-        title: `${a.name}: ${o === 'trouble' ? 'kłopoty w tym tygodniu' : o === 'rework' ? 'poprawki' : 'czysto'}${rep ? ' · budowane też tydzień wcześniej' : ''}`, onPick: () => app.select({ t: 'a', id: areaId }) });
+        icon: rep ? 'repeat' : 'alert', text: rep ? 'znowu' : undefined,
+        title: `${a.name}: ${o === 'trouble' ? 'kłopoty w tym tygodniu' : o === 'rework' ? 'poprawki' : 'czysto'}${tally}${rep ? ' · budowane też tydzień wcześniej' : ''}`, onPick: () => app.select({ t: 'a', id: areaId }) });
     }
   }
   return out;
@@ -402,10 +408,10 @@ export function bubbleItems(app: App): BubbleData[] {
   return out;
 }
 
-/** Attention markers: ranked estates by level, owner decisions, construction sites. Hidden while a turn is played. */
+/** Attention markers: ranked estates by level, owner decisions, construction sites. Hidden while a turn is played or the chronicle is open. */
 export function attentionItems(app: App): Marker[] {
   const ins = app.insights.data, idx = app.idx!;
-  if (!ins || app.turnCtl.turn || app.prefab.open) return [];
+  if (!ins || app.turnCtl.turn || app.prefab.open || app.chronicle.open) return [];
   const out: Marker[] = [];
   // the biggest group of the buildings, by district, so a marker does not land between two cities
   const ptOf = (bids: string[]) => clusterPoint(bids.map((id) => idx.building(id)).filter((b): b is NonNullable<typeof b> => !!b),
@@ -414,6 +420,7 @@ export function attentionItems(app: App): Marker[] {
     const rs = aids.map((id) => idx.area(id)?.rect).filter((r): r is NonNullable<typeof r> => !!r);
     return rs.length ? { x: rs.reduce((s, r) => s + r.x + r.w / 2, 0) / rs.length, z: rs.reduce((s, r) => s + r.z + r.d / 2, 0) / rs.length } : null;
   };
+  const decs: Marker[] = [];
   for (const d of ins.decisions) {
     let p = ptOf(d.buildingIds) ?? areaPt(d.areaIds);
     let y = TILE_H + 9;
@@ -424,7 +431,13 @@ export function attentionItems(app: App): Marker[] {
       if (c) { p = { x: c.rect.x + c.rect.w / 2, z: c.rect.z }; y = WALL_H + 4; }
     }
     if (!p) continue;
-    out.push({ id: 'dec:' + d.id, kind: 'decision', ...p, y, sel: { t: 'dec', id: d.id }, label: `Czeka na Ciebie: ${d.question}`, wideRect: city?.rect });
+    decs.push({ id: 'dec:' + d.id, kind: 'decision', ...p, y, sel: { t: 'dec', id: d.id }, label: `Czeka na Ciebie: ${d.question}`, wideRect: city?.rect });
+  }
+  // several decisions about the same place (often a city's north wall) stand as one gold marker with their count
+  for (const g of groupByPlace(decs)) {
+    if (g.length === 1) { out.push(g[0]); continue; }
+    out.push({ ...g[0], id: 'decg:' + g.map((m) => m.sel.id).join(','), label: decisionGroupLabel(g.length),
+      group: g.map((m) => ({ sel: m.sel, label: m.label.replace(/^Czeka na Ciebie: /, '') })) });
   }
   ins.ranking.forEach((areaId, i) => {
     const a = idx.area(areaId), ai = app.insights.byArea.get(areaId);

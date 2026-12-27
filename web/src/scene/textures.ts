@@ -31,11 +31,27 @@ function drawBanner(g: CanvasRenderingContext2D, x: number, y: number, text: str
   g.restore();
 }
 
-/** All gate names of one chunk (up to ATLAS_COLS * ATLAS_ROWS) in a single texture. */
-export function bannerAtlas(names: string[], night: boolean): THREE.CanvasTexture {
-  const rows = Math.max(1, Math.ceil(names.length / ATLAS_COLS));
+/** A plain pennant without a name (gates too small on screen for their banner to read). */
+function drawPennant(g: CanvasRenderingContext2D, x: number, y: number, night: boolean): void {
+  g.save();
+  g.translate(x, y);
+  g.fillStyle = night ? '#7a2c22' : '#a8382a';
+  g.beginPath();
+  g.moveTo(BANNER_W * 0.08, 6); g.lineTo(BANNER_W * 0.92, 6); g.lineTo(BANNER_W * 0.92, BANNER_H * 0.62); g.lineTo(BANNER_W / 2, BANNER_H - 4); g.lineTo(BANNER_W * 0.08, BANNER_H * 0.62);
+  g.closePath();
+  g.fill();
+  g.strokeStyle = '#e8c46a';
+  g.lineWidth = 10;
+  g.stroke();
+  g.restore();
+}
+
+/** All gate names of one chunk (up to ATLAS_COLS * ATLAS_ROWS) in a single texture; with `pennant` a plain pennant after them. */
+export function bannerAtlas(names: string[], night: boolean, pennant = false): THREE.CanvasTexture {
+  const rows = Math.max(1, Math.ceil((names.length + (pennant ? 1 : 0)) / ATLAS_COLS));
   const [c, g] = canvas(BANNER_W * ATLAS_COLS, BANNER_H * rows);
   names.forEach((n, i) => drawBanner(g, (i % ATLAS_COLS) * BANNER_W, Math.floor(i / ATLAS_COLS) * BANNER_H, n, night));
+  if (pennant) drawPennant(g, (names.length % ATLAS_COLS) * BANNER_W, Math.floor(names.length / ATLAS_COLS) * BANNER_H, night);
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 4;

@@ -8,6 +8,7 @@ import { declutter, MARKER_PRIO, SITE_STATUS, type MarkerBox, type MarkerKind } 
 import type { Sel } from '../app/state';
 import { icon } from './icons';
 import { escapeHtml } from './bubbles';
+import { trackPopover } from './popovers';
 
 export interface Marker {
   id: string; kind: MarkerKind; x: number; y: number; z: number;
@@ -24,14 +25,21 @@ export interface Marker {
   rect?: { x: number; z: number; w: number; d: number };
   /** decision: the text "Czeka na Ciebie" shows once this rectangle (its city) is big on screen; from far a gold "?" */
   wideRect?: { x: number; z: number; w: number; d: number };
+  /** decisions standing at the same place merged into this one marker: a tap opens the list */
+  group?: { sel: Sel; label: string }[];
 }
 
 const WIDE_PX = 700;
 
+/** Is the decision marker id (`dec:<id>`) one of a merged marker's decisions? */
+function inGroup(m: Marker | undefined, id: string | null): boolean {
+  return !!id && !!m?.group?.some((g) => 'dec:' + g.sel.id === id);
+}
+
 /** Rendered size (px) per kind, used by the declutter (bottom-centre anchored). */
-export function markerSize(m: Pick<Marker, 'kind' | 'tag'>, wide = true): { w: number; h: number } {
+export function markerSize(m: Pick<Marker, 'kind' | 'tag' | 'group'>, wide = true): { w: number; h: number } {
   switch (m.kind) {
-    case 'decision': return wide ? { w: 124, h: 34 } : { w: 28, h: 38 };
+    case 'decision': return m.group ? (wide ? { w: 150, h: 34 } : { w: 46, h: 38 }) : wide ? { w: 124, h: 34 } : { w: 28, h: 38 };
     case 'critical': return { w: 36, h: 46 };
     case 'bad': return { w: 30, h: 38 };
     case 'site': return { w: 28 + (m.tag ? m.tag.length * 7 + 8 : 0), h: 34 };
@@ -86,7 +94,7 @@ export class AttentionOverlay {
   highlight(id: string | null): void {
     if (this.hl === id) return;
     this.hl = id;
-    for (const [k, n] of this.nodes) n.classList.toggle('hl', k === id);
+    for (const [k, n] of this.nodes) n.classList.toggle('hl', k === id || inGroup(this.current.get(n), id));
   }
 
   update(): void {
@@ -110,7 +118,7 @@ export class AttentionOverlay {
         n = document.createElement('button');
         n.type = 'button';
         const mm = () => this.current.get(n!);
-        n.addEventListener('click', (e) => { e.stopPropagation(); const x = mm(); if (x) this.onPick(x); });
+        n.addEventListener('click', (e) => { e.stopPropagation(); const x = mm(); if (!x) return; if (x.group) this.openList(n!, x); else this.onPick(x); });
         n.addEventListener('pointerenter', () => { const x = mm(); if (x) this.onHover(x); });
         n.addEventListener('pointerleave', () => this.onHover(null));
         this.el.append(n);
@@ -147,13 +155,58 @@ export class AttentionOverlay {
     for (const [k, c] of this.chips) if (!seen.has(k)) { c.remove(); this.chips.delete(k); }
   }
 
+  private list: HTMLElement | null = null;
+  private untrack: (() => void) | null = null;
+
+  /** The small list of a merged decision marker, next to it (kept on screen). */
+  private openList(anchor: HTMLElement, m: Marker): void {
+    this.closeList();
+    const items = m.group ?? [];
+    const el = document.createElement('div');
+    el.className = 'am-list';
+    el.setAttribute('role', 'menu');
+    el.setAttribute('aria-label', m.label);
+    const head = document.createElement('div');
+    head.className = 'am-list-head';
+    head.textContent = m.label;
+    el.append(head);
+    for (const it of items) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'am-list-item';
+      b.setAttribute('role', 'menuitem');
+      b.innerHTML = `${icon('ask', 'am-ico')}<span>${escapeHtml(it.label)}</span>`;
+      b.addEventListener('click', (e) => { e.stopPropagation(); this.closeList(); this.onPick({ ...m, group: undefined, sel: it.sel, id: 'dec:' + it.sel.id }); });
+      el.append(b);
+    }
+    document.body.append(el);
+    const r = anchor.getBoundingClientRect(), W = window.innerWidth, H = window.innerHeight;
+    const w = Math.min(320, W - 16);
+    el.style.width = w + 'px';
+    const left = Math.max(8, Math.min(W - w - 8, r.left + r.width / 2 - w / 2));
+    const below = r.bottom + 6, hgt = el.offsetHeight;
+    const top = below + hgt < H - 8 ? below : Math.max(8, r.top - hgt - 6);
+    el.style.left = left + 'px';
+    el.style.top = top + 'px';
+    this.list = el;
+    this.untrack = trackPopover(el, anchor, () => { this.untrack = null; this.closeList(); });
+    (el.querySelector('.am-list-item') as HTMLElement | null)?.focus();
+  }
+
+  closeList(): void {
+    this.untrack?.();
+    this.untrack = null;
+    this.list?.remove();
+    this.list = null;
+  }
+
   private current = new WeakMap<HTMLButtonElement, Marker>();
   private moreOf = new WeakMap<HTMLButtonElement, Marker[]>();
 
   private render(n: HTMLButtonElement, m: Marker, wide: boolean): void {
-    const on = this.selected !== null && this.selected === m.sel.id;
-    const cls = `am am-${m.kind}${m.status ? ' st-' + m.status : ''}${m.id === this.hl ? ' hl' : ''}${on ? ' on' : ''}${wide ? '' : ' compact'}`;
-    const sig = `${cls}|${m.rank ?? ''}|${m.tag ?? ''}|${m.label}`;
+    const on = this.selected !== null && (this.selected === m.sel.id || inGroup(m, 'dec:' + this.selected));
+    const cls = `am am-${m.kind}${m.status ? ' st-' + m.status : ''}${m.id === this.hl || inGroup(m, this.hl) ? ' hl' : ''}${on ? ' on' : ''}${wide ? '' : ' compact'}`;
+    const sig = `${cls}|${m.rank ?? ''}|${m.tag ?? ''}|${m.label}|${m.group?.length ?? 0}`;
     if (n.dataset.sig === sig) return;
     n.dataset.sig = sig;
     n.className = cls;
@@ -163,7 +216,13 @@ export class AttentionOverlay {
       case 'critical': n.innerHTML = octagon(m.rank) + '<span class="am-stem"></span>'; break;
       case 'bad': n.innerHTML = triangle(m.rank) + '<span class="am-stem"></span>'; break;
       case 'watch': n.innerHTML = '<span class="am-dot"></span>'; break;
-      case 'decision': n.innerHTML = `<span class="am-pill">${icon('ask', 'am-ico')}${wide ? '<span>Czeka na Ciebie</span>' : ''}</span><span class="am-stem"></span>`; break;
+      case 'decision': {
+        const k = m.group?.length ?? 0;
+        const text = k ? (wide ? `<span>Czeka na Ciebie · ${k}</span>` : `<span class="am-n">${k}</span>`) : wide ? '<span>Czeka na Ciebie</span>' : '';
+        n.innerHTML = `<span class="am-pill${k ? ' many' : ''}">${icon('ask', 'am-ico')}${text}</span><span class="am-stem"></span>`;
+        if (k) n.setAttribute('aria-haspopup', 'menu');
+        break;
+      }
       case 'site': {
         const st = SITE_STATUS[m.status ?? 'open'];
         n.innerHTML = `<span class="am-badge" style="--st:${st.color}">${icon(st.icon, 'am-ico')}</span>${m.tag ? `<span class="am-tag">${escapeHtml(m.tag)}</span>` : ''}<span class="am-stem"></span>`;

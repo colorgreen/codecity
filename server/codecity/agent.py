@@ -197,7 +197,7 @@ class AgentView:
         n = len(files)
         return [self._event(
             number, "given-back", "bad",
-            f"Agent oddał {_count(n, 'plik', 'pliki', 'plików')}, których nie wolno było zmieniać",
+            f"Agent oddał {_count(n, 'plik', 'pliki', 'plików')}, {'którego' if n == 1 else 'których'} nie wolno było zmieniać",
             f"Agent zmienił {_count(n, 'plik', 'pliki', 'plików')} spoza swojego zakresu i musiał je oddać: "
             f"{_more(files)}.", files, files)]
 

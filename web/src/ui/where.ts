@@ -12,8 +12,11 @@ import { planSummary } from '../logic/plan';
 import { FLAG_LABEL, flowTone } from '../logic/flows';
 import { flowTitle } from './cards/flow';
 import { INSIGHT_LENSES, LEVEL_COLORS, MARKER_COLORS, RAMPS, ramp, toCss } from '../logic/lens';
+import { dragToClose } from './sheet';
+import { walkMinutes } from '../logic/tour';
 
 const KEY = 'codecity:where:collapsed';
+const INVITE_KEY = 'codecity:invite:seen';
 
 /** Small inline badge shaped like the map marker of a level (octagon, triangle, dot). */
 export function levelBadge(level: AttentionLevel, rank: number | null): HTMLElement {
@@ -39,6 +42,16 @@ export class WherePanel {
   private loose: HTMLElement;
   private tourBtn: HTMLButtonElement;
   collapsed: boolean;
+  /** the state the owner had before a turn or the walk folded the panel (restored afterwards) */
+  private saved: boolean | null = null;
+  /** phones: the list is open as a bottom sheet (else only the chip row shows) */
+  sheetOpen = false;
+  /** phones: the chip row at the bottom edge ("Gdzie patrzeć · ? 3 · ⬣ 1 · ▲ 6" and the walk) */
+  chips: HTMLElement;
+  private chipSum: HTMLButtonElement;
+  private chipWalk: HTMLButtonElement;
+  private invite: HTMLElement;
+  private sheetHead: HTMLElement;
   private sig = '';
   /** sections showing every row instead of the first few */
   private open = new Set<string>();
@@ -48,53 +61,137 @@ export class WherePanel {
     try { c = localStorage.getItem(KEY) === '1'; } catch { /* private mode */ }
     this.collapsed = c;
     this.head = h('button', { class: 'wh-head', type: 'button', 'aria-controls': 'where-body', onclick: () => this.toggle() });
-    this.tourBtn = h('button', { class: 'btn primary wh-tour', type: 'button', onclick: () => this.app.tour.toggle() });
+    this.tourBtn = h('button', { class: 'btn primary wh-tour', type: 'button', onclick: () => { this.seenInvite(); this.sheetOpen = false; this.app.tour.toggle(); } });
     this.body = h('div', { class: 'wh-body', id: 'where-body' });
     this.foot = h('div', { class: 'wh-foot-bar' });
-    this.el = h('aside', { class: 'where', hidden: true, 'aria-label': 'Gdzie patrzeć' }, this.head, h('div', { class: 'wh-tour-row' }, this.tourBtn), this.body, this.foot);
+    this.invite = h('div', { class: 'wh-invite', hidden: true, role: 'note' });
+    // phones: a drag handle and a close button over the sheet
+    const grip = h('button', { class: 'sheet-grip', type: 'button', 'aria-label': 'Zamknij listę', onclick: () => this.closeSheet() });
+    this.sheetHead = h('div', { class: 'wh-sheet-head' }, grip,
+      h('button', { class: 'icon-btn sheet-close', type: 'button', 'aria-label': 'Zamknij listę', title: 'Zamknij', html: icon('close'), onclick: () => this.closeSheet() }));
+    this.el = h('aside', { class: 'where', hidden: true, 'aria-label': 'Gdzie patrzeć' }, this.sheetHead, this.head, this.invite, h('div', { class: 'wh-tour-row' }, this.tourBtn), this.body, this.foot);
+    dragToClose(this.el, grip, () => this.closeSheet());
     this.loose = h('div', { class: 'wh-loose', hidden: true, 'aria-label': 'Decyzje bez miejsca na mapie' });
-    root.append(this.el, this.loose);
+    this.chipSum = h('button', { class: 'wh-chip-sum', type: 'button', 'aria-haspopup': 'dialog', onclick: () => this.openSheet() });
+    this.chipWalk = h('button', { class: 'btn primary wh-chip-walk', type: 'button', onclick: () => { this.seenInvite(); this.app.tour.toggle(); } });
+    this.chips = h('div', { class: 'wh-chips', hidden: true }, this.chipSum, this.chipWalk);
+    root.append(this.el, this.loose, this.chips);
   }
 
   toggle(): void {
+    if (this.app.compact) { if (this.sheetOpen) this.closeSheet(); else this.openSheet(); return; }
     this.collapsed = !this.collapsed;
-    try { localStorage.setItem(KEY, this.collapsed ? '1' : '0'); } catch { /* private mode */ }
+    // folded by a turn or the walk: the owner's choice now is what comes back afterwards
+    if (this.saved !== null) this.saved = this.collapsed;
+    else try { localStorage.setItem(KEY, this.collapsed ? '1' : '0'); } catch { /* private mode */ }
     this.render(true);
+  }
+
+  openSheet(): void { this.sheetOpen = true; this.render(true); this.app.stage.wake(); }
+  closeSheet(): void { if (!this.sheetOpen) return; this.sheetOpen = false; this.render(true); }
+
+  /** The window switched between phone and desktop arrangements. */
+  onLayout(): void { this.sheetOpen = false; this.sig = ''; }
+
+  private seenInvite(): void {
+    try { localStorage.setItem(INVITE_KEY, '1'); } catch { /* private mode */ }
+    this.invite.hidden = true;
+  }
+
+  /** One-time invitation to start the day with the walk (no modal: a strip in the panel / over the chip row). */
+  private renderInvite(ins: Insights): void {
+    let seen = false;
+    try { seen = localStorage.getItem(INVITE_KEY) === '1'; } catch { seen = true; }
+    const n = ins.tour.length;
+    const show = !seen && n > 0 && !this.app.tour.active && !this.app.turnCtl.turn && !this.app.help.shown && !this.app.sel;
+    this.invite.hidden = !show;
+    document.body.classList.toggle('has-invite', show);
+    if (!show) return;
+    this.invite.replaceChildren(
+      h('span', { class: 'ico-wrap', html: icon('walk') }),
+      h('span', { class: 'wi-text' }, h('b', null, 'Zacznij dzień od obchodu'), ` · ${n} ${plural(n, 'przystanek', 'przystanki', 'przystanków')} · ok. ${walkMinutes(n)} min`,
+        this.app.help.seen ? null : h('button', { class: 'link wi-help', type: 'button', onclick: () => this.app.help.show() }, 'Jak czytać mapę?')),
+      h('button', { class: 'btn primary small wi-go', type: 'button', onclick: () => { this.seenInvite(); this.app.tour.start(); } }, 'Obchód'),
+      h('button', { class: 'icon-btn wi-x', type: 'button', 'aria-label': 'Nie teraz', title: 'Nie teraz', html: icon('close'), onclick: () => { this.seenInvite(); this.render(true); } }));
+  }
+
+  /** Phones: the chip row with the counts and the walk. */
+  private renderChips(ins: Insights | null, show: boolean): void {
+    const app = this.app;
+    const on = show && app.compact && !this.sheetOpen && !app.turnCtl.turn && !app.tour.walking && !app.chronicle.open && !(app.matrix.open && !app.matrix.min) && !app.panel.isOpen;
+    this.chips.hidden = !on;
+    document.body.classList.toggle('has-chips', on);
+    if (!on || !ins) { document.body.style.setProperty('--chips-h', '0px'); return; }
+    requestAnimationFrame(() => document.body.style.setProperty('--chips-h', (this.chips.hidden ? 0 : this.chips.offsetHeight) + 'px'));
+    this.chipSum.replaceChildren(h('span', { class: 'wh-title' }, 'Gdzie patrzeć'), h('span', { class: 'wh-sum' }, ...this.summary(ins)),
+      h('span', { class: 'wh-chev', 'aria-hidden': 'true' }, '▴'));
+    this.chipSum.setAttribute('aria-label', 'Gdzie patrzeć: ' + this.summaryText(ins) + '. Otwórz listę.');
+    const n = ins.tour.length;
+    this.chipWalk.replaceChildren(h('span', { class: 'ico-wrap', html: icon('walk') }), app.tour.m.paused ? 'Wróć do obchodu' : 'Obchód');
+    this.chipWalk.classList.toggle('quiet', !n && !app.tour.m.paused);
+    this.chipWalk.title = app.tour.m.paused ? 'Wróć do obchodu' : n ? `Obchód: ${n} ${plural(n, 'przystanek', 'przystanki', 'przystanków')}, ok. ${walkMinutes(n)} min` : 'Nic dziś nie wymaga obchodu';
+  }
+
+  private summaryText(ins: Insights): string {
+    const crit = ins.areas.filter((a) => a.level === 'critical').length, bad = ins.areas.filter((a) => a.level === 'bad').length;
+    return [`${ins.decisions.length} ${plural(ins.decisions.length, 'decyzja czeka', 'decyzje czekają', 'decyzji czeka')}`,
+      `${crit} ${plural(crit, 'krytyczne osiedle', 'krytyczne osiedla', 'krytycznych osiedli')}`, `${bad} ${plural(bad, 'złe osiedle', 'złe osiedla', 'złych osiedli')}`].join(', ');
   }
 
   render(force = false): void {
     const app = this.app, ins = app.insights.data;
-    const show = !!ins && !!app.world && !app.prefab.open;
+    const avail = !!ins && !!app.world && !app.prefab.open;
+    // a turn or the walk folds the panel to its header; afterwards it comes back as the owner had it
+    const busy = !!app.turnCtl.turn || app.tour.walking;
+    if (busy && this.saved === null) { this.saved = this.collapsed; this.collapsed = true; this.sheetOpen = false; }
+    else if (!busy && this.saved !== null) { this.collapsed = this.saved; this.saved = null; }
+    const show = avail && (!app.compact || this.sheetOpen);
     this.el.hidden = !show;
+    this.el.classList.toggle('sheet', app.compact);
     document.body.classList.toggle('has-where', show);
+    document.body.classList.toggle('where-sheet', show && app.compact);
+    this.renderChips(ins, avail);
+    this.placeInvite();
+    if (ins && avail && (show || !this.chips.hidden)) this.renderInvite(ins);
+    else { this.invite.hidden = true; document.body.classList.remove('has-invite'); }
     if (!show || !ins) { this.loose.hidden = true; return; }
     const sel = app.sel ? `${app.sel.t}:${app.sel.id}` : '';
     const n = ins.tour.length;
     this.tourBtn.replaceChildren(h('span', { class: 'ico-wrap', html: icon('walk') }),
-      app.tour.m.paused ? 'Wróć do obchodu' : n ? `Obchód · ${n} ${plural(n, 'przystanek', 'przystanki', 'przystanków')}` : 'Obchód · dziś spokojnie',
+      app.tour.walking ? 'Zakończ obchód' : app.tour.m.paused ? 'Wróć do obchodu' : n ? `Obchód · ${n} ${plural(n, 'przystanek', 'przystanki', 'przystanków')}` : 'Obchód · dziś spokojnie',
       h('kbd', null, 'O'));
-    this.tourBtn.classList.toggle('quiet', !n && !app.tour.m.paused);
+    this.tourBtn.classList.toggle('quiet', (!n && !app.tour.m.paused) || app.tour.walking);
     this.tourBtn.title = n ? 'Przejdź po miejscach, które dziś potrzebują Twojego oka (O)' : 'Nic dziś nie wymaga obchodu (O)';
     const plan = app.plan.data;
-    const sig = `${ins.generatedAt}|${ins.sha}|${app.lens}|${this.collapsed}|${sel}|${app.key}|${!!app.turnCtl.turn}|${plan ? plan.rules.map((r) => r.id + r.verdict).join(',') + plan.undecided.length : '-'}|${window.innerHeight < 820}`;
+    const folded = this.collapsed && !app.compact;
+    const sig = `${ins.generatedAt}|${ins.sha}|${app.lens}|${folded}|${sel}|${app.key}|${!!app.turnCtl.turn}|${plan ? plan.rules.map((r) => r.id + r.verdict).join(',') + plan.undecided.length : '-'}|${window.innerHeight < 820}|${app.layout}`;
     if (!force && sig === this.sig) return;
     this.sig = sig;
-    this.el.classList.toggle('collapsed', this.collapsed);
+    this.el.classList.toggle('collapsed', folded);
     this.head.setAttribute('aria-expanded', String(!this.collapsed));
-    this.head.replaceChildren(
+    this.head.replaceChildren(...[
       h('span', { class: 'wh-title' }, 'Gdzie patrzeć'),
       h('span', { class: 'wh-sum' }, ...this.summary(ins)),
-      h('kbd', { title: 'Klawisz G' }, 'G'),
-      h('span', { class: 'wh-chev', 'aria-hidden': 'true' }, this.collapsed ? '▸' : '▾'));
-    this.head.title = this.collapsed ? 'Rozwiń listę (G)' : 'Zwiń listę (G)';
-    this.body.hidden = this.collapsed;
-    this.foot.hidden = this.collapsed;
-    if (!this.collapsed) {
+      ...(app.compact ? [] : [h('kbd', { title: 'Klawisz G' }, 'G'), h('span', { class: 'wh-chev', 'aria-hidden': 'true' }, folded ? '▸' : '▾')])]);
+    this.head.title = app.compact ? '' : folded ? 'Rozwiń listę (G)' : 'Zwiń listę (G)';
+    this.head.disabled = app.compact;
+    this.body.hidden = folded;
+    this.foot.hidden = folded;
+    if (!folded) {
       this.body.replaceChildren(...this.content(ins, false)); this.foot.replaceChildren(this.lensBox(ins));
-      // Tall enough by the rule of thumb but the content still does not fit: fall back to compact rows.
-      if (!this.el.classList.contains('compact') && this.body.scrollHeight > this.body.clientHeight + 2) this.body.replaceChildren(...this.content(ins, true));
+      // Tall enough by the rule of thumb but the content still does not fit: fall back to compact rows (a phone's
+      // sheet scrolls instead and keeps the roomy rows for the fingers)
+      if (!app.compact && !this.el.classList.contains('compact') && this.body.scrollHeight > this.body.clientHeight + 2) this.body.replaceChildren(...this.content(ins, true));
     }
     this.renderLoose(ins);
+  }
+
+  /** The invitation sits in the panel on wide screens and over the chip row on phones. */
+  private placeInvite(): void {
+    const want = this.app.compact && !this.sheetOpen ? this.chips : this.el;
+    if (this.invite.parentElement === want) return;
+    if (want === this.el) this.el.insertBefore(this.invite, this.el.querySelector('.wh-tour-row'));
+    else this.chips.prepend(this.invite);
   }
 
   /** Counts shown in the header (also when collapsed). */
@@ -111,7 +208,7 @@ export class WherePanel {
     const on = this.app.sel?.t === sel.t && this.app.sel.id === sel.id;
     return h('li', null, h('button', {
       class: 'wh-row ' + cls + (on ? ' on' : ''), type: 'button',
-      onclick: () => this.app.select(sel),
+      onclick: () => { if (this.app.compact) this.sheetOpen = false; this.app.select(sel); },
       onpointerenter: () => this.app.hoverMarker(sel), onpointerleave: () => this.app.hoverMarker(null),
       onfocus: () => this.app.hoverMarker(sel), onblur: () => this.app.hoverMarker(null),
     }, ...children));
@@ -129,7 +226,7 @@ export class WherePanel {
 
   private content(ins: Insights, squeeze: boolean): Node[] {
     const app = this.app, idx = app.idx!;
-    const caps = squeeze ? panelCaps(0) : panelCaps(window.innerHeight);
+    const caps = squeeze ? panelCaps(0) : panelCaps(app.compact ? 1000 : window.innerHeight);
     this.el.classList.toggle('compact', caps.compact);
     const t = ins.totals;
     const totals = ins.hasFriday
@@ -149,7 +246,7 @@ export class WherePanel {
     const ranked = ins.ranking.map((id) => app.insights.byArea.get(id)).filter((a): a is NonNullable<typeof a> => !!a);
     const watch = ins.areas.filter((a) => a.level === 'watch').length;
     const rankSec = h('section', { class: 'wh-sec' }, h('h3', null, 'Najgorsze osiedla', ranked.length ? h('span', { class: 'wh-n' }, String(ranked.length)) : null,
-      ranked.length ? h('span', { class: 'wh-keys', title: 'klawisze 1–9 skaczą do osiedli z rankingu' }, h('kbd', null, '1'), '–', h('kbd', null, String(Math.min(9, ranked.length)))) : null),
+      ranked.length ? h('span', { class: 'wh-keys rank-keys', title: 'klawisze 1–9 skaczą do osiedli z rankingu' }, h('kbd', null, '1'), '–', h('kbd', null, String(Math.min(9, ranked.length)))) : null),
       ...(ranked.length ? this.capped('rank', ranked.map((a, i) => {
         const ar = idx.area(a.areaId);
         return this.row({ t: 'a', id: a.areaId }, 'lvl-' + a.level,
@@ -220,7 +317,7 @@ export class WherePanel {
     this.loose.hidden = !list.length || !!this.app.turnCtl.turn;
     if (this.loose.hidden) return;
     this.loose.replaceChildren(h('div', { class: 'wl-title' }, 'Bez miejsca na mapie'),
-      ...list.map((d) => h('button', { class: 'wl-item', type: 'button', title: d.question, onclick: () => this.app.select({ t: 'dec', id: d.id }) },
+      ...list.map((d) => h('button', { class: 'wl-item', type: 'button', title: d.question, onclick: () => { this.sheetOpen = false; this.app.select({ t: 'dec', id: d.id }); } },
         h('span', { class: 'ico-wrap', html: icon('ask') }), h('span', { class: 'wl-q' }, d.question))));
   }
 }

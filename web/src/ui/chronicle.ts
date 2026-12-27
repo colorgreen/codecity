@@ -125,7 +125,9 @@ export class ChronicleBar {
     const chart = this.chart(bars);
     const side = w ? h('div', { class: 'ch-week' },
       h('div', { class: 'ch-wtitle' }, h('b', null, `Tydzień od ${bars[this.week].label}`),
-        h('span', { class: 'muted' }, ` · ${w.prs} PR · ${usdShort(w.costUsd)} · ${w.fixups} ${plural(w.fixups, 'poprawka', 'poprawki', 'poprawek')}${w.failedWork ? ` · nieudane: ${w.failedWork}` : ''}`)),
+        h('span', { class: 'muted' }, ` · ${w.prs} PR · ${usdShort(w.costUsd)} · ${w.fixups} ${plural(w.fixups, 'poprawka', 'poprawki', 'poprawek')}${w.failedWork ? ` · nieudane: ${w.failedWork}` : ''}`),
+        bars[this.week].counts ? h('span', { class: 'ch-counts' }, ...OUTCOMES.filter((o) => bars[this.week].counts![o] > 0).map((o) =>
+          h('span', null, h('span', { class: 'ch-sw o-' + o, style: `--c:${OUTCOME_COL[o]}` }), `${OUTCOME_LABEL[o]} ${bars[this.week].counts![o]}`))) : null),
       w.top.length ? h('ol', { class: 'ch-top' }, ...w.top.map((t) => h('li', null, h('button', { class: 'ch-pr', type: 'button', title: 'Otwórz turę tego PR-a', onclick: () => void openTurn(app, t.prId) },
         outcomeChip(t.outcome), h('span', { class: 'ch-prt' }, t.number !== null ? h('span', { class: 'pr-num' }, `#${t.number} `) : null, t.title),
         h('span', { class: 'muted ch-prc' }, usdShort(t.costUsd))))))
@@ -133,12 +135,17 @@ export class ChronicleBar {
       this.compare ? h('p', { class: 'muted small ch-rep' }, h('span', { class: 'ico-wrap', html: icon('repeat') }), `${weekView(d.weeks, this.week, true).repeat.size} osiedli budowanych też tydzień wcześniej`) : null)
       : null;
     this.el.replaceChildren(head, h('div', { class: 'ch-body' }, chart, side));
+    // keep the selected week in view in the scrolling bar
+    const on = this.el.querySelector<HTMLElement>('.ch-col.on'), sc = this.el.querySelector<HTMLElement>('.ch-scroll');
+    if (on && sc && sc.scrollWidth > sc.clientWidth) sc.scrollLeft = Math.max(0, on.offsetLeft - sc.clientWidth / 2 + on.offsetWidth / 2);
   }
 
   private chart(bars: ReturnType<typeof chronicleBars>): Element {
     const cols = bars.map((b, i) => h('button', {
       class: 'ch-col' + (i === this.week ? ' on' : '') + (b.empty ? ' empty' : '') + ((bars.length - 1 - i) % 2 ? ' alt' : ''), type: 'button',
-      'aria-pressed': String(i === this.week), title: `Tydzień od ${b.label}: ${b.prs} PR, ${usdShort(b.costUsd)}`,
+      'aria-pressed': String(i === this.week),
+      title: `Tydzień od ${b.label}: ${b.prs} PR, ${usdShort(b.costUsd)}` + (b.counts ? ` · czysto ${b.counts.clean}, poprawki ${b.counts.rework}, kłopoty ${b.counts.trouble}`
+        : b.prs ? ' · podział według wyników szacowany' : ''),
       onclick: () => { this.stop(); this.select(i); },
     },
     h('span', { class: 'ch-n' }, b.prs ? String(b.prs) : ''),
@@ -155,6 +162,7 @@ export class ChronicleBar {
     pl.setAttribute('points', bars.map((b, i) => `${i * 100 + 50},${(100 - b.cost * 100).toFixed(1)}`).join(' '));
     pl.setAttribute('vector-effect', 'non-scaling-stroke');
     svg.append(pl);
-    return h('div', { class: 'ch-chart' }, h('div', { class: 'ch-cols' }, ...cols), svg);
+    // phones: the weeks scroll sideways at a finger's width each
+    return h('div', { class: 'ch-scroll' }, h('div', { class: 'ch-chart', style: `--n:${bars.length}` }, h('div', { class: 'ch-cols' }, ...cols), svg));
   }
 }

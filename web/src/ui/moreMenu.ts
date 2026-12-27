@@ -1,0 +1,63 @@
+// "⋯" in the compact top bar (phones, tablets): everything the wide top bar shows as buttons, as one list of large
+// rows: lens, flows layer, pull requests, rescan, matrix, chronicle, legend, camera, help. A tap outside closes it.
+import type { App } from '../app/app';
+import { h } from './dom';
+import { icon } from './icons';
+import { trackPopover } from './popovers';
+import { INSIGHT_LENSES, LENSES, type Lens } from '../logic/lens';
+import { openPrPicker } from './prPicker';
+
+export class MoreMenu {
+  button: HTMLButtonElement;
+  el: HTMLElement;
+  private untrack: (() => void) | null = null;
+
+  constructor(private app: App, private info: () => { scan: string; notice: string | null }) {
+    this.button = h('button', { class: 'icon-btn more-btn', type: 'button', 'aria-label': 'Więcej', title: 'Więcej', 'aria-haspopup': 'menu', 'aria-expanded': 'false',
+      html: icon('more'), onclick: () => this.toggle() });
+    this.el = h('div', { class: 'more-menu', hidden: true, role: 'menu', 'aria-label': 'Więcej' });
+  }
+
+  get open(): boolean { return !this.el.hidden; }
+  toggle(): void { if (this.open) this.close(); else this.show(); }
+
+  show(): void {
+    this.render();
+    this.el.hidden = false;
+    this.button.setAttribute('aria-expanded', 'true');
+    this.untrack = trackPopover(this.el, this.button, () => this.hide());
+  }
+
+  close(): void { this.untrack?.(); this.hide(); }
+  private hide(): void { this.untrack = null; this.el.hidden = true; this.button.setAttribute('aria-expanded', 'false'); }
+
+  /** Run a row's action with the menu closed first (the action may open a sheet or a dialog). */
+  private act(f: () => void): () => void { return () => { this.close(); f(); }; }
+
+  render(): void {
+    const app = this.app, inf = this.info();
+    const row = (ico: string, label: string, f: () => void, extra: { sub?: string; pressed?: boolean; disabled?: boolean } = {}) =>
+      h('button', { class: 'mm-row', type: 'button', role: extra.pressed === undefined ? 'menuitem' : 'menuitemcheckbox',
+        'aria-checked': extra.pressed === undefined ? undefined : String(extra.pressed), disabled: extra.disabled, onclick: this.act(f) },
+      h('span', { class: 'ico-wrap', html: icon(ico) }), h('span', { class: 'mm-l' }, label, extra.sub ? h('span', { class: 'mm-sub' }, extra.sub) : null),
+      extra.pressed !== undefined ? h('span', { class: 'mm-state' }, extra.pressed ? 'wł.' : 'wył.') : null);
+    const lenses = app.insights.available ? [...INSIGHT_LENSES, ...LENSES] : LENSES;
+    const lens = h('select', { class: 'sel mm-lens', 'aria-label': 'Soczewka kolorów', onchange: (e: Event) => { app.setLens((e.target as HTMLSelectElement).value as Lens); this.close(); } },
+      ...lenses.map((l) => h('option', { value: l.id, selected: l.id === app.lens }, l.label)));
+    const pr = app.turnCtl.turn?.pr;
+    const canRescan = !app.fixtureMode && !!app.source.rescan;
+    this.el.replaceChildren(...[
+      h('label', { class: 'mm-row mm-lens-row' }, h('span', { class: 'ico-wrap', html: icon('lens') }), h('span', { class: 'mm-l' }, 'Soczewka'), lens),
+      app.world?.flows.length ? row('flow', 'Przepływy', () => { app.layers.flows = !app.layers.flows; app.sync(); }, { pressed: app.layers.flows }) : null,
+      row('pr', pr ? `Tura: ${pr.number ? '#' + pr.number : pr.title.slice(0, 24)}` : 'Pull requesty', () => openPrPicker(app),
+        { sub: pr ? 'wybierz inny PR' : undefined }),
+      canRescan ? row('rescan', app.rescanning ? 'Przeliczam…' : 'Przelicz mapę', () => void app.rescan(), { sub: inf.scan || undefined, disabled: app.rescanning }) : null,
+      row('grid', 'Macierz zależności', () => app.matrix.toggle()),
+      app.source.chronicle ? row('chronicle', 'Kronika tygodni', () => void app.chronicle.toggle()) : null,
+      h('hr', { class: 'mm-sep' }),
+      row('legend', 'Legenda', () => app.hud.toggleLegend()),
+      row('settings', 'Sterowanie kamerą', () => app.hud.controls.toggle()),
+      row('help', 'Pomoc: jak czytać mapę', () => app.help.show()),
+      inf.notice ? h('p', { class: 'mm-notice' }, inf.notice) : null].filter((x): x is NonNullable<typeof x> => !!x));
+  }
+}

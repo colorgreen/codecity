@@ -228,3 +228,30 @@ function clamp01(v: number): number { return Number.isFinite(v) ? Math.max(0, Ma
 export function panelCaps(height: number): { dec: number; rank: number; site: number; plan: number; compact: boolean } {
   return height < 820 ? { dec: 2, rank: 4, site: 2, plan: 2, compact: true } : { dec: 3, rank: 5, site: 4, plan: 3, compact: false };
 }
+
+/** Items standing at the same place (within `eps` metres of the group's first) merged into one group, in first-seen order. */
+export function groupByPlace<T extends { x: number; z: number }>(items: T[], eps = 1.5): T[][] {
+  const groups: T[][] = [];
+  for (const it of items) {
+    const g = groups.find((x) => Math.abs(x[0].x - it.x) <= eps && Math.abs(x[0].z - it.z) <= eps);
+    if (g) g.push(it); else groups.push([it]);
+  }
+  return groups;
+}
+
+/** Label of a merged decision marker: "3 decyzje czekają na Ciebie". */
+export function decisionGroupLabel(n: number): string {
+  const m10 = n % 10, m100 = n % 100;
+  const few = n !== 1 && m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14);
+  return n === 1 ? '1 decyzja czeka na Ciebie' : `${n} ${few ? 'decyzje czekają' : 'decyzji czeka'} na Ciebie`;
+}
+
+/** The biggest group of items by `groupOf` (ties: the first seen), with the number of groups; null for none. */
+export function mainCluster<T>(list: T[], groupOf: (x: T) => string): { key: string; items: T[]; groups: number } | null {
+  if (!list.length) return null;
+  const groups = new Map<string, T[]>();
+  for (const x of list) { const k = groupOf(x); const g = groups.get(k); if (g) g.push(x); else groups.set(k, [x]); }
+  let best: [string, T[]] | null = null;
+  for (const e of groups) if (!best || e[1].length > best[1].length) best = e;
+  return { key: best![0], items: best![1], groups: groups.size };
+}

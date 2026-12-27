@@ -4,7 +4,7 @@ import type { City, Gate } from '../types';
 import type { Theme } from './theme';
 import { posterns, wallSegments } from '../logic/walls';
 import { setTRS, unitBox, unitCone, unitCylinder } from './geometries';
-import { bannerGate, buildBanners, disposeBanner } from './banners';
+import { BannerSet } from './banners';
 
 export const WALL_H = 4.2;
 export const TILE_H = 0.3;
@@ -14,7 +14,7 @@ export class CityLayer {
   group = new THREE.Group();
   gatePick: THREE.InstancedMesh;
   private disposables: { dispose(): void }[] = [];
-  private banners: THREE.Mesh[] = [];
+  private banners: BannerSet;
 
   /** `openings`: polylines (or single points) whose points on a wall line cut a postern: exits, or routes of an older server. */
   constructor(cities: City[], private gates: Gate[], theme: Theme, openings: { points: [number, number][] }[] = []) {
@@ -80,8 +80,8 @@ export class CityLayer {
     for (const m of [pillars, lintels, groofs]) m.count = gates.length;
     this.gatePick.count = gates.length;
     this.group.add(pillars, lintels, groofs, this.gatePick);
-    this.banners = buildBanners(gates, theme.name === 'night', WALL_H + 0.6);
-    if (this.banners.length) this.group.add(...this.banners);
+    this.banners = new BannerSet(gates, theme.name === 'night', WALL_H + 0.6);
+    if (this.banners.meshes.length) this.group.add(...this.banners.meshes);
     for (const o of this.group.children) {
       if (!(o instanceof THREE.InstancedMesh)) continue;
       o.instanceMatrix.needsUpdate = true;
@@ -93,17 +93,20 @@ export class CityLayer {
   private keep<T extends { dispose(): void }>(x: T): T { this.disposables.push(x); return x; }
 
   /** Objects that can be clicked: the gate pick boxes and the banners. */
-  get pickables(): THREE.Object3D[] { return [this.gatePick, ...this.banners]; }
+  get pickables(): THREE.Object3D[] { return [this.gatePick, ...this.banners.meshes]; }
+
+  /** Name banners where they read, pennants elsewhere (see BannerSet.update). */
+  updateBanners(camera: THREE.PerspectiveCamera, viewportH: number, focus: ReadonlySet<string>): boolean { return this.banners.update(camera, viewportH, focus); }
 
   gateOf(hit: THREE.Intersection): Gate | null {
     if (hit.object === this.gatePick && hit.instanceId !== undefined) return this.gates[hit.instanceId] ?? null;
-    const id = bannerGate(hit);
+    const id = this.banners.gateOf(hit);
     return id ? this.gates.find((g) => g.id === id) ?? null : null;
   }
 
   dispose(): void {
     for (const d of this.disposables) d.dispose();
-    for (const b of this.banners) disposeBanner(b);
+    this.banners.dispose();
     for (const o of this.group.children) if (o instanceof THREE.InstancedMesh) o.dispose();
   }
 }

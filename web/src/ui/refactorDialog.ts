@@ -73,7 +73,8 @@ export async function openRefactorDialog(app: App, areaId: string, onCopied?: ()
       // last resort: the text is selected for a manual Ctrl+C
       if (el === raw) show('raw');
       el.focus(); el.select();
-      status.textContent = 'Przeglądarka nie pozwoliła skopiować. Tekst jest zaznaczony: naciśnij Ctrl+C.';
+      status.textContent = app.compact ? 'Przeglądarka nie pozwoliła skopiować. Tekst jest zaznaczony: przytrzymaj go i wybierz „Kopiuj”.'
+        : 'Przeglądarka nie pozwoliła skopiować. Tekst jest zaznaczony: naciśnij Ctrl+C.';
       status.className = 'rf-status err';
     } else {
       status.textContent = `Skopiowano ${what}. Nic nie zostało wysłane.`;
@@ -82,8 +83,8 @@ export async function openRefactorDialog(app: App, areaId: string, onCopied?: ()
     }
   };
   foot.replaceChildren(
-    h('button', { class: 'btn', type: 'button', onclick: () => void copy(d.title, 'tytuł', titleIn) }, h('span', { class: 'ico-wrap', html: icon('copy') }), 'Kopiuj tytuł'),
-    h('button', { class: 'btn primary', type: 'button', onclick: () => void copy(d.body, 'treść', raw) }, h('span', { class: 'ico-wrap', html: icon('copy') }), 'Kopiuj treść'),
+    h('button', { class: 'btn rf-copy-title', type: 'button', onclick: () => void copy(d.title, 'tytuł', titleIn) }, h('span', { class: 'ico-wrap', html: icon('copy') }), 'Kopiuj tytuł'),
+    h('button', { class: 'btn primary rf-copy', type: 'button', onclick: () => void copy(d.body, 'treść', raw) }, h('span', { class: 'ico-wrap', html: icon('copy') }), 'Kopiuj treść'),
     h('span', { class: 'spacer' }),
-    h('button', { class: 'btn', type: 'button', onclick: () => close() }, 'Zamknij'));
+    h('button', { class: 'btn rf-close', type: 'button', onclick: () => close() }, 'Zamknij'));
 }

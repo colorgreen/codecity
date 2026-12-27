@@ -73,7 +73,7 @@ describe('the walk (TourMachine)', () => {
     expect(m.stops[1].rating).toBeNull();
     m.judge('noise');
     expect(m.phase).toBe('end');
-    expect(m.summary()).toMatchObject({ useful: 1, noise: 1, skipped: 1, unseen: 0 });
+    expect(m.summary()).toMatchObject({ useful: 1, noise: 1, unrated: 1, unseen: 0 });
     // no judging from the end screen
     expect(m.judge('useful')).toBeNull();
   });

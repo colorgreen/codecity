@@ -5,7 +5,7 @@ import type { App } from '../app/app';
 import type { Stop, StopAction } from '../types';
 import { h, plural } from './dom';
 import { icon } from './icons';
-import { SPOT_CHECK_WHY, STOP_KIND_LABEL, hitRate, type TourMachine } from '../logic/tour';
+import { SPOT_CHECK_WHY, STOP_KIND_LABEL, hitRate, ratedLine, type TourMachine } from '../logic/tour';
 import { dec1, LEVEL_LABEL, partBars, SITE_STATUS } from '../logic/insights';
 import { FLAG_LABEL, FLAG_WHY, flowTone } from '../logic/flows';
 import { flowTitle } from './cards/flow';
@@ -34,7 +34,7 @@ function dots(m: TourMachine, cb: TourCallbacks): HTMLElement {
   return h('ol', { class: 'tc-dots', 'aria-label': `Przystanek ${m.index + 1} z ${m.stops.length}` }, ...m.stops.map((s, i) => {
     const j = m.log.judged[s.id];
     const cls = 'tc-dot' + (i === m.index && m.phase !== 'end' ? ' on' : '') + (j ? ' j-' + j : '');
-    return h('li', null, h('button', { class: cls, type: 'button', title: `${i + 1}. ${s.title}${j === 'useful' ? ' · przydatne' : j === 'noise' ? ' · szum' : j === 'skip' ? ' · pominięte' : ''}`,
+    return h('li', null, h('button', { class: cls, type: 'button', title: `${i + 1}. ${s.title}${j === 'useful' ? ' · przydatne' : j === 'noise' ? ' · szum' : j === 'skip' ? ' · bez oceny' : ''}`,
       'aria-current': i === m.index ? 'step' : undefined, onclick: () => cb.goTo(i) }, j === 'useful' ? '✓' : j === 'noise' ? '×' : ''));
   }));
 }
@@ -126,15 +126,18 @@ export function stopCard(app: App, m: TourMachine, cb: TourCallbacks): HTMLEleme
         title: a === 'look' ? 'Obchód czeka, możesz swobodnie oglądać mapę (O wraca)' : undefined, onclick: () => cb.action(a, s),
       }, ACTION_ICON[a] ? h('span', { class: 'ico-wrap', html: icon(ACTION_ICON[a]!) }) : null, ACTION_LABEL[a]))),
       h('div', { class: 'tc-judge', role: 'group', 'aria-label': 'Czy ten przystanek był wart Twojego czasu?' },
-        h('button', { class: 'btn small', type: 'button', title: 'Poprzedni przystanek (←)', disabled: m.index === 0, onclick: () => cb.back() }, '←'),
+        h('button', { class: 'btn small j-back', type: 'button', title: 'Poprzedni przystanek (←)', 'aria-label': 'Poprzedni przystanek', disabled: m.index === 0, onclick: () => cb.back() },
+          h('span', { class: 'ico-wrap', html: icon('back') })),
         h('button', { class: 'btn small j-useful' + (s.rating === 'useful' ? ' on' : ''), type: 'button', title: 'Przydatne: ten przystanek był wart uwagi (U)', onclick: () => cb.judge('useful') },
           h('span', { class: 'ico-wrap', html: icon('accept') }), 'Przydatne', h('kbd', null, 'U')),
         h('button', { class: 'btn small j-noise' + (s.rating === 'noise' ? ' on' : ''), type: 'button', title: 'Szum: nie pokazuj tego przez 14 dni (N)', onclick: () => cb.judge('noise') },
           h('span', { class: 'ico-wrap', html: icon('cross') }), 'Szum', h('kbd', null, 'N')),
-        h('button', { class: 'btn small', type: 'button', title: 'Pomiń bez oceny (→ albo Spacja)', onclick: () => cb.judge('skip') }, 'Pomiń →'))));
+        h('button', { class: 'btn small j-next', type: 'button', title: 'Dalej bez oceny (→ albo Spacja)', onclick: () => cb.judge('skip') },
+          'Dalej', h('span', { class: 'ico-wrap', html: icon('next') }))),
+      h('p', { class: 'tc-swipe muted small', 'aria-hidden': 'true' }, 'Przesuń kartę w lewo: dalej · w prawo: wstecz')));
 }
 
-export function endCard(app: App, m: TourMachine, onClose: () => void, onAgain: () => void): HTMLElement {
+export function endCard(app: App, m: TourMachine, onClose: () => void, onAgain: () => void, onRestart: () => void): HTMLElement {
   if (!m.stops.length) {
     return h('div', { class: 'tc-in tc-end' },
       h('div', { class: 'tc-top' }, h('span', { class: 'tc-kind' }, 'Obchód')),
@@ -145,7 +148,7 @@ export function endCard(app: App, m: TourMachine, onClose: () => void, onAgain: 
   const sm = m.summary();
   const rate = hitRate(app.insights.data?.tourStats);
   const items: string[] = [];
-  items.push(`${sm.useful + sm.noise} z ${m.stops.length} ${plural(m.stops.length, 'przystanku', 'przystanków', 'przystanków')} ocenione (przydatne ${sm.useful}, szum ${sm.noise}${sm.skipped ? `, pominięte ${sm.skipped}` : ''})`);
+  items.push(ratedLine(sm, m.stops.length));
   if (sm.rules) items.push(`${sm.rules} ${plural(sm.rules, 'reguła', 'reguły', 'reguł')} planu: ${plural(sm.rules, 'to pytanie już nie wróci', 'te pytania już nie wrócą', 'te pytania już nie wrócą')}`);
   if (sm.drafts) items.push(`${sm.drafts} ${plural(sm.drafts, 'zlecenie refaktoru skopiowane', 'zlecenia refaktoru skopiowane', 'zleceń refaktoru skopiowanych')}`);
   if (!sm.rules && !sm.drafts) items.push('bez nowych reguł i zleceń');
@@ -154,5 +157,8 @@ export function endCard(app: App, m: TourMachine, onClose: () => void, onAgain: 
     h('h2', { class: 'tc-title' }, 'Obchód zakończony'),
     h('ul', { class: 'tc-done' }, ...items.map((t) => h('li', null, t))),
     rate ? h('p', { class: 'tc-rate' }, h('b', null, rate), h('span', { class: 'muted' }, ' · Twoje oceny uczą obchód, co jest szumem')) : null,
-    h('div', { class: 'tc-bottom' }, h('button', { class: 'btn primary', type: 'button', onclick: onClose }, 'Wróć do mapy')));
+    h('div', { class: 'tc-bottom' }, h('div', { class: 'tc-acts' },
+      h('button', { class: 'btn primary tc-end-close', type: 'button', onclick: onClose }, 'Wróć do mapy'),
+      h('button', { class: 'btn tc-restart', type: 'button', title: 'Obchód jeszcze raz od pierwszego przystanku', onclick: onRestart },
+        h('span', { class: 'ico-wrap', html: icon('repeat') }), 'Zacznij od nowa'))));
 }

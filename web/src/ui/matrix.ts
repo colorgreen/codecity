@@ -102,7 +102,7 @@ export class MatrixPanel {
       h('p', { class: 'mx-key' },
         h('span', null, h('span', { class: 'mx-sw mk-bad' }), 'zła architektura'), h('span', null, h('span', { class: 'mx-sw mk-warn' }), 'podejrzany'),
         h('span', null, h('span', { class: 'mx-sw mk-forbidden' }), 'zakazany'), h('span', null, h('span', { class: 'mx-sw mk-allowed' }), 'dopuszczony'),
-        h('span', { class: 'muted' }, 'Kliknij nagłówek z ▸, żeby rozwinąć osiedle.')));
+        h('span', { class: 'muted' }, `${this.app.compact ? 'Stuknij' : 'Kliknij'} nagłówek z ▸, żeby rozwinąć osiedle.`)));
   }
 
   private table(m: Matrix): HTMLElement {
@@ -124,7 +124,7 @@ export class MatrixPanel {
       this.render();
     };
     const shade = (c: MatrixCell) => (c.count && m.max ? 0.12 + 0.68 * (Math.log2(1 + c.count) / Math.log2(1 + m.max)) : 0);
-    const grid = h('div', { class: 'mx-grid', style: `grid-template-columns: minmax(110px, max-content) repeat(${n}, 30px)` });
+    const grid = h('div', { class: 'mx-grid', style: `grid-template-columns: minmax(110px, max-content) repeat(${n}, var(--mx-c, 30px))` });
     grid.append(h('span', { class: 'mx-corner' }));
     for (let j = 0; j < n; j++) {
       const l = label(j);

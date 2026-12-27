@@ -284,10 +284,14 @@ export interface Plan {
   /** flagged flows without a rule */
   undecided: string[];
 }
-export interface ChronicleArea { areaId: string; files: number; prs: number; outcome: Outcome }
+/** PRs by outcome (exact counts from the server; absent from an older server) */
+export type OutcomeCounts = Record<Outcome, number>;
+export interface ChronicleArea { areaId: string; files: number; prs: number; outcome: Outcome; outcomes?: OutcomeCounts }
 export interface ChronicleTop { prId: string; number: number | null; title: string; costUsd: number; fixups: number; outcome: Outcome }
 export interface ChronicleWeek {
   start: string; prs: number; costUsd: number; fixups: number; failedWork: number;
+  /** the week's PRs by outcome, summing to `prs` (newer servers) */
+  outcomes?: OutcomeCounts;
   areas: ChronicleArea[];
   /** touched that week, at most 150 */
   buildingIds: string[];

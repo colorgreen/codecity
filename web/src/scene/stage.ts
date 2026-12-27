@@ -63,14 +63,14 @@ export class Stage {
   private lastViewKey = '';
   frames = 0;
 
-  constructor(private host: HTMLElement, public reducedMotion: () => boolean) {
+  constructor(private host: HTMLElement, public reducedMotion: () => boolean, private small: () => boolean = () => false) {
     try {
       this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     } catch {
       throw new WebGLUnavailable('WebGL niedostępny');
     }
     if (!this.renderer.getContext()) throw new WebGLUnavailable('WebGL niedostępny');
-    this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+    this.renderer.setPixelRatio(this.pixelRatio());
     this.renderer.domElement.className = 'stage-canvas';
     host.appendChild(this.renderer.domElement);
     this.hemi = new THREE.HemisphereLight(0xffffff, 0x888888, 1.5);
@@ -83,7 +83,12 @@ export class Stage {
     requestAnimationFrame(this.loop);
   }
 
+  /** Phones and tablets draw at most 1.5 device pixels per CSS pixel (with antialiasing that still looks sharp, at about half the fill cost of 2). */
+  private pixelRatio(): number { return Math.min(this.small() ? 1.5 : 2, window.devicePixelRatio || 1); }
+
   resize(): void {
+    const pr = this.pixelRatio();
+    if (this.renderer.getPixelRatio() !== pr) this.renderer.setPixelRatio(pr);
     const w = this.host.clientWidth || 1, h = this.host.clientHeight || 1;
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
@@ -186,7 +191,17 @@ export class Stage {
     if (!this.network) return false;
     const ppm = pixelsPerMetre(this.host.clientHeight || 800, this.rig.cur.r, this.camera.fov);
     const a = this.network.setDetail(ppm), b = this.flows.setDetail(ppm);
-    return a || b;
+    const c = this.cities.updateBanners(this.camera, this.host.clientHeight || 800, this.bannerFocus);
+    return a || b || c;
+  }
+
+  private bannerFocus: ReadonlySet<string> = new Set();
+  /** Gates whose name banner shows whatever the zoom (the selected gate). */
+  setBannerFocus(ids: string[]): void {
+    const next = new Set(ids);
+    if (next.size === this.bannerFocus.size && ids.every((id) => this.bannerFocus.has(id))) return;
+    this.bannerFocus = next;
+    if (this.cities?.updateBanners(this.camera, this.host.clientHeight || 800, next)) this.wake();
   }
 
   private rayAt(x: number, y: number): void {
