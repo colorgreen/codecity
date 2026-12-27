@@ -1,6 +1,7 @@
 // Data source: the real HTTP API or the built-in fixture. Both speak the contract shapes.
 import { normalizeDetail, normalizeStreets, normalizeTurn, normalizeWorld } from './normalize';
-import type { Action, BuildingDetail, Phase, ProjectSummary, PrSummary, RescanResult, SourceExcerpt, Street, StreetQuery, Turn, World } from '../types';
+import { normalizeDraft, normalizeInsights } from './normalizeInsights';
+import type { Action, BuildingDetail, Insights, IssueDraft, Phase, ProjectSummary, PrSummary, RescanResult, SourceExcerpt, Street, StreetQuery, Turn, World } from '../types';
 
 export class ApiError extends Error {
   constructor(public code: string, message: string, public status = 0) { super(message); }
@@ -21,6 +22,15 @@ export interface DataSource {
   decide(key: string, prId: string, eventId: string, action: Action | null): Promise<Turn>;
   phase(key: string, prId: string, phase: Phase): Promise<Turn>;
   reset(key: string, prId: string): Promise<Turn>;
+  /** owner's view; null when the server does not offer it (older server): the feature stays hidden */
+  insights?(key: string, days: number): Promise<Insights | null>;
+  /** one refactor order for a ranked estate (a draft to copy; nothing is sent) */
+  refactorDraft?(key: string, areaId: string): Promise<IssueDraft>;
+}
+
+/** Statuses that mean "this server has no such endpoint" rather than a failure worth reporting. */
+export function isMissingEndpoint(e: unknown): boolean {
+  return e instanceof ApiError && (e.status === 404 || e.status === 405 || e.status === 501);
 }
 
 async function call<T>(method: string, url: string, body?: unknown): Promise<T> {
@@ -73,6 +83,19 @@ export class HttpSource implements DataSource {
   }
   async phase(key: string, prId: string, phase: Phase) { return normalizeTurn(await call<Turn>('POST', `${this.p(key)}/prs/${enc(prId)}/phase`, { phase })); }
   async reset(key: string, prId: string) { return normalizeTurn(await call<Turn>('POST', `${this.p(key)}/prs/${enc(prId)}/reset`)); }
+  async insights(key: string, days: number): Promise<Insights | null> {
+    try {
+      return normalizeInsights(await call<unknown>('GET', `${this.p(key)}/insights?days=${days}`));
+    } catch (e) {
+      if (isMissingEndpoint(e)) return null;
+      throw e;
+    }
+  }
+  async refactorDraft(key: string, areaId: string): Promise<IssueDraft> {
+    const d = normalizeDraft(await call<unknown>('GET', `${this.p(key)}/areas/${enc(areaId)}/refactor-draft`), areaId);
+    if (!d) throw new ApiError('bad_draft', 'Serwer zwrócił pusty szkic.');
+    return d;
+  }
 }
 
 /** True when the API answers /api/health within a short timeout. */

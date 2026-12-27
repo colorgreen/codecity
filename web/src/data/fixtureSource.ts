@@ -1,5 +1,5 @@
 // Fixture data source: same contract, same turn rules, decisions kept in localStorage.
-import type { Action, Building, BuildingDetail, ExportInfo, FunctionInfo, Phase, PropInfo, ProjectSummary, PrSummary, SourceExcerpt, Street, StreetQuery, Turn, World } from '../types';
+import type { Action, Building, BuildingDetail, ExportInfo, FunctionInfo, Insights, IssueDraft, Phase, PropInfo, ProjectSummary, PrSummary, SourceExcerpt, Street, StreetQuery, Turn, World } from '../types';
 import { PROPS } from './fixtureCatalog';
 import { ApiError, type DataSource } from './source';
 import { buildFixtureWorld } from './fixtureWorld';
@@ -8,6 +8,7 @@ import { fixtureStreets } from './fixtureStreets';
 import { FIXTURE_PRS, fixtureTurn } from './fixtureTurn';
 import { decide, reset, RuleError, setPhase, summarize } from '../logic/turnRules';
 import { rng, hashStr } from '../logic/rng';
+import { buildFixtureInsights, fixtureDraft } from './fixtureInsights';
 
 export interface KV { getItem(k: string): string | null; setItem(k: string, v: string): void; removeItem(k: string): void }
 
@@ -125,6 +126,21 @@ export class FixtureSource implements DataSource {
     this.check(key); return this.wrap(() => setPhase(this.load(prId), phase));
   }
   async reset(key: string, prId: string): Promise<Turn> { this.check(key); return this.wrap(() => reset(this.load(prId))); }
+
+  private ins: Insights | null = null;
+  /** The owner's view of the invented shop (the model catalogue has none). */
+  async insights(key: string, _days: number): Promise<Insights | null> {
+    this.check(key);
+    if (this.custom) return null;
+    return structuredClone((this.ins ??= buildFixtureInsights(this.worldData)));
+  }
+  async refactorDraft(key: string, areaId: string): Promise<IssueDraft> {
+    this.check(key);
+    const ins = await this.insights(key, 30);
+    const d = ins ? fixtureDraft(this.worldData, ins, areaId) : null;
+    if (!d) throw new ApiError('not_found', 'To osiedle nie jest w rankingu.', 404);
+    return d;
+  }
 }
 
 const stemOf = (b: Building) => b.name.replace(/\..*$/, '');

@@ -19,6 +19,9 @@ export class AreaLayer {
   private outline: THREE.Mesh | null = null;
   private outlineMat: THREE.MeshBasicMaterial;
   private keep: { dispose(): void }[] = [];
+  private base: number[] = [];
+  private order: Area[] = [];
+  private tintKey = '';
 
   /** `lines`: road segments (and routes of an older server) that open the borders; `middle` adds an opening mid-side. */
   constructor(private areas: Area[], theme: Theme, lines: [number, number][][], middle = false) {
@@ -33,8 +36,10 @@ export class AreaLayer {
       const r = a.rect;
       setTRS(this.plots, i, r.x + r.w / 2, 0, r.z + r.d / 2, r.w, plotTop(a.depth), r.d);
       const base = a.central ? theme.paved[a.depth % 2] : theme.plots[Math.min(2, a.depth)];
+      this.base.push(base);
       this.plots.setColorAt(i, c.setHex(base));
     });
+    this.order = order;
     this.plots.count = order.length;
     this.plots.userData.areaIds = order.map((a) => a.id);
     this.group.add(this.plots);
@@ -96,6 +101,20 @@ export class AreaLayer {
     m.name = 'paving';
     m.raycast = () => {};
     return m;
+  }
+
+  /** Tint the plots (owner's view lenses): per area a colour and how much of it replaces the plot colour; null resets. */
+  tint(of: ((a: Area) => { color: number; mix: number } | null) | null): void {
+    const c = new THREE.Color(), t = new THREE.Color();
+    const cols = this.order.map((a, i) => {
+      const x = of?.(a);
+      return x && x.mix > 0 ? c.setHex(this.base[i]).lerp(t.setHex(x.color), x.mix).getHex() : this.base[i];
+    });
+    const key = cols.join(',');
+    if (key === this.tintKey) return;
+    this.tintKey = key;
+    cols.forEach((col, i) => this.plots.setColorAt(i, c.setHex(col)));
+    if (this.plots.instanceColor) this.plots.instanceColor.needsUpdate = true;
   }
 
   /** Area hit by a raycast on the plots, or null. */

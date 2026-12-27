@@ -1,6 +1,7 @@
 // Keyboard shortcuts of the game and the HUD (camera keys live in camera/input.ts).
 import type { App } from './app';
 import type { Action } from '../types';
+import { rankKey } from '../logic/insights';
 
 const ACTIONS: Record<string, Action> = { '1': 'fix', '2': 'defer', '3': 'accept' };
 
@@ -13,6 +14,15 @@ export function installShortcuts(app: App): void {
     const turn = app.turnCtl.turn;
     if (k === '/') { e.preventDefault(); app.hud.focusSearch(); return; }
     if (k === '?') { app.hud.toggleLegend(); return; }
+    if (document.querySelector('.modal-back')) return;
+    // owner's view: g toggles "Gdzie patrzeć", 1..9 jump to the ranked estates (in a turn's inspect phase with an
+    // event selected the digits stay the decision keys)
+    const turnKeys = !!turn && turn.phase === 'inspect' && app.sel?.t === 'ev';
+    if (app.insights.available && !app.prefab.open) {
+      if (k === 'g') { app.where.toggle(); return; }
+      const area = turnKeys ? null : rankKey(app.insights.data, k);
+      if (area) { app.jumpToRank(area); return; }
+    }
     if (!turn) return;
     if (k === 'n' || k === ']') { app.turnCtl.next(); return; }
     if (k === 'p' || k === '[') { app.turnCtl.prev(); return; }

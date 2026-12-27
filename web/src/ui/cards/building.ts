@@ -7,6 +7,7 @@ import { KIND_INFO } from '../../logic/kinds';
 import { KIND_COLORS, toCss } from '../../logic/lens';
 import { aLink, bLink, linkList, methodChip, shapeLinks } from './common';
 import { groupUsage, shareCount } from '../../logic/shared';
+import { estateChip } from './insight';
 
 const FLAG: Record<string, string> = { overCc: 'złożoność > 10', big: 'ponad 400 linii', cycle: 'cykl importów', layer: 'łamie warstwy' };
 
@@ -21,6 +22,7 @@ export function buildingCard(app: App, id: string): boolean {
   const info = KIND_INFO[b.kind] ?? KIND_INFO.other;
   const content: (Node | null)[] = [
     h('p', { class: 'mono path-line' }, b.path),
+    estateChip(app, b.id),
     h('p', { class: 'kind-line' }, h('span', { class: 'sw', style: `background:${toCss(KIND_COLORS[b.kind] ?? KIND_COLORS.other)}` }),
       h('b', null, info.name), ' · ', info.role),
     h('div', { class: 'chips' }, b.shared ? chip(`wspólny: ${shareCount(b)} ${plural(shareCount(b), 'osiedle', 'osiedla', 'osiedli')}`, 'shared-chip') : null,

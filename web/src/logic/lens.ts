@@ -1,8 +1,14 @@
 // Colour lenses for buildings. Colours are plain hex numbers so the logic stays testable without three.
-import type { Building, BuildingKind } from '../types';
+import type { AreaInsight, AttentionLevel, Building, BuildingKind } from '../types';
 import { KIND_INFO, KINDS } from './kinds';
 
-export type Lens = 'kind' | 'complexity' | 'size' | 'activity' | 'shared';
+export type Lens = 'kind' | 'complexity' | 'size' | 'activity' | 'shared' | 'critical' | 'agents';
+/** Lenses that need the owner's view (insights); offered only when the server has it. */
+export const INSIGHT_LENSES: { id: Lens; label: string }[] = [
+  { id: 'critical', label: 'Krytyczność' },
+  { id: 'agents', label: 'Praca agentów' },
+];
+export function isInsightLens(l: Lens): l is 'critical' | 'agents' { return l === 'critical' || l === 'agents'; }
 export const LENSES: { id: Lens; label: string }[] = [
   { id: 'kind', label: 'Rodzaj' },
   { id: 'complexity', label: 'Złożoność' },
@@ -29,7 +35,8 @@ export function ramp(stops: [number, number, number], t: number): number {
   return c < 0.5 ? lerp(stops[0], stops[1], c * 2) : lerp(stops[1], stops[2], (c - 0.5) * 2);
 }
 
-export const RAMPS: Record<Exclude<Lens, 'kind'>, [number, number, number]> = {
+export const RAMPS: Record<Exclude<Lens, 'kind' | 'critical'>, [number, number, number]> = {
+  agents: [0xe9edf1, 0x86a6c9, 0x24467a],
   complexity: [0x5cb85c, 0xf0c040, 0xd9433a],
   size: [0xd8e6f0, 0x6a9fd0, 0x23407a],
   activity: [0xb9b4ad, 0xc77dd6, 0x7b1fa2],
@@ -48,11 +55,12 @@ export function lensValue(b: Building, lens: Lens): number {
 }
 
 export function lensColor(b: Building, lens: Lens): number {
-  if (lens === 'kind') return KIND_COLORS[b.kind] ?? KIND_COLORS.other;
+  if (lens === 'kind' || lens === 'critical' || lens === 'agents') return KIND_COLORS[b.kind] ?? KIND_COLORS.other;
   return ramp(RAMPS[lens], lensValue(b, lens));
 }
 
-export const LENS_LEGEND: Record<Exclude<Lens, 'kind'>, [string, string]> = {
+export const LENS_LEGEND: Record<Exclude<Lens, 'kind' | 'critical'>, [string, string]> = {
+  agents: ['bez pracy agentów', 'najwięcej kosztu i poprawek'],
   complexity: ['CC ≤ 1', 'CC ≥ 20'],
   size: ['0 linii', '1200+ linii'],
   activity: ['0 commitów', '20+ commitów (60 dni)'],
@@ -60,3 +68,30 @@ export const LENS_LEGEND: Record<Exclude<Lens, 'kind'>, [string, string]> = {
 };
 
 export function toCss(c: number): string { return '#' + c.toString(16).padStart(6, '0'); }
+
+// ---- owner's view lenses
+
+/** Signal colours of the attention levels (also used by markers and chips). Everything that is not a signal is calm. */
+/** Strong colours: map markers and badges. */
+export const MARKER_COLORS: Record<AttentionLevel, number> = { critical: 0xc8372d, bad: 0xe07b28, watch: 0xc9a640, ok: 0xb9b1a2 };
+/** Softer colours for buildings and ground under "Krytyczność", so the markers above them keep their contrast. */
+export const LEVEL_COLORS: Record<AttentionLevel, number> = { critical: 0xd98478, bad: 0xebb27c, watch: 0xe6d7a3, ok: 0xdcd6c9 };
+/** Buildings outside every ranked estate. */
+export const UNRANKED = 0xe2ddd2;
+const GROUND_MIX: Record<AttentionLevel, number> = { critical: 0.55, bad: 0.45, watch: 0.28, ok: 0 };
+
+/** Building colour under "Krytyczność" (level of its estate) or "Praca agentów" (sequential scale of its estate). */
+export function insightBuildingColor(lens: 'critical' | 'agents', estate: AreaInsight | null, work: Map<string, number> | null): number {
+  if (!estate) return UNRANKED;
+  if (lens === 'critical') return LEVEL_COLORS[estate.level];
+  const v = work?.get(estate.areaId) ?? 0;
+  return v > 0 ? ramp(RAMPS.agents, v) : UNRANKED;
+}
+
+/** Ground tint of a plot: target colour and how strongly it replaces the plot's own colour (0 = keep). */
+export function insightGroundColor(lens: 'critical' | 'agents', estate: AreaInsight | null, work: Map<string, number> | null): { color: number; mix: number } | null {
+  if (!estate) return null;
+  if (lens === 'critical') return GROUND_MIX[estate.level] ? { color: LEVEL_COLORS[estate.level], mix: GROUND_MIX[estate.level] } : null;
+  const v = work?.get(estate.areaId) ?? 0;
+  return v > 0 ? { color: ramp(RAMPS.agents, v), mix: 0.35 + 0.4 * v } : null;
+}

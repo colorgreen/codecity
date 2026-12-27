@@ -9,6 +9,8 @@ const ch = (path: string, status: Change['status'], additions: number | null, de
 export const FIXTURE_PRS: PrSummary[] = [
   { id: 'pr-42', number: 42, title: 'Kody rabatowe w koszyku', state: 'open', author: 'ania.k', updatedAt: '2026-12-19T15:20:00Z',
     additions: 435, deletions: 23, files: 12, findings: 9, verdict: 'changes_requested', source: 'friday' },
+  { id: 'pr-43', number: 43, title: 'Eksport raportu sprzedaży do CSV', state: 'open', author: 'agent', updatedAt: '2026-12-26T18:40:00Z',
+    additions: 212, deletions: 61, files: 5, findings: 0, verdict: null, source: 'friday' },
   { id: 'pr-41', number: 41, title: 'Poprawka formatu ceny w stopce', state: 'open', author: 'tomek.w', updatedAt: '2026-12-18T09:05:00Z',
     additions: 12, deletions: 4, files: 2, findings: 0, verdict: 'approved', source: 'friday' },
 ];
@@ -64,15 +66,23 @@ const STEPS_41: Step[] = [
   { index: 1, title: 'Stopka', layer: 'ui', changes: [ch('web/src/layouts/Footer.tsx', 'modified', 4, 1)] },
 ];
 
+const STEPS_43: Step[] = [
+  { index: 0, title: 'Logika: zapytanie raportu', layer: 'logic', changes: [
+    ch('api/app/orders/reports/daily.py', 'modified', 48, 20), ch('api/app/orders/service.py', 'modified', 31, 17)] },
+  { index: 1, title: 'Eksport CSV', layer: 'logic', changes: [
+    ch('api/app/orders/reports/exports.py', 'modified', 96, 18), ch('api/app/orders/reports/ledger_sync.py', 'modified', 22, 6)] },
+  { index: 2, title: 'Brama: pobieranie pliku', layer: 'api', changes: [ch('api/app/orders/router.py', 'modified', 15, 0)] },
+];
+
 export function fixtureTurn(prId: string): Turn | null {
   const pr = FIXTURE_PRS.find((p) => p.id === prId);
   if (!pr) return null;
   const is42 = prId === 'pr-42';
   const base: Turn = {
-    pr: { ...pr, headSha: is42 ? 'a42d15c0' : 'b41f00te', baseRef: 'main' },
+    pr: { ...pr, headSha: is42 ? 'a42d15c0' : prId === 'pr-43' ? 'c43e1a7e' : 'b41f00te', baseRef: 'main' },
     review: is42 ? { id: 'rv-42', createdAt: '2026-12-19T16:00:00Z', verdict: 'changes_requested',
       summary: 'Dwa błędy do poprawy przed scaleniem, reszta drobna.', headSha: 'a42d15c0' } : null,
-    steps: is42 ? STEPS_42 : STEPS_41,
+    steps: is42 ? STEPS_42 : prId === 'pr-43' ? STEPS_43 : STEPS_41,
     events: is42 ? EVENTS_42 : [],
     budget: { crews: 3, avgFixupUsd: is42 ? 0.42 : null },
     decisions: {}, phase: 'build', summary: { fixed: 0, deferred: 0, accepted: 0, open: 0, crewsUsed: 0 },

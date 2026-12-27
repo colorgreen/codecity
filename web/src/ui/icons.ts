@@ -26,6 +26,12 @@ const P: Record<string, string> = {
   gate: '<path d="M4 21V9l8-5 8 5v12M9 21v-6a3 3 0 0 1 6 0v6" fill="none"/>',
   entity: '<path d="M5 10h14v10H5zM4 10l8-6 8 6" fill="none"/>',
   schema: '<path d="M4 8h7v6H4zM13 8h7v6h-7zM8 14h8v6H8z" fill="none"/>',
+  ask: '<circle cx="12" cy="12" r="9" fill="none"/><path d="M9.3 9.4a2.8 2.8 0 0 1 5.4 1c0 1.9-2.7 2.4-2.7 4.1M12 17.6v.4" fill="none"/>',
+  cross: '<path d="M7 7l10 10M17 7 7 17" fill="none"/>',
+  conflict: '<path d="M5 5l6 6M19 19l-6-6M5 19 19 5" fill="none"/><path d="M14 5h5v5M5 14v5h5" fill="none"/>',
+  eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" fill="none"/><circle cx="12" cy="12" r="2.6" fill="none"/>',
+  site: '<path d="M6 21V4M6 4h14M6 8l4-4M16 4v5M14.5 9h3v2.5h-3zM3 21h8" fill="none"/>',
+  copy: '<rect x="8" y="8" width="12" height="12" rx="2" fill="none"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3" fill="none"/>',
   type: '<path d="M5 4h4v16H5zM10 4h4v16h-4zM15 5l3.5-1 3 15-3.5 1z" fill="none"/>',
 };
 

@@ -1,10 +1,11 @@
 // Selection model and URL state.
 // b building, a area (estate), g gate, ep endpoint, r route (road through a gate), st street (import roads; `ids`
-// holds every road of a bundled street), fl flow between estates, sh data shape, ev turn event, sm smell, grp bubble group.
-export type SelType = 'b' | 'a' | 'g' | 'ep' | 'r' | 'st' | 'fl' | 'sh' | 'ev' | 'sm' | 'grp';
+// holds every road of a bundled street), fl flow between estates, sh data shape, ev turn event, sm smell, grp bubble group,
+// dec owner decision (open question), site construction site (open PR, id = prId).
+export type SelType = 'b' | 'a' | 'g' | 'ep' | 'r' | 'st' | 'fl' | 'sh' | 'ev' | 'sm' | 'grp' | 'dec' | 'site';
 export interface Sel { t: SelType; id: string; ids?: string[] }
 
-const URL_TYPES: SelType[] = ['b', 'a', 'g', 'ep', 'r', 'st', 'fl', 'sh', 'ev', 'sm'];
+const URL_TYPES: SelType[] = ['b', 'a', 'g', 'ep', 'r', 'st', 'fl', 'sh', 'ev', 'sm', 'dec', 'site'];
 
 export function encodeSel(s: Sel | null): string | null {
   if (!s || s.t === 'grp') return null;

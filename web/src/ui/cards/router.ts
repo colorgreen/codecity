@@ -9,6 +9,7 @@ import { streetCard } from './street';
 import { flowCard } from './flow';
 import { eventCard, smellCard } from './event';
 import { groupCard, overviewCard, stepCard } from './turnCards';
+import { decisionCard, siteCard } from './insight';
 
 export function showCard(app: App): void {
   const s = app.sel, p = app.panel, t = app.turnCtl.turn;
@@ -23,6 +24,8 @@ export function showCard(app: App): void {
                 : s.t === 'fl' ? flowCard(app, s.id)
                 : s.t === 'ev' ? eventCard(app, s.id)
                   : s.t === 'sm' ? smellCard(app, s.id)
+                  : s.t === 'dec' ? decisionCard(app, s.id)
+                  : s.t === 'site' ? siteCard(app, s.id)
                     : groupCard(app, s.ids ?? []);
     if (!ok) { p.show('Brak', 'Nie znaleziono obiektu', null); }
     return;

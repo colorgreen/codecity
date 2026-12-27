@@ -28,7 +28,8 @@ export function flowCard(app: App, id: string): boolean {
   const end = (areaId: string | null, cityId: string) => (areaId ? aLink(app, areaId) : h('span', null, idx.cities.get(cityId)?.name ?? cityId));
   const routes = routesOfFlowIdx(app, f).map((i) => world.routes[i]);
   const imports = world.roads.filter((r) => side(f.fromAreaId, f.fromCityId, r.from) && side(f.toAreaId, f.toCityId, r.to));
-  const back = world.flows.find((x) => x.fromAreaId === f.toAreaId && x.toAreaId === f.fromAreaId && x.fromCityId === f.toCityId && x.toCityId === f.fromCityId);
+  const back = (f.reverse ? world.flows.find((x) => x.id === f.reverse!.flowId) : undefined)
+    ?? world.flows.find((x) => x.fromAreaId === f.toAreaId && x.toAreaId === f.fromAreaId && x.fromCityId === f.toCityId && x.toCityId === f.fromCityId);
   const shown = app.flowStreets === f.id;
   const streets = shown ? streetItems(app, { t: 'fl', id: f.id }, app.streetLoader.value ?? []) : [];
   const content: (Node | null)[] = [

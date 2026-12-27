@@ -13,6 +13,8 @@ export interface BubbleData extends BubbleItem {
   compact: boolean;
   /** shown only when the camera is close to its estate (warn smells outside a turn) */
   closeOnly?: boolean;
+  /** owner's view: "close" means the estate fills a good part of the screen, not just 260 px */
+  strictClose?: boolean;
 }
 
 const CLOSE_PX = 260;
@@ -48,7 +50,9 @@ export class BubbleOverlay {
     if (!idx) return;
     const deepest = (i: BubbleData) => i.areaChain[i.areaChain.length - 1];
     const near = (id: string | undefined) => { const a = idx.area(id); return !a || this.stage.screenSize(a.rect) > CLOSE_PX; };
-    const placed = aggregate(this.items.filter((i) => !i.closeOnly || near(deepest(i))), {
+    const vmin = Math.min(this.el.clientWidth || 800, this.el.clientHeight || 600);
+    const nearStrict = (id: string | undefined) => { const a = idx.area(id); return !a || this.stage.screenSize(a.rect) > Math.max(CLOSE_PX, vmin * 0.55); };
+    const placed = aggregate(this.items.filter((i) => !i.closeOnly || (i.strictClose ? nearStrict(deepest(i)) : near(deepest(i)))), {
       project: (x, y, z) => this.stage.project(x, y, z),
       sizeOf: (level, id) => {
         const r = level === 'city' ? idx.cities.get(id)?.rect : idx.area(id)?.rect;

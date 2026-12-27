@@ -12,10 +12,13 @@ import type { FlowState } from '../scene/flows';
 import { isStrongShared } from '../logic/shared';
 import { flowsBetween, flowsOfArea, onSide, routesOfFlow, streetsOfFlow } from '../logic/flows';
 import type { XZ } from '../logic/network';
+import type { Marker } from '../ui/attention';
+import { agentWorkValues, clusterPoint, levelMarker, SITE_STATUS } from '../logic/insights';
+import { insightBuildingColor, insightGroundColor, isInsightLens } from '../logic/lens';
 
 export const COL = {
   sel: 0xffd21f, writer: 0xff7a1a, reader: 0x2f8fff, caller: 0x22c3c3, user: 0xc77dd6, shared: 0xd9822a,
-  change: 0xffb547, defer: 0xf08c2b, accept: 0x7f93b0,
+  change: 0xffb547, defer: 0xf08c2b, accept: 0x7f93b0, decision: 0xe6b400,
 };
 const AMBIENT_ROUTES = 24;
 /** A city-to-city flow asks for the streets of at most this many source estates. */
@@ -147,6 +150,15 @@ export function syncScene(app: App): void {
   } else if (sel?.t === 'fl') {
     const f = world.flows.find((x) => x.id === sel.id);
     if (f?.fromAreaId) stage.areas.select(f.fromAreaId);
+  } else if (sel?.t === 'dec' || sel?.t === 'site') {
+    const ins = app.insights;
+    const d = sel.t === 'dec' ? ins.decisions.get(sel.id) : undefined, st = sel.t === 'site' ? ins.sites.get(sel.id) : undefined;
+    const bids = d?.buildingIds ?? st?.buildingIds ?? [];
+    const aids = d?.areaIds ?? st?.areaIds ?? [];
+    focus = new Set(bids.map((id) => bi(id)).filter((i): i is number => i !== undefined));
+    for (const id of bids) ring(id, sel.t === 'dec' ? COL.decision : COL.sel);
+    if (!focus.size) focus = null;
+    if (aids[0]) stage.areas.select(aids[0]);
   }
   // routes, traffic and callers
   const cargo = focusShapes(app);
@@ -190,6 +202,9 @@ export function syncScene(app: App): void {
   if (turn && turn.phase !== 'accepted') {
     const upto = turn.phase === 'build' ? app.turnCtl.step : Infinity;
     for (const id of changedBuildings(turn, upto)) { const i = bi(id); if (i !== undefined) scaf.push(i); }
+  } else if (!turn && app.insights.data) {
+    // the construction sites that stand right now (open PRs)
+    for (const st of app.insights.data.sites) for (const id of st.buildingIds) { const i = bi(id); if (i !== undefined) scaf.push(i); }
   }
   stage.scaffold.set(scaf);
   // pennants for remaining events after acceptance
@@ -203,8 +218,20 @@ export function syncScene(app: App): void {
   }
   stage.markers.pennants(pennants);
   stage.markers.ring(rings);
-  stage.buildings.paint(app.lens === 'kind' ? null : (b) => lensColor(b, app.lens), focus, accent);
+  const ins = app.insights.data;
+  if (ins && isInsightLens(app.lens)) {
+    const work = app.lens === 'agents' ? agentWorkValues(ins.areas) : null;
+    const lens = app.lens;
+    const estateOf = (areaId: string) => app.insights.estateOfArea(areaId);
+    stage.buildings.paint((b) => insightBuildingColor(lens, estateOf(b.areaId), work), focus, accent);
+    stage.areas.tint((a) => insightGroundColor(lens, estateOf(a.id), work));
+  } else {
+    stage.buildings.paint(app.lens === 'kind' || isInsightLens(app.lens) ? null : (b) => lensColor(b, app.lens), focus, accent);
+    stage.areas.tint(null);
+  }
   app.bubbles.set(bubbleItems(app));
+  app.attention.selected = sel && (sel.t === 'a' || sel.t === 'dec' || sel.t === 'site') ? sel.id : null;
+  app.attention.set(attentionItems(app));
 }
 
 function shapeFocus(s: Shape, ring: (id: string, c: number) => void, bi: (id: string) => number | undefined): Set<number> {
@@ -248,6 +275,19 @@ export function bubbleItems(app: App): BubbleData[] {
     return ar ? { x: ar.rect.x + ar.rect.w / 2, y: TILE_H + 5, z: ar.rect.z + ar.rect.d / 2, cityId: ar.cityId, areaChain: idx.tree.chain(ar.id).map((x) => x.id) } : null;
   };
   if (!turn) {
+    const budget = !!app.insights.data;
+    const sel = app.sel;
+    // with the owner's view, a smell bubble shows only close up, or when its estate (or a building in it) is selected
+    const selEstate = budget && sel ? (sel.t === 'a' ? app.insights.estateOfArea(sel.id)?.areaId ?? sel.id
+      : sel.t === 'b' ? app.insights.estateOfBuilding(sel.id)?.areaId ?? null : null) : null;
+    const related = (s: (typeof world.smells)[number]) => {
+      if (!sel) return false;
+      if (sel.t === 'sm') return sel.id === s.id;
+      if (sel.t === 'b' && s.buildingIds.includes(sel.id)) return true;
+      if (sel.t === 'a' && s.areaIds.some((x) => idx.tree.contains(sel.id, x) || idx.tree.contains(x, sel.id))) return true;
+      if (!selEstate) return false;
+      return s.buildingIds.some((b) => idx.tree.contains(selEstate, idx.areaOf(b))) || s.areaIds.some((x) => idx.tree.contains(selEstate, x));
+    };
     for (const s of world.smells) {
       const onArea = !s.buildingIds.length && s.areaIds.length > 0;
       const a = s.buildingIds[0] ? at(s.buildingIds[0]) : onArea ? atArea(s.areaIds[0]) : null;
@@ -255,9 +295,9 @@ export function bubbleItems(app: App): BubbleData[] {
       out.push({ id: 'sm:' + s.id, anchorKey: onArea ? 'a:' + s.areaIds[0] : 'b:' + s.buildingIds[0], ...a, severity: s.severity, ref: { type: 'smell', id: s.id },
         kind: s.kind, title: s.title, state: 'smell',
         // with a selection only its own smell keeps the title; the rest shrink to icons so they do not bury the map
-        compact: !!app.sel && !(app.sel.t === 'sm' && app.sel.id === s.id) && !(app.sel.t === 'b' && s.buildingIds.includes(app.sel.id))
+        compact: budget ? !!app.sel && !related(s) : !!app.sel && !(app.sel.t === 'sm' && app.sel.id === s.id) && !(app.sel.t === 'b' && s.buildingIds.includes(app.sel.id))
           && !(app.sel.t === 'a' && s.areaIds.some((x) => idx.tree.contains(x, (app.sel as { id: string }).id) || idx.tree.contains((app.sel as { id: string }).id, x))),
-        quiet: s.severity !== 'bad', closeOnly: s.severity !== 'bad' && !onArea });
+        quiet: s.severity !== 'bad', closeOnly: budget ? !related(s) : s.severity !== 'bad' && !onArea, strictClose: budget });
     }
     return out;
   }
@@ -282,6 +322,57 @@ export function bubbleItems(app: App): BubbleData[] {
       state: d ?? (e.verdict === 'refuted' ? 'refuted' : 'open'), compact: turn.phase === 'accepted',
       quiet: !!d || e.verdict === 'refuted',
     });
+  }
+  return out;
+}
+
+/** Attention markers: ranked estates by level, owner decisions, construction sites. Hidden while a turn is played. */
+export function attentionItems(app: App): Marker[] {
+  const ins = app.insights.data, idx = app.idx!;
+  if (!ins || app.turnCtl.turn || app.prefab.open) return [];
+  const out: Marker[] = [];
+  // the biggest group of the buildings, by district, so a marker does not land between two cities
+  const ptOf = (bids: string[]) => clusterPoint(bids.map((id) => idx.building(id)).filter((b): b is NonNullable<typeof b> => !!b),
+    (b) => idx.tree.district(b.areaId)?.id ?? b.cityId);
+  const areaPt = (aids: string[]) => {
+    const rs = aids.map((id) => idx.area(id)?.rect).filter((r): r is NonNullable<typeof r> => !!r);
+    return rs.length ? { x: rs.reduce((s, r) => s + r.x + r.w / 2, 0) / rs.length, z: rs.reduce((s, r) => s + r.z + r.d / 2, 0) / rs.length } : null;
+  };
+  for (const d of ins.decisions) {
+    let p = ptOf(d.buildingIds) ?? areaPt(d.areaIds);
+    let y = TILE_H + 9;
+    const city = idx.cities.get(idx.building(d.buildingIds[0])?.cityId ?? idx.area(d.areaIds[0])?.cityId ?? d.cityIds[0] ?? '');
+    if (!p) {
+      // a decision about an issue without a PR stands above its city's north wall, next to the city name
+      const c = d.cityIds.map((id) => idx.cities.get(id)).find(Boolean);
+      if (c) { p = { x: c.rect.x + c.rect.w / 2, z: c.rect.z }; y = WALL_H + 4; }
+    }
+    if (!p) continue;
+    out.push({ id: 'dec:' + d.id, kind: 'decision', ...p, y, sel: { t: 'dec', id: d.id }, label: `Czeka na Ciebie: ${d.question}`, wideRect: city?.rect });
+  }
+  ins.ranking.forEach((areaId, i) => {
+    const a = idx.area(areaId), ai = app.insights.byArea.get(areaId);
+    if (!a || !ai) return;
+    const kind = levelMarker(ai.level);
+    if (!kind) return;
+    // the estate's sign stands at its front (south) edge: names sit at the back edge or the middle, and decisions
+    // and sites stand over their buildings inside, so the three rarely meet
+    out.push({ id: 'a:' + areaId, kind, x: a.rect.x + a.rect.w / 2, y: TILE_H + 4, z: a.rect.z + a.rect.d * 0.85, sel: { t: 'a', id: areaId }, rank: i + 1,
+      label: `${i + 1}. ${a.name} · ${ai.level === 'critical' ? 'krytyczne' : 'złe'} · wynik ${ai.score}${ai.reasons[0] ? ' · ' + ai.reasons[0] : ''}`, rect: a.rect });
+  });
+  for (const st of ins.sites) {
+    const p = ptOf(st.buildingIds) ?? areaPt(st.areaIds);
+    if (!p) continue;
+    const info = SITE_STATUS[st.status];
+    out.push({ id: 'site:' + st.prId, kind: 'site', ...p, y: TILE_H + 6, sel: { t: 'site', id: st.prId }, status: st.status,
+      tag: st.number !== null ? '#' + st.number : undefined, label: `Plac budowy ${st.number !== null ? '#' + st.number + ' ' : ''}${st.title} · ${info.label}` });
+  }
+  for (const ai of ins.areas) {
+    if (ai.level !== 'watch') continue;
+    const a = idx.area(ai.areaId);
+    if (!a) continue;
+    out.push({ id: 'a:' + a.id, kind: 'watch', x: a.rect.x + a.rect.w / 2, y: TILE_H + 3, z: a.rect.z + a.rect.d * 0.85, sel: { t: 'a', id: a.id },
+      label: `${a.name} · do obserwacji · wynik ${ai.score}`, rect: a.rect, minPx: 70 });
   }
   return out;
 }

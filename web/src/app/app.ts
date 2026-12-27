@@ -18,12 +18,17 @@ import { TurnController } from './turn';
 import { showCard } from '../ui/cards/router';
 import { CameraInput } from '../camera/input';
 import { installShortcuts } from './shortcuts';
-import { flyToSel, flyToBox, PRESETS } from './camera';
+import { flyToSel, flyToBox, homeView, PRESETS } from './camera';
 import { SelBar } from '../ui/selbar';
 import { PrefabController } from './prefab';
 import { closePopovers } from '../ui/popovers';
 import { Latest } from '../logic/latest';
 import { streetRequest } from './sceneSync';
+import { InsightsController } from './insights';
+import { AttentionOverlay, type Marker } from '../ui/attention';
+import { WherePanel } from '../ui/where';
+import { isInsightLens } from '../logic/lens';
+import { openRefactorDialog } from '../ui/refactorDialog';
 
 export class App {
   stage: Stage;
@@ -40,6 +45,11 @@ export class App {
   idx: WorldIndex | null = null;
   searchIndex: SearchEntry[] = [];
   lens: Lens = 'kind';
+  /** the owner picked a lens himself: insights arriving do not switch it to "Krytyczność" any more */
+  lensChosen = false;
+  insights: InsightsController;
+  attention: AttentionOverlay;
+  where: WherePanel;
   sel: Sel | null = null;
   details = new Map<string, BuildingDetail>();
   /** the building, estate, shape, event or flow whose streets are shown (kept while one of its streets is selected) */
@@ -68,17 +78,28 @@ export class App {
     this.stage = new Stage(sceneHost, () => this.reduced);
     this.labels = new LabelOverlay(sceneHost, this.stage);
     this.bubbles = new BubbleOverlay(sceneHost, this.stage, () => this.idx);
+    this.attention = new AttentionOverlay(sceneHost, this.stage);
+    this.insights = new InsightsController(this);
     this.panel = new Panel(root);
     this.hud = new Hud(root, this);
     this.turnbar = new TurnBar(root, this);
     this.turnCtl = new TurnController(this);
     this.selbar = new SelBar(root, this);
     this.prefab = new PrefabController(root, this);
+    this.where = new WherePanel(root, this);
+    this.attention.onPick = (m) => this.select(m.sel);
+    this.attention.onMore = (ms) => this.flyToMarkers(ms);
+    this.attention.onHover = (m) => this.hoverMarker(m ? m.sel : null);
     this.panel.onClose = () => this.closePanel();
     this.labels.onPick = (id) => this.select({ t: 'a', id });
     this.bubbles.onPick = (b) => this.select({ t: b.ref.type === 'event' ? 'ev' : 'sm', id: b.ref.id });
     this.bubbles.onGroup = (items) => this.select({ t: 'grp', id: items[0].id, ids: items.map((i) => i.ref.type + ':' + i.ref.id) });
-    this.stage.onView.push(() => { this.bubbles.update(); this.labels.update(this.bubbles.rects); this.hud.updateCompass(); });
+    this.stage.onView.push(() => {
+      this.bubbles.update();
+      this.attention.update();
+      this.labels.update([...this.bubbles.rects, ...this.attention.rects]);
+      this.hud.updateCompass();
+    });
     this.stage.onTick.push(() => this.followTick());
     this.input = new CameraInput(this.stage.renderer.domElement, this.stage.rig, {
       click: (x, y) => this.clickAt(x, y, false),
@@ -121,6 +142,8 @@ export class App {
     this.searchIndex = buildIndex(world);
     this.rebuildScene();
     this.stage.rig.flyTo(this.stage.rig.home(), true);
+    this.whereShown = false;
+    this.insights.start();
     this.hud.setLoading(null);
     this.hud.render();
     if (pr) await this.turnCtl.open(pr, true).catch((e) => toast(String(e.message ?? e), 'error'));
@@ -143,8 +166,9 @@ export class App {
     if (!this.world || !this.idx) return;
     syncScene(this);
     this.labels.selected = this.sel?.t === 'a' ? this.sel.id : null;
-    this.labels.update(this.bubbles.rects);
+    this.labels.update([...this.bubbles.rects, ...this.attention.rects]);
     showCard(this);
+    this.where.render();
     this.hud.render();
     this.turnbar.render();
     this.selbar.render();
@@ -207,6 +231,7 @@ export class App {
       this.streetLoader.reset();
       this.rebuildScene();
       if (sel && !this.exists(sel)) this.deselect();
+      void this.insights.load();
       toast(r.changed ? `Przeliczono: ${(r.sha || world.project.sha).slice(0, 7)}` : 'Bez zmian od ostatniego skanu.');
     } catch (e) {
       toast('Nie udało się przeliczyć: ' + (e as Error).message, 'error');
@@ -228,6 +253,8 @@ export class App {
       case 'fl': return this.world!.flows.some((f) => f.id === s.id);
       case 'sh': return idx.shapes.has(s.id);
       case 'sm': return this.world!.smells.some((x) => x.id === s.id);
+      case 'dec': return this.insights.decisions.has(s.id);
+      case 'site': return this.insights.sites.has(s.id);
       default: return true;
     }
   }
@@ -314,6 +341,52 @@ export class App {
       }
     }, 70);
   }
+
+  /** New insights arrived (or the server has none): pick the default lens once, redraw. */
+  onInsights(): void {
+    const has = this.insights.available;
+    const first = has && !this.whereShown;
+    this.whereShown = has;
+    if (has && !this.lensChosen && this.lens === 'kind') this.lens = 'critical';
+    if (!has && isInsightLens(this.lens)) this.lens = 'kind';
+    // a selected decision or site that is gone (answered, merged) closes its card
+    if (this.sel && (this.sel.t === 'dec' || this.sel.t === 'site') && !this.exists(this.sel)) this.sel = null;
+    this.sync();
+    // the panel appeared on the left: frame the land again into the free part of the screen
+    if (first && !this.sel && !this.turnCtl.turn) this.stage.rig.flyTo(homeView(this), true);
+  }
+  private whereShown = false;
+
+  setLens(l: Lens): void {
+    this.lens = l;
+    this.lensChosen = true;
+    this.sync();
+  }
+
+  /** Hover from the "Gdzie patrzeć" panel or a marker: outline the place on the map and lift its marker. */
+  hoverMarker(sel: Sel | null): void {
+    const id = sel ? (sel.t === 'a' ? 'a:' : sel.t === 'dec' ? 'dec:' : 'site:') + sel.id : null;
+    this.attention.highlight(id);
+    let area: string | null = null;
+    if (sel?.t === 'a') area = sel.id;
+    else if (sel?.t === 'dec') area = this.insights.decisions.get(sel.id)?.areaIds[0] ?? null;
+    else if (sel?.t === 'site') area = this.insights.sites.get(sel.id)?.areaIds[0] ?? null;
+    if (sel) this.stage.areas.select(area);
+    else this.sync();
+    this.stage.wake();
+  }
+
+  /** "+N" chip: fly so the collapsed markers stand apart. */
+  flyToMarkers(ms: Marker[]): void {
+    const xs = ms.flatMap((m) => (m.rect ? [m.rect.x, m.rect.x + m.rect.w] : [m.x - 6, m.x + 6]));
+    const zs = ms.flatMap((m) => (m.rect ? [m.rect.z, m.rect.z + m.rect.d] : [m.z - 6, m.z + 6]));
+    flyToBox(this, Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs), 30);
+  }
+
+  /** Jump to the n-th ranked estate (keys 1..9 and the panel). */
+  jumpToRank(areaId: string): void { this.select({ t: 'a', id: areaId }); }
+
+  orderRefactor(areaId: string): void { void openRefactorDialog(this, areaId); }
 
   preset(id: keyof typeof PRESETS): void {
     this.follow = null;

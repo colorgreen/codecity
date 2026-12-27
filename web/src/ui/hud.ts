@@ -2,7 +2,7 @@
 import type { App } from '../app/app';
 import { h, num, plural } from './dom';
 import { icon } from './icons';
-import { LENSES, type Lens } from '../logic/lens';
+import { INSIGHT_LENSES, LENSES, type Lens } from '../logic/lens';
 import { SearchBox } from './searchBox';
 import { Legend } from './legend';
 import { openPrPicker } from './prPicker';
@@ -27,7 +27,7 @@ export class Hud {
 
   constructor(root: HTMLElement, private app: App) {
     this.projectSel = h('select', { class: 'sel', 'aria-label': 'Projekt', onchange: () => void app.loadProject(this.projectSel.value) });
-    this.lensSel = h('select', { class: 'sel', 'aria-label': 'Soczewka kolorów', onchange: () => { app.lens = this.lensSel.value as Lens; app.sync(); } },
+    this.lensSel = h('select', { class: 'sel', 'aria-label': 'Soczewka kolorów', onchange: () => app.setLens(this.lensSel.value as Lens) },
       ...LENSES.map((l) => h('option', { value: l.id }, l.label)));
     this.prBtn = h('button', { class: 'btn primary', type: 'button', onclick: () => openPrPicker(app) }, 'Pull requesty');
     this.search = new SearchBox(app);
@@ -75,6 +75,9 @@ export class Hud {
       this.projectSel.replaceChildren(...app.projects.map((p) => h('option', { value: p.key }, p.name)));
     }
     this.projectSel.value = app.key;
+    // the owner's view lenses come first when the server offers insights
+    const lenses = app.insights.available ? [...INSIGHT_LENSES, ...LENSES] : LENSES;
+    if (this.lensSel.options.length !== lenses.length) this.lensSel.replaceChildren(...lenses.map((l) => h('option', { value: l.id }, l.label)));
     this.lensSel.value = app.lens;
     const pr = app.turnCtl.turn?.pr;
     this.prBtn.replaceChildren(...(pr ? [`Tura: ${pr.number ? '#' + pr.number : pr.title.slice(0, 18)}`]

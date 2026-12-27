@@ -14,6 +14,9 @@ function freeRect(app: App, W: number, H: number): { x0: number; y0: number; x1:
   // the selection bar shows for every selection; its height is known once it has been laid out
   const bar = document.querySelector<HTMLElement>('.selbar');
   const barH = app.sel ? Math.max(bar && !bar.hidden ? bar.offsetHeight : 0, narrow ? 120 : 96) : 0;
+  // the owner's "Gdzie patrzeć" panel covers the left edge on wide screens
+  const where = document.querySelector<HTMLElement>('.where');
+  const x0 = !narrow && where && !where.hidden ? where.getBoundingClientRect().right + 8 : 0;
   if (narrow) {
     if (turn) y0 = Math.max(y0, bottomOf('.turnbar') + 8 || y0 + 110);
     y1 = app.sel ? H - 64 - barH - 8 : fullPanel ? H * 0.48 : H - 72;
@@ -22,7 +25,23 @@ function freeRect(app: App, W: number, H: number): { x0: number; y0: number; x1:
     y1 = H - 10 - (turn ? 110 : 0) - (barH ? barH + 8 : 0);
   }
   if (y1 - y0 < 120) y1 = y0 + 120;
-  return { x0: 0, y0, x1, y1 };
+  return { x0, y0, x1, y1 };
+}
+
+/** The whole land, framed into the part of the screen the panels leave free. */
+export function homeView(app: App) {
+  const rig = app.stage.rig, h = rig.home();
+  const el = app.stage.renderer.domElement;
+  const W = el.clientWidth || 1, H = el.clientHeight || 1;
+  const where = document.querySelector<HTMLElement>('.where');
+  const left = W > 760 && where && !where.hidden ? where.getBoundingClientRect().right + 8 : 0;
+  if (!left) return h;
+  const free = Math.max(0.4, (W - left) / W);
+  const r = h.r / Math.max(free, 0.62);
+  const tanHalf = Math.tan((app.stage.camera.fov * Math.PI) / 360);
+  const vw = 2 * r * tanHalf * (W / H);
+  // move the target left so the land's middle sits in the middle of the free part (yaw 0: screen x = world x)
+  return { ...h, r, tx: h.tx - (left / 2 / W) * vw };
 }
 
 export function flyToBox(app: App, minX: number, minZ: number, maxX: number, maxZ: number, minR = 60, yawTo?: number): void {
@@ -93,6 +112,17 @@ export function anchorsOf(app: App, sel: Sel): { x: number; z: number }[] {
       const g = idx.gateForLine(e.buildingId, e.line);
       return g ? [{ x: g.x - 8, z: g.z - 8 }, { x: g.x + 8, z: g.z + 8 }] : bpts([e.buildingId]);
     }
+    case 'dec': case 'site': {
+      const ins = app.insights;
+      const d = sel.t === 'dec' ? ins.decisions.get(sel.id) : undefined, st = sel.t === 'site' ? ins.sites.get(sel.id) : undefined;
+      const bids = d?.buildingIds ?? st?.buildingIds ?? [];
+      const pts = bpts(bids);
+      if (pts.length) return pts;
+      const areas = (d?.areaIds ?? st?.areaIds ?? []).flatMap((id) => anchorsOf(app, { t: 'a', id }));
+      if (areas.length) return areas;
+      const c = (d?.cityIds ?? []).map((id) => idx.cities.get(id)).find(Boolean);
+      return c ? [{ x: c.rect.x, z: c.rect.z }, { x: c.rect.x + c.rect.w, z: c.rect.z + c.rect.d }] : [];
+    }
     case 'grp': return (sel.ids ?? []).flatMap((ref) => {
       const [t, id] = [ref.slice(0, ref.indexOf(':')), ref.slice(ref.indexOf(':') + 1)];
       return anchorsOf(app, { t: t === 'event' ? 'ev' : 'sm', id });
@@ -111,11 +141,11 @@ export function flyToSel(app: App, sel: Sel): void {
   const b = sel.t === 'b' ? app.idx!.building(sel.id) : null;
   const near = b ? Math.max(42, modelTop(b) * 4.5) : 52;
   const tangle = sel.t === 'sm' && !app.world!.smells.find((x) => x.id === sel.id)?.buildingIds.length;
-  flyToBox(app, ...box, (sel.t === 'b' || sel.t === 'ev' || sel.t === 'sm') && !tangle ? near : sel.t === 'a' || tangle ? 40 : 85, yaw);
+  flyToBox(app, ...box, (sel.t === 'b' || sel.t === 'ev' || sel.t === 'sm') && !tangle ? near : sel.t === 'a' || tangle ? 40 : sel.t === 'dec' || sel.t === 'site' ? 80 : 85, yaw);
 }
 
 export const PRESETS = {
-  land(app: App) { app.stage.rig.flyTo(app.stage.rig.home(), app.reduced); },
+  land(app: App) { app.stage.rig.flyTo(homeView(app), app.reduced); },
   plan(app: App) {
     const h = app.stage.rig.home();
     app.stage.rig.flyTo({ ...h, tz: h.tz - h.r * 0.04, pitch: 0, yaw: 0, r: h.r * 1.05 }, app.reduced);

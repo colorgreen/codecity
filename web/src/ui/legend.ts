@@ -9,6 +9,11 @@ import { kindThumbnails } from '../scene/thumbs';
 import { trackPopover } from './popovers';
 import { FLOW_COL } from '../logic/flows';
 import { STREET_COL } from '../scene/streets';
+import { LEVEL_COLORS } from '../logic/lens';
+import { LEVEL_LABEL, SITE_STATUS } from '../logic/insights';
+import { levelBadge } from './where';
+import { icon } from './icons';
+import type { AttentionLevel, SiteStatus } from '../types';
 
 export class Legend {
   el: HTMLElement;
@@ -50,10 +55,25 @@ export class Legend {
       h('span', { class: 'lg-kind' }, h('b', null, KIND_INFO[k].name), h('span', { class: 'muted' }, KIND_INFO[k].role)))));
     const colours = lens === 'kind'
       ? null
+      : lens === 'critical'
+        ? h('ul', { class: 'lg-list' }, ...(['critical', 'bad', 'watch', 'ok'] as AttentionLevel[]).map((l) => sw(LEVEL_COLORS[l], 'osiedle: ' + LEVEL_LABEL[l])))
       : h('div', { class: 'lg-ramp' },
         h('span', { class: 'ramp', style: `background:linear-gradient(90deg,${[0, 0.5, 1].map((t) => toCss(ramp(RAMPS[lens], t))).join(',')})` }),
         h('span', { class: 'ramp-l' }, h('span', null, LENS_LEGEND[lens][0]), h('span', null, LENS_LEGEND[lens][1])));
+    const owner = this.app.insights.available ? [
+      h('h3', null, 'Gdzie patrzeć'),
+      h('p', { class: 'muted' }, 'Jeden znacznik na osiedle w rankingu; kształt i kolor mówią, jak pilne. Dymki zapachów pojawiają się z bliska albo po zaznaczeniu osiedla. Klawisze 1–9 skaczą do osiedli z rankingu, G zwija listę.'),
+      h('ul', { class: 'lg-list lg-marks' },
+        h('li', null, h('span', { class: 'lg-mk dec', html: icon('ask') }), 'czeka na Ciebie (decyzja)'),
+        h('li', null, levelBadge('critical', 1), 'krytyczne, z numerem w rankingu'),
+        h('li', null, levelBadge('bad', 2), 'złe, z numerem'),
+        h('li', null, levelBadge('watch', null), 'do obserwacji (bez numeru)'),
+        ...(Object.keys(SITE_STATUS) as SiteStatus[]).map((k) => h('li', null,
+          h('span', { class: 'lg-mk site', style: `--st:${SITE_STATUS[k].color}`, html: icon(SITE_STATUS[k].icon) }), 'plac budowy: ' + SITE_STATUS[k].label)),
+        h('li', null, h('span', { class: 'lg-mk more' }, '+2'), 'więcej znaczników w tym miejscu')),
+    ] : [];
     this.body.replaceChildren(
+      ...owner,
       h('h3', null, 'Budynki'),
       h('p', { class: 'muted' }, 'Kształt budynku = rola pliku, wielkość = rozmiar pliku (wysokość niczego nie mierzy). Miasto = komponent, osiedle = katalog, brama w murze = grupa endpointów. Encje, schematy i typy nie są budynkami: jeżdżą wozami jako ładunek.'),
       ...(colours ? [colours, h('p', { class: 'muted' }, 'Soczewka barwi całe budynki; kształty nadal pokazują rolę pliku.')] : []),
@@ -91,6 +111,7 @@ export class Legend {
         h('li', null, h('kbd', null, 'Home'), ' cała kraina, ', h('kbd', null, 'Esc'), ' zamknij lub odznacz, ', h('kbd', null, '/'), ' szukaj'),
         h('li', null, 'Podwójne kliknięcie budynku: wejście do środka (prefabrykat); kierunki kamery: przycisk „Sterowanie”'),
         h('li', null, 'Dotyk: jeden palec obrót, dwa palce przesuwanie i szczypanie'),
+        h('li', null, h('kbd', null, '1'), '…', h('kbd', null, '9'), ' osiedla z rankingu, ', h('kbd', null, 'G'), ' lista „Gdzie patrzeć”'),
         h('li', null, 'Tura: ', h('kbd', null, 'N'), '/', h('kbd', null, 'P'), ' następny/poprzedni, ', h('kbd', null, '1'), ' ekipa, ', h('kbd', null, '2'), ' remont, ', h('kbd', null, '3'), ' przyjmij, ', h('kbd', null, '0'), ' cofnij, ', h('kbd', null, 'Spacja'), ' auto')));
   }
 }

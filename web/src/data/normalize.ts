@@ -47,6 +47,8 @@ export function normalizeFlow(f: Loose, i: number): Flow {
     fromCityId: str(f.fromCityId), toCityId: str(f.toCityId), imports: num(f.imports), calls: num(f.calls),
     cargo: arr<string>(f.cargo).filter((x) => typeof x === 'string'), points: points(f.points), segments: arr<string>(f.segments),
     flags: arr<string>(f.flags).filter((x): x is FlowFlag => FLAGS.includes(x as FlowFlag)),
+    reverse: f.reverse && typeof f.reverse === 'object' && strOrNull((f.reverse as Loose).flowId)
+      ? { flowId: str((f.reverse as Loose).flowId), imports: num((f.reverse as Loose).imports) } : null,
   };
 }
 

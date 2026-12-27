@@ -11,6 +11,7 @@ import { areaFlows, type ShapeFlow } from '../../logic/cargo';
 import { flowsOfArea, flowTone, FLOW_COL } from '../../logic/flows';
 import { flowTitle } from './flow';
 import { shareCount, sharedUsedBy } from '../../logic/shared';
+import { estateInsight } from './insight';
 
 export function areaCard(app: App, id: string): boolean {
   const idx = app.idx!, tree = idx.tree, a = tree.area(id);
@@ -56,6 +57,13 @@ export function areaCard(app: App, id: string): boolean {
     h('span', { class: 'sw', style: `background:${toCss(FLOW_COL[flowTone(f.flags)])}` }),
     link(flowTitle(app, f), () => app.select({ t: 'fl', id: f.id })),
     h('span', { class: 'muted' }, ` · ${f.imports + f.calls}${f.flags.length ? ' · ' + f.flags.length + ' ' + plural(f.flags.length, 'flaga', 'flagi', 'flag') : ''}`))))));
+  // a ranked estate opens with its reasons (level, score, parts, values) and the refactor order
+  const ai = app.insights.byArea.get(id);
+  if (ai) content.splice(3, 0, ...estateInsight(app, ai));
+  else {
+    const up = app.insights.estateOfArea(id);
+    if (up && up.areaId !== id) content.splice(3, 0, h('p', { class: 'small' }, 'Należy do osiedla w rankingu: ', aLink(app, up.areaId)));
+  }
   app.panel.show(LEVEL_NAME_CAP[areaLevel(a.depth)], a.name, ...content);
   return true;
 }

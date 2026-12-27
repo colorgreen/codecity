@@ -108,6 +108,8 @@ export interface Flow {
   cargo: string[];
   points: [number, number][]; segments: string[];
   flags: FlowFlag[];
+  /** the opposite direction, when it exists (newer servers) */
+  reverse?: { flowId: string; imports: number } | null;
 }
 
 /** Imports routed on the network and bundled (imports between the same pair of estates share one street). */
@@ -194,3 +196,64 @@ export interface Turn {
   phase: Phase;
   summary: TurnSummary;
 }
+
+// Owner's view (docs/contract.md, "Owner's view: attention, decisions, agents"). Not part of the world: it changes
+// with framework data, not with the commit.
+export type AttentionLevel = 'critical' | 'bad' | 'watch' | 'ok';
+/** Parts of an estate's score, each 0..1 (percentile among the ranked estates). */
+export interface ScoreParts { churn: number; complexity: number; tangle: number; findings: number; rework: number; attention: number }
+export interface AreaRaw {
+  nloc: number; buildings: number; changedLines: number; relChurn: number; overCc: number; bigFiles: number; tangles: number;
+  flaggedFlows: number; findingsConfirmed: number; findingsOpen: number; prs: number; fixups: number; failedWork: number;
+  revertedFiles: number; riskEvents: number; costUsd: number; ownerDecisions: number; autoDecisions: number;
+  /** optional ratios (newer servers) */
+  reworkPerPr?: number; questionsPerPr?: number; findingsPerKloc?: number;
+}
+export interface AreaInsight {
+  areaId: string; score: number; level: AttentionLevel; parts: ScoreParts; raw: AreaRaw;
+  /** at most 3 plain Polish sentences, strongest part first */
+  reasons: string[];
+  smellIds: string[]; flowIds: string[];
+  /** PRs of the window that touched the estate, newest first */
+  prIds: string[];
+}
+export type SiteStatus = 'waiting-owner' | 'ci-failing' | 'conflict' | 'fixing' | 'in-review' | 'ready' | 'open';
+/** An open PR: a construction site that stands right now. */
+export interface Site {
+  prId: string; number: number | null; title: string; status: SiteStatus; ciState: string | null; draft: boolean; updatedAt: string;
+  areaIds: string[]; buildingIds: string[]; newFiles: number; files: number; costUsd: number; fixups: number; decisionIds: string[];
+}
+export interface DecisionOption { key: string; label: string }
+/** An open question waiting for the owner (answered in the framework, not here). */
+export interface OwnerDecision {
+  id: string; kind: string; question: string; summary: string; options: DecisionOption[]; recommendation: string | null;
+  createdAt: string; ageHours: number | null; prNumber: number | null; prId: string | null;
+  /** ranked-estate ids only (may be empty) */
+  areaIds: string[]; buildingIds: string[];
+  /** decisions about an issue without a PR are located only at city level */
+  cityIds: string[];
+}
+export type StopKind = 'decision' | 'site' | 'critical-area' | 'flow' | 'agent-trouble' | 'spot-check';
+export type StopAction = 'open-decision' | 'open-turn' | 'order-refactor' | 'allow-flow' | 'forbid-flow' | 'look';
+export interface Stop {
+  id: string; kind: StopKind; title: string; reason: string;
+  areaId: string | null; buildingId: string | null; flowId: string | null; prId: string | null; decisionId: string | null;
+  actions: StopAction[]; rating: 'useful' | 'noise' | null;
+}
+export interface InsightTotals {
+  costUsd: number; prs: number; fixups: number; failedWork: number; ownerDecisions: number; autoDecisions: number;
+  medianDecisionHours: number | null;
+}
+export interface Insights {
+  generatedAt: string; days: number; hasFriday: boolean; sha: string;
+  areas: AreaInsight[];
+  /** most critical first, levels critical and bad only, at most 12 */
+  ranking: string[];
+  sites: Site[];
+  decisions: OwnerDecision[];
+  tour: Stop[];
+  totals: InsightTotals;
+  tourStats: { rated: number; useful: number };
+}
+/** One refactor order for a whole estate, built from a template; the owner copies it, nothing is sent. */
+export interface IssueDraft { title: string; body: string; type: string; components: string[]; areaId: string; files: string[] }
