@@ -1,14 +1,16 @@
 // Event card (a finding of the turn, with the three decisions) and smell card (outside a turn).
 import type { App } from '../../app/app';
-import type { Action, SourceExcerpt, TurnEvent } from '../../types';
+import type { Action, Smell, SourceExcerpt, TurnEvent } from '../../types';
 import { h, plural, usd } from '../dom';
-import { chip, facts, section } from '../panel';
+import { chip, facts, link, section } from '../panel';
 import { icon } from '../icons';
-import { bLink, shapeBlock } from './common';
+import { aLink, bLink, shapeBlock } from './common';
+import { flowsBetween } from '../../logic/flows';
+import { flowTitle } from './flow';
 import { crewsLeft } from '../../logic/turnRules';
 
 const KIND: Record<string, string> = { bug: 'błąd', smell: 'zapach kodu', architecture: 'architektura', tests: 'testy', security: 'bezpieczeństwo',
-  docs: 'dokumentacja', other: 'inne', complexity: 'złożoność', size: 'rozmiar', cycle: 'cykl', layer: 'warstwy', coupling: 'sprzężenie' };
+  docs: 'dokumentacja', other: 'inne', complexity: 'złożoność', size: 'rozmiar', cycle: 'cykl', layer: 'warstwy', coupling: 'sprzężenie', tangle: 'splot osiedli' };
 const SEV: Record<string, string> = { bad: 'poważne', warn: 'ostrzeżenie', info: 'informacja' };
 const VERDICT: Record<string, string> = { confirmed: 'potwierdzone', refuted: 'obalone', unclear: 'niejasne' };
 const SOURCE: Record<string, string> = { review: 'review', codemap: 'mapa kodu', smell: 'zapach kodu', scenario: 'scenariusz' };
@@ -90,6 +92,7 @@ export function eventCard(app: App, id: string): boolean {
 export function smellCard(app: App, id: string): boolean {
   const s = app.world!.smells.find((x) => x.id === id);
   if (!s) return false;
+  if (!s.buildingIds.length && s.areaIds.length) return tangleCard(app, s);
   app.panel.show(`Zapach kodu · ${KIND[s.kind] ?? s.kind}`, s.title,
     h('div', { class: 'chips' }, chip(SEV[s.severity], 'sev-' + s.severity), chip(KIND[s.kind] ?? s.kind)),
     h('p', null, s.detail),
@@ -97,5 +100,20 @@ export function smellCard(app: App, id: string): boolean {
       ['Wartość', s.value !== null ? String(s.value) : null], ['Limit', s.limit !== null ? String(s.limit) : null]]),
     section(`${plural(s.buildingIds.length, 'Budynek', 'Budynki', 'Budynki')}`, h('ul', { class: 'links' }, ...s.buildingIds.map((b) => h('li', null, bLink(app, b))))),
     excerpt(app, s.file, s.line));
+  return true;
+}
+
+/** A tangle of estates: the estates by name and the flows between them. */
+function tangleCard(app: App, s: Smell): boolean {
+  const flows = flowsBetween(app.world!.flows, s.areaIds);
+  app.panel.show(`Zapach kodu · ${KIND[s.kind] ?? s.kind}`, s.title,
+    h('div', { class: 'chips' }, chip(SEV[s.severity], 'sev-' + s.severity), chip(KIND[s.kind] ?? s.kind)),
+    h('p', null, s.detail),
+    section(`Osiedla (${s.areaIds.length})`, h('ul', { class: 'links' }, ...s.areaIds.map((a) => h('li', null, aLink(app, a))))),
+    section(`Przepływy (${flows.length})`, flows.length
+      ? h('ul', { class: 'links' }, ...flows.map((f) => h('li', null, link(flowTitle(app, f), () => app.select({ t: 'fl', id: f.id })),
+        h('span', { class: 'muted' }, ` · ${f.imports} ${plural(f.imports, 'import', 'importy', 'importów')}${f.calls ? `, ${f.calls} wywołań` : ''}`))))
+      : h('p', { class: 'muted' }, 'Brak przepływów między tymi osiedlami w danych mapy.')),
+    h('p', { class: 'muted small' }, 'Kliknij przepływ, żeby zobaczyć, które budynki go tworzą.'));
   return true;
 }

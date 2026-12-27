@@ -6,6 +6,7 @@ import { waybillCard } from './waybill';
 import { shapeCard } from './shape';
 import { areaCard } from './area';
 import { streetCard } from './street';
+import { flowCard } from './flow';
 import { eventCard, smellCard } from './event';
 import { groupCard, overviewCard, stepCard } from './turnCards';
 
@@ -19,6 +20,7 @@ export function showCard(app: App): void {
             : s.t === 'sh' ? shapeCard(app, s.id)
               : s.t === 'a' ? areaCard(app, s.id)
                 : s.t === 'st' ? streetCard(app, s.id, s.ids)
+                : s.t === 'fl' ? flowCard(app, s.id)
                 : s.t === 'ev' ? eventCard(app, s.id)
                   : s.t === 'sm' ? smellCard(app, s.id)
                     : groupCard(app, s.ids ?? []);

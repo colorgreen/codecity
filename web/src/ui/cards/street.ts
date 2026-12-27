@@ -1,5 +1,5 @@
-// Cargo panel of a street (an import, or a spoke of a shared building): which shapes travel on it with their fields,
-// and the props the importing file passes when the target is a component.
+// Cargo panel of a street (one import, or imports bundled between two estates or into one building): how many
+// imports, which shapes travel on it with their fields, and the props the importing file passes to a component.
 import type { App } from '../../app/app';
 import { h, plural } from '../dom';
 import { facts, section } from '../panel';
@@ -20,13 +20,17 @@ export function streetCard(app: App, id: string, ids?: string[]): boolean {
   const bundle = spoke && new Set(roads.map((r) => r.to)).size > 1;
   const fromAreas = [...new Set(roads.map((r) => idx.areaOf(r.from)))];
   const toAreas = [...new Set(roads.map((r) => idx.areaOf(r.to)))];
-  const cargo = [...new Set(roads.flatMap((r) => r.cargo ?? []))];
+  // the server's street (routed and bundled) knows the count and the most frequent cargo
+  const street = (app.streetLoader.value ?? []).find((s) => s.roadIds.includes(id) && (!ids || s.roadIds.length === ids.length));
+  const own = [...new Set(roads.flatMap((r) => r.cargo ?? []))];
+  const cargo = street?.cargo.length ? [...street.cargo, ...own.filter((c) => !street.cargo.includes(c))] : own;
+  const count = street?.count ?? roads.length;
   const det = to ? app.details.get(to.id) : undefined;
   const content: (Node | null)[] = [
     facts(bundle
-      ? [['Z osiedla', aLink(app, fromAreas[0])], ['Do osiedla', aLink(app, toAreas[0])], ['Importów', String(roads.length)]]
+      ? [['Z osiedla', aLink(app, fromAreas[0])], ['Do osiedla', aLink(app, toAreas[0])], ['Importów', String(count)]]
       : spoke
-      ? [['Osiedle', aLink(app, idx.areaOf(first.from))], ['Do', bLink(app, first.to)], ['Importów', String(roads.length)]]
+      ? [['Osiedle', aLink(app, idx.areaOf(first.from))], ['Do', bLink(app, first.to)], ['Importów', String(count)]]
       : [['Importuje', bLink(app, first.from)], ['Importowany', bLink(app, first.to)], ['Zasięg', SCOPE[first.scope] ?? first.scope]]),
     bundle ? section(`Importy (${roads.length})`, h('ul', { class: 'links' }, ...roads.slice(0, BUNDLE_LIST).map((r) => h('li', null, bLink(app, r.from), ' → ', bLink(app, r.to))),
       roads.length > BUNDLE_LIST ? h('li', { class: 'muted' }, `i ${roads.length - BUNDLE_LIST} więcej`) : null))
@@ -43,9 +47,9 @@ export function streetCard(app: App, id: string, ids?: string[]): boolean {
         : h('p', { class: 'muted' }, 'brak właściwości')));
   }
   const kind = to ? (KIND_INFO[to.kind] ?? KIND_INFO.other).name : '';
-  app.panel.show(bundle ? 'Ulica osiedla · zbiór importów' : spoke ? 'Szprycha · ulice osiedla do budynku wspólnego' : 'Ulica · import',
+  app.panel.show(bundle ? 'Ulica osiedla · zbiór importów' : spoke ? 'Ulica · importy osiedla do jednego budynku' : 'Ulica · import',
     bundle ? `${idx.area(fromAreas[0])?.name ?? '?'} → ${idx.area(toAreas[0])?.name ?? '?'}`
       : spoke ? `${idx.area(idx.areaOf(first.from))?.name ?? '?'} → ${to?.name ?? '?'}` : `${idx.building(first.from)?.name ?? '?'} → ${to?.name ?? '?'}`,
-    ...content, h('p', { class: 'muted small' }, bundle ? `${roads.length} ${plural(roads.length, 'import', 'importy', 'importów')} przez granicę osiedla.` : `${roads.length} ${plural(roads.length, 'import', 'importy', 'importów')} do: ${kind}.`));
+    ...content, h('p', { class: 'muted small' }, bundle ? `${count} ${plural(count, 'import', 'importy', 'importów')} między osiedlami, jedną ulicą.` : `${count} ${plural(count, 'import', 'importy', 'importów')} do: ${kind}.`));
   return true;
 }

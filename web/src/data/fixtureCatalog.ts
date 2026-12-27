@@ -71,7 +71,8 @@ export const CITIES: CitySpec[] = [
 ];
 
 export interface EndpointSpec { method: string; path: string; fn: string; req?: string; res?: string; callers: string[] }
-export interface GateSpec { id: string; name: string; side: 'N' | 'E' | 'S' | 'W'; handler: string; endpoints: EndpointSpec[] }
+/** Gates of the fixture all stand in the backend's east wall, which faces the highway corridor. */
+export interface GateSpec { id: string; name: string; side: 'E'; handler: string; endpoints: EndpointSpec[] }
 
 const F = 'web/src/features/';
 export const GATES: GateSpec[] = [
@@ -93,16 +94,16 @@ export const GATES: GateSpec[] = [
     { method: 'POST', path: '/api/orders', fn: 'create_order', req: 'OrderIn', res: 'OrderOut', callers: [F + 'checkout/CheckoutPage.tsx'] },
     { method: 'POST', path: '/api/orders/{id}/cancel', fn: 'cancel_order', res: 'OrderOut', callers: [F + 'orders/ordersApi.ts'] },
   ] },
-  { id: 'g-users', name: '/api/users', side: 'S', handler: 'users/router.py', endpoints: [
+  { id: 'g-users', name: '/api/users', side: 'E', handler: 'users/router.py', endpoints: [
     { method: 'POST', path: '/api/users/login', fn: 'login', req: 'LoginIn', res: 'TokenOut', callers: [F + 'account/usersApi.ts'] },
     { method: 'GET', path: '/api/users/me', fn: 'me', res: 'UserOut', callers: [F + 'account/usersApi.ts', F + 'account/userStore.ts'] },
     { method: 'PUT', path: '/api/users/me/address', fn: 'update_address', req: 'AddressIn', res: 'UserOut', callers: [F + 'checkout/AddressForm.tsx'] },
   ] },
-  { id: 'g-payments', name: '/api/payments', side: 'S', handler: 'payments/router.py', endpoints: [
+  { id: 'g-payments', name: '/api/payments', side: 'E', handler: 'payments/router.py', endpoints: [
     { method: 'POST', path: '/api/payments', fn: 'start_payment', req: 'PaymentIn', res: 'PaymentOut', callers: [F + 'checkout/paymentsApi.ts'] },
     { method: 'POST', path: '/api/payments/webhook', fn: 'payment_webhook', req: 'WebhookIn', callers: [] },
   ] },
-  { id: 'g-admin', name: '/api/admin', side: 'N', handler: 'core/admin.py', endpoints: [
+  { id: 'g-admin', name: '/api/admin', side: 'E', handler: 'core/admin.py', endpoints: [
     { method: 'GET', path: '/api/admin/stats', fn: 'admin_stats', res: 'StatsOut', callers: [] },
     { method: 'POST', path: '/api/admin/reindex', fn: 'reindex', callers: [] },
   ] },
@@ -183,6 +184,8 @@ export const IMPORTS: [string, string][] = [
   ['payments/gateway.py', 'core/config.py'], ['payments/gateway.py', 'core/logging.py'], ['payments/webhooks.py', 'core/security.py'],
   ['payments/refunds.py', 'payments/gateway.py'], ['core/scheduler.py', 'orders/tasks.py'], ['core/admin.py', 'core/security.py'],
   ['ops/scripts/seed.py', 'core/db.py'],
+  // the cart issues refunds directly: closes the cycle payments -> orders -> cart -> payments
+  ['cart/service.py', 'payments/refunds.py'],
   // frontend: app shell
   ['src/main.tsx', 'src/App.tsx'], ['src/App.tsx', 'src/router.tsx'], ['src/App.tsx', L + 'Shell.tsx'], ['src/App.tsx', S + 'analytics.ts'], ['src/App.tsx', 'src/i18n.ts'],
   ['src/router.tsx', F + 'orders/list/OrdersPage.tsx'], ['src/router.tsx', F + 'catalog/list/ProductListPage.tsx'], ['src/router.tsx', F + 'cart/CartPage.tsx'],
@@ -220,6 +223,8 @@ export const IMPORTS: [string, string][] = [
   [S + 'ui/table/DataTable.tsx', S + 'ui/table/TableHeader.tsx'], [S + 'ui/table/DataTable.tsx', S + 'ui/table/Pager.tsx'],
   [S + 'ui/table/Pager.tsx', S + 'ui/Button.tsx'], [S + 'ui/PriceTag.tsx', S + 'format.ts'], [S + 'api/client.ts', S + 'api/errors.ts'],
   [S + 'hooks/useFetch.ts', S + 'api/client.ts'],
+  // shared code reaching up into a feature (an upward import)
+  [S + 'analytics.ts', F + 'cart/cartStore.ts'],
 ];
 
 /** Props (or parameters) of the main export of some files; the rest gets generic ones (fixtureSource.ts). */

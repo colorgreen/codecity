@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import type { ShapeKind } from '../types';
 import { buildPath, roundTrip, type Path } from '../logic/route';
 import { setTRS, unitBox } from './geometries';
-import { ROAD_Y } from './roads';
+import { ROAD_Y } from './network';
 import { cargoGeometry } from './models';
 
 const CAP = 600;

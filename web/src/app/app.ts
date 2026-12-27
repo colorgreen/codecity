@@ -1,5 +1,5 @@
 // Application controller: data loading, selection, camera targets and wiring of the UI parts.
-import type { BuildingDetail, ProjectSummary, World } from '../types';
+import type { BuildingDetail, ProjectSummary, Street, World } from '../types';
 import type { DataSource } from '../data/source';
 import { Stage } from '../scene/stage';
 import { currentTheme, prefersReducedMotion, type Theme } from '../scene/theme';
@@ -22,6 +22,8 @@ import { flyToSel, flyToBox, PRESETS } from './camera';
 import { SelBar } from '../ui/selbar';
 import { PrefabController } from './prefab';
 import { closePopovers } from '../ui/popovers';
+import { Latest } from '../logic/latest';
+import { streetRequest } from './sceneSync';
 
 export class App {
   stage: Stage;
@@ -40,8 +42,18 @@ export class App {
   lens: Lens = 'kind';
   sel: Sel | null = null;
   details = new Map<string, BuildingDetail>();
-  /** the building or estate whose streets are shown (kept while one of its streets is selected) */
+  /** the building, estate, shape, event or flow whose streets are shown (kept while one of its streets is selected) */
   streetContext: Sel | null = null;
+  /** streets of the context, fetched from the server; answers to older contexts are dropped */
+  streetLoader = new Latest<Street[]>();
+  /** the flow whose streets the owner asked for ("Pokaż ulice" on the flow card) */
+  flowStreets: string | null = null;
+  /** map layers that can be switched off */
+  layers = { flows: true };
+  /** routes highlighted now (indices into world.routes) */
+  focusRoutes: number[] = [];
+  /** a rescan is running */
+  rescanning = false;
   /** id of the route whose first cart the camera follows */
   follow: string | null = null;
   selbar: SelBar;
@@ -99,6 +111,9 @@ export class App {
     this.key = key;
     this.turnCtl.clear();
     this.sel = null;
+    this.streetContext = null;
+    this.flowStreets = null;
+    this.streetLoader.reset();
     this.details.clear();
     const world = await this.source.world(key);
     this.world = world;
@@ -141,8 +156,9 @@ export class App {
   select(sel: Sel, fly = true): void {
     const isNew = this.sel?.t !== sel.t || this.sel?.id !== sel.id;
     this.sel = sel;
-    if (sel.t === 'b' || sel.t === 'a') this.streetContext = sel;
+    if (sel.t === 'b' || sel.t === 'a' || sel.t === 'sh' || sel.t === 'ev' || sel.t === 'fl') this.streetContext = sel;
     else if (sel.t !== 'st') this.streetContext = null;
+    if (sel.t === 'fl' && this.flowStreets !== sel.id) this.flowStreets = null;
     this.extraRoutes = [];
     // on phones a new selection starts with the compact bar; the sheet opens on demand
     if (isNew) this.panel.startMin = window.innerWidth <= 760;
@@ -150,6 +166,70 @@ export class App {
     if (sel.t === 'st') for (const id of sel.ids ?? [sel.id]) { const r = this.idx?.roads.get(id); if (r) void this.loadDetail(r.to); }
     if (fly) flyToSel(this, sel);
     this.sync();
+  }
+
+  /** Fetch the streets of the selection context unless they are already there or on the way. */
+  requestStreets(): void {
+    const req = streetRequest(this);
+    const key = this.key;
+    this.streetLoader.want(req?.key ?? null,
+      async () => {
+        const lists = await Promise.all(req!.queries.map((q) => this.source.streets(key, q)));
+        const seen = new Map<string, Street>();
+        for (const s of lists.flat()) if (!seen.has(s.id)) seen.set(s.id, s);
+        return [...seen.values()];
+      },
+      () => this.sync(),
+      (e) => toast('Nie udało się wczytać ulic: ' + ((e as Error).message ?? e), 'error'));
+  }
+
+  /** Ask for the streets that make up a flow (button on the flow card). */
+  showFlowStreets(flowId: string): void {
+    this.flowStreets = flowId;
+    if (this.sel?.t !== 'fl' || this.sel.id !== flowId) this.select({ t: 'fl', id: flowId }, false);
+    else { this.streetContext = this.sel; this.sync(); }
+  }
+
+  /** Rescan the repository on the server, then reload the world keeping the camera and, if it still exists, the selection. */
+  async rescan(): Promise<void> {
+    if (!this.source.rescan || this.rescanning) return;
+    this.rescanning = true;
+    this.hud.render();
+    try {
+      const r = await this.source.rescan(this.key);
+      const world = await this.source.world(this.key);
+      this.projects = await this.source.projects().catch(() => this.projects);
+      const sel = this.sel;
+      this.world = world;
+      this.idx = new WorldIndex(world);
+      this.searchIndex = buildIndex(world);
+      this.details.clear();
+      this.streetLoader.reset();
+      this.rebuildScene();
+      if (sel && !this.exists(sel)) this.deselect();
+      toast(r.changed ? `Przeliczono: ${(r.sha || world.project.sha).slice(0, 7)}` : 'Bez zmian od ostatniego skanu.');
+    } catch (e) {
+      toast('Nie udało się przeliczyć: ' + (e as Error).message, 'error');
+    } finally {
+      this.rescanning = false;
+      this.hud.render();
+    }
+  }
+
+  private exists(s: Sel): boolean {
+    const idx = this.idx!;
+    switch (s.t) {
+      case 'b': return !!idx.building(s.id);
+      case 'a': return !!idx.area(s.id);
+      case 'g': return idx.gates.has(s.id);
+      case 'ep': return idx.endpoints.has(s.id);
+      case 'r': return !!idx.route(s.id);
+      case 'st': return idx.roads.has(s.id);
+      case 'fl': return this.world!.flows.some((f) => f.id === s.id);
+      case 'sh': return idx.shapes.has(s.id);
+      case 'sm': return this.world!.smells.some((x) => x.id === s.id);
+      default: return true;
+    }
   }
 
   deselect(): void {
@@ -191,9 +271,24 @@ export class App {
     } else if (p.type === 'gate') this.select({ t: 'g', id: p.gate.id }, dbl);
     else if (p.type === 'route') this.select({ t: 'r', id: p.route.id }, dbl);
     else if (p.type === 'street') this.select({ t: 'st', id: p.item.roadIds[0] ?? p.item.id, ids: p.item.roadIds.length > 1 ? p.item.roadIds : undefined }, dbl);
+    else if (p.type === 'flow') this.select({ t: 'fl', id: p.flow.id }, dbl);
+    else if (p.type === 'segment') {
+      // a road segment stands for the busiest highlighted route on it, or else any route on it
+      const r = this.routeOnSegment(p.segId);
+      if (r) this.select({ t: 'r', id: r }, dbl);
+      else if (this.sel) this.deselect();
+    }
     else if (p.type === 'area') this.select({ t: 'a', id: p.areaId }, dbl);
     else if (dbl) flyToBox(this, p.point.x - 30, p.point.z - 30, p.point.x + 30, p.point.z + 30);
     else if (this.sel) this.deselect();
+  }
+
+  /** A route riding a segment: a highlighted one first. */
+  routeOnSegment(segId: string, focusOnly = false): string | null {
+    const net = this.stage.netIdx, routes = this.world!.routes;
+    for (const ri of this.focusRoutes) if (net.routeSegments(routes[ri]).includes(segId)) return routes[ri].id;
+    if (focusOnly) return null;
+    return routes.find((r) => net.routeSegments(r).includes(segId))?.id ?? null;
   }
 
   private hoverTimer = 0;
@@ -207,10 +302,14 @@ export class App {
       if (!this.world || !this.hoverPos || this.input.active || this.prefab.open) return;
       const h = this.stage.pickHover(this.hoverPos.x, this.hoverPos.y);
       const a = this.stage.buildings.setHover(h?.type === 'building' ? h.bi : -1);
-      const b = this.stage.roads.setHover(h?.type === 'route' ? h.id : null);
       const c = this.stage.streets.setHover(h?.type === 'street' ? h.id : null);
-      if (a || b || c) {
-        this.stage.renderer.domElement.style.cursor = h ? 'pointer' : '';
+      const d = this.stage.flows.setHover(h?.type === 'flow' ? h.id : null);
+      // a road under the pointer lights up the highlighted route riding it
+      const rid = h?.type === 'segment' ? this.routeOnSegment(h.id, true) : null;
+      const r = rid ? this.idx!.route(rid) : undefined;
+      const b = this.stage.network.setHover(r ? r.id : null, r ? this.stage.netIdx.routeSegments(r) : []);
+      if (a || b || c || d) {
+        this.stage.renderer.domElement.style.cursor = h && (h.type !== 'segment' || r) ? 'pointer' : '';
         this.stage.wake();
       }
     }, 70);

@@ -4,6 +4,8 @@ export interface Rect { x: number; z: number; w: number; d: number }
 
 export interface ProjectSummary {
   key: string; name: string; ref: string; sha: string; hasFriday: boolean; prCount: number;
+  /** when the world was last scanned (not in the contract's list, used when a server sends it) */
+  scannedAt?: string;
 }
 
 export type CityRole = 'backend' | 'frontend' | 'infra' | 'other';
@@ -75,14 +77,54 @@ export type RoadScope = 'area' | 'city' | 'cross-city';
 export interface Road { id: string; from: string; to: string; scope: RoadScope; cargo: string[] }
 export interface Route {
   id: string; fromBuildingId: string; gateId: string; endpointId: string; toBuildingId: string;
+  /** follows network segments exactly, from the caller's door to the handler's door */
   points: [number, number][];
+  /** network segment ids in order (empty from an older server) */
+  segments: string[];
   cargo: { request: string | null; response: string | null };
 }
 
-export type SmellKind = 'complexity' | 'size' | 'cycle' | 'layer' | 'coupling';
+// Road network (docs/contract.md, "Road network"). `NetNode` is the contract's `Node` (renamed: DOM has a Node).
+export type NodeKind = 'junction' | 'gate' | 'exit' | 'entrance' | 'door';
+export interface NetNode {
+  id: string; x: number; z: number; kind: NodeKind; cityId: string | null;
+  /** gateId (gate), areaId (entrance) or buildingId (door) */
+  refId: string | null;
+}
+export type SegmentLevel = 'highway' | 'avenue' | 'lane' | 'drive';
+export interface Segment {
+  id: string; a: string; b: string; level: SegmentLevel; cityId: string | null;
+  /** load: endpoint calls and imports routed over this segment */
+  routes: number; imports: number;
+}
+export interface Network { nodes: NetNode[]; segments: Segment[] }
+
+export type FlowFlag = 'mutual' | 'cycle' | 'cross-city' | 'upward';
+/** All imports and calls between two areas (or two cities when the area ids are null), routed on avenues and highways. */
+export interface Flow {
+  id: string; fromAreaId: string | null; toAreaId: string | null; fromCityId: string; toCityId: string;
+  imports: number; calls: number;
+  /** most frequent shapes first, at most 12 */
+  cargo: string[];
+  points: [number, number][]; segments: string[];
+  flags: FlowFlag[];
+}
+
+/** Imports routed on the network and bundled (imports between the same pair of estates share one street). */
+export interface Street {
+  id: string; roadIds: string[]; fromBuildingId: string | null; toBuildingId: string | null;
+  fromAreaId: string | null; toAreaId: string | null;
+  count: number; cargo: string[]; points: [number, number][]; segments: string[];
+}
+export type StreetQuery = { buildingId: string } | { areaId: string } | { shapeId: string };
+
+export type SmellKind = 'complexity' | 'size' | 'cycle' | 'layer' | 'coupling' | 'tangle';
 export interface Smell {
   id: string; kind: SmellKind; severity: 'warn' | 'bad'; title: string; detail: string;
-  buildingIds: string[]; file: string; line: number | null; function: string | null;
+  /** empty for a `tangle`, which is located on areas */
+  buildingIds: string[];
+  areaIds: string[];
+  file: string; line: number | null; function: string | null;
   value: number | string | null; limit: number | string | null;
 }
 
@@ -94,8 +136,11 @@ export interface World {
   bounds: { minX: number; minZ: number; maxX: number; maxZ: number };
   cities: City[]; areas: Area[]; buildings: Building[]; gates: Gate[];
   shapes: Shape[]; roads: Road[]; routes: Route[]; smells: Smell[];
+  network: Network; flows: Flow[];
   stats: WorldStats;
 }
+
+export interface RescanResult { sha: string; changed: boolean }
 
 export interface FunctionInfo { name: string; line: number; nloc: number; cc: number }
 export type ExportKind = 'component' | 'function' | 'class' | 'const' | 'type';

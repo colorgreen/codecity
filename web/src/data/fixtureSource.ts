@@ -1,8 +1,10 @@
 // Fixture data source: same contract, same turn rules, decisions kept in localStorage.
-import type { Action, Building, BuildingDetail, ExportInfo, FunctionInfo, Phase, PropInfo, ProjectSummary, PrSummary, SourceExcerpt, Turn, World } from '../types';
+import type { Action, Building, BuildingDetail, ExportInfo, FunctionInfo, Phase, PropInfo, ProjectSummary, PrSummary, SourceExcerpt, Street, StreetQuery, Turn, World } from '../types';
 import { PROPS } from './fixtureCatalog';
 import { ApiError, type DataSource } from './source';
 import { buildFixtureWorld } from './fixtureWorld';
+import { Graph } from './fixtureNetwork';
+import { fixtureStreets } from './fixtureStreets';
 import { FIXTURE_PRS, fixtureTurn } from './fixtureTurn';
 import { decide, reset, RuleError, setPhase, summarize } from '../logic/turnRules';
 import { rng, hashStr } from '../logic/rng';
@@ -61,6 +63,15 @@ export class FixtureSource implements DataSource {
       shapes: w.shapes.filter((s) => s.users.includes(id) || s.file === b.path).map((s) => s.id),
       endpoints: gate ? gate.endpoints.map((e) => e.id) : [],
     };
+  }
+
+  private graph: Graph | null = null;
+  /** Streets computed locally from the fixture network, like the server would. */
+  async streets(key: string, q: StreetQuery): Promise<Street[]> {
+    this.check(key);
+    const w = this.worldData;
+    this.graph ??= new Graph(w.network);
+    return structuredClone(fixtureStreets(w, this.graph, q));
   }
 
   async source(key: string, path: string, line: number, context = 8): Promise<SourceExcerpt> {

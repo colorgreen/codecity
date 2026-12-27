@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { areaFlows, roadsOfArea, roadsOfBuilding, routeShapes, shapeTraffic, spokes } from '../src/logic/cargo';
+import { areaFlows, routeShapes, shapeTraffic } from '../src/logic/cargo';
 import { groupUsage, sharedUsedBy, shareCount } from '../src/logic/shared';
 import { AreaTree } from '../src/logic/areas';
 import type { Area, Building, Road, Route } from '../src/types';
@@ -17,14 +17,9 @@ const route = (id: string, from: string, to: string, request: string | null, res
 const routes = [route('q1', 'list', 'server', 's-OrderFilter', 's-OrderOut'), route('q2', 'server', 'basket', 's-Push', null)];
 
 describe('cargo lookup', () => {
-  it('lists the shapes of a route and the roads of a building', () => {
+  it('lists the shapes of a route', () => {
     expect(routeShapes(routes[0])).toEqual(['s-OrderFilter', 's-OrderOut']);
     expect(routeShapes(routes[1])).toEqual(['s-Push']);
-    expect(roadsOfBuilding(roads, 'detail').map((r) => r.id)).toEqual(['r2', 'r4']);
-  });
-  it('keeps only roads crossing the estate border', () => {
-    expect(roadsOfArea(roads, areaOf, tree, 'orders').map((r) => r.id)).toEqual(['r1', 'r2', 'r5']);
-    expect(roadsOfArea(roads, areaOf, tree, 'f').map((r) => r.id)).toEqual(['r1', 'r2', 'r3', 'r5']);
   });
   it('counts what flows into and out of an estate', () => {
     const f = areaFlows({ roads, routes }, areaOf, tree, 'orders');
@@ -45,10 +40,6 @@ describe('cargo lookup', () => {
 describe('shared usage', () => {
   const b = (id: string, areaId: string, usedBy: string[]): Building => ({ id, areaId, usedBy, shared: usedBy.length >= 2 } as unknown as Building);
   const buildings = [b('table', 'ui', ['orders', 'cart', 'ui']), b('api', 'shared', ['orders', 'shared']), b('list', 'orders', [])];
-  it('draws one spoke per using estate with its roads and cargo', () => {
-    const s = spokes(roads, areaOf, 'table', ['orders', 'cart']);
-    expect(s.map((x) => [x.areaId, x.roads.map((r) => r.id), x.cargo])).toEqual([['orders', ['r1', 'r2'], ['t-Order']], ['cart', ['r3'], ['t-Cart']]]);
-  });
   it('groups users by district, biggest first', () => {
     expect(groupUsage(['orders', 'ui', 'cart'], tree)).toEqual([{ districtId: 'f', areaIds: ['orders', 'cart'] }, { districtId: 'shared', areaIds: ['ui'] }]);
   });

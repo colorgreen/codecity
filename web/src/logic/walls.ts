@@ -108,11 +108,11 @@ export function insetRect(r: Rect, inset: number): Rect {
 }
 
 /**
- * Openings in a low estate border: one gap in the middle of every side (the estate's own entrance) and one wherever
- * a polyline (route or street) crosses a side.
+ * Openings in a low estate border: wherever a polyline (road segment or route) crosses a side, and, when `entrance`
+ * is set (no road network), one gap of that width in the middle of every side.
  */
 export function borderOpenings(r: Rect, lines: [number, number][][], width = 2.6, entrance = 3): Pick<Gate, 'side' | 'x' | 'z' | 'width'>[] {
-  const out: Pick<Gate, 'side' | 'x' | 'z' | 'width'>[] = [
+  const out: Pick<Gate, 'side' | 'x' | 'z' | 'width'>[] = !entrance ? [] : [
     { side: 'N', x: r.x + r.w / 2, z: r.z, width: entrance }, { side: 'S', x: r.x + r.w / 2, z: r.z + r.d, width: entrance },
     { side: 'W', x: r.x, z: r.z + r.d / 2, width: entrance }, { side: 'E', x: r.x + r.w, z: r.z + r.d / 2, width: entrance },
   ];

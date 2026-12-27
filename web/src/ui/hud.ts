@@ -1,4 +1,4 @@
-// HUD: top bar (project, search, lens, pull requests), view presets, compass, legend, stats.
+// HUD: top bar (project, search, lens, flows layer, pull requests, rescan), view presets, compass, legend, stats.
 import type { App } from '../app/app';
 import { h, num, plural } from './dom';
 import { icon } from './icons';
@@ -20,6 +20,9 @@ export class Hud {
   private search: SearchBox;
   private legend: Legend;
   private followChip: HTMLElement;
+  private flowsBtn: HTMLButtonElement;
+  private rescanBtn: HTMLButtonElement;
+  private scanInfo: HTMLElement;
   controls: CameraSettings;
 
   constructor(root: HTMLElement, private app: App) {
@@ -29,12 +32,16 @@ export class Hud {
     this.prBtn = h('button', { class: 'btn primary', type: 'button', onclick: () => openPrPicker(app) }, 'Pull requesty');
     this.search = new SearchBox(app);
     this.notice = h('span', { class: 'notice', hidden: true });
+    this.flowsBtn = h('button', { class: 'btn layer-btn', type: 'button', title: 'Warstwa przepływów między osiedlami i miastami',
+      onclick: () => { app.layers.flows = !app.layers.flows; app.sync(); } }, h('span', { class: 'ico-wrap', html: icon('flow') }), h('span', { class: 'long' }, 'Przepływy'));
+    this.rescanBtn = h('button', { class: 'btn rescan', type: 'button', title: 'Przelicz mapę z aktualnego stanu repozytorium', onclick: () => void app.rescan() });
+    this.scanInfo = h('span', { class: 'scan-info muted' });
     const top = h('header', { class: 'topbar' },
       h('div', { class: 'brand' }, h('span', { class: 'logo', 'aria-hidden': 'true' }), h('span', null, 'Code City')),
       h('label', { class: 'field project' }, h('span', { class: 'sr' }, 'Projekt'), this.projectSel),
       this.search.el,
       h('label', { class: 'field lens' }, h('span', { class: 'lbl-s' }, 'Soczewka'), this.lensSel),
-      this.prBtn, this.notice);
+      this.flowsBtn, this.prBtn, this.rescanBtn, this.scanInfo, this.notice);
     const btn = (label: string, title: string, f: () => void) => h('button', { class: 'btn view', type: 'button', title, onclick: f }, label);
     this.needle = h('span', { class: 'needle', html: icon('compass') });
     this.compass = h('button', { class: 'compass', type: 'button', title: 'Obróć na północ', 'aria-label': 'Kompas: obróć na północ', onclick: () => app.preset('north') },
@@ -85,6 +92,22 @@ export class Hud {
       this.stats.title = `Ref ${app.world!.project.ref} (${app.world!.project.sha.slice(0, 8)})`;
     }
     this.followChip.hidden = app.follow === null;
+    this.flowsBtn.setAttribute('aria-pressed', String(app.layers.flows));
+    this.flowsBtn.hidden = !app.world?.flows.length;
+    // rescanning needs the real server
+    const canRescan = !app.fixtureMode && !!app.source.rescan;
+    this.rescanBtn.hidden = !canRescan;
+    this.scanInfo.hidden = !canRescan;
+    if (canRescan) {
+      this.rescanBtn.disabled = app.rescanning;
+      this.rescanBtn.setAttribute('aria-busy', String(app.rescanning));
+      this.rescanBtn.replaceChildren(app.rescanning ? h('span', { class: 'spinner small', 'aria-hidden': 'true' }) : h('span', { class: 'ico-wrap', html: icon('rescan') }),
+        h('span', { class: 'long' }, app.rescanning ? 'Przeliczam…' : 'Przelicz'));
+      const sha = (app.world?.project.sha || p?.sha || '').slice(0, 7);
+      const at = app.world?.project.scannedAt || p?.scannedAt || '';
+      this.scanInfo.textContent = [sha, at ? timeShort(at) : ''].filter(Boolean).join(' · ');
+      this.scanInfo.title = at ? `Skan ${sha} z ${new Date(at).toLocaleString('pl-PL')}` : sha;
+    }
     this.legend.render();
   }
 
@@ -94,4 +117,12 @@ export class Hud {
     const ang = Math.atan2(b.sx - a.sx, -(b.sy - a.sy));
     this.needle.style.transform = `rotate(${ang}rad)`;
   }
+}
+
+/** "dziś 10:32" or "12 gru 10:32" for a scan time. */
+function timeShort(iso: string): string {
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return '';
+  const t = d.toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' });
+  return d.toDateString() === new Date().toDateString() ? 'dziś ' + t : d.toLocaleDateString('pl-PL', { day: 'numeric', month: 'short' }) + ' ' + t;
 }

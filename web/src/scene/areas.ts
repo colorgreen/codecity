@@ -1,14 +1,14 @@
 // Nested estates on the ground: plots shaded by nesting depth (district, estate, mini estate), cobbled paving for the
-// central quarter, hedges around districts and low fences around estates with openings where routes cross, and the
+// central quarter, hedges around districts and low fences around estates with openings where roads enter, and the
 // outline of the selected estate. Few draw calls: one instanced mesh each for plots, hedges and fences, one merged
 // mesh for the paving, one for the outline.
 import * as THREE from 'three';
-import type { Area, Route } from '../types';
+import type { Area } from '../types';
 import type { Theme } from './theme';
 import { setTRS, unitBox } from './geometries';
 import { borderOpenings, insetRect, wallSegments } from '../logic/walls';
 import { cobbleTexture } from './textures';
-import { ribbon } from './roads';
+import { flatGeometry, ribbonTris } from './flat';
 
 /** Top of an area's plot above the city floor; deeper estates sit a little higher (at most TILE_H). */
 export function plotTop(depth: number): number { return 0.2 + Math.min(2, Math.max(0, depth)) * 0.05; }
@@ -20,7 +20,8 @@ export class AreaLayer {
   private outlineMat: THREE.MeshBasicMaterial;
   private keep: { dispose(): void }[] = [];
 
-  constructor(private areas: Area[], theme: Theme, routes: Route[]) {
+  /** `lines`: road segments (and routes of an older server) that open the borders; `middle` adds an opening mid-side. */
+  constructor(private areas: Area[], theme: Theme, lines: [number, number][][], middle = false) {
     const box = this.k(unitBox());
     const lambert = (o: THREE.MeshLambertMaterialParameters) => this.k(new THREE.MeshLambertMaterial(o));
     // deepest last so a raycast meets the innermost plot first (it is also the highest)
@@ -39,12 +40,13 @@ export class AreaLayer {
     this.group.add(this.plots);
     this.group.add(this.paving(order.filter((a) => a.central), theme));
     // borders
-    const lines = routes.map((r) => r.points);
     const hedges: { s: ReturnType<typeof wallSegments>[number]; color: number }[] = [];
     const fences: ReturnType<typeof wallSegments> = [];
     for (const a of order) {
       const inner = insetRect(a.rect, a.depth === 0 ? 0.45 : 0.35);
-      const segs = wallSegments(inner, borderOpenings(inner, lines), 0.4);
+      const near = lines.filter((l) => l.some(([x, z]) => x >= inner.x - 1 && x <= inner.x + inner.w + 1 && z >= inner.z - 1 && z <= inner.z + inner.d + 1)
+        || l.length === 2 && crossesRect(l, inner));
+      const segs = wallSegments(inner, borderOpenings(inner, near, 2.6, middle ? 3 : 0), 0.4);
       if (a.depth === 0) for (const s of segs) hedges.push({ s, color: a.central ? theme.kerb : theme.hedge });
       else fences.push(...segs);
     }
@@ -109,11 +111,7 @@ export class AreaLayer {
     if (!a) return;
     const r = insetRect(a.rect, 0.1), y = plotTop(a.depth) + 0.9;
     const pts: [number, number][] = [[r.x, r.z], [r.x + r.w, r.z], [r.x + r.w, r.z + r.d], [r.x, r.z + r.d], [r.x, r.z]];
-    const pos: number[] = [];
-    ribbon(pts, 0.55, y, pos);
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    this.outline = new THREE.Mesh(g, this.outlineMat);
+    this.outline = new THREE.Mesh(flatGeometry(ribbonTris(pts, 0.55), y), this.outlineMat);
     this.outline.renderOrder = 6;
     this.outline.raycast = () => {};
     this.group.add(this.outline);
@@ -123,4 +121,10 @@ export class AreaLayer {
     this.select(null);
     for (const d of this.keep) d.dispose();
   }
+}
+
+/** A straight two-point line that passes over the rectangle without having a point near it. */
+function crossesRect(l: [number, number][], r: { x: number; z: number; w: number; d: number }): boolean {
+  const [[ax, az], [bx, bz]] = l;
+  return Math.max(ax, bx) >= r.x && Math.min(ax, bx) <= r.x + r.w && Math.max(az, bz) >= r.z && Math.min(az, bz) <= r.z + r.d;
 }

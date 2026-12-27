@@ -7,6 +7,8 @@ import { KIND_INFO, KINDS } from '../logic/kinds';
 import { COL } from '../app/sceneSync';
 import { kindThumbnails } from '../scene/thumbs';
 import { trackPopover } from './popovers';
+import { FLOW_COL } from '../logic/flows';
+import { STREET_COL } from '../scene/streets';
 
 export class Legend {
   el: HTMLElement;
@@ -61,11 +63,23 @@ export class Legend {
         sw(this.app.theme.plots[0], 'dzielnica (katalog główny)'), sw(this.app.theme.plots[1], 'osiedle (podkatalog)'),
         sw(this.app.theme.plots[2], 'mini-osiedle (głębiej)'), sw(this.app.theme.paved[0], 'centrum: wspólne budynki', 'paved'),
         sw(this.app.theme.hedge, 'żywopłot: granica dzielnicy'), sw(this.app.theme.fence, 'płotek: granica osiedla')),
-      h('h3', null, 'Ładunki i drogi'),
+      h('h3', null, 'Drogi'),
+      h('p', { class: 'muted' }, 'Jedna zaplanowana sieć dróg; wywołania, przepływy i ulice jeżdżą po niej. Szersza droga = więcej wywołań i importów. Z daleka widać tylko trakty i aleje; uliczki i dojazdy pojawiają się z bliska.'),
+      h('ul', { class: 'lg-list' },
+        sw(this.app.theme.net.highway, 'trakt: między miastami, poza murami', 'road-w'), sw(this.app.theme.net.avenue, 'aleja: w mieście, między dzielnicami i wzdłuż muru', 'road-w'),
+        sw(this.app.theme.net.lane, 'uliczka: wewnątrz osiedla', 'road-w'), sw(this.app.theme.net.drive, 'dojazd: do drzwi budynku', 'road-w'),
+        sw(this.app.theme.wall, 'baszty przy furcie w murze: wyjazd z miasta'), sw(this.app.theme.roadSel, 'podświetlona droga: wywołania zaznaczonego obiektu', 'road-w')),
+      h('h3', null, 'Przepływy'),
+      h('p', { class: 'muted' }, 'Pasmo ze strzałkami = wszystkie importy i wywołania z jednego osiedla (lub miasta) do drugiego, prawą stroną drogi w kierunku zależności. Szerokość rośnie z liczbą. Przełącznik „Przepływy” na górnym pasku.'),
+      h('ul', { class: 'lg-list' },
+        sw(FLOW_COL.clean, 'czysty przepływ', 'band'),
+        sw(FLOW_COL.warn, 'podejrzany: importy w obie strony albo w górę warstw', 'band'),
+        sw(FLOW_COL.bad, 'zła architektura: cykl osiedli albo import między miastami z pominięciem API', 'band')),
+      h('h3', null, 'Ładunki i ulice'),
       h('ul', { class: 'lg-list' },
         sw('#d9b45a', 'spichlerz na wozie: encja'), sw('#8fa85e', 'skrzynie na wozie: schemat (DTO)'), sw('#7a2e45', 'biblioteczka na wozie: typ'),
-        sw(this.app.theme.road, 'droga przez bramę: wywołanie endpointu'), sw(this.app.theme.street[0], 'ulica: importuje'), sw(this.app.theme.street[1], 'ulica: importowany przez'),
-        sw('#d9822a', 'szprycha: osiedle używa wspólnego budynku'), sw('#c77dd6', 'ulica z wybranym ładunkiem'),
+        sw(this.app.theme.street[0], 'ulica: importuje (strzałka do importowanego)', 'band'), sw(this.app.theme.street[1], 'ulica: importowany przez', 'band'),
+        sw(STREET_COL.cargo, 'ulica z wybranym ładunkiem', 'band'), sw(STREET_COL.flow, 'ulica tworząca wybrany przepływ', 'band'),
         sw(this.app.theme.plinth, 'cokół i chorągiew z liczbą osiedli: budynek współdzielony'),
         sw(COL.writer, 'pisze encję', 'ring'), sw(COL.reader, 'czyta encję', 'ring'), sw(COL.user, 'używa ładunku', 'ring'),
         sw(COL.caller, 'woła wybrany endpoint', 'ring'), sw('#f0a02a', 'rusztowanie i dźwig: zmiana w PR'),

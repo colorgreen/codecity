@@ -7,7 +7,9 @@ import { aLink, bLink, shapeChip } from './common';
 import { LEVEL_NAME_CAP, areaLevel } from '../../logic/areas';
 import { KIND_INFO, KINDS } from '../../logic/kinds';
 import { KIND_COLORS, toCss } from '../../logic/lens';
-import { areaFlows, type Flow } from '../../logic/cargo';
+import { areaFlows, type ShapeFlow } from '../../logic/cargo';
+import { flowsOfArea, flowTone, FLOW_COL } from '../../logic/flows';
+import { flowTitle } from './flow';
 import { shareCount, sharedUsedBy } from '../../logic/shared';
 
 export function areaCard(app: App, id: string): boolean {
@@ -41,7 +43,7 @@ export function areaCard(app: App, id: string): boolean {
       h('span', { class: 'muted' }, ` · ${tree.label(b.areaId)} · ${shareCount(b)} ${plural(shareCount(b), 'osiedle', 'osiedla', 'osiedli')}`))))
     : h('p', { class: 'muted' }, 'To osiedle nie korzysta z budynków współdzielonych spoza siebie.')));
   const flows = areaFlows(app.world!, idx.areaOf, tree, id);
-  const flowList = (list: Flow[], empty: string) => list.length ? h('ul', { class: 'links shape-links' }, ...list.slice(0, 20).map((f) => {
+  const flowList = (list: ShapeFlow[], empty: string) => list.length ? h('ul', { class: 'links shape-links' }, ...list.slice(0, 20).map((f) => {
     const s = idx.shapes.get(f.shapeId);
     return h('li', null, s ? shapeChip(s.kind) : null, ' ', link(s?.name ?? f.shapeId, () => app.select({ t: 'sh', id: f.shapeId })),
       h('span', { class: 'muted' }, ` · ${f.count}×`));
@@ -49,6 +51,11 @@ export function areaCard(app: App, id: string): boolean {
   content.push(section('Ładunki', h('h4', { class: 'sub in' }, 'Wjeżdżają do osiedla'), flowList(flows.inbound, 'nic nie wjeżdża'),
     h('h4', { class: 'sub out' }, 'Wyjeżdżają z osiedla'), flowList(flows.outbound, 'nic nie wyjeżdża'),
     h('p', { class: 'muted small' }, 'Ulice przez granicę osiedla są pokazane na mapie; kliknij ulicę, żeby zobaczyć jej ładunek.')));
+  const fl = flowsOfArea(app.world!.flows, tree, id);
+  if (fl.length) content.splice(4, 0, section(`Przepływy (${fl.length})`, h('ul', { class: 'links' }, ...fl.map((f) => h('li', null,
+    h('span', { class: 'sw', style: `background:${toCss(FLOW_COL[flowTone(f.flags)])}` }),
+    link(flowTitle(app, f), () => app.select({ t: 'fl', id: f.id })),
+    h('span', { class: 'muted' }, ` · ${f.imports + f.calls}${f.flags.length ? ' · ' + f.flags.length + ' ' + plural(f.flags.length, 'flaga', 'flagi', 'flag') : ''}`))))));
   app.panel.show(LEVEL_NAME_CAP[areaLevel(a.depth)], a.name, ...content);
   return true;
 }

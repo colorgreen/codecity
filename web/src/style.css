@@ -352,3 +352,14 @@ body.panel-open .turnbar { left: calc((100% - var(--panel-w) - 16px) / 2 + 60px)
   #toasts { top: auto; bottom: 12px; }
   .chip.follow { top: auto; bottom: 54%; }
 }
+
+/* flows layer toggle and rescan in the top bar */
+.btn.layer-btn, .btn.rescan { display: inline-flex; align-items: center; gap: 5px; }
+.btn.layer-btn .ico, .btn.rescan .ico { width: 16px; height: 16px; }
+.btn.layer-btn[aria-pressed="false"] { opacity: 0.6; outline: none; }
+.spinner.small { width: 14px; height: 14px; border-width: 2px; }
+.scan-info { font-size: 12px; white-space: nowrap; }
+ul.why { margin: 4px 0 0; padding-left: 18px; } ul.why li { margin: 3px 0; }
+.lg-list .sw.band { width: 22px; height: 8px; border-radius: 3px; }
+.lg-list .sw.road-w { height: 6px; border-radius: 2px; }
+@media (max-width: 760px) { .scan-info { display: none; } .btn.layer-btn .long, .btn.rescan .long { display: none; } }

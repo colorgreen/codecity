@@ -1,11 +1,12 @@
 // Land, surrounding water and procedural trees.
 import * as THREE from 'three';
-import type { Route, World } from '../types';
+import type { World } from '../types';
 import type { Theme } from './theme';
 import { rng } from '../logic/rng';
 import { setTRS, unitCone, unitCylinder } from './geometries';
 
-export function buildTerrain(world: World, theme: Theme): THREE.Group {
+/** `roads`: polylines outside the cities (highways, or routes of an older server) that trees keep clear of. */
+export function buildTerrain(world: World, theme: Theme, roads: [number, number][][] = []): THREE.Group {
   const g = new THREE.Group();
   const b = world.bounds;
   const w = b.maxX - b.minX, d = b.maxZ - b.minZ;
@@ -32,14 +33,14 @@ export function buildTerrain(world: World, theme: Theme): THREE.Group {
   land.position.y = -0.6; // bevel adds 0.6 above the cap
   land.name = 'ground';
   g.add(water, land);
-  g.add(buildTrees(world, theme));
+  g.add(buildTrees(world, theme, roads));
   return g;
 }
 
-function nearRoute(routes: Route[], x: number, z: number, r: number): boolean {
-  for (const rt of routes) {
-    for (let i = 1; i < rt.points.length; i++) {
-      const [ax, az] = rt.points[i - 1], [bx, bz] = rt.points[i];
+function nearRoad(lines: [number, number][][], x: number, z: number, r: number): boolean {
+  for (const pts of lines) {
+    for (let i = 1; i < pts.length; i++) {
+      const [ax, az] = pts[i - 1], [bx, bz] = pts[i];
       const dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz || 1;
       const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l2));
       if (Math.hypot(x - ax - dx * t, z - az - dz * t) < r) return true;
@@ -48,18 +49,18 @@ function nearRoute(routes: Route[], x: number, z: number, r: number): boolean {
   return false;
 }
 
-function buildTrees(world: World, theme: Theme): THREE.Group {
+function buildTrees(world: World, theme: Theme, roads: [number, number][][]): THREE.Group {
   const b = world.bounds;
   const r = rng(1234);
   const area = (b.maxX - b.minX + 40) * (b.maxZ - b.minZ + 40);
   const want = Math.min(700, Math.round(area / 500));
   const spots: [number, number, number][] = [];
-  const routes = world.routes.length > 300 ? world.routes.slice(0, 300) : world.routes;
+  const lines = roads.length > 400 ? roads.slice(0, 400) : roads;
   for (let tries = 0; tries < want * 4 && spots.length < want; tries++) {
     const x = b.minX - 18 + r() * (b.maxX - b.minX + 36);
     const z = b.minZ - 18 + r() * (b.maxZ - b.minZ + 36);
     if (world.cities.some((c) => x > c.rect.x - 6 && x < c.rect.x + c.rect.w + 6 && z > c.rect.z - 6 && z < c.rect.z + c.rect.d + 6)) continue;
-    if (nearRoute(routes, x, z, 4)) continue;
+    if (nearRoad(lines, x, z, 5)) continue;
     spots.push([x, z, 0.7 + r() * 0.8]);
   }
   const g = new THREE.Group();

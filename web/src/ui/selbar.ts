@@ -10,6 +10,8 @@ import { shareCount } from '../logic/shared';
 import { routeShapes } from '../logic/cargo';
 import { SHAPE_KIND } from './cards/common';
 import { flyToBox, flyToSel } from '../app/camera';
+import { FLAG_LABEL, FLOW_TONE_LABEL, flowTone } from '../logic/flows';
+import { flowTitle } from './cards/flow';
 
 interface Bar { thumb: Node; kicker: string; name: string; facts: string[]; actions: [string, () => void, string?][] }
 
@@ -117,11 +119,24 @@ export class SelBar {
         if (!roads.length) return null;
         const cargo = [...new Set(roads.flatMap((r) => r.cargo ?? []))];
         const to = idx.building(roads[0].to), from = idx.building(roads[0].from);
-        return { thumb: this.icon('street'), kicker: roads.length > 1 ? 'Szprycha do budynku wspólnego' : 'Ulica · import',
-          name: `${roads.length > 1 ? idx.area(from?.areaId)?.name : from?.name} → ${to?.name ?? '?'}`,
+        return { thumb: this.icon('street'), kicker: roads.length > 1 ? 'Ulica · zbiór importów' : 'Ulica · import',
+          name: `${roads.length > 1 && new Set(roads.map((r) => r.from)).size > 1 ? idx.area(from?.areaId)?.name : from?.name} → ${roads.length > 1 && new Set(roads.map((r) => r.to)).size > 1 ? idx.area(to?.areaId)?.name : to?.name ?? '?'}`,
           facts: [`${cargo.length} ${plural(cargo.length, 'ładunek', 'ładunki', 'ładunków')}`, cargo.slice(0, 3).map((c) => idx.shapes.get(c)?.name ?? c).join(', ') || 'same wywołania'],
           actions: [['Ładunek', () => this.scrollPanel('Ładunek'), 'primary'], ...(to ? [['Wejdź do ' + to.name, () => void app.prefab.enter(to.id)] as [string, () => void]] : []),
             ...(from && roads.length === 1 ? [['Importujący', () => app.select({ t: 'b', id: from.id })] as [string, () => void]] : [])] };
+      }
+      case 'fl': {
+        const f = app.world!.flows.find((x) => x.id === s.id);
+        if (!f) return null;
+        return { thumb: this.icon('flow'), kicker: `Przepływ · ${FLOW_TONE_LABEL[flowTone(f.flags)]}`, name: flowTitle(app, f),
+          facts: [`${f.imports} ${plural(f.imports, 'import', 'importy', 'importów')}`, `${f.calls} ${plural(f.calls, 'wywołanie', 'wywołania', 'wywołań')}`,
+            ...(f.flags.length ? [f.flags.map((x) => FLAG_LABEL[x]).join(', ')] : [])],
+          actions: [
+            ...(f.imports ? [['Pokaż ulice', () => app.showFlowStreets(f.id), 'primary'] as [string, () => void, string]] : []),
+            ['Cały przepływ', () => flyToSel(app, s)],
+            ...(f.fromAreaId ? [['Z: ' + (idx.area(f.fromAreaId)?.name ?? '?'), () => app.select({ t: 'a', id: f.fromAreaId! })] as [string, () => void]] : []),
+            ...(f.toAreaId ? [['Do: ' + (idx.area(f.toAreaId)?.name ?? '?'), () => app.select({ t: 'a', id: f.toAreaId! })] as [string, () => void]] : []),
+          ] };
       }
       case 'sh': {
         const sh = idx.shapes.get(s.id);

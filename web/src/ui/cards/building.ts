@@ -34,7 +34,7 @@ export function buildingCard(app: App, id: string): boolean {
   if (b.usedBy.length) {
     const groups = groupUsage(b.usedBy, idx.tree);
     content.push(section(b.shared ? `Jeden budynek, używany w ${b.usedBy.length} ${plural(b.usedBy.length, 'osiedlu', 'osiedlach', 'osiedlach')}` : 'Używany też w',
-      b.shared ? h('p', { class: 'muted small' }, 'Szprychy na mapie prowadzą do każdego z tych osiedli; kliknij szprychę, żeby zobaczyć jej ładunek.') : null,
+      b.shared ? h('p', { class: 'muted small' }, 'Ulice na mapie prowadzą z każdego z tych osiedli; kliknij ulicę, żeby zobaczyć jej ładunek.') : null,
       h('ul', { class: 'links' }, ...groups.flatMap((g) => g.areaIds.map((aid) => h('li', null, aLink(app, aid)))))));
   }
   if (changes.length) content.push(section('W tym pull requeście', h('ul', { class: 'links' }, ...changes.map((c) =>
@@ -51,7 +51,7 @@ export function buildingCard(app: App, id: string): boolean {
   } else {
     content.push(section(`Ładunki (${det.shapes.length})`, shapeLinks(app, det.shapes, 'nie używa kształtów danych')));
     content.push(section(`Importy (${det.importsOut.length} wychodzące, ${det.importsIn.length} przychodzące)`,
-      h('p', { class: 'muted small' }, 'Ulice są na mapie: pomarańczowe importuje, niebieskie importowany przez. Kliknij ulicę, żeby zobaczyć ładunek.'),
+      h('p', { class: 'muted small' }, 'Ulice są na mapie, ze strzałką w stronę importowanego pliku: morskie importuje, niebieskie importowany przez. Kliknij ulicę, żeby zobaczyć ładunek.'),
       h('h4', { class: 'sub out' }, 'Importuje'), linkList(app, det.importsOut),
       h('h4', { class: 'sub in' }, 'Importowany przez'), linkList(app, det.importsIn)));
     if (det.endpoints.length) content.push(section('Endpointy', h('ul', { class: 'links' }, ...det.endpoints.map((eid) => {

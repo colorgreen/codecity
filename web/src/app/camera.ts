@@ -79,7 +79,13 @@ export function anchorsOf(app: App, sel: Sel): { x: number; z: number }[] {
     case 'a': { const a = idx.area(sel.id); return a ? [{ x: a.rect.x, z: a.rect.z }, { x: a.rect.x + a.rect.w, z: a.rect.z + a.rect.d }] : []; }
     case 'st': return bpts((sel.ids ?? [sel.id]).flatMap((id) => { const r = idx.roads.get(id); return r ? [r.from, r.to] : []; }));
     case 'sh': { const s = idx.shapes.get(sel.id); return s ? bpts([...s.users, ...s.writers, ...s.readers]) : []; }
-    case 'sm': { const s = app.world!.smells.find((x) => x.id === sel.id); return s ? bpts(s.buildingIds.slice(0, 1)) : []; }
+    case 'sm': {
+      const s = app.world!.smells.find((x) => x.id === sel.id);
+      if (!s) return [];
+      if (!s.buildingIds.length) return s.areaIds.flatMap((id) => anchorsOf(app, { t: 'a', id }));
+      return bpts(s.buildingIds.slice(0, 1));
+    }
+    case 'fl': { const f = app.world!.flows.find((x) => x.id === sel.id); return f ? f.points.map(([x, z]) => ({ x, z })) : []; }
     case 'ev': {
       const e = app.turnCtl.turn?.events.find((x) => x.id === sel.id);
       if (!e) return [];
@@ -104,7 +110,8 @@ export function flyToSel(app: App, sel: Sel): void {
   // neighbours; a tall landmark asks for a bit more distance
   const b = sel.t === 'b' ? app.idx!.building(sel.id) : null;
   const near = b ? Math.max(42, modelTop(b) * 4.5) : 52;
-  flyToBox(app, ...box, sel.t === 'b' || sel.t === 'ev' || sel.t === 'sm' ? near : sel.t === 'a' ? 40 : 85, yaw);
+  const tangle = sel.t === 'sm' && !app.world!.smells.find((x) => x.id === sel.id)?.buildingIds.length;
+  flyToBox(app, ...box, (sel.t === 'b' || sel.t === 'ev' || sel.t === 'sm') && !tangle ? near : sel.t === 'a' || tangle ? 40 : 85, yaw);
 }
 
 export const PRESETS = {

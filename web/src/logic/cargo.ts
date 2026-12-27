@@ -1,6 +1,6 @@
-// Data shapes as cargo: which shapes travel on a route or a street, what flows in and out of an estate, and which
-// roads carry a given shape. Pure, no three.js.
-import type { Road, Route, World } from '../types';
+// Data shapes as cargo: which shapes travel on a route, what flows in and out of an estate, and which roads carry a
+// given shape. Pure, no three.js.
+import type { Route, World } from '../types';
 import type { AreaTree } from './areas';
 
 /** Shapes carried on a route: the request out, the response back. */
@@ -8,30 +8,9 @@ export function routeShapes(r: Pick<Route, 'cargo'>): string[] {
   return [r.cargo?.request, r.cargo?.response].filter((x): x is string => !!x);
 }
 
-/** Roads (imports) touching a building, in both directions. */
-export function roadsOfBuilding(roads: Road[], id: string): Road[] {
-  return roads.filter((r) => r.from === id || r.to === id);
-}
-
-/** Roads crossing the border of an estate (exactly one end inside its subtree). */
-export function roadsOfArea(roads: Road[], areaOf: (bid: string) => string | undefined, tree: AreaTree, areaId: string): Road[] {
-  const inside = tree.subtree(areaId);
-  return roads.filter((r) => inside.has(areaOf(r.from) ?? '') !== inside.has(areaOf(r.to) ?? ''));
-}
-
-/** A spoke of a shared building: the roads from one estate that uses it. */
-export interface Spoke { areaId: string; roads: Road[]; cargo: string[] }
-
-/** One spoke per estate in `usedBy`; the roads are the imports of the building from that estate (deepest area). */
-export function spokes(roads: Road[], areaOf: (bid: string) => string | undefined, buildingId: string, usedBy: string[]): Spoke[] {
-  return usedBy.map((areaId) => {
-    const list = roads.filter((r) => r.to === buildingId && areaOf(r.from) === areaId);
-    return { areaId, roads: list, cargo: [...new Set(list.flatMap((r) => r.cargo ?? []))] };
-  });
-}
-
-export interface Flow { shapeId: string; count: number }
-export interface AreaFlows { inbound: Flow[]; outbound: Flow[] }
+/** A data shape crossing an estate's border, with how often. */
+export interface ShapeFlow { shapeId: string; count: number }
+export interface AreaFlows { inbound: ShapeFlow[]; outbound: ShapeFlow[] }
 
 /**
  * Shapes flowing into and out of an estate. Streets: an import from inside to outside brings the imported file's

@@ -4,8 +4,8 @@
 import type { Area, Rect } from '../types';
 
 export const LOT = 7;
-const PAD = 2;
-const GAP = 2.5;
+const PAD = 2.4;
+const GAP = 2.8;
 
 interface Dir { name: string; path: string; files: string[]; kids: Map<string, Dir> }
 export interface AreaDraft extends Omit<Area, 'rect' | 'buildings'> { files: string[] }
@@ -56,42 +56,62 @@ export function areasFromPaths(cityId: string, root: string, paths: string[]): {
   return { areas, areaOf };
 }
 
-interface Box { w: number; d: number; place(x: number, z: number): void }
+/** Something placed in a row of a container: a sub-area, or a strip of lots (one row of buildings). */
+export type Placed = { kind: 'area'; id: string; rect: Rect } | { kind: 'lots'; files: string[]; rect: Rect };
+/** A row of a container: all items start at `top`; `bottom` is the bottom of the deepest one. */
+export interface Row { top: number; bottom: number; items: Placed[] }
+/** A city or an area with the rows of things inside it (the fixture plans its lanes from these). */
+export interface Container { id: string; rect: Rect; pad: number; rows: Row[] }
 
-function shelf(items: Box[], targetW: number): { w: number; d: number; place(x: number, z: number): void } {
+interface Box { w: number; d: number; place(x: number, z: number): Placed }
+
+/** Shelf packing: items left to right into rows no wider than `targetW`. */
+function shelfRows(items: Box[], targetW: number, gap: number): Box[][] {
   const rows: Box[][] = [];
   let row: Box[] = [], rw = 0;
   for (const it of items) {
-    if (row.length && rw + GAP + it.w > targetW) { rows.push(row); row = []; rw = 0; }
-    rw += (row.length ? GAP : 0) + it.w;
+    if (row.length && rw + gap + it.w > targetW) { rows.push(row); row = []; rw = 0; }
+    rw += (row.length ? gap : 0) + it.w;
     row.push(it);
   }
   if (row.length) rows.push(row);
-  const rowW = rows.map((r) => r.reduce((s, b, i) => s + b.w + (i ? GAP : 0), 0));
+  return rows;
+}
+
+/** Rows stacked top to bottom, each centred; `place` records the placed rows. */
+function stack(rows: Box[][], gap: number): { w: number; d: number; place(x: number, z: number, out: Row[]): void } {
+  const rowW = rows.map((r) => r.reduce((s, b, i) => s + b.w + (i ? gap : 0), 0));
   const rowD = rows.map((r) => Math.max(...r.map((b) => b.d)));
-  const w = Math.max(0, ...rowW), d = rowD.reduce((s, x, i) => s + x + (i ? GAP : 0), 0);
+  const w = Math.max(0, ...rowW), d = rowD.reduce((s, x, i) => s + x + (i ? gap : 0), 0);
   return {
-    w, d, place(x, z) {
+    w, d, place(x, z, out) {
       let cz = z;
       rows.forEach((r, i) => {
         let cx = x + (w - rowW[i]) / 2;
-        for (const b of r) { b.place(cx, cz); cx += b.w + GAP; }
-        cz += rowD[i] + GAP;
+        const items: Placed[] = [];
+        for (const b of r) { items.push(b.place(cx, cz)); cx += b.w + gap; }
+        out.push({ top: cz, bottom: cz + rowD[i], items });
+        cz += rowD[i] + gap;
       });
     },
   };
 }
 
 export interface LayoutInput { areas: AreaDraft[] }
-export interface LayoutOutput { rects: Map<string, Rect>; lots: Map<string, { x: number; z: number }>; city: Rect }
+export interface LayoutOutput { rects: Map<string, Rect>; lots: Map<string, { x: number; z: number }>; city: Rect; containers: Container[] }
+
+/** Free ground between the top-level areas of a city (avenues run there) and its margin inside the wall. */
+export const CITY_GAP = 7;
+export const CITY_MARGIN = 7;
 
 /**
- * Pack the areas of a city: each area holds a block of lots for its own buildings and its sub-areas, with lanes
- * between siblings. Central districts go in the middle column of the city. `origin` is the city's minimum corner.
+ * Pack the areas of a city: each area holds strips of lots for its own buildings and its sub-areas, in rows with
+ * lanes between them. Central districts form the middle row of the city. `origin` is the city's minimum corner.
  */
-export function layoutCity(input: LayoutInput, origin: [number, number], margin = 6): LayoutOutput {
+export function layoutCity(input: LayoutInput, origin: [number, number], margin = CITY_MARGIN): LayoutOutput {
   const rects = new Map<string, Rect>();
   const lots = new Map<string, { x: number; z: number }>();
+  const containers: Container[] = [];
   const kids = new Map<string | null, AreaDraft[]>();
   for (const a of input.areas) kids.set(a.parentId, [...(kids.get(a.parentId) ?? []), a]);
   const boxOf = (a: AreaDraft): Box => {
@@ -99,38 +119,48 @@ export function layoutCity(input: LayoutInput, origin: [number, number], margin 
     const files = a.files;
     if (files.length) {
       const cols = Math.max(1, Math.ceil(Math.sqrt(files.length * 1.2)));
-      const rows = Math.ceil(files.length / cols);
-      items.push({ w: cols * LOT, d: rows * LOT, place: (x, z) => files.forEach((f, i) => lots.set(f, { x: x + (i % cols) * LOT, z: z + Math.floor(i / cols) * LOT })) });
+      for (let i = 0; i < files.length; i += cols) {
+        const strip = files.slice(i, i + cols);
+        items.push({ w: strip.length * LOT, d: LOT, place: (x, z) => {
+          strip.forEach((f, k) => lots.set(f, { x: x + k * LOT, z }));
+          return { kind: 'lots', files: strip, rect: { x, z, w: strip.length * LOT, d: LOT } };
+        } });
+      }
     }
     for (const k of kids.get(a.id) ?? []) items.push(boxOf(k));
     items.sort((p, q) => q.w * q.d - p.w * p.d);
     const area = items.reduce((s, b) => s + b.w * b.d, 0);
-    const inner = shelf(items, Math.max(...items.map((b) => b.w), Math.sqrt(area) * 1.3));
+    const inner = stack(shelfRows(items, Math.max(...items.map((b) => b.w), Math.sqrt(area) * 1.3), GAP), GAP);
     const w = inner.w + PAD * 2, d = inner.d + PAD * 2;
-    return { w, d, place: (x, z) => { rects.set(a.id, { x, z, w, d }); inner.place(x + PAD, z + PAD); } };
+    return { w, d, place: (x, z) => {
+      const rect = { x, z, w, d };
+      rects.set(a.id, rect);
+      const c: Container = { id: a.id, rect, pad: PAD, rows: [] };
+      containers.push(c);
+      inner.place(x + PAD, z + PAD, c.rows);
+      return { kind: 'area', id: a.id, rect };
+    } };
   };
   const tops = kids.get(null) ?? [];
-  const central = tops.filter((a) => a.central), rest = tops.filter((a) => !a.central);
   const boxes = new Map(tops.map((a) => [a.id, boxOf(a)]));
-  const area = (a: AreaDraft) => boxes.get(a.id)!.w * boxes.get(a.id)!.d;
-  if (!central.length) {
-    const total = tops.reduce((s, a) => s + area(a), 0);
-    const target = Math.max(...tops.map((a) => boxes.get(a.id)!.w), Math.sqrt(total) * 1.35);
-    const one = shelf(tops.map((a) => boxes.get(a.id)!), target);
-    one.place(origin[0] + margin, origin[1] + margin);
-    return { rects, lots, city: { x: origin[0], z: origin[1], w: one.w + margin * 2, d: one.d + margin * 2 } };
+  const size = (a: AreaDraft) => boxes.get(a.id)!.w * boxes.get(a.id)!.d;
+  const total = tops.reduce((s, a) => s + size(a), 0);
+  const target = Math.max(...tops.map((a) => boxes.get(a.id)!.w), Math.sqrt(total) * 1.35);
+  const central = tops.filter((a) => a.central), rest = tops.filter((a) => !a.central).sort((p, q) => size(q) - size(p));
+  let rows: Box[][];
+  if (!central.length) rows = shelfRows(tops.map((a) => boxes.get(a.id)!), target, CITY_GAP);
+  else {
+    // the central quarter is the middle row; the other districts are balanced by area above and below it
+    const sides: AreaDraft[][] = [[], []], load = [0, 0];
+    for (const a of rest) { const i = load[0] <= load[1] ? 0 : 1; sides[i].push(a); load[i] += size(a); }
+    const mid = central.map((a) => boxes.get(a.id)!);
+    const t = Math.max(target, ...mid.map((b) => b.w));
+    rows = [...shelfRows(sides[0].map((a) => boxes.get(a.id)!), t, CITY_GAP), ...shelfRows(mid, t, CITY_GAP), ...shelfRows(sides[1].map((a) => boxes.get(a.id)!), t, CITY_GAP)];
   }
-  // central quarter in the middle column, the other districts balanced by area on its two sides
-  const sides: AreaDraft[][] = [[], []];
-  const load = [0, 0];
-  for (const a of [...rest].sort((p, q) => area(q) - area(p))) { const i = load[0] <= load[1] ? 0 : 1; sides[i].push(a); load[i] += area(a); }
-  const column = (list: AreaDraft[]) => {
-    const bs = list.map((a) => boxes.get(a.id)!);
-    return shelf(bs, Math.max(...bs.map((b) => b.w)));
-  };
-  const cols = [sides[0], central, sides[1]].filter((c) => c.length).map(column);
-  const w = cols.reduce((s, c, i) => s + c.w + (i ? GAP * 1.6 : 0), 0), d = Math.max(...cols.map((c) => c.d));
-  let x = origin[0] + margin;
-  for (const c of cols) { c.place(x, origin[1] + margin + (d - c.d) / 2); x += c.w + GAP * 1.6; }
-  return { rects, lots, city: { x: origin[0], z: origin[1], w: w + margin * 2, d: d + margin * 2 } };
+  const all = stack(rows, CITY_GAP);
+  const city = { x: origin[0], z: origin[1], w: all.w + margin * 2, d: all.d + margin * 2 };
+  const c: Container = { id: 'city', rect: city, pad: margin, rows: [] };
+  all.place(origin[0] + margin, origin[1] + margin, c.rows);
+  containers.push(c);
+  return { rects, lots, city, containers };
 }

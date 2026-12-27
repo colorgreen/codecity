@@ -1,6 +1,6 @@
 // Data source: the real HTTP API or the built-in fixture. Both speak the contract shapes.
-import { normalizeDetail, normalizeTurn, normalizeWorld } from './normalize';
-import type { Action, BuildingDetail, Phase, ProjectSummary, PrSummary, SourceExcerpt, Turn, World } from '../types';
+import { normalizeDetail, normalizeStreets, normalizeTurn, normalizeWorld } from './normalize';
+import type { Action, BuildingDetail, Phase, ProjectSummary, PrSummary, RescanResult, SourceExcerpt, Street, StreetQuery, Turn, World } from '../types';
 
 export class ApiError extends Error {
   constructor(public code: string, message: string, public status = 0) { super(message); }
@@ -11,6 +11,10 @@ export interface DataSource {
   projects(): Promise<ProjectSummary[]>;
   world(key: string): Promise<World>;
   building(key: string, id: string): Promise<BuildingDetail>;
+  /** imports of a building or estate (both directions), or every import carrying a shape, routed and bundled */
+  streets(key: string, q: StreetQuery): Promise<Street[]>;
+  /** fixture sources cannot rescan */
+  rescan?(key: string): Promise<RescanResult>;
   source(key: string, path: string, line: number, context?: number): Promise<SourceExcerpt>;
   prs(key: string, withFindings: boolean): Promise<PrSummary[]>;
   turn(key: string, prId: string): Promise<Turn>;
@@ -49,6 +53,14 @@ export class HttpSource implements DataSource {
   /** Worlds and buildings are normalised: an older server's kinds are mapped, a missing size is derived from w. */
   async world(key: string) { return normalizeWorld(await call<World>('GET', `${this.p(key)}/world`)); }
   async building(key: string, id: string) { return normalizeDetail(await call<BuildingDetail>('GET', `${this.p(key)}/building?id=${enc(id)}`)); }
+  async streets(key: string, q: StreetQuery) {
+    const [k, v] = Object.entries(q)[0] as [string, string];
+    return normalizeStreets(await call<unknown>('GET', `${this.p(key)}/streets?${k}=${enc(v)}`));
+  }
+  async rescan(key: string): Promise<RescanResult> {
+    const r = await call<Partial<RescanResult> | null>('POST', `${this.p(key)}/rescan`);
+    return { sha: typeof r?.sha === 'string' ? r.sha : '', changed: r?.changed !== false };
+  }
   source(key: string, path: string, line: number, context = 8) {
     return call<SourceExcerpt>('GET', `${this.p(key)}/source?path=${enc(path)}&line=${line}&context=${context}`);
   }
