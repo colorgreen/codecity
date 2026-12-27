@@ -147,6 +147,7 @@ class TownTest(unittest.TestCase):
         cls.built = WorldService(cls.store).get(cls.conf.projects[0])[0]
         cls.w = cls.built.world
         cls.area = {a["path"]: a for a in cls.w["areas"]}
+        cls.area_ids = {a["id"] for a in cls.w["areas"]}
         cls.by_path = {b["path"]: b for b in cls.w["buildings"]}
 
     @classmethod
@@ -166,6 +167,37 @@ class TownTest(unittest.TestCase):
         for sg in self.w["network"]["segments"]:
             self.assertEqual(sg["cityId"] is None, sg["level"] == "bridge", sg)
             self.assertGreaterEqual(len(sg["points"]), 2)
+
+    def test_shortest_roads_reach_every_door(self):
+        # the planner of round 2 (A* per demand with bundling, rings of lanes in every area) built 507.3 m of avenues
+        # and 384.8 m of lanes on this town; the Steiner trees with paid-for shortcuts must stay below both
+        roads = self.w["stats"]["roads"]
+        lengths = roads["lengthByLevel"]
+        self.assertLess(lengths["avenue"], 507.3 * 0.97)
+        self.assertLess(lengths["lane"], 384.8 * 0.9)
+        measured = {}
+        for sg in self.w["network"]["segments"]:
+            measured[sg["level"]] = measured.get(sg["level"], 0.0) + sum(
+                math.dist(a, b) for a, b in zip(sg["points"], sg["points"][1:]))
+        for level, length in measured.items():
+            self.assertAlmostEqual(lengths[level], length, delta=0.5)
+        self.assertGreaterEqual(roads["meanDetour"], 1.0)
+        self.assertLess(roads["meanDetour"], 2.0)
+        net = self.built.net
+        for b in self.w["buildings"]:
+            district = next(a for a in self.w["areas"] if a["id"] == self.built.index.bchain(b["id"])[0])
+            p = net.path(("building", b["id"]), ("area", district["id"]))
+            self.assertIsNotNone(p, b["path"])
+            self.assertTrue(p.segs or b["areaId"] == district["id"])
+        # lanes form trees: in every area, at most a few loops (closed only where they save a long way round)
+        lane_segs = [s for s in range(len(net.sa)) if net.slevel[s] == "lane"]
+        for box, adj in net.adj.items():
+            if box not in self.area_ids:
+                continue
+            nodes = len(adj)
+            edges = len({s for nb in adj.values() for _m, s in nb})
+            self.assertLessEqual(edges - (nodes - 1), 3, box)       # cycle rank of the kept lane graph
+        self.assertTrue(lane_segs)
 
     def test_islands_on_both_banks_with_bridges_and_toll_houses(self):
         t = self.w["terrain"]
@@ -402,3 +434,66 @@ def list_zz():
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TrafficTest(unittest.TestCase):
+    """`World.traffic`: requests and responses over the bridges, writes and reads of resources, in the data direction."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls._tmp = TempDir()
+        root = cls._tmp.__enter__()
+        repo = make_repo(root)
+        commit(repo, "outside call", {"backend/app/services/weather.py":
+                                      "import requests\n\n\ndef get():\n    return requests.get('https://api.example-weather.io/x')\n"})
+        cls.store = Store(make_config(root, repo).state_db)
+        cls.built = WorldService(cls.store).get(make_config(root, repo).projects[0])[0]
+        cls.w = cls.built.world
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.store.close()
+        cls._tmp.__exit__(None, None, None)
+
+    def test_directions_and_cargo(self):
+        w = self.w
+        area = {a["id"]: a["path"] for a in w["areas"]}
+        shape = {s["id"]: s["name"] for s in w["shapes"]}
+        segs = {s["id"] for s in w["network"]["segments"]}
+        by = {}
+        for t in w["traffic"]:
+            self.assertIsNone(t["measured"])
+            self.assertGreaterEqual(t["count"], 1)
+            self.assertTrue(set(t["segments"]) <= segs)
+            by.setdefault(t["kind"], []).append(t)
+        self.assertEqual(set(by), {"request", "response", "write", "read"})
+        # a request runs from the calling estate over its bridge to the handler's estate; the response comes back
+        bridges = {b["id"] for b in w["terrain"]["bridges"]}
+        for rq in by["request"]:
+            self.assertEqual((area[rq["fromAreaId"]], area[rq["toAreaId"]]), ("frontend/src/features", "backend/app"))
+            self.assertIn(rq["bridgeId"], bridges)
+            self.assertIsNone(rq["resourceId"])
+            rs = next(x for x in by["response"] if x["bridgeId"] == rq["bridgeId"])
+            self.assertEqual((rs["fromAreaId"], rs["toAreaId"]), (rq["toAreaId"], rq["fromAreaId"]))
+            self.assertEqual(rs["points"], rq["points"][::-1])
+            self.assertEqual(rs["segments"], rq["segments"][::-1])
+            self.assertEqual(rq["count"], rs["count"])
+            self.assertEqual((rq["fromCityId"], rq["toCityId"]), ("c-frontend", "c-backend"))
+        items = next(g for g in w["gates"] if g["name"].startswith("items"))
+        rq = next(x for x in by["request"] if x["bridgeId"] == items["bridgeId"])
+        rs = next(x for x in by["response"] if x["bridgeId"] == items["bridgeId"])
+        self.assertEqual([shape[c] for c in rq["cargo"]], ["ItemIn"])
+        self.assertEqual([shape[c] for c in rs["cargo"]], ["ItemOut"])
+        # the database: written by the backend estate (entities as cargo), read back to it
+        db = next(r for r in w["resources"] if r["kind"] == "database")
+        wr = next(x for x in by["write"] if x["resourceId"] == db["id"])
+        rd = next(x for x in by["read"] if x["resourceId"] == db["id"])
+        self.assertEqual((area[wr["fromAreaId"]], wr["toAreaId"]), ("backend/app", None))
+        self.assertEqual((rd["fromAreaId"], area[rd["toAreaId"]]), (None, "backend/app"))
+        self.assertIn("Item", [shape[c] for c in wr["cargo"]])
+        self.assertEqual(rd["points"], wr["points"][::-1])
+        self.assertEqual(wr["points"][-1], [round(v, 2) for v in self.built.net.xy[self.built.net.resource[db["id"]]]])
+        # an outside system used with no known direction (an HTTP call) carries no traffic, its link stays
+        ext = [r for r in w["resources"] if r["kind"] == "external"]
+        self.assertTrue(ext and ext[0]["links"])
+        self.assertFalse([t for t in w["traffic"] if t["resourceId"] in {r["id"] for r in ext}])

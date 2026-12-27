@@ -32,6 +32,7 @@ import statistics
 
 from .insights import FLAG_PL, Ctx, _cap, _outcome, _ts, num, plural, usd
 from .layout import short_hash
+from .planchanges import flagged_pairs
 
 BASELINE_DAYS = 90
 MIN_BASELINE = 20
@@ -163,8 +164,9 @@ class AgentView:
         return {"outcome": s["outcome"], "costUsd": s["costUsd"], "fixups": s["fixups"], "observations": observations}
 
     # -- observations ----------------------------------------------------------------------------------------------
-    def observations(self, number: int, changes) -> list[dict]:
-        """`changes`: the PR's gitrepo.Change list (or anything with .path and .status)."""
+    def observations(self, number: int, changes, plan: dict | None = None) -> list[dict]:
+        """`changes`: the PR's gitrepo.Change list (or anything with .path and .status); `plan`: the turn's
+        `PlanChanges`, when computed (`flagged-flow` then follows its flagged dependencies)."""
         i = self.info.get(number)
         if i is None:
             return []
@@ -175,7 +177,7 @@ class AgentView:
         out += self._scattered(number, i)
         out += self._lookalike(number, i, changes)
         out += self._costly(number, i)
-        out += self._flagged_flow(number, changes)
+        out += self._flagged_flow(number, changes, plan)
         out.sort(key=lambda e: (SEV_ORDER[e["severity"]], KIND_ORDER.index(e["kind"])))
         return out
 
@@ -288,8 +290,11 @@ class AgentView:
                 break
         return out
 
-    def _flagged_flow(self, number, changes) -> list[dict]:
+    def _flagged_flow(self, number, changes, plan=None) -> list[dict]:
         cx = self.cx
+        deps = flagged_pairs(plan)
+        if deps is not None:
+            return self._flagged_plan(number, deps)
         status = {c.path: c.status for c in changes if c.status != "deleted"}
         bids = {cx.built.by_path[p]: p for p in sorted(status) if p in cx.built.by_path}
         if not bids:
@@ -315,6 +320,32 @@ class AgentView:
                 f"{'Nowe pliki' if st == 'flagged' else 'Pliki'} zmiany importują w przepływie {arrow}, który dziś jest "
                 f"{what} ({_count(f['imports'], 'import', 'importy', 'importów')}): {_more(mine)}.",
                 mine, [f"flow {arrow}" + (f" ({flags})" if flags else "")] + mine, key=f["id"]))
+        return out
+
+    def _flagged_plan(self, number, deps) -> list[dict]:
+        """`flagged-flow` from the turn's plan: the flagged dependencies the PR adds imports to (the same pairs)."""
+        cx = self.cx
+
+        def label(aid, cid):
+            return cx.area_label(aid) if aid else (cid or "?").removeprefix("c-")
+
+        deps = sorted(deps, key=lambda d: ("forbidden" not in d["flags"], -(d["importsAfter"] - d["importsBefore"]),
+                                           d["fromAreaId"] or "", d["toAreaId"] or ""))
+        out = []
+        for d in deps[:FLOWS_MAX]:
+            forbidden = "forbidden" in d["flags"]
+            flags = ", ".join(FLAG_PL.get(x, x) for x in d["flags"] if x != "forbidden")
+            arrow = f"{label(d['fromAreaId'], d['fromCityId'])} → {label(d['toAreaId'], d['toCityId'])}"
+            what = "zakazanym przez Ciebie" if forbidden else f"podejrzanym ({flags})"
+            mine = list(dict.fromkeys(x["from"] for x in d["examples"]))
+            n = d["importsAfter"] - d["importsBefore"]
+            new = "nowy " if d["status"] == "added" else ""
+            out.append(self._event(
+                number, "flagged-flow", "bad" if forbidden else "warn", f"Zmiana w {what} przepływie",
+                f"Zmiana dodaje {_count(n, 'import', 'importy', 'importów')} w {new}przepływie {arrow}, który po niej "
+                f"jest {what} ({_count(d['importsAfter'], 'import', 'importy', 'importów')}): {_more(mine)}.",
+                mine, [f"flow {arrow}" + (f" ({flags})" if flags else "")] + mine,
+                key=d["flowId"] or short_hash(f"{d['fromAreaId'] or d['fromCityId']}>{d['toAreaId'] or d['toCityId']}")))
         return out
 
     # -- indexes ---------------------------------------------------------------------------------------------------

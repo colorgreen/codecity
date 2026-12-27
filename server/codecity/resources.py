@@ -364,7 +364,8 @@ def aggregate(files: dict[str, dict], buildings: list[str], city_of: dict[str, s
               hash_fn) -> list[dict]:
     """Resources (without geometry) of every island. `files`: analysed facts by path (data-only files included: they
     may hold URL constants); `buildings`: the building paths; `entities`: entity shapes with `_r`/`_w` sets of
-    paths. Readers / writers / users / evidence are paths here (the world maps them to building ids)."""
+    paths. Readers / writers / users / evidence are paths here (the world maps them to building ids); `places` counts the
+    places in the code per path and direction (read / write) for `World.traffic`."""
     urls: dict[str, dict[str, list[str]]] = {}
     for path, f in files.items():
         for name, hosts in ((f.get("res") or {}).get("urls") or {}).items():
@@ -372,12 +373,15 @@ def aggregate(files: dict[str, dict], buildings: list[str], city_of: dict[str, s
     groups: dict[tuple[str, str, str], dict] = {}
 
     def hit(city, kind, key, path, d, line, what, tech=None):
-        g = groups.setdefault((city, kind, key), {"r": set(), "w": set(), "u": set(), "ev": [], "tech": {}})
+        g = groups.setdefault((city, kind, key), {"r": set(), "w": set(), "u": set(), "ev": [], "tech": {},
+                                                   "rn": {}, "wn": {}})
         g["u"].add(path)
         if d == "r":
             g["r"].add(path)
+            g["rn"][path] = g["rn"].get(path, 0) + 1
         elif d == "w":
             g["w"].add(path)
+            g["wn"][path] = g["wn"].get(path, 0) + 1
         if len(g["ev"]) < 4 * MAX_EVIDENCE:
             g["ev"].append((path, line, what))
         if tech:
@@ -434,9 +438,12 @@ def aggregate(files: dict[str, dict], buildings: list[str], city_of: dict[str, s
         for k in named[KEEP_EXTERNAL:]:
             g = groups.pop(k)
             o = groups.setdefault((city, "external", OTHER), {"r": set(), "w": set(), "u": set(), "ev": [],
-                                                              "tech": {}})
+                                                              "tech": {}, "rn": {}, "wn": {}})
             for x in ("r", "w", "u"):
                 o[x] |= g[x]
+            for x in ("rn", "wn"):
+                for pth, n in g[x].items():
+                    o[x][pth] = o[x].get(pth, 0) + n
             o["ev"] += g["ev"]
     out = []
     for (city, kind, key), g in sorted(groups.items()):
@@ -463,6 +470,7 @@ def aggregate(files: dict[str, dict], buildings: list[str], city_of: dict[str, s
         ev = list(first.values()) + [e for e in ev if first[e[0]] is not e]
         out.append({"id": "res-" + hash_fn(f"{city}:{kind}:{key}"), "city": city, "kind": kind, "name": name,
                     "tech": tech, "readers": sorted(g["r"]), "writers": sorted(g["w"]), "users": sorted(g["u"]),
+                    "places": {"r": dict(sorted(g["rn"].items())), "w": dict(sorted(g["wn"].items()))},
                     "evidence": ev[:MAX_EVIDENCE],
                     "shapes": sorted(e["id"] for e in entities if (e["_r"] | e["_w"]) & g["u"]) if kind == "database"
                     else []})

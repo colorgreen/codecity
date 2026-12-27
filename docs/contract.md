@@ -199,7 +199,8 @@ World {
   network:   {nodes: [Node], segments: [Segment]}, flows: [Flow],
   terrain:   {islands: [Island], river: River, bridges: [Bridge]},
   resources: [Resource], traffic: [Traffic],
-  stats: {files, nloc, functions, endpoints, shapes, entities, routes, overCc}
+  stats: {files, nloc, functions, endpoints, shapes, entities, routes, overCc,
+         roads: {lengthByLevel: {avenue, lane, drive, bridge, ferry}, meanDetour: number|null}}   // metres; see Planning
 }
 City      {id, name, role: "backend"|"frontend"|"infra"|"other", stack, rect, stats: {buildings, nloc}}   // rect = bounding box of the built-up ground
 Resource  {id, cityId, kind: "database"|"files"|"cache"|"queue"|"mail"|"external"|"storage",
@@ -387,9 +388,15 @@ PlanChanges {
 Dependencies are compared between areas (the deepest pair of sibling areas, as flows are), from the imports of the
 changed files before and after the PR. For `friday` PRs both sides are read with read-only git plumbing when the base
 and head commits exist in the clone (never fetched); otherwise `basis` is `unavailable` with a note. A scenario may
-author `plan` inputs (`imports: [{from, to, status}]`, `endpoints`, `resources`), which the server resolves and routes.
+author `plan` inputs (`imports: [{from, to, status}]`, `endpoints: [{status, method, path, file, request?, response?}]`,
+`resources: [{status, kind | name, file}]`, paths at the head), which the server resolves and routes.
 A dependency the PR adds is flagged when it creates a mutual import, closes a cycle, runs upward, crosses islands, or
-breaks a flow rule of the land-use plan (`forbidden`).
+breaks a flow rule of the land-use plan (`forbidden`); the flags are those of its flow after the PR, only on
+dependencies that gain imports (one that loses imports has none). An added endpoint whose router already has a gate
+joins it (`gateId`, `bridgeId`; a scenario endpoint joins the handler file's gate sharing at least two leading path
+segments); on a new router it forms a new gate: `gateId` and `bridgeId` are null and the client draws it at
+`buildingId` (null for a new file). A file the world does not know counts in the area of its directory. The agent's
+`flagged-flow` observation of a turn whose plan was computed names exactly the flagged dependencies that gain imports.
 
 Rules of the turn (enforced by the server). At most `budget.crews` events may be set to `fix` (default 3, configurable).
 `phase` moves `build → inspect → result → accepted`; moving to `result` requires a decision for every event whose

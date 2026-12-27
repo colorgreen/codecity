@@ -6,22 +6,31 @@ cell is free when it keeps AREA_CLEAR from every top-level area rectangle and CO
 the 1-Lipschitz coast field). Its cost per metre prefers the middle of the gaps: 1 + MID_W (1 - c/MID_D)^2 with c the
 clearance above the minimum, plus the same term for the coast.
 
-Routing. Demands (port, port, weight) are routed one after another, heaviest first, by A* (Hart, Nilsson, Raphael
-1968; heuristic HEUR x the straight-line distance) on a cost that discounts grid edges already used by earlier
-demands (REUSE) and penalises cells within NEAR of a road that are not on it (NEAR_W): calls sharing a direction
-follow one road instead of running side by side. This is edge bundling by routing on a mesh of the free space as in
-"Winding Roads" (Lambert, Bourqui, Auber, EuroVis 2010), with a sequential, heaviest-first order like the ordered
-bundles of Pupyrev, Nachmanson, Kaufmann ("Improving layered graph layouts with edge bundling", GD 2010) — cited
-from memory. Two roads never cross diagonally between grid cells (the opposite diagonal of a used diagonal edge is
-closed), so roads cross or join only in shared cells. Ports no demand reached are connected to the nearest road,
-and separate road networks of one island are joined by their cheapest connection, so every area is connected.
+Planning, for the shortest total length of road that still serves the traffic (contract "Planning"):
+1. Tree. An approximately minimal Steiner tree over the ports' mesh cells by the shortest-path heuristic of Takahashi
+   and Matsuyama ("An approximate solution for the Steiner problem in graphs", Math. Japonica 1980, cited from
+   memory): starting at the port with the most traffic, the cheapest mesh path from the tree to the nearest port not
+   yet on it (multi-source Dijkstra) is added until every port is reached. The search cost is the mesh cost above
+   with edges already built at REUSE and cells within NEAR of a road (not on it) at NEAR_W, so new branches join
+   the tree instead of running beside it.
+2. Shortcuts. For each demand (port, port, weight = imports and calls), heaviest first: its distance over the roads
+   built so far is compared with its own best mesh path P (A* with an admissible straight-line heuristic, Hart,
+   Nilsson, Raphael 1968); P is built when weight x (network distance - |P|) > ROAD_PRICE x the metres of P not yet
+   built. This is the cost-versus-efficiency trade-off of optimal network design (Gastner & Newman, "Shape and
+   efficiency in spatial distribution networks", J. Stat. Mech. 2006, cited from memory); ROAD_PRICE was tuned on
+   both real projects (KSeF and Friday) for the shortest avenues without a longer mean detour.
+Two roads never cross diagonally between grid cells (the opposite diagonal of a used diagonal edge is closed), so
+roads cross or join only in shared cells; separate road networks of one island (a port the tree could not reach
+first) are joined by their cheapest connection.
 
 Roads. The union of the used grid edges is a graph; its nodes are the ports and the cells of degree other than two
 (junctions closer than MERGE_JUNCTIONS are merged); the chains between nodes are the roads. Unused edges are simply
-never part of it. Each chain is simplified by Douglas-Peucker (Douglas, Peucker 1973; tolerance DP_TOL) that accepts
-a chord only when it keeps the clearances and stays clear of the other roads, then smoothed with circular fillets
+never part of it. Each chain is pulled taut (string pulling: the farthest later vertex whose chord keeps the
+clearances and stays clear of the other roads), then smoothed with circular fillets
 (radius up to FILLET_MAX, at least FILLET_MIN where the legs allow it; vertices whose fillet would be smaller are
-dropped when the chord is clear) and re-checked: a fillet that would break a clearance is made smaller.
+dropped when the chord is clear) and re-checked: a fillet that would break a clearance is made smaller. Where the
+taut line leaves a corner that cannot be rounded to FILLET_MIN (a tight leg next to a junction), the chain is
+simplified by Douglas-Peucker instead (Douglas, Peucker 1973; tolerance DP_TOL), which keeps more room.
 """
 from __future__ import annotations
 
@@ -38,6 +47,7 @@ COAST_SLACK = 1.6         # the published outline is a decimated contour: keep t
 MID_D = 6.0
 MID_W = 2.5
 COAST_W = 0.4
+ROAD_PRICE = 24.0         # a shortcut is built when traffic x saved metres > ROAD_PRICE x its new metres
 REUSE = 0.35              # cost factor of a grid edge already used by a road
 NEAR = 5.0                # contract: parallel roads do not run closer than 5: they merge instead
 NEAR_W = 1.8
@@ -102,6 +112,7 @@ class Router:
                 m += COAST_W * t * t
             self.cost[k] = m
         self.used: dict[tuple[int, int], int] = {}         # grid edge -> number of demands on it
+        self.reuse = REUSE
         self.road: set[int] = set()
         self.near: set[int] = set()
         self.closed: set[tuple[int, int]] = set()           # diagonals crossing a used diagonal
@@ -126,7 +137,7 @@ class Router:
         c = ln * self.fl.h * (self.cost[k] + self.cost[m]) * 0.5
         e = (k, m) if k < m else (m, k)
         if e in self.used:
-            return c * REUSE
+            return c * self.reuse
         if m in self.near and m not in self.road:
             return c * NEAR_W
         return c
@@ -158,13 +169,13 @@ class Router:
                 return best
         return None
 
-    def astar(self, src: int, dst: set[int]) -> list[int] | None:
+    def astar(self, src: int, dst: set[int], heur_w: float = HEUR) -> list[int] | None:
         fl = self.fl
         if src in dst:
             return [src]
         tx = [fl.xy(t) for t in dst]
         single = len(tx) == 1
-        hw = HEUR * fl.h / fl.h
+        hw = heur_w
 
         def heur(k):
             x, z = fl.xy(k)
@@ -247,22 +258,40 @@ def plan(fl: Field, ports: list[Port], demands: list[tuple[str, str, float]]) ->
     order = sorted((d for d in demands if d[0] in by_key and d[1] in by_key and by_key[d[0]].cell >= 0 and
                     by_key[d[1]].cell >= 0 and by_key[d[0]].cell != by_key[d[1]].cell),
                    key=lambda d: (-d[2], d[0], d[1]))
-    for a, b, _w in order:
-        path = rt.astar(by_key[a].cell, {by_key[b].cell})
-        if path:
-            rt.commit(path)
-    # connect what no demand reached, then join separate networks
-    for p in sorted(live, key=lambda p: p.key):
-        if p.cell in rt.road:
+    # 1. an approximately minimal Steiner tree over the terminals (Takahashi-Matsuyama 1980)
+    weight: dict[int, float] = {}
+    for a, b, w in order:
+        for k in (a, b):
+            weight[by_key[k].cell] = weight.get(by_key[k].cell, 0.0) + w
+    terms = sorted({p.cell for p in live}, key=lambda c: (-weight.get(c, 0.0), c))
+    rt.road.add(terms[0])
+    tree = {terms[0]}
+    left = set(terms[1:])
+    while left:
+        path = _cheapest_link(rt, tree, left)
+        if not path:
+            out.unreached += sorted(p.key for p in live if p.cell in left)
+            break
+        rt.commit(path)
+        tree.update(path)
+        left -= tree
+    # 2. shortcuts where traffic x saved distance outweighs the added road (Gastner & Newman 2006)
+    for a, b, w in order:
+        ca, cb = by_key[a].cell, by_key[b].cell
+        if ca not in tree or cb not in tree:
             continue
-        if not rt.road:
-            rt.road.add(p.cell)
+        d_net = _net_dist(rt, ca, cb)
+        (xa, za), (xb, zb) = fl.xy(ca), fl.xy(cb)
+        if w * (d_net - math.hypot(xb - xa, zb - za)) <= EPS:
+            continue                                       # nothing to save
+        rt.reuse = 1.0                                     # the best line for this demand alone (cost >= length:
+        path = rt.astar(ca, {cb}, 1.0)                     # the straight distance is an admissible heuristic)
+        rt.reuse = REUSE
+        if not path or len(path) < 2:
             continue
-        path = rt.astar(p.cell, set(rt.road))
-        if path:
+        d_p, added = _path_len(rt, path)
+        if w * (d_net - d_p) > ROAD_PRICE * added + EPS:
             rt.commit(path)
-        else:
-            out.unreached.append(p.key)
     while True:
         comps = _components(_roads_graph(rt.used), rt.road)
         if len(comps) <= 1:
@@ -293,6 +322,38 @@ def plan(fl: Field, ports: list[Port], demands: list[tuple[str, str, float]]) ->
             out.stubs.append((p.key, p.cell, [(p.x, p.z), (qx, qz)]))
             out.nodes.setdefault(p.cell, (qx, qz))
     return out
+
+
+def _net_dist(rt: Router, a: int, b: int) -> float:
+    """Length of the shortest path from cell a to cell b over the roads built so far (inf when not connected)."""
+    adj = _roads_graph(rt.used)
+    h, nx = rt.fl.h, rt.fl.nx
+    g = {a: 0.0}
+    heap = [(0.0, a)]
+    while heap:
+        d, k = heapq.heappop(heap)
+        if k == b:
+            return d
+        if d > g.get(k, math.inf) + EPS:
+            continue
+        for m in adj.get(k, ()):
+            nd = d + h * (1.4142135623730951 if k % nx != m % nx and k // nx != m // nx else 1.0)
+            if nd < g.get(m, math.inf) - EPS:
+                g[m] = nd
+                heapq.heappush(heap, (nd, m))
+    return math.inf
+
+
+def _path_len(rt: Router, path: list[int]) -> tuple[float, float]:
+    """(length, length not yet on a road) of a mesh path."""
+    nx, h = rt.fl.nx, rt.fl.h
+    total = new = 0.0
+    for a, b in zip(path, path[1:]):
+        ln = h * (1.4142135623730951 if a % nx != b % nx and a // nx != b // nx else 1.0)
+        total += ln
+        if ((a, b) if a < b else (b, a)) not in rt.used:
+            new += ln
+    return total, new
 
 
 def _components(adj: dict[int, list[int]], cells: set[int]) -> list[set[int]]:
@@ -369,9 +430,9 @@ def _extract(rt: Router, port_cells: set[int], out: Plan, port_end: dict[int, Po
         return k
 
     for a, b, cells in chains:
-        if a != b and (len(cells) - 1) * fl.h <= MERGE_JUNCTIONS and not (a in port_cells and b in port_cells):
+        if a != b and (len(cells) - 1) * fl.h <= MERGE_JUNCTIONS:
             ra, rb = find(a), find(b)
-            if ra != rb:
+            if ra != rb and not (ra in port_cells and rb in port_cells):     # two ports never merge
                 # keep a port, else the cell of higher degree, else the smaller index
                 key = lambda c: (c not in port_cells, -len(adj[c]), c)  # noqa: E731
                 keep, drop = (ra, rb) if key(ra) <= key(rb) else (rb, ra)
@@ -403,7 +464,7 @@ def _extract(rt: Router, port_cells: set[int], out: Plan, port_end: dict[int, Po
             mid = len(pts) // 2
             out.nodes[-(idx + 1)] = pts[mid]
             for part_a, part_b, sub in ((ra, -(idx + 1), pts[:mid + 1]), (-(idx + 1), rb, pts[mid:])):
-                poly = _smooth(rt, _simplify(rt, sub, idx, owner), idx, owner, out)
+                poly = _pull(rt, sub, idx, owner, out)
                 out.roads.append((part_a, part_b, poly))
             continue
         ka, kb, ex = ra, rb, []
@@ -417,7 +478,7 @@ def _extract(rt: Router, port_cells: set[int], out: Plan, port_end: dict[int, Po
             else:
                 pts, kb = pts + [(p.x, p.z)], "p:" + p.key
             ex.append((p.x, p.z, p.exempt))
-        poly = _smooth(rt, _simplify(rt, pts, idx, owner, ex), idx, owner, out, ex)
+        poly = _pull(rt, pts, idx, owner, out, ex)
         out.roads.append((ka, kb, poly))
 
 
@@ -471,6 +532,57 @@ def _clear(rt: Router, ax, az, bx, bz, me: int, owner: dict[int, int], ends, ex=
             if o is not None and o != me:
                 return False
     return True
+
+
+def _pull(rt: Router, pts, me, owner, out: Plan, ex=()):
+    """The chain pulled taut and smoothed; where the taut line leaves a corner its fillet cannot round to FILLET_MIN
+    (a tight leg next to a junction), the Douglas-Peucker line (which keeps more room) is used instead."""
+    probe = Plan()
+    poly = _smooth(rt, _taut(rt, pts, me, owner, ex), me, owner, probe, ex)
+    if probe.sharp:
+        alt = Plan()
+        poly2 = _smooth(rt, _simplify(rt, pts, me, owner, ex), me, owner, alt, ex)
+        if alt.sharp < probe.sharp:
+            poly, probe = poly2, alt
+    out.sharp += probe.sharp
+    return poly
+
+
+def _taut(rt: Router, pts, me, owner, ex=()):
+    """Pull a chain taut (string pulling): from each kept vertex jump to the farthest later vertex whose chord keeps
+    the clearances (`_clear`), probed in growing steps and then halved back; the kept vertices are where the string
+    touches an obstacle."""
+    ends = (pts[0], pts[-1])
+    n = len(pts)
+
+    def vis(i, k):
+        return _clear(rt, *pts[i], *pts[k], me, owner, ends, ex)
+
+    out = [pts[0]]
+    i = 0
+    while i < n - 1:
+        if vis(i, n - 1):
+            out.append(pts[-1])
+            break
+        good, step, k = i + 1, 1, i + 2
+        bad = n - 1
+        while k < n - 1:
+            if vis(i, k):
+                good = k
+                step *= 2
+                k = good + step
+            else:
+                bad = k
+                break
+        while bad - good > 1:
+            m = (good + bad) // 2
+            if vis(i, m):
+                good = m
+            else:
+                bad = m
+        out.append(pts[good])
+        i = good
+    return out
 
 
 def _simplify(rt: Router, pts, me, owner, ex=()):

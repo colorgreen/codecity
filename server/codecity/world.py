@@ -25,7 +25,7 @@ from .network import FerryIn, Network, Path, BridgeIn
 from .terrain import bridge_geo, make_field, outline, strip_rect
 from .store import Store
 
-WORLD_VERSION = 7          # format of the served world (part of its ETag); bump when the world changes for one sha
+WORLD_VERSION = 8          # format of the served world (part of its ETag); bump when the world changes for one sha
 RIVER_RUN_OUT = 120.0      # the published river reaches at least this far beyond the land on both sides
 CC_LIMIT = 10
 SIZE_LIMIT = 400
@@ -359,6 +359,29 @@ class BuiltWorld:
                 st["segments"] = Network.seg_ids(p, self.seg_of)
             out.append(st)
         return out
+
+
+def _plen(pts) -> float:
+    return sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(pts, pts[1:]))
+
+
+def road_stats(network: dict, routes: list[dict], flows: list[dict]) -> dict:
+    """`World.stats.roads`: total length per level, and meanDetour = traffic-weighted network distance over
+    straight-line distance (routes weigh 1 each, flows between areas their imports + calls)."""
+    length = {k: 0.0 for k in ("avenue", "lane", "drive", "bridge", "ferry")}
+    for sg in network["segments"]:
+        length[sg["level"]] = length.get(sg["level"], 0.0) + _plen(sg["points"])
+    num = den = 0.0
+    for w, pts in [(1.0, r["points"]) for r in routes] + \
+            [(float(f["imports"] + f["calls"]), f["points"]) for f in flows if f["fromAreaId"] is not None]:
+        if len(pts) < 2:
+            continue
+        d = math.hypot(pts[-1][0] - pts[0][0], pts[-1][1] - pts[0][1])
+        if d > 1.0 and w > 0:
+            num += w * _plen(pts)
+            den += w * d
+    return {"lengthByLevel": {k: round(v, 1) for k, v in length.items()},
+            "meanDetour": round(num / den, 3) if den else None}
 
 
 # A file of shape definitions is data-only while the code outside its shape classes (module-level statements, functions
@@ -864,7 +887,9 @@ class WorldBuilder:
                       ferries,
                       {c: [(a, b2, w) for (a, b2), w in sorted(dd.items())] for c, dd in demand.items()},
                       plan_cache=cache.setdefault("plans", {}),
-                      resources=[(r["id"], "c-" + r["city"], res_rect[r["id"]], res_target[r["id"]]) for r in res_live])
+                      resources=[(r["id"], "c-" + r["city"], res_rect[r["id"]], res_target[r["id"]]) for r in res_live],
+                      lane_demands=[(r["from"], r["to"], 1.0) for r in roads] +
+                      [(x, None, 1.0) for r in routes_raw for x in (r["fromBuildingId"], r["toBuildingId"])])
         load_r: dict[int, int] = {}
         load_i: dict[int, int] = {}
         used: set[int] = set()
@@ -933,6 +958,48 @@ class WorldBuilder:
                 link_paths[(r["id"], d)] = lp
                 if lp is not None:
                     used.update(lp.segs)
+        # traffic (docs/contract.md, "Two maps of one town"): requests and responses over the bridges, writes to and
+        # reads from resources, only in a direction the code shows; counts are places in the code
+        shape_kind = {sh["id"]: sh["kind"] for sh in s.shapes}
+        tgroups: dict[tuple, dict] = {}
+        for r in routes:
+            dc, dh = district.get(r["fromBuildingId"]), district.get(r["toBuildingId"])
+            if dc is None or dh is None or dc == dh:
+                continue
+            brid = bridge_of_gate.get(r["gateId"])
+            g = tgroups.setdefault((dc, dh, brid), {"n": 0, "req": set(), "resp": set(),
+                                                    "cc": bcity[r["fromBuildingId"]], "hc": bcity[r["toBuildingId"]]})
+            g["n"] += 1
+            if r["cargo"].get("request"):
+                g["req"].add(r["cargo"]["request"])
+            if r["cargo"].get("response"):
+                g["resp"].add(r["cargo"]["response"])
+        traffic_raw = []        # (kind, from area, to area, resource, bridge, from city, to city, count, cargo, path)
+        for (dc, dh, brid), g in sorted(tgroups.items(), key=lambda kv: (kv[0][0], kv[0][1], kv[0][2] or "")):
+            tp = net.path(("area", dc), ("area", dh), via=brid)
+            if tp is None:
+                continue
+            used.update(tp.segs)
+            back = Path(tp.nodes[::-1], tp.segs[::-1])
+            traffic_raw.append(("request", dc, dh, None, brid, g["cc"], g["hc"], g["n"], sorted(g["req"]), tp))
+            traffic_raw.append(("response", dh, dc, None, brid, g["hc"], g["cc"], g["n"], sorted(g["resp"]), back))
+        ents = [sh for sh in s.shapes if sh["kind"] == "entity"]
+        for r in res_live:
+            places = r.get("places") or {"r": {}, "w": {}}
+            for d in sorted(res_users.get(r["id"], {})):
+                lp = link_paths.get((r["id"], d))
+                if lp is None:
+                    continue
+                paths_d = {path_by_id[b_id] for b_id in res_users[r["id"]][d]}
+                cid = "c-" + r["city"]
+                for kind, dk, ek in (("write", "w", "_w"), ("read", "r", "_r")):
+                    n = sum(places[dk].get(x, 0) for x in paths_d)
+                    if n <= 0:
+                        continue
+                    cargo = sorted(e["id"] for e in ents if e[ek] & paths_d) if r["kind"] == "database" else []
+                    tp = lp if kind == "write" else Path(lp.nodes[::-1], lp.segs[::-1])
+                    traffic_raw.append((kind, d if kind == "write" else None, None if kind == "write" else d,
+                                        r["id"], None, cid, cid, n, cargo, tp))
         used |= net.skeleton()
         keep = set(net.entrance.values()) | set(net.gate_node.values()) | set(net.head_node.values()) | \
             set(net.landing.values()) | set(net.resource.values())
@@ -945,6 +1012,13 @@ class WorldBuilder:
                 f["points"] = net.points(shown, seg_of)
                 f["segments"] = Network.seg_ids(Path([], segs), seg_of)
         smells += tangles
+        traffic = []
+        for kind, fa, ta, rid, brid, fc, tc, n, cargo, tp in traffic_raw:
+            traffic.append({"id": "t-" + short_hash(f"{kind}:{fa}:{ta}:{rid}:{brid}"), "kind": kind,
+                            "fromAreaId": fa, "toAreaId": ta, "resourceId": rid, "bridgeId": brid,
+                            "fromCityId": fc, "toCityId": tc, "count": n,
+                            "cargo": [c for c in cargo if c in shape_kind], "points": net.points(tp, seg_of),
+                            "segments": Network.seg_ids(tp, seg_of), "measured": None})
 
         # ---- gates and bridges
         gates_out, bridges_out = [], []
@@ -1047,11 +1121,12 @@ class WorldBuilder:
                         "scannedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(sc.scanned_at))},
             "bounds": bounds, "cities": cities_out, "areas": areas_out, "buildings": buildings,
             "gates": gates_out, "shapes": shapes_out, "roads": roads, "routes": routes, "smells": smells,
-            "network": network, "flows": flows, "terrain": terrain, "resources": resources_out,
+            "network": network, "flows": flows, "terrain": terrain, "resources": resources_out, "traffic": traffic,
             "stats": {"files": len(buildings), "nloc": sum(b["nloc"] for b in buildings), "functions": len(all_funcs),
                       "endpoints": sum(len(g["endpoints"]) for g in gates_out), "shapes": len(shapes_out),
                       "entities": sum(1 for x in shapes_out if x["kind"] == "entity"),
-                      "routes": len(routes), "overCc": sum(1 for x in all_funcs if x["cc"] > CC_LIMIT)},
+                      "routes": len(routes), "overCc": sum(1 for x in all_funcs if x["cc"] > CC_LIMIT),
+                      "roads": road_stats(network, routes, flows)},
         }
         raw = json.dumps(world, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         by_file: dict[str, list[str]] = {}

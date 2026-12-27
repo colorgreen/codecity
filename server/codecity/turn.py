@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 import threading
 
-from . import scenarios
+from . import planchanges, scenarios
 from .insights import InsightsService
 from .sites import plan_sites
 from .gitrepo import Change, GitError, GitRepo
@@ -62,6 +62,7 @@ class TurnService:
         self.owner = InsightsService(store, worlds, friday_db, self.has_friday)   # the app shares its own (cache)
         self._changes: dict[tuple, list[Change]] = {}
         self._pr_commits: dict[tuple, dict[int, str]] = {}
+        self._plans: dict[tuple, dict | str] = {}         # diff inputs of a friday PR, or the note why there are none
         self._lock = threading.Lock()
 
     # -- pr list ----------------------------------------------------------------------------------------------------
@@ -90,11 +91,14 @@ class TurnService:
         if raws:                    # observations only for the PRs that are returned (they need the diff)
             view = self.owner.agent_view(project)
             git = GitRepo(project.repo)
-            sha = self.worlds.get(project)[1].sha
+            built, sc, _ = self.worlds.get(project)
+            sha = sc.sha
             for p in out:
                 raw = raws.get(p["id"])
-                if view and raw:
-                    p["observations"] = len(view.observations(raw["number"], self._friday_changes(project, git, sha, raw)))
+                if view and raw:      # the plan only when a turn already computed it (else the file heuristic)
+                    ch = self._friday_changes(project, git, sha, raw)
+                    pl = self.plan_of(project, git, sc, built, raw, ch, cached_only=True)
+                    p["observations"] = len(view.observations(raw["number"], ch, pl))
         return out
 
     def pr_count(self, project) -> int:
@@ -119,6 +123,8 @@ class TurnService:
             events = [self._scenario_event(e, built) for e in s["events"]]
             # a hypothetical PR has exactly the events its author wrote: no smell events are mixed in
             agent = None
+            plan = planchanges.plan(built, project, s.get("plan") or {}, self.store.flow_rules(project.key),
+                                    "scenario", None, _site_kinds(steps))
         else:
             agent = None
             if not pr_id.isdigit() or not self.has_friday(project):
@@ -133,6 +139,7 @@ class TurnService:
             changes = self._friday_changes(project, git, sc.sha, raw)
             steps = build_steps(changes, built, project)
             plan_sites(steps, built, project)
+            plan = self.plan_of(project, git, sc, built, raw, changes, _site_kinds(steps))
             events = []
             if rv:
                 for i, f in enumerate(rv["findings"]):
@@ -143,14 +150,14 @@ class TurnService:
             events += self._smell_events(built, changed_ids, set(), changed_paths=changed_paths)
             view = self.owner.agent_view(project)
             if view:
-                obs = view.observations(raw["number"], changes)
+                obs = view.observations(raw["number"], changes, plan)
                 events += obs
                 agent = view.agent(raw["number"], obs)
                 pr.update(view.pr_fields(raw["number"], len(obs)))
         avg = self.friday.avg_fixup_cost(project.friday_repo) if self.has_friday(project) else None
         return self._with_state(project, pr_id, {"pr": pr, "review": review, "steps": steps, "events": events,
                                                  "budget": {"crews": self.conf.crews, "avgFixupUsd": avg},
-                                                 "agent": agent})
+                                                 "agent": agent, "plan": plan})
 
     def _with_state(self, project, pr_id, t: dict) -> dict:
         ids = {e["id"] for e in t["events"] if not _observation(e)}
@@ -212,25 +219,45 @@ class TurnService:
             return self.turn(project, pr_id)
 
     # -- changes ----------------------------------------------------------------------------------------------------
+    def _commits(self, project, git: GitRepo, ref_sha: str, pr: dict) -> tuple[str, str] | None:
+        def pr_commits():
+            ck = (project.key, ref_sha)
+            if ck not in self._pr_commits:
+                self._pr_commits[ck] = git.pr_commits(ref_sha)
+            return self._pr_commits[ck]
+        return planchanges.commits(git, ref_sha, pr, pr_commits)
+
+    def plan_of(self, project, git: GitRepo, sc, built: BuiltWorld, pr: dict, changes: list[Change],
+                kinds: dict[str, str] | None = None, cached_only: bool = False) -> dict | None:
+        """`Turn.plan` of a friday PR. The diff of the two commits is cached per (PR, head sha, scanned ref); the plan
+        is assembled from it each time (flow rules may change). None when `cached_only` and nothing is cached."""
+        key = (project.key, pr["number"], pr.get("headSha"), sc.sha)
+        if key not in self._plans:
+            if cached_only:
+                return None
+            bh = self._commits(project, git, sc.sha, pr)
+            if bh is None or not changes or any(c.status == "unknown" for c in changes):
+                got = planchanges.NOTE_NO_COMMITS if bh is None else planchanges.NOTE_NO_FILES
+            else:
+                try:
+                    got = planchanges.diff_inputs(project, self.store, git, bh[0], bh[1], changes, sc)
+                except GitError:
+                    got = planchanges.NOTE_NO_COMMITS
+            self._plans[key] = got
+        got = self._plans[key]
+        if isinstance(got, str):
+            return planchanges.empty("unavailable", got)
+        return planchanges.plan(built, project, got, self.store.flow_rules(project.key), "diff", None, kinds)
+
     def _friday_changes(self, project, git: GitRepo, ref_sha: str, pr: dict) -> list[Change]:
         key = (project.key, pr["number"], pr.get("headSha"), ref_sha)
         if key in self._changes:
             return self._changes[key]
         changes = None
-        head = pr.get("headSha")
         try:
-            if head and git.has_commit(head):
-                base = git.merge_base(ref_sha, head)
-                if base and base != head:
-                    changes = git.diff(base, head)
-            if changes is None:
-                ck = (project.key, ref_sha)
-                if ck not in self._pr_commits:
-                    self._pr_commits[ck] = git.pr_commits(ref_sha)
-                commit = self._pr_commits[ck].get(pr["number"])
-                parent = git.first_parent(commit) if commit else None
-                if commit and parent:
-                    changes = git.diff(parent, commit)
+            bh = self._commits(project, git, ref_sha, pr)
+            if bh is not None:
+                changes = git.diff(*bh)
         except GitError:
             changes = None
         if changes is None:
@@ -322,6 +349,11 @@ class TurnService:
                         "cityId": built.details[bid]["cityId"] if bid else built.city_of_file.get(path),
                         "shapeIds": list(built.shapes_by_file.get(path, [])), "verdict": None, "evidence": None})
         return out
+
+
+def _site_kinds(steps: list[dict]) -> dict[str, str]:
+    """Estimated kinds of the changed files with no building (from their sites)."""
+    return {c["path"]: c["site"]["kind"] for st in steps for c in st["changes"] if c.get("site")}
 
 
 def _observation(e: dict) -> bool:

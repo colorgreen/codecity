@@ -1,7 +1,8 @@
 """Hypothetical pull requests from `local/scenarios/<project key>/*.json`: `{pr, steps?, events}` (contract shapes).
 
 Optional extra in `pr`: `changes: [{path, status?, from?, additions?, deletions?}]` (`from` = old path of a rename); without `steps` the steps are derived
-from `pr.changes`, or else from the files named by the events."""
+from `pr.changes`, or else from the files named by the events. Optional top-level `plan`: authored plan inputs
+`{imports: [{from, to, status}], endpoints: [...], resources: [...]}` resolved by `planchanges.from_scenario`."""
 from __future__ import annotations
 
 import json
@@ -33,7 +34,8 @@ def load(scenarios_dir: Path, project: str) -> list[dict]:
                 e = dict(e)
                 e["id"] = _sid(e.get("id"), f"{f.stem}-{i}")
                 events.append(e)
-        out.append({"pr": pr, "steps": data.get("steps"), "events": events, "file": f.name})
+        out.append({"pr": pr, "steps": data.get("steps"), "events": events, "file": f.name,
+                    "plan": data.get("plan") if isinstance(data.get("plan"), dict) else None})
     return out
 
 

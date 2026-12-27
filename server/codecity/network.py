@@ -8,13 +8,17 @@ path inside one box.
   centre lines of the free ground: a ring at half the border gap inside the border and, for every obstacle side, the
   centre line of the gap to the nearest obstacle facing it; lines closer than LANE_MERGE are merged (ring lines
   win), every line is cut where it would come closer than CLEAR to an obstacle, nodes stand at every crossing, only
-  the connected part holding most nodes is kept. A child area's entrance is a node on its border with a stub out to
-  the parent's nearest line and a stub in to its own ring lane; a building's door is a node on its footprint with a
-  drive to the nearest lane (the side facing its area's entrance).
+  the connected part holding most nodes is kept. Of this grid only a tree reaching the area's terminals (its
+  entrance, its child areas' entrances, its doors) is kept, Takahashi-Matsuyama from the entrance with turn costs;
+  a loop is closed only for the area's traffic (imports through it, trips to its entrance) where the tree makes a
+  trip LOOP_SAVE longer and weight x saving exceeds LANE_PRICE x the added lane (Gastner & Newman 2006). A child
+  area's entrance is a node on its border with a stub out to the parent's nearest line and a stub in to its own ring
+  lane; a building's door is a node on its footprint with a drive to the nearest lane (the side facing its area's
+  entrance).
 - On an island (avenues): the districts' entrances face the traffic of the district (the weighted centre of its
   partners and bridges) and their stubs reach the free ground; the avenues between entrances, gate nodes,
   bridgeheads, ferry landings and resources (a node on the footprint's border facing its users) are planned by
-  `roads.plan` (routing on a clearance mesh with bundling) from the traffic.
+  `roads.plan` (a Steiner tree on a clearance mesh plus the shortcuts the traffic pays for).
 - On the water: bridges (gate node to bridgehead, or a pier into the river) and ferries (landing to landing).
 
 Routing. Legs are Dijkstra searches over directed states (node, arriving segment) with a turn cost
@@ -46,6 +50,9 @@ LANE_MERGE = 3.0     # parallel lane lines of an area closer than this become on
 LANE_FILLET = 1.5
 TURN = 2.0           # cost of a right-angle turn, in metres of road
 BRIDGE_STUB = 11.0   # straight approach of a bridge (and its gate) before it joins the avenues
+LOOP_SAVE = 40.0     # a lane loop is closed only where it saves a terminal at least this long a way round
+LANE_PRICE = 2.0     # ... and weight x saving exceeds this x the length of lane it adds
+LOOP_ROUNDS = 12     # at most this many loops per area
 HAIRPIN = 40.0       # extra cost of a turn sharper than 120 degrees (allowed: a dead end may need it)
 EPS = 1e-6
 WATER = "water"      # box of bridges and ferries
@@ -182,7 +189,8 @@ class Network:
                  buildings: dict[str, tuple[str, str, Rect]], fields: dict[str, Field],
                  targets: dict[str, tuple[float, float]], bridges: list[BridgeIn], ferries: list[FerryIn],
                  demands: dict[str, list[tuple[str, str, float]]], plan_cache: dict | None = None,
-                 resources: list[tuple[str, str, Rect, tuple[float, float]]] | None = None):
+                 resources: list[tuple[str, str, Rect, tuple[float, float]]] | None = None,
+                 lane_demands: list[tuple[str, str | None, float]] | None = None):
         self.lock = threading.RLock()
         self.cities, self.areas, self.buildings, self.fields = cities, areas, buildings, fields
         self.xy: list[tuple[float, float]] = []
@@ -215,6 +223,7 @@ class Network:
         self._sp: dict[tuple[str, int], tuple[dict, dict]] = {}
         self._paths: dict[tuple, Path | None] = {}
         self.plan_cache = plan_cache if plan_cache is not None else {}
+        self.lane_demands = lane_demands or []
         self._build(targets, bridges, ferries, demands)
 
     # ------------------------------------------------------------------------------------------------- graph
@@ -299,6 +308,10 @@ class Network:
         for b in self.boxes.values():
             if b.level == "lane":
                 self._finalize(b)
+        box_demands = self._box_demands()
+        for b in self.boxes.values():
+            if b.level == "lane":
+                self._prune(b, kids.get(b.id, []), own.get(b.id, []), box_demands.get(b.id, {}))
         # bridges and piers
         for br in sorted(bridges, key=lambda b: b.id):
             g = br.geo
@@ -572,6 +585,169 @@ class Network:
                     prev = n
         box.hl = box.vl = []
         box.stubs = []
+
+    def _box_demands(self) -> dict[str, dict[tuple[int, int], float]]:
+        """Lane traffic per box: an import between two buildings runs in their lowest common box between the two
+        terminals there (a door, or the entrance of the child area on the way); a building with traffic leaving its
+        district (None) runs up every box to the entrance. {box: {(node, node): weight}}."""
+        out: dict[str, dict[tuple[int, int], float]] = {}
+
+        def chain(bid):
+            aid = self.buildings[bid][1]
+            return self._chain(aid) if aid in self.boxes else []
+
+        def add(box, na, nb, w):
+            if na is not None and nb is not None and na != nb:
+                k = (min(na, nb), max(na, nb))
+                dd = out.setdefault(box, {})
+                dd[k] = dd.get(k, 0.0) + w
+
+        for a, b, w in self.lane_demands:
+            if a not in self.buildings or (b is not None and b not in self.buildings):
+                continue
+            ca = chain(a)
+            if b is None:
+                cur = self.door.get(a)
+                for box in ca:
+                    if self.boxes[box].level != "lane":
+                        break
+                    add(box, cur, self.entrance.get(box), w)
+                    cur = self.entrance.get(box)
+                continue
+            cb = chain(b)
+            sb = set(cb)
+            lca = next((c for c in ca if c in sb), None)
+            if lca is None or self.boxes[lca].level != "lane":
+                continue
+            ia, ib = ca.index(lca), cb.index(lca)
+            ta = self.door.get(a) if ia == 0 else self.entrance.get(ca[ia - 1])
+            tb = self.door.get(b) if ib == 0 else self.entrance.get(cb[ib - 1])
+            add(lca, ta, tb, w)
+        return out
+
+    def _prune(self, box: _Box, kids: list[str], own: list[str], demands: dict[tuple[int, int], float]):
+        """Keep of the box's lane grid only a tree reaching its terminals (own entrance, child entrances, doors):
+        Takahashi-Matsuyama on the grid from the entrance, with TURN per right-angle turn so the tree runs straight.
+        Then close loops for the box's traffic (`_box_demands`, plus one trip from every terminal to the entrance) by
+        the Gastner-Newman trade-off: the shortest grid path of a demand is added where the tree makes it at least
+        LOOP_SAVE longer and weight x saved metres exceeds LANE_PRICE x the lane it adds (best first, LOOP_ROUNDS)."""
+        adj = self.adj.get(box.id)
+        if not adj:
+            return
+        terms = [self.entrance.get(a) for a in kids] + [self.door.get(b) for b in own]
+        terms = sorted({t for t in terms if t is not None and t in adj})
+        root = self.entrance.get(box.id)
+        if root not in adj:
+            if not terms:
+                return
+            root = terms[0]
+        keep: set[int] = set()
+        tree = {root}
+        left = set(terms) - tree
+        while left:
+            hit = self._tree_link(adj, tree, left)
+            if hit is None:
+                break
+            nodes, segs = hit
+            keep.update(segs)
+            tree.update(nodes)
+            left -= tree
+        want = dict(demands)
+        for t in terms:                                   # every terminal also travels to the entrance
+            k = (min(root, t), max(root, t))
+            want[k] = want.get(k, 0.0) + 1.0
+        full: dict[int, tuple[dict, dict]] = {}
+        mine: dict[int, dict] = {}                        # over the kept lanes; cleared when a loop is added
+
+        def gain(a, b, w):
+            if a not in full:
+                full[a] = self._dists(adj, a, None)
+            df = full[a][0].get(b, math.inf)
+            if df < math.inf and a not in mine:
+                mine[a] = self._dists(adj, a, keep)[0]
+            dt = mine[a].get(b, math.inf) if df < math.inf else math.inf
+            if df == math.inf or dt - df < LOOP_SAVE:
+                return 0.0, []
+            segs, n = [], b
+            while n != a:
+                pn, ps = full[a][1][n]
+                segs.append(ps)
+                n = pn
+            return w * (dt - df) - LANE_PRICE * sum(self.slen[x] for x in segs if x not in keep), segs
+
+        heap = []                                         # lazy greedy: gains only shrink as loops are added
+        for (a, b), w in sorted(want.items()):
+            g, _segs = gain(a, b, w)
+            if g > 0:
+                heap.append((-g, a, b, w))
+        heapq.heapify(heap)
+        added = 0
+        while heap and added < LOOP_ROUNDS:
+            _g, a, b, w = heapq.heappop(heap)
+            g, segs = gain(a, b, w)
+            if g <= 0:
+                continue
+            if heap and g < -heap[0][0] - EPS:
+                heapq.heappush(heap, (-g, a, b, w))
+                continue
+            keep.update(segs)
+            mine.clear()
+            added += 1
+        self.adj[box.id] = {n: [(m, x) for m, x in nb if x in keep] for n, nb in adj.items()}
+        self.adj[box.id] = {n: nb for n, nb in self.adj[box.id].items() if nb}
+
+    def _tree_link(self, adj, tree: set[int], goal: set[int]):
+        """Cheapest path (length + turn costs) from any tree node to any goal node: (nodes, segments)."""
+        dist = {n: 0.0 for n in tree}
+        prev: dict[int, tuple[int, int]] = {}
+        heap = [(0.0, n) for n in sorted(tree)]
+        heapq.heapify(heap)
+        done = set()
+        while heap:
+            d, n = heapq.heappop(heap)
+            if n in done:
+                continue
+            done.add(n)
+            if n in goal:
+                nodes, segs = [n], []
+                while n in prev:
+                    n, sg = prev[n]
+                    nodes.append(n)
+                    segs.append(sg)
+                return nodes, segs
+            din = self._dir_in(prev[n][1], n) if n in prev else None
+            for m, sg in adj.get(n, ()):
+                if m in done:
+                    continue
+                turn = 0.0
+                if din is not None:
+                    dout = self._dir_out(sg, n)
+                    turn = TURN * (1.0 - (din[0] * dout[0] + din[1] * dout[1]))
+                nd = d + self.slen[sg] + turn
+                if nd < dist.get(m, math.inf) - EPS:
+                    dist[m] = nd
+                    prev[m] = (n, sg)
+                    heapq.heappush(heap, (nd, m))
+        return None
+
+    def _dists(self, adj, src: int, only: set[int] | None):
+        """Lengths of the shortest paths from src over the box (restricted to the segments `only`): (dist, prev)."""
+        dist = {src: 0.0}
+        prev: dict[int, tuple[int, int]] = {}
+        heap = [(0.0, src)]
+        while heap:
+            d, n = heapq.heappop(heap)
+            if d > dist[n] + EPS:
+                continue
+            for m, sg in adj.get(n, ()):
+                if only is not None and sg not in only:
+                    continue
+                nd = d + self.slen[sg]
+                if nd < dist.get(m, math.inf) - EPS:
+                    dist[m] = nd
+                    prev[m] = (n, sg)
+                    heapq.heappush(heap, (nd, m))
+        return dist, prev
 
     # ----------------------------------------------------------------------------------------------- routing
     def _dir_out(self, s: int, n: int) -> tuple[float, float]:
@@ -953,7 +1129,12 @@ class Network:
         for s in p.segs:
             sid = seg_of.get(s)
             nxt = self.sb[s] if self.sa[s] == cur_node else self.sa[s]
-            if sid is not None and sid != last:
+            if sid is None:                   # a piece the world does not show (a plan of a PR): the fine piece
+                seq = [[round(x, 2), round(z, 2)] for x, z in (self.spts[s] if self.sa[s] == cur_node
+                                                              else self.spts[s][::-1])]
+                out += seq[1:] if out and out[-1] == seq[0] else seq
+                last = None
+            elif sid != last:
                 a_f, b_f, pts = self.wseg[sid]
                 seq = pts if cur_node == a_f else pts[::-1] if cur_node == b_f else None
                 if seq is None:               # entered in the middle (should not happen): fall back to the fine piece
