@@ -1,5 +1,5 @@
 // "Sterowanie": a small popover next to the view presets with the four camera direction toggles, what each drag
-// does right now, and "Przywróć domyślne". Toggles apply at once to the live controller and persist.
+// does right now, and "Przywróć domyślne". Toggles apply at once to the live controller and persist; touch ignores them.
 import type { App } from '../app/app';
 import { h } from './dom';
 import { FLIP_AXES, describeAxis, type FlipAxis } from '../camera/prefs';
@@ -9,7 +9,7 @@ const LABEL: Record<FlipAxis, string> = {
   rotH: 'Odwróć obrót w poziomie', rotV: 'Odwróć obrót w pionie',
   panH: 'Odwróć przesuwanie w poziomie', panV: 'Odwróć przesuwanie w pionie',
 };
-const GROUP: Record<FlipAxis, string> = { rotH: 'Obrót (lewy przycisk, jeden palec)', rotV: '', panH: 'Przesuwanie (prawy przycisk lub Shift)', panV: '' };
+const GROUP: Record<FlipAxis, string> = { rotH: 'Obrót (lewy przycisk)', rotV: '', panH: 'Przesuwanie (prawy przycisk lub Shift)', panV: '' };
 
 export class CameraSettings {
   button: HTMLButtonElement;
@@ -58,6 +58,7 @@ export class CameraSettings {
       h('div', { class: 'row-btns' },
         h('button', { class: 'btn small', type: 'button', disabled: !any, onclick: () => { input.resetFlips(); this.render(); } }, 'Przywróć domyślne'),
         h('span', { class: 'muted small' }, 'Zmiana działa od razu i zostaje zapamiętana.')),
-      h('p', { class: 'muted small' }, 'Kółko: zoom do kursora. Klawisze: W A S D przesuwanie, Q E obrót, R F pochylenie.'));
+      h('p', { class: 'muted small' }, 'Kółko: zoom do kursora. Klawisze: W A S D przesuwanie, Q E obrót, R F pochylenie.'),
+      h('p', { class: 'muted small' }, 'Przełączniki dotyczą myszy i klawiatury. Dotyk działa jak w mapach: jeden palec przesuwa, dwa palce przybliżają, obracają i pochylają.'));
   }
 }

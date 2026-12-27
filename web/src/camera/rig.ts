@@ -56,8 +56,8 @@ export class CameraRig {
     };
   }
 
-  /** Immediate change of both current and goal (direct manipulation). */
-  nudge(d: Partial<View>, relative = true): void {
+  /** Immediate change of both current and goal (direct manipulation); `rate` damps what is still pending. */
+  nudge(d: Partial<View>, relative = true, rate = 10): void {
     const apply = (v: View): View => this.clamp({
       tx: relative ? v.tx + (d.tx ?? 0) : d.tx ?? v.tx, tz: relative ? v.tz + (d.tz ?? 0) : d.tz ?? v.tz,
       r: relative ? v.r * (d.r ?? 1) : d.r ?? v.r, yaw: relative ? v.yaw + (d.yaw ?? 0) : d.yaw ?? v.yaw,
@@ -65,14 +65,14 @@ export class CameraRig {
     });
     this.cur = apply(this.cur);
     this.goal = apply(this.goal);
-    this.rate = 10;
+    this.rate = rate;
   }
 
-  /** Smooth change of the goal only (damped). */
-  push(d: Partial<View>): void {
+  /** Smooth change of the goal only (damped at `rate`, 1/s). */
+  push(d: Partial<View>, rate = 10): void {
     const g = this.goal;
     this.goal = this.clamp({ tx: g.tx + (d.tx ?? 0), tz: g.tz + (d.tz ?? 0), r: g.r * (d.r ?? 1), yaw: g.yaw + (d.yaw ?? 0), pitch: g.pitch + (d.pitch ?? 0) });
-    this.rate = 10;
+    this.rate = rate;
   }
 
   /** Zoom by factor keeping the ground point under the cursor fixed. */

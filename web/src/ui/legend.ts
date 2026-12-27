@@ -113,7 +113,7 @@ export class Legend {
         h('li', null, h('kbd', null, 'W A S D'), '/strzałki przesuwanie, ', h('kbd', null, 'Q E'), ' obrót, ', h('kbd', null, 'R F'), ' pochylenie, ', h('kbd', null, '+ −'), ' zoom'),
         h('li', null, h('kbd', null, 'Home'), ' cała kraina, ', h('kbd', null, 'Esc'), ' zamknij lub odznacz, ', h('kbd', null, '/'), ' szukaj'),
         h('li', null, 'Podwójne kliknięcie budynku: wejście do środka (prefabrykat); kierunki kamery: przycisk „Sterowanie”'),
-        h('li', null, 'Dotyk: jeden palec obrót, dwa palce przesuwanie i szczypanie'),
+        h('li', null, 'Dotyk: jeden palec przesuwa mapę; dwa palce: rozsunięcie przybliża, przesunięcie obraca i pochyla, skręt obraca'),
         h('li', null, h('kbd', null, '1'), '…', h('kbd', null, '9'), ' osiedla z rankingu, ', h('kbd', null, 'G'), ' lista „Gdzie patrzeć”'),
         h('li', null, h('kbd', null, 'O'), ' obchód (', h('kbd', null, '→'), '/', h('kbd', null, 'Spacja'), ' dalej, ', h('kbd', null, '←'), ' wstecz, ', h('kbd', null, 'U'), ' przydatne, ', h('kbd', null, 'N'), ' szum), ',
           h('kbd', null, 'M'), ' macierz, ', h('kbd', null, 'K'), ' kronika, ', h('kbd', null, '?'), ' pomoc, ', h('kbd', null, 'L'), ' legenda'),

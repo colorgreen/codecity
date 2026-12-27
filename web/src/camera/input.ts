@@ -1,6 +1,7 @@
 // Mouse, touch and keyboard input for the camera rig.
 import * as THREE from 'three';
 import type { CameraRig } from './rig';
+import { GLIDE_RATE, pairOf, pinchFactor, touchOrbit, touchPan, twistDelta, type Pair } from './touch';
 import { browserStore, dragRotation, effectivePan, effectiveRotate, keyRotation, panStep, readFlips, resetFlips, writeFlip, type CameraFlips, type FlipAxis, type PanInvert, type RotateInvert } from './prefs';
 
 export interface InputHooks {
@@ -18,11 +19,17 @@ export interface InputHooks {
 
 export class CameraInput {
   private pointers = new Map<number, { x: number; y: number }>();
-  private mode: 'none' | 'rotate' | 'pan' | 'touch' = 'none';
+  private mode: 'none' | 'rotate' | 'pan' = 'none';
+  /** touch pointers, separate from the mouse/pen path; 1 = pan the map, 2 = pinch/orbit/twist (camera/touch.ts) */
+  private touches = new Map<number, { x: number; y: number }>();
+  private tmode: 'none' | 'pan' | 'pair' | 'idle' = 'none';
+  private tlast = { x: 0, y: 0 };
+  /** touches that started on a map overlay (label, marker, sign): captured to the canvas only once they are no tap */
+  private onOverlay = new Set<number>();
+  private pair: Pair = { d: 0, a: 0, mx: 0, my: 0 };
   private grab: THREE.Vector3 | null = null;
-  private down = { x: 0, y: 0, t: 0, moved: false };
+  private down = { x: 0, y: 0, t: 0, moved: false, canvas: true };
   private keys = new Set<string>();
-  private lastPinch = { d: 0, a: 0, mx: 0, my: 0 };
   private vel = { yaw: 0, pitch: 0 };
   /** per-axis flips relative to the defaults; persisted in localStorage (camera/prefs.ts) */
   flips: CameraFlips = readFlips(browserStore());
@@ -52,7 +59,18 @@ export class CameraInput {
   /** While false (e.g. in the prefab view) the map camera ignores pointer and keyboard input. */
   enabled = true;
 
-  constructor(private el: HTMLElement, private rig: CameraRig, private hooks: InputHooks) {
+  /**
+   * `map` holds the canvas and the overlay layers drawn over the map (labels, bubbles, signs, markers; default: the
+   * canvas's parent, `.scene`). Touches starting anywhere inside it drive the camera; the rest of the UI never does.
+   */
+  constructor(private el: HTMLElement, private rig: CameraRig, private hooks: InputHooks, map: HTMLElement = el.parentElement ?? el) {
+    map.addEventListener('pointerdown', this.onTouchDown);
+    map.addEventListener('pointermove', this.onTouchMove);
+    map.addEventListener('pointerup', this.onTouchUp);
+    map.addEventListener('pointercancel', this.onTouchUp);
+    // an overlay node may be re-laid out under the finger: still end the touch if the lift lands elsewhere
+    window.addEventListener('pointerup', this.onTouchUp);
+    window.addEventListener('pointercancel', this.onTouchUp);
     el.addEventListener('pointerdown', this.onDown);
     el.addEventListener('pointermove', this.onMove);
     el.addEventListener('pointerup', this.onUp);
@@ -73,23 +91,80 @@ export class CameraInput {
   private local(e: PointerEvent) { const r = this.el.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }
 
   private onDown = (e: PointerEvent) => {
-    if (!this.enabled) return;
+    if (!this.enabled || e.pointerType === 'touch') return; // touch: onTouchDown on the map container
     this.el.setPointerCapture(e.pointerId);
     const p = this.local(e);
     this.pointers.set(e.pointerId, p);
-    this.down = { x: p.x, y: p.y, t: performance.now(), moved: false };
+    this.down = { x: p.x, y: p.y, t: performance.now(), moved: false, canvas: true };
     this.vel = { yaw: 0, pitch: 0 };
-    if (this.pointers.size === 2) { this.mode = 'touch'; this.startPinch(); return; }
     this.mode = e.button === 2 || e.button === 1 || e.shiftKey ? 'pan' : 'rotate';
     if (this.mode === 'pan') this.grab = this.ground(p.x, p.y);
     this.hooks.wake();
   };
 
-  private startPinch() {
-    const [a, b] = [...this.pointers.values()];
-    this.lastPinch = { d: Math.hypot(a.x - b.x, a.y - b.y), a: Math.atan2(b.y - a.y, b.x - a.x), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 };
-    this.grab = this.ground(this.lastPinch.mx, this.lastPinch.my);
+  // Touch, like OrbitControls in the flat viewer: deltas glide (goal only, GLIDE_RATE), pinch and twist are immediate.
+  // A glide in progress keeps going when a finger comes down, as there.
+  private onTouchDown = (e: PointerEvent) => {
+    if (!this.enabled || e.pointerType !== 'touch' || this.touches.has(e.pointerId)) return;
+    const t = e.target as Node | null; // always inside the map container: the listener sits on it
+    const id = e.pointerId, p = this.local(e);
+    // a touch on the canvas is captured at once; one on an overlay keeps its target so a tap still clicks the overlay
+    if (t === this.el) this.el.setPointerCapture(id); else this.onOverlay.add(id);
+    this.touches.set(id, p);
+    if (this.touches.size === 1) this.down = { x: p.x, y: p.y, t: performance.now(), moved: false, canvas: t === this.el };
+    else this.down.moved = true; // a multi-finger gesture is never a tap
+    if (this.down.moved) this.captureOverlayTouches();
+    this.touchRestart();
+    this.hooks.wake();
+  };
+
+  /** Once a touch is no tap, move its overlay touches to the canvas: the overlay then gets no click on the lift. */
+  private captureOverlayTouches() {
+    for (const id of this.onOverlay) { try { this.el.setPointerCapture(id); } catch { /* pointer already gone */ } }
+    this.onOverlay.clear();
   }
+
+  /** Re-anchor on every change of the finger count, from where the fingers are now (no jump). */
+  private touchRestart() {
+    const pts = [...this.touches.values()];
+    if (pts.length === 1) { this.tmode = 'pan'; this.tlast = { ...pts[0] }; }
+    else if (pts.length === 2) { this.tmode = 'pair'; this.pair = pairOf(pts[0], pts[1]); }
+    else this.tmode = pts.length ? 'idle' : 'none';
+  }
+
+  private onTouchMove = (e: PointerEvent) => {
+    if (e.pointerType !== 'touch' || !this.touches.has(e.pointerId)) return;
+    const p = this.local(e);
+    this.touches.set(e.pointerId, p);
+    const h = this.el.clientHeight || this.el.getBoundingClientRect().height;
+    if (this.tmode === 'pan') {
+      if (!this.down.moved && Math.hypot(p.x - this.down.x, p.y - this.down.y) > 5) { this.down.moved = true; this.captureOverlayTouches(); }
+      if (!this.down.moved) return; // the anchor stays, so the first 5 px are not lost
+      this.rig.push(touchPan(p.x - this.tlast.x, p.y - this.tlast.y, this.rig.cur, this.rig.camera.fov, h), GLIDE_RATE);
+      this.tlast = { ...p };
+    } else if (this.tmode === 'pair') {
+      const [a, b] = [...this.touches.values()];
+      const n = pairOf(a, b), o = this.pair;
+      this.rig.nudge({ r: pinchFactor(o.d, n.d), yaw: twistDelta(o.a, n.a) }, true, GLIDE_RATE);
+      this.rig.push(touchOrbit(n.mx - o.mx, n.my - o.my, h), GLIDE_RATE);
+      this.pair = n;
+    } else return;
+    this.hooks.manual();
+    this.hooks.wake();
+  };
+
+  private onTouchUp = (e: PointerEvent) => {
+    if (e.pointerType !== 'touch' || !this.touches.has(e.pointerId)) return;
+    const p = this.touches.get(e.pointerId);
+    this.touches.delete(e.pointerId);
+    this.onOverlay.delete(e.pointerId);
+    if (this.el.hasPointerCapture(e.pointerId)) this.el.releasePointerCapture(e.pointerId);
+    // a tap picks on the canvas only when it started there; a tap on an overlay is the overlay's own click
+    const tap = !this.touches.size && p && e.type === 'pointerup' && !this.down.moved && performance.now() - this.down.t < 600;
+    if (tap && this.down.canvas) this.hooks.click(p.x, p.y);
+    this.touchRestart();
+    this.hooks.wake();
+  };
 
   private panTo(x: number, y: number) {
     if (!this.grab) return;
@@ -102,6 +177,7 @@ export class CameraInput {
   }
 
   private onMove = (e: PointerEvent) => {
+    if (e.pointerType === 'touch') return; // onTouchMove on the map container
     const prev = this.pointers.get(e.pointerId);
     if (!prev) { if (e.buttons === 0 && e.pointerType === 'mouse') { const q = this.local(e); this.hooks.hover?.(q.x, q.y); } return; }
     const p = this.local(e);
@@ -115,28 +191,15 @@ export class CameraInput {
       this.vel = { yaw: dyaw, pitch: dpitch };
     } else if (this.mode === 'pan') {
       this.panTo(p.x, p.y);
-    } else if (this.mode === 'touch' && this.pointers.size === 2) {
-      const [a, b] = [...this.pointers.values()];
-      const d = Math.hypot(a.x - b.x, a.y - b.y), ang = Math.atan2(b.y - a.y, b.x - a.x);
-      const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
-      if (this.lastPinch.d > 0 && d > 0) this.rig.zoomAt(this.lastPinch.d / d, this.grab, true);
-      this.rig.nudge({ yaw: -(ang - this.lastPinch.a) });
-      this.rig.apply();
-      this.panTo(mx, my);
-      this.lastPinch = { d, a: ang, mx, my };
     }
     this.hooks.wake();
   };
 
   private onUp = (e: PointerEvent) => {
+    if (e.pointerType === 'touch') return; // onTouchUp on the map container
     const p = this.pointers.get(e.pointerId);
     this.pointers.delete(e.pointerId);
     if (this.el.hasPointerCapture(e.pointerId)) this.el.releasePointerCapture(e.pointerId);
-    if (this.mode === 'touch') {
-      if (this.pointers.size === 1) { this.mode = 'rotate'; const [q] = [...this.pointers.values()]; this.down = { ...this.down, x: q.x, y: q.y, moved: true }; }
-      else if (this.pointers.size === 0) this.mode = 'none';
-      return;
-    }
     if (p && !this.down.moved && performance.now() - this.down.t < 600 && e.button !== 2) this.hooks.click(p.x, p.y);
     if (this.mode === 'rotate' && this.down.moved) this.rig.push({ yaw: this.vel.yaw * 8, pitch: this.vel.pitch * 8 });
     this.mode = 'none';
@@ -170,7 +233,7 @@ export class CameraInput {
     }
   };
 
-  get active(): boolean { return this.keys.size > 0 || this.mode !== 'none'; }
+  get active(): boolean { return this.keys.size > 0 || this.mode !== 'none' || this.tmode !== 'none'; }
 
   /** Continuous keyboard movement. */
   update(dt: number): void {

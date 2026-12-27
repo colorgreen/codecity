@@ -118,7 +118,7 @@ body.in-turn .stats { display: none; }
 .chip.follow { position: absolute; top: 72px; left: 50%; transform: translateX(-50%); z-index: 25; border: 1px solid var(--accent); cursor: pointer; padding: 4px 12px; font-size: 13px; }
 
 /* overlays */
-.labels, .bubbles { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.labels, .bubbles { position: absolute; inset: 0; pointer-events: none; overflow: hidden; touch-action: none; } /* map overlays: touches on them move the camera (camera/input.ts) */
 .lbl { position: absolute; left: 0; top: 0; white-space: nowrap; will-change: transform; translate: -50% -100%; }
 .lbl.hidden { display: none; }
 .lbl.city { font-weight: 800; font-size: 15px; padding: 2px 10px; border-radius: 6px; background: var(--card); border: 1px solid var(--line); box-shadow: var(--shadow); letter-spacing: 0.3px; }
@@ -340,7 +340,7 @@ ul.why { margin: 4px 0 0; padding-left: 18px; } ul.why li { margin: 3px 0; }
 
 
 /* ---- owner's view: attention markers */
-.attention { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.attention { position: absolute; inset: 0; pointer-events: none; overflow: hidden; touch-action: none; }
 .am { position: absolute; left: 0; top: 0; pointer-events: auto; translate: -50% -100%; border: 0; padding: 0; background: none; cursor: pointer;
   display: flex; flex-direction: column; align-items: center; will-change: transform; color: #fff; font: inherit; }
 .am .am-shape { display: block; filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.35)); overflow: visible; }
@@ -588,7 +588,7 @@ body.panel-open .tour-card { left: calc((100% - var(--panel-w) - 16px) / 2 + 40p
 body.in-turn .chip.tour-chip { top: auto; bottom: calc(18px + var(--tb-h, 110px)); }
 
 /* ---- map signs: seal, barrier, chronicle marks */
-.signs { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.signs { position: absolute; inset: 0; pointer-events: none; overflow: hidden; touch-action: none; }
 .sign { position: absolute; left: 0; top: 0; translate: -50% -50%; display: inline-flex; align-items: center; gap: 3px; border: 2px solid #fff; padding: 0;
   font: inherit; font-size: 11px; font-weight: 700; color: #fff; will-change: transform; box-shadow: 0 0 0 1px rgba(30, 20, 10, 0.5), 0 2px 5px rgba(0, 0, 0, 0.35); }
 .sign.pick { pointer-events: auto; cursor: pointer; }

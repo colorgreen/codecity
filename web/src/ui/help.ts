@@ -15,7 +15,7 @@ const LINES: [string, string][] = [
   ['Pieczęć i szlaban', 'na paśmie to Twoje decyzje planu: dopuszczony kierunek uspokaja się, zakazany zostaje czerwony, dopóki istnieje.'],
 ];
 const TOUCH: [string, string][] = [
-  ['Jeden palec', 'obraca widok'], ['Dwa palce', 'przybliżają i przesuwają'], ['Stuknięcie', 'wybiera budynek, osiedle albo znak'],
+  ['Jeden palec', 'przesuwa mapę'], ['Dwa palce', 'rozsunięcie przybliża, przesunięcie obraca i pochyla, skręt obraca'], ['Stuknięcie', 'wybiera budynek, osiedle albo znak'],
   ['Obchód', 'przycisk na dole: przystanek po przystanku'], ['Na karcie obchodu', 'przesuń w lewo: dalej, w prawo: wstecz'], ['⋯', 'menu: soczewka, PR-y, macierz, kronika'],
 ];
 const KEYS: [string, string][] = [
