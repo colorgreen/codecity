@@ -113,7 +113,10 @@ a grown town. The layout is deterministic for the same input.
 may stand anywhere that keeps the minimum distance to the other top-level areas of its island and stays on the bank
 side of its island (the coast then follows it); a nested area may stand anywhere inside its parent that keeps the
 distances to its siblings and to the parent's own buildings. After a move the roads, routes, flows and coast of that
-island are planned again; nothing else moves. Manual positions are persisted and survive rescans.
+island are planned again; nothing else moves. Manual positions are persisted and survive rescans. `DELETE .../areas/{areaId}/move`
+gives the area back to the planner: the manual position is forgotten, the area returns to its planned place and
+`Area.moved` is false again. Undoing a move of an area that was not moved before uses this, so an undone move leaves
+no trace.
 
 ### Road network
 
@@ -166,6 +169,12 @@ The same town is read in two ways, and the client shows them as two modes of one
   the code (calls, reads, writes), not volume. `Traffic.measured` is reserved for live numbers and is `null` until a
   telemetry source is connected (planned: OTLP traces and metrics, matched by HTTP method + route to endpoints and by
   database / peer attributes to resources). Nothing may present derived counts as load, congestion or failures.
+- **Drawing.** In both modes the client sums what a network segment carries (`Flow.segments`, `Traffic.segments`,
+  `Resource.links`) and draws one band per segment and kind (plan: one per direction; traffic: request, response,
+  write, read), never one line per pair. The bands of a segment together are never wider than the road they lie on,
+  so lanes, doors and buildings stay visible; a selected flow, traffic line or entity is told apart by colour and
+  brightness, not by width. A traffic line without cargo is legitimate (a request without a body, a response without
+  a schema) and is shown as such, not as missing data.
 
 ## HTTP API (JSON, camelCase, UTF-8)
 
@@ -184,6 +193,7 @@ The same town is read in two ways, and the client shows them as two modes of one
 | `POST /api/projects/{key}/prs/{prId}/reset` | `Turn` |
 | `POST /api/projects/{key}/rescan` | `{sha, changed}` |
 | `POST /api/projects/{key}/areas/{areaId}/move` body `{x, z}` (new minimum corner of the area) | `{area: Area, previous: {x, z}}`; the world must be fetched again. Errors: 404 `not_found`, 409 `overlap` (too close to another area or building), 409 `outside` (outside its parent or off its bank), 400 `bad_request` |
+| `DELETE /api/projects/{key}/areas/{areaId}/move` | `{area: Area, previous: {x, z}}`: forgets the manual position (idempotent: an area that was not moved is returned unchanged); the world must be fetched again. Errors: 404 `not_found` |
 
 Errors: `{error: {code, message}}` with a 4xx/5xx status. Everything else (`/`, assets) serves the built web client from
 `web/dist`.
