@@ -13,7 +13,7 @@ export function flowTone(flags: FlowFlag[]): FlowTone {
   return 'clean';
 }
 export const FLOW_COL: Record<FlowTone, number> = { clean: 0x546a86, warn: 0xf2a516, bad: 0xd8362f };
-export const FLOW_TONE_LABEL: Record<FlowTone, string> = { clean: 'czysty przepływ', warn: 'podejrzany', bad: 'zła architektura' };
+export const FLOW_TONE_LABEL: Record<FlowTone, string> = { clean: 'czysta zależność', warn: 'podejrzana', bad: 'zła architektura' };
 
 export const FLAG_LABEL: Record<FlowFlag, string> = {
   mutual: 'wzajemne importy', cycle: 'cykl osiedli', 'cross-city': 'import między miastami', upward: 'import w górę warstw',
@@ -21,7 +21,7 @@ export const FLAG_LABEL: Record<FlowFlag, string> = {
 /** One plain sentence per flag: why it is suspicious. */
 export const FLAG_WHY: Record<FlowFlag, string> = {
   mutual: 'Oba osiedla importują się nawzajem, więc żadnego nie da się zmienić ani przetestować bez drugiego: to jeden moduł rozcięty na dwa katalogi.',
-  cycle: 'Ten przepływ zamyka cykl kilku osiedli, więc zmiana w dowolnym z nich może wrócić do niego samego okrężną drogą.',
+  cycle: 'Ta zależność zamyka cykl kilku osiedli, więc zmiana w dowolnym z nich może wrócić do niego samego okrężną drogą.',
   'cross-city': 'Kod jednego komponentu importuje pliki innego zamiast iść przez API, więc komponenty nie dadzą się wdrożyć ani zmienić osobno.',
   upward: 'Niższa warstwa importuje wyższą (np. logika handler API albo wspólny kod konkretną funkcję), więc zależności biegną pod prąd.',
 };

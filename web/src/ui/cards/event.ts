@@ -3,6 +3,7 @@ import type { App } from '../../app/app';
 import type { Action, Smell, SourceExcerpt, TurnEvent } from '../../types';
 import { h, plural, usd } from '../dom';
 import { chip, facts, link, section } from '../panel';
+import { actions, allList, group, more, reasons, topList, verdict } from './brief';
 import { icon } from '../icons';
 import { aLink, bLink, shapeBlock } from './common';
 import { flowsBetween } from '../../logic/flows';
@@ -47,9 +48,9 @@ function decisionBlock(app: App, e: TurnEvent): HTMLElement {
         ? `Poprawka w tej rundzie. Zużywa 1 ekipę (wolne: ${left} z ${t.budget.crews}).${cost}`
         : `Brak wolnych ekip (${t.budget.crews} w pracy). Cofnij inną decyzję, żeby zwolnić ekipę.` },
     { a: 'defer', label: 'Odłóż jako remont', key: '2', disabled: false,
-      why: 'Nie teraz: budowa zostaje odebrana, a na budynku zostaje znacznik remontu do zrobienia później.' },
+      why: 'Nie teraz: na budynku zostaje znacznik remontu na później.' },
     { a: 'accept', label: 'Przyjmij', key: '3', disabled: false,
-      why: 'Uznajesz, że tak zostaje. Znacznik przyjętego ryzyka zostaje na budynku.' },
+      why: 'Tak zostaje: na budynku zostaje znacznik przyjętego ryzyka.' },
   ];
   const buttons = opts.map((o) => h('button', {
     class: `decision d-${o.a}${cur === o.a ? ' on' : ''}`, type: 'button', disabled: !editable || o.disabled || app.turnCtl.busy,
@@ -75,19 +76,18 @@ export function eventCard(app: App, id: string): boolean {
     h('button', { class: 'btn small', type: 'button', title: 'Następne zgłoszenie (N)', onclick: () => app.turnCtl.cycleEvent(1) }, 'Następne ›'));
   app.panel.show(`Zgłoszenie · ${KIND[e.kind] ?? e.kind}`, e.title,
     nav,
-    h('div', { class: 'chips' }, chip(SEV[e.severity], 'sev-' + e.severity), chip(KIND[e.kind] ?? e.kind),
-      e.verdict ? chip(VERDICT[e.verdict], 'v-' + e.verdict) : chip('bez weryfikacji'), chip('źródło: ' + (SOURCE[e.source] ?? e.source)),
-      d ? chip(DECISION[d], 'd-' + d) : null),
+    h('div', { class: 'chips' }, chip(SEV[e.severity], 'sev-' + e.severity),
+      e.verdict ? chip(VERDICT[e.verdict], 'v-' + e.verdict) : chip('bez weryfikacji'), d ? chip(DECISION[d], 'd-' + d) : null),
     e.detail ? h('p', null, e.detail) : null,
-    e.fix ? section('Proponowana poprawka', h('p', null, e.fix)) : null,
+    e.fix ? h('p', { class: 'small' }, h('b', null, 'Poprawka: '), e.fix) : null,
     decisionBlock(app, e),
-    e.evidence ? section('Dowód', h('p', { class: 'evidence' }, e.evidence)) : null,
-    e.shapeIds?.length ? section(`Zmiana ładunku (${e.shapeIds.length})`,
-      h('p', { class: 'muted small' }, 'Plik definiuje kształty danych; drogi i ulice, które je wiozą, są podświetlone na mapie.'),
-      ...e.shapeIds.map((sid) => shapeBlock(app, sid))) : null,
-    section('Miejsce', facts([['Plik', h('span', { class: 'mono' }, e.file + (e.line !== null ? ':' + e.line : ''))],
-      ['Budynek', e.buildingId ? bLink(app, e.buildingId) : h('span', { class: 'muted' }, e.shapeIds?.length ? 'plik tylko z danymi: ładunek, nie budynek' : 'poza mapą')]]),
-    excerpt(app, e.file, e.line)));
+    more(
+      facts([['Rodzaj', KIND[e.kind] ?? e.kind], ['Źródło', SOURCE[e.source] ?? e.source],
+        ['Plik', h('span', { class: 'mono' }, e.file + (e.line !== null ? ':' + e.line : ''))],
+        ['Budynek', e.buildingId ? bLink(app, e.buildingId) : h('span', { class: 'muted' }, e.shapeIds?.length ? 'plik tylko z danymi: ładunek, nie budynek' : 'poza mapą')]]),
+      e.evidence ? group('Dowód', h('p', { class: 'evidence' }, e.evidence)) : null,
+      e.shapeIds?.length ? group(`Zmiana ładunku (${e.shapeIds.length})`, ...e.shapeIds.map((sid) => shapeBlock(app, sid))) : null,
+      excerpt(app, e.file, e.line)));
   return true;
 }
 
@@ -96,11 +96,11 @@ function observationCard(app: App, e: TurnEvent): boolean {
   app.panel.show(`Jak pracował agent · ${AGENT_KIND[e.kind] ?? e.kind}`, e.title,
     h('div', { class: 'chips' }, chip(SEV[e.severity], 'sev-' + e.severity), h('span', { class: 'chip obs-chip' }, 'obserwacja · bez decyzji')),
     e.detail ? h('p', null, e.detail) : null,
-    e.evidence ? section('Zapisy', h('p', { class: 'evidence mono' }, e.evidence)) : null,
-    e.buildingId || e.file ? section('Miejsce', facts([['Plik', e.file ? h('span', { class: 'mono' }, e.file) : null],
-      ['Budynek', e.buildingId && app.idx!.building(e.buildingId) ? bLink(app, e.buildingId) : null]])) : null,
-    h('p', { class: 'note' }, h('span', { class: 'ico-wrap', html: icon('eye') }), 'To obserwacja z zapisów frameworku: nie wymaga decyzji i nie blokuje odbioru budowy.'),
-    h('div', { class: 'row-btns' }, h('button', { class: 'btn small', type: 'button', onclick: () => { app.sel = null; app.turnCtl.panelDismissed = false; app.sync(); } }, '‹ Wróć do tury')));
+    actions(h('button', { class: 'btn small', type: 'button', onclick: () => { app.sel = null; app.turnCtl.panelDismissed = false; app.sync(); } }, '‹ Wróć do tury')),
+    more(
+      e.evidence ? group('Zapisy', h('p', { class: 'evidence mono' }, e.evidence)) : null,
+      e.buildingId || e.file ? facts([['Plik', e.file ? h('span', { class: 'mono' }, e.file) : null],
+        ['Budynek', e.buildingId && app.idx!.building(e.buildingId) ? bLink(app, e.buildingId) : null]]) : null));
   return true;
 }
 
@@ -108,27 +108,29 @@ export function smellCard(app: App, id: string): boolean {
   const s = app.world!.smells.find((x) => x.id === id);
   if (!s) return false;
   if (!s.buildingIds.length && s.areaIds.length) return tangleCard(app, s);
+  const over = s.value !== null && s.limit !== null ? `${s.value} przy limicie ${s.limit}` : null;
+  const bRow = (b: string) => bLink(app, b);
   app.panel.show(`Zapach kodu · ${KIND[s.kind] ?? s.kind}`, s.title,
-    h('div', { class: 'chips' }, chip(SEV[s.severity], 'sev-' + s.severity), chip(KIND[s.kind] ?? s.kind)),
-    h('p', null, s.detail),
-    facts([['Plik', h('span', { class: 'mono' }, s.file + (s.line !== null ? ':' + s.line : ''))], ['Funkcja', s.function],
-      ['Wartość', s.value !== null ? String(s.value) : null], ['Limit', s.limit !== null ? String(s.limit) : null]]),
-    section(`${plural(s.buildingIds.length, 'Budynek', 'Budynki', 'Budynki')}`, h('ul', { class: 'links' }, ...s.buildingIds.map((b) => h('li', null, bLink(app, b))))),
-    excerpt(app, s.file, s.line));
+    verdict(`${KIND[s.kind] ?? s.kind} · ${SEV[s.severity]}`, s.severity === 'bad' ? 'bad' : 'warn'),
+    reasons([over ? (s.function ? `${s.function}: ${over}` : over) : null, s.detail]),
+    topList(plural(s.buildingIds.length, 'Budynek', 'Budynki', 'Budynki'), s.buildingIds, bRow),
+    more(
+      facts([['Plik', h('span', { class: 'mono' }, s.file + (s.line !== null ? ':' + s.line : ''))], ['Funkcja', s.function]]),
+      allList('Budynki', s.buildingIds, bRow),
+      excerpt(app, s.file, s.line)));
   return true;
 }
 
-/** A tangle of estates: the estates by name and the flows between them. */
+/** A tangle of estates: the estates by name and the heaviest flows between them. */
 function tangleCard(app: App, s: Smell): boolean {
   const flows = flowsBetween(app.world!.flows, s.areaIds);
+  const fRow = (f: (typeof flows)[number]) => h('span', null, link(flowTitle(app, f), () => app.select({ t: 'fl', id: f.id }), 'Które budynki ją tworzą'),
+    h('span', { class: 'muted' }, ` · ${f.imports} ${plural(f.imports, 'import', 'importy', 'importów')}${f.calls ? `, ${f.calls} wywołań` : ''}`));
   app.panel.show(`Zapach kodu · ${KIND[s.kind] ?? s.kind}`, s.title,
-    h('div', { class: 'chips' }, chip(SEV[s.severity], 'sev-' + s.severity), chip(KIND[s.kind] ?? s.kind)),
-    h('p', null, s.detail),
-    section(`Osiedla (${s.areaIds.length})`, h('ul', { class: 'links' }, ...s.areaIds.map((a) => h('li', null, aLink(app, a))))),
-    section(`Przepływy (${flows.length})`, flows.length
-      ? h('ul', { class: 'links' }, ...flows.map((f) => h('li', null, link(flowTitle(app, f), () => app.select({ t: 'fl', id: f.id })),
-        h('span', { class: 'muted' }, ` · ${f.imports} ${plural(f.imports, 'import', 'importy', 'importów')}${f.calls ? `, ${f.calls} wywołań` : ''}`))))
-      : h('p', { class: 'muted' }, 'Brak przepływów między tymi osiedlami w danych mapy.')),
-    h('p', { class: 'muted small' }, 'Kliknij przepływ, żeby zobaczyć, które budynki go tworzą.'));
+    verdict(`Splot ${s.areaIds.length} osiedli · ${SEV[s.severity]}`, s.severity === 'bad' ? 'bad' : 'warn'),
+    reasons([s.detail, h('span', null, 'Osiedla: ', ...s.areaIds.slice(0, 3).flatMap((a, i) => [i ? ', ' : '', aLink(app, a)]), s.areaIds.length > 3 ? ` i ${s.areaIds.length - 3} innych` : '')]),
+    flows.length ? topList('Zależności', flows, fRow, { score: (f) => f.imports + f.calls, which: 'najcięższe' })
+      : h('p', { class: 'muted small' }, 'Brak zależności między tymi osiedlami w danych mapy.'),
+    more(allList('Osiedla', s.areaIds, (a) => aLink(app, a)), allList('Zależności', flows, fRow)));
   return true;
 }

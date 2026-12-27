@@ -68,7 +68,7 @@ export function fixtureTour(world: World, ins: Pick<Insights, 'decisions' | 'sit
   if (flow) {
     const isForbidden = forbidden.includes(flow);
     push({ ...base, id: 'flow:' + flow.id, kind: 'flow', flowId: flow.id, areaId: flow.fromAreaId,
-      title: `Przepływ ${name(flow.fromAreaId)} → ${name(flow.toAreaId)}: ${isForbidden ? 'zakazany, a wciąż istnieje' : flow.flags.map((x) => FLAG_PL[x]).join(', ')}`,
+      title: `Zależność ${name(flow.fromAreaId)} → ${name(flow.toAreaId)}: ${isForbidden ? 'zakazana, a wciąż istnieje' : flow.flags.map((x) => FLAG_PL[x]).join(', ')}`,
       reason: isForbidden ? `Zakazałeś tego kierunku, a wciąż biegnie tu ${flow.imports} ${pl(flow.imports, 'import', 'importy', 'importów')}; zleć usunięcie albo cofnij zakaz.`
         : `${flow.imports} ${pl(flow.imports, 'import', 'importy', 'importów')} (w drugą stronę ${areaFlows.find((x) => x.fromAreaId === flow.toAreaId && x.toAreaId === flow.fromAreaId)?.imports ?? 0}); zdecyduj raz, czy ten kierunek jest dozwolony, a pytanie nie wróci.`,
       actions: isForbidden ? ['order-refactor', 'allow-flow', 'look'] : ['allow-flow', 'forbid-flow', 'look'] });

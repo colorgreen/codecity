@@ -1,5 +1,6 @@
 // Small building blocks shared by the cards.
 import type { App } from '../../app/app';
+import { keyFields } from '../../logic/brief';
 import { h } from '../dom';
 import { link } from '../panel';
 import type { Change, Shape, ShapeKind } from '../../types';
@@ -40,14 +41,25 @@ export function fieldTable(s: Pick<Shape, 'fields'> & { kind?: ShapeKind }): HTM
       f.fk ? h('span', { class: 'chip', title: 'klucz obcy' }, 'FK → ' + f.fk) : null)))));
 }
 
-/** A shape as a block: name (link to its card), kind and fields. `role` labels it (e.g. "Żądanie"). */
+/** "12 pól · klucze: id, order_id": a field list in one line, the whole table folded under it. */
+export function fieldsBrief(s: Pick<Shape, 'fields' | 'id'> & { kind?: ShapeKind }): HTMLElement {
+  if (!s.fields.length) return h('p', { class: 'muted small' }, s.kind === 'type' ? 'alias, unia albo typ bez pól' : 'brak pól');
+  const keys = keyFields(s.fields);
+  const hasKeys = s.fields.some((f) => f.pk || f.fk);
+  return h('details', { class: 'all-list fields-brief', 'data-k': 'fields:' + s.id },
+    h('summary', null, `${s.fields.length} ${s.fields.length === 1 ? 'pole' : s.fields.length % 10 >= 2 && s.fields.length % 10 <= 4 && (s.fields.length % 100 < 12 || s.fields.length % 100 > 14) ? 'pola' : 'pól'}`,
+      h('span', { class: 'muted' }, ` · ${hasKeys ? 'klucze' : 'np.'}: ${keys.map((f) => f.name).join(', ')}`)),
+    fieldTable(s));
+}
+
+/** A shape as a block: name (link to its card), kind and its fields in one line (the table folded). `role` labels it. */
 export function shapeBlock(app: App, id: string | null, role?: string): HTMLElement {
   if (!id) return h('div', { class: 'cargo empty' }, role ? h('h4', null, role) : null, h('p', { class: 'muted' }, 'bez ładunku'));
   const s = app.idx!.shapes.get(id);
   if (!s) return h('div', { class: 'cargo' }, role ? h('h4', null, role) : null, h('p', { class: 'muted' }, id));
   return h('div', { class: 'cargo shape-' + s.kind },
     h('h4', null, role ? role + ': ' : '', link(s.name, () => app.select({ t: 'sh', id: s.id }), 'Karta ładunku ' + s.name), ' ', shapeChip(s.kind)),
-    fieldTable(s));
+    fieldsBrief(s));
 }
 
 /** A compact list of shapes as links with their kind. */

@@ -1,5 +1,6 @@
-// "⋯" in the compact top bar (phones, tablets): everything the wide top bar shows as buttons, as one list of large
-// rows: lens, flows layer, pull requests, rescan, matrix, chronicle, legend, camera, help. A tap outside closes it.
+// "⋯" in the top bar. On wide screens it holds the rarely used tools (rescan with the scan time, matrix, chronicle);
+// on phones and tablets also everything the wide bar and corner show as buttons (lens, flows layer, pull requests,
+// legend, camera, help), as one list of large rows. A tap outside closes it.
 import type { App } from '../app/app';
 import { h } from './dom';
 import { icon } from './icons';
@@ -36,8 +37,8 @@ export class MoreMenu {
 
   render(): void {
     const app = this.app, inf = this.info();
-    const row = (ico: string, label: string, f: () => void, extra: { sub?: string; pressed?: boolean; disabled?: boolean } = {}) =>
-      h('button', { class: 'mm-row', type: 'button', role: extra.pressed === undefined ? 'menuitem' : 'menuitemcheckbox',
+    const row = (ico: string, label: string, f: () => void, extra: { sub?: string; pressed?: boolean; disabled?: boolean; cls?: string } = {}) =>
+      h('button', { class: 'mm-row' + (extra.cls ? ' ' + extra.cls : ''), type: 'button', role: extra.pressed === undefined ? 'menuitem' : 'menuitemcheckbox',
         'aria-checked': extra.pressed === undefined ? undefined : String(extra.pressed), disabled: extra.disabled, onclick: this.act(f) },
       h('span', { class: 'ico-wrap', html: icon(ico) }), h('span', { class: 'mm-l' }, label, extra.sub ? h('span', { class: 'mm-sub' }, extra.sub) : null),
       extra.pressed !== undefined ? h('span', { class: 'mm-state' }, extra.pressed ? 'wł.' : 'wył.') : null);
@@ -47,17 +48,17 @@ export class MoreMenu {
     const pr = app.turnCtl.turn?.pr;
     const canRescan = !app.fixtureMode && !!app.source.rescan;
     this.el.replaceChildren(...[
-      h('label', { class: 'mm-row mm-lens-row' }, h('span', { class: 'ico-wrap', html: icon('lens') }), h('span', { class: 'mm-l' }, 'Soczewka'), lens),
-      app.world?.flows.length ? row('flow', 'Przepływy', () => { app.layers.flows = !app.layers.flows; app.sync(); }, { pressed: app.layers.flows }) : null,
+      h('label', { class: 'mm-row mm-lens-row mm-compact' }, h('span', { class: 'ico-wrap', html: icon('lens') }), h('span', { class: 'mm-l' }, 'Soczewka'), lens),
+      app.world?.flows.length && app.shown === 'plan' ? row('flow', 'Zależności', () => { app.layers.flows = !app.layers.flows; app.sync(); }, { pressed: app.layers.flows, cls: 'mm-compact' }) : null,
       row('pr', pr ? `Tura: ${pr.number ? '#' + pr.number : pr.title.slice(0, 24)}` : 'Pull requesty', () => openPrPicker(app),
-        { sub: pr ? 'wybierz inny PR' : undefined }),
+        { sub: pr ? 'wybierz inny PR' : undefined, cls: 'mm-compact' }),
       canRescan ? row('rescan', app.rescanning ? 'Przeliczam…' : 'Przelicz mapę', () => void app.rescan(), { sub: inf.scan || undefined, disabled: app.rescanning }) : null,
       row('grid', 'Macierz zależności', () => app.matrix.toggle()),
       app.source.chronicle ? row('chronicle', 'Kronika tygodni', () => void app.chronicle.toggle()) : null,
-      h('hr', { class: 'mm-sep' }),
-      row('legend', 'Legenda', () => app.hud.toggleLegend()),
-      row('settings', 'Sterowanie kamerą', () => app.hud.controls.toggle()),
-      row('help', 'Pomoc: jak czytać mapę', () => app.help.show()),
+      h('hr', { class: 'mm-sep mm-compact' }),
+      row('legend', 'Legenda', () => app.hud.toggleLegend(), { cls: 'mm-compact' }),
+      row('settings', 'Sterowanie kamerą', () => app.hud.controls.toggle(), { cls: 'mm-compact' }),
+      row('help', 'Pomoc: jak czytać mapę', () => app.help.show(), { cls: 'mm-compact' }),
       inf.notice ? h('p', { class: 'mm-notice' }, inf.notice) : null].filter((x): x is NonNullable<typeof x> => !!x));
   }
 }

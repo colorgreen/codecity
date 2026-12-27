@@ -1,4 +1,5 @@
-// First-run help: nine lines on how to read the map and the six most useful keys. Shown once by itself, then on "?"
+// First-run help: five lines on how to read the map (the two maps first) and the most useful keys; the rest is in
+// the legend. Shown once by itself, then on "?"
 // (key or the small button in the corner).
 import type { App } from '../app/app';
 import { h } from './dom';
@@ -7,22 +8,18 @@ import { icon } from './icons';
 const SEEN = 'codecity:help-seen';
 
 const LINES: [string, string][] = [
-  ['Wyspa z miastem', 'to komponent, osiedla to katalogi, budynek to plik: kształt mówi o roli pliku, wielkość o jego rozmiarze.'],
-  ['Rzeka i mosty', 'dzielą front od backendu: most to kontrakt API (budka celna to brama), pomost to API, którego nikt nie woła, prom to import między wyspami.'],
-  ['Kolor osiedla', 'to jego stan: czerwony ośmiokąt krytyczne, pomarańczowy trójkąt złe, kropka do obserwacji. Reszta jest spokojna.'],
-  ['Pasma na drogach', 'to zależności między osiedlami: strzałki w kierunku importu, czerwone i bursztynowe to podejrzana architektura.'],
-  ['Złoty znak „?”', 'to decyzja, która czeka na Ciebie; rusztowania to otwarte PR-y. W turze PR-a: niebieski zmieniony, zielony nowy, czerwony usunięty, żółty przeniesiony; tura zaczyna od całego PR naraz („Cały PR”, klawisz C).'],
-  ['Obchód', 'prowadzi Cię po kilku miejscach, które dziś potrzebują człowieka. Oceń każde: tak obchód uczy się, co jest szumem.'],
-  ['Pieczęć i szlaban', 'na paśmie to Twoje decyzje planu: dopuszczony kierunek uspokaja się, zakazany zostaje czerwony, dopóki istnieje.'],
-  ['Kopalnia, kamieniołom, przystań', 'to zasoby: baza danych, pliki, system zewnętrzny. Zaznacz, żeby zobaczyć, kto z nich korzysta; czerwony tor to dostęp na skróty.'],
-  ['Przenieś', 'na karcie osiedla: przestaw je ręką w nowe miejsce na wyspie; zielony obrys znaczy, że można.'],
+  ['Plan i Ruch', 'to dwie mapy tych samych dróg (przełącznik na górze, klawisz T): plan pokazuje, kto od kogo zależy, ruch pokazuje, którędy jadą dane.'],
+  ['Wyspa to komponent,', 'osiedle to katalog, budynek to plik: kształt mówi o roli pliku, wielkość o rozmiarze. Rzeka dzieli front od backendu, most to API.'],
+  ['Znak nad osiedlem', 'to jego stan: czerwony ośmiokąt krytyczne, pomarańczowy trójkąt złe. Złoty „?” to decyzja, która czeka na Ciebie.'],
+  ['Kliknij cokolwiek:', 'karta mówi, co to jest, czy coś jest nie tak i co możesz zrobić. Szczegóły czekają pod „Więcej”.'],
+  ['Obchód', '(klawisz O) prowadzi po miejscach, które dziś potrzebują człowieka; „Pull requesty” otwierają budowę PR-a krok po kroku.'],
 ];
 const TOUCH: [string, string][] = [
-  ['Jeden palec', 'przesuwa mapę'], ['Dwa palce', 'rozsunięcie przybliża, przesunięcie obraca i pochyla, skręt obraca'], ['Stuknięcie', 'wybiera budynek, osiedle albo znak'],
+  ['Plan | Ruch', 'przełącznik w lewym dolnym rogu'], ['Jeden palec', 'przesuwa mapę'], ['Dwa palce', 'rozsunięcie przybliża, przesunięcie obraca i pochyla, skręt obraca'], ['Stuknięcie', 'wybiera budynek, osiedle albo znak'],
   ['Obchód', 'przycisk na dole: przystanek po przystanku'], ['Na karcie obchodu', 'przesuń w lewo: dalej, w prawo: wstecz'], ['⋯', 'menu: soczewka, PR-y, macierz, kronika'],
 ];
 const KEYS: [string, string][] = [
-  ['O', 'obchód'], ['G', 'lista „Gdzie patrzeć”'], ['M', 'macierz zależności'], ['K', 'kronika tygodni'], ['1–9', 'osiedla z rankingu'], ['/', 'szukaj'],
+  ['T', 'plan albo ruch'], ['O', 'obchód'], ['G', 'lista „Gdzie patrzeć”'], ['M', 'macierz zależności'], ['K', 'kronika tygodni'], ['1–9', 'osiedla z rankingu'], ['/', 'szukaj'],
 ];
 
 export class HelpOverlay {

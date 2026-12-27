@@ -1,6 +1,6 @@
 // The 3D stage: renderer, scene, layers, render loop (on demand) and picking.
 import * as THREE from 'three';
-import type { Bridge, Building, Flow, Gate, Resource, Route, World } from '../types';
+import type { Bridge, Building, Flow, Gate, Resource, Route, Traffic, World } from '../types';
 import type { Theme } from './theme';
 import { BuildingLayer } from './buildings';
 import { GateLayer } from './gates';
@@ -8,6 +8,8 @@ import { BridgeLayer } from './bridges';
 import { TILE_H } from './levels';
 import { NetworkLayer, widthOf } from './network';
 import { FlowLayer } from './flows';
+import { TrafficLayer } from './traffic';
+import { PlanChangeLayer } from './planChanges';
 import { NetIndex, pixelsPerMetre } from '../logic/network';
 import { dedupePts } from '../logic/polyline';
 import { CartLayer } from './carts';
@@ -30,12 +32,13 @@ export type Pick =
   | { type: 'route'; route: Route; point: THREE.Vector3; via: 'cart' }
   | { type: 'street'; item: StreetItem; point: THREE.Vector3 }
   | { type: 'flow'; flow: Flow; point: THREE.Vector3 }
+  | { type: 'traffic'; traffic: Traffic; point: THREE.Vector3 }
   | { type: 'segment'; segId: string; point: THREE.Vector3 }
   | { type: 'area'; areaId: string; point: THREE.Vector3 }
   | { type: 'ground'; point: THREE.Vector3 };
 
 /** What the pointer hovers: a building (index), a street, a flow or a road segment. */
-export type Hover = { type: 'building'; bi: number } | { type: 'street'; id: string } | { type: 'flow'; id: string } | { type: 'segment'; id: string } | null;
+export type Hover = { type: 'building'; bi: number } | { type: 'street'; id: string } | { type: 'flow'; id: string } | { type: 'traffic'; id: string } | { type: 'segment'; id: string } | null;
 
 export class WebGLUnavailable extends Error {}
 
@@ -50,6 +53,8 @@ export class Stage {
   terrain!: TerrainLayer;
   network!: NetworkLayer;
   flows!: FlowLayer;
+  traffic!: TrafficLayer;
+  planChanges!: PlanChangeLayer;
   netIdx!: NetIndex;
   carts!: CartLayer;
   scaffold!: ScaffoldLayer;
@@ -131,19 +136,22 @@ export class Stage {
     this.shared = new SharedLayer(world.buildings, theme);
     this.streets = new StreetLayer(theme);
     this.routeList = world.routes;
+    this.trafficList = world.traffic ?? [];
     this.buildings = new BuildingLayer(world.buildings, theme);
     this.decorAt = 0;
     this.buildings.group.position.y = TILE_H;
     this.buildingList = world.buildings;
     this.network = new NetworkLayer(world, this.netIdx, theme);
     this.flows = new FlowLayer(world.flows, theme);
+    this.traffic = new TrafficLayer(world.traffic ?? [], theme);
+    this.planChanges = new PlanChangeLayer();
     this.carts = new CartLayer();
     this.scaffold = new ScaffoldLayer(world.buildings, this.reducedMotion);
     this.markers = new MarkerLayer(world.buildings);
     this.changes = new ChangeLayer(world.buildings);
     this.resources = new ResourceLayer(world.resources, world.terrain.islands);
     this.worldGroup.add(this.terrain.group, this.bridges.group, this.gates.group, this.areas.group, this.shared.group, this.buildings.group, this.network.group, this.flows.group,
-      this.streets.group, this.carts.group, this.scaffold.group, this.markers.group, this.changes.group, this.resources.group);
+      this.traffic.group, this.planChanges.group, this.streets.group, this.carts.group, this.scaffold.group, this.markers.group, this.changes.group, this.resources.group);
     this.updateDetail();
     this.rig.setBounds(world.bounds);
     this.wake();
@@ -151,7 +159,7 @@ export class Stage {
 
   private unload(): void {
     if (!this.buildings) return;
-    for (const l of [this.buildings, this.terrain, this.bridges, this.gates, this.areas, this.shared, this.streets, this.network, this.flows, this.carts, this.scaffold, this.markers, this.changes, this.resources]) l.dispose();
+    for (const l of [this.buildings, this.terrain, this.bridges, this.gates, this.areas, this.shared, this.streets, this.network, this.flows, this.traffic, this.planChanges, this.carts, this.scaffold, this.markers, this.changes, this.resources]) l.dispose();
     this.worldGroup.traverse((o) => {
       const m = o as THREE.Mesh;
       if (m.isMesh) { m.geometry?.dispose(); }
@@ -204,9 +212,9 @@ export class Stage {
   private updateDetail(): boolean {
     if (!this.network) return false;
     const ppm = pixelsPerMetre(this.host.clientHeight || 800, this.rig.cur.r, this.camera.fov);
-    const a = this.network.setDetail(ppm), b = this.flows.setDetail(ppm), d = this.buildings.setDetail(ppm);
+    const a = this.network.setDetail(ppm), b = this.flows.setDetail(ppm), d = this.buildings.setDetail(ppm), e = this.traffic.setDetail(ppm), f = this.planChanges.setDetail(ppm);
     const c = this.gates.updateBanners(this.camera, this.host.clientHeight || 800, this.bannerFocus);
-    return a || b || c || d;
+    return a || b || c || d || e || f;
   }
 
   private bannerFocus: ReadonlySet<string> = new Set();
@@ -231,7 +239,7 @@ export class Stage {
     this.rayAt(x, y);
     const street = this.streets.pickMesh;
     const targets: THREE.Object3D[] = [...this.gates.pickables, this.bridges.pick, ...this.resources.meshes, ...this.carts.meshes, ...this.buildings.meshes, this.network.pick, this.flows.pick,
-      this.areas.plots, ...(street ? [street] : [])];
+      this.traffic.pick, this.areas.plots, ...(street ? [street] : [])];
     const hits = this.ray.intersectObjects(targets, false);
     let best: Pick | null = null;
     let bestRank = 99;
@@ -246,6 +254,8 @@ export class Stage {
       if (cart && bestRank > 1) {
         const route = cart.type === 'route' ? this.routeList.find((r) => r.id === cart.id) : undefined;
         const item = cart.type === 'street' ? this.streets.items.find((i) => i.id === cart.id) : undefined;
+        const line = cart.type === 'traffic' ? this.trafficList.find((t) => t.id === cart.id) : undefined;
+        if (line) { best = { type: 'traffic', traffic: line, point: hit.point }; bestRank = 1; continue; }
         if (route) { best = { type: 'route', route, point: hit.point, via: 'cart' }; bestRank = 1; continue; }
         if (item) { best = { type: 'street', item, point: hit.point }; bestRank = 1; continue; }
       }
@@ -255,6 +265,8 @@ export class Stage {
       if (it && bestRank > 3) { best = { type: 'street', item: it, point: hit.point }; bestRank = 3; continue; }
       const flow = this.flows.flowOf(hit);
       if (flow && bestRank > 4) { best = { type: 'flow', flow, point: hit.point }; bestRank = 4; continue; }
+      const line = this.traffic.trafficOf(hit);
+      if (line && bestRank > 4) { best = { type: 'traffic', traffic: line, point: hit.point }; bestRank = 4; continue; }
       const seg = this.network.segmentOf(hit);
       if (seg && bestRank > 5) { best = { type: 'segment', segId: seg, point: hit.point }; bestRank = 5; continue; }
       const area = this.areas.areaOf(hit);
@@ -271,7 +283,7 @@ export class Stage {
     if (!this.buildings) return null;
     this.rayAt(x, y);
     const street = this.streets.pickMesh;
-    const hits = this.ray.intersectObjects([...this.buildings.meshes, this.flows.pick, this.network.pick, ...(street ? [street] : [])], false);
+    const hits = this.ray.intersectObjects([...this.buildings.meshes, this.flows.pick, this.traffic.pick, this.network.pick, ...(street ? [street] : [])], false);
     let best: Hover = null, rank = 9;
     for (const hit of hits.slice(0, 12)) {
       const bi = this.buildings.ownerOf(hit);
@@ -280,6 +292,8 @@ export class Stage {
       if (it && rank > 1) { best = { type: 'street', id: it.id }; rank = 1; continue; }
       const f = this.flows.flowOf(hit);
       if (f && rank > 2) { best = { type: 'flow', id: f.id }; rank = 2; continue; }
+      const t = this.traffic.trafficOf(hit);
+      if (t && rank > 2) { best = { type: 'traffic', id: t.id }; rank = 2; continue; }
       const sg = this.network.segmentOf(hit);
       if (sg && rank > 3) { best = { type: 'segment', id: sg }; rank = 3; }
     }
@@ -287,6 +301,7 @@ export class Stage {
   }
 
   buildingList: Building[] = [];
+  trafficList: Traffic[] = [];
 
   /** World point to canvas pixels. */
   project(x: number, y: number, z: number): { sx: number; sy: number; visible: boolean; depth: number } {

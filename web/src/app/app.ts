@@ -37,6 +37,7 @@ import { HelpOverlay } from '../ui/help';
 import { MoveController } from './move';
 import { SignOverlay } from '../ui/signs';
 import { layoutMode, type Layout } from '../logic/layout';
+import { MODE_INFO, shownMode, type MapMode } from '../logic/mode';
 
 export class App {
   stage: Stage;
@@ -73,6 +74,10 @@ export class App {
   streetLoader = new Latest<Street[]>();
   /** the flow whose streets the owner asked for ("Pokaż ulice" on the flow card) */
   flowStreets: string | null = null;
+  /** the map the owner chose: "Plan" (dependencies) or "Ruch" (data in motion); see `shown` for what is drawn */
+  mode: MapMode = readUrl().mode ?? 'plan';
+  /** the map drawn now: a turn (a PR) is a change of the plan, so it always shows the plan */
+  get shown(): MapMode { return shownMode(this.mode, !!this.turnCtl?.turn); }
   /** map layers that can be switched off */
   layers = { flows: true };
   /** routes highlighted now (indices into world.routes) */
@@ -239,8 +244,21 @@ export class App {
     this.turnbar.render();
     this.selbar.render();
     this.prefab.render();
-    writeUrl({ project: this.key, pr: this.turnCtl.turn?.pr.id ?? null, sel: this.sel, fixture: readUrl().fixture, inside: this.prefab.buildingId });
+    writeUrl({ project: this.key, pr: this.turnCtl.turn?.pr.id ?? null, sel: this.sel, fixture: readUrl().fixture, inside: this.prefab.buildingId, mode: this.mode });
     this.stage.wake();
+  }
+
+  /** Switch between the two maps. In a turn the plan stays (a PR changes the plan); the choice applies after it. */
+  setMode(mode: MapMode): void {
+    if (this.turnCtl.turn && mode === 'ruch') { toast('Zmiana (PR) pokazuje się zawsze na planie. Zamknij ją, żeby zobaczyć ruch.'); return; }
+    if (mode === this.mode) return;
+    this.mode = mode;
+    // a selection that only lives on the other map is dropped
+    if (this.sel && ((mode === 'plan' && this.sel.t === 'tr') || (mode === 'ruch' && this.sel.t === 'fl'))) { this.sel = null; this.streetContext = null; }
+    if (mode === 'ruch') this.flowStreets = null;
+    this.follow = null;
+    toast(MODE_INFO[mode].title.replace(/ \(T\)$/, ''));
+    this.sync();
   }
 
   select(sel: Sel, fly = true): void {
@@ -320,6 +338,7 @@ export class App {
       case 'r': return !!idx.route(s.id);
       case 'st': return idx.roads.has(s.id);
       case 'fl': return this.world!.flows.some((f) => f.id === s.id);
+      case 'tr': return this.world!.traffic.some((t) => t.id === s.id);
       case 'sh': return idx.shapes.has(s.id);
       case 'sm': return this.world!.smells.some((x) => x.id === s.id);
       case 'dec': return this.insights.decisions.has(s.id);
@@ -373,6 +392,7 @@ export class App {
     else if (p.type === 'route') this.select({ t: 'r', id: p.route.id }, dbl);
     else if (p.type === 'street') this.select({ t: 'st', id: p.item.roadIds[0] ?? p.item.id, ids: p.item.roadIds.length > 1 ? p.item.roadIds : undefined }, dbl);
     else if (p.type === 'flow') this.select({ t: 'fl', id: p.flow.id }, dbl);
+    else if (p.type === 'traffic') this.select({ t: 'tr', id: p.traffic.id }, dbl);
     else if (p.type === 'segment') {
       // a road segment stands for the busiest highlighted route on it, or else any route on it
       const r = this.routeOnSegment(p.segId);
@@ -393,6 +413,7 @@ export class App {
   }
 
   private hoverTimer = 0;
+  private trafficHover = false;
   private hoverPos: { x: number; y: number } | null = null;
   /** Hover highlight of the building, road or street under the mouse, throttled (raycasts are not free on big worlds). */
   private hoverAt(x: number, y: number): void {
@@ -405,7 +426,8 @@ export class App {
       const h = this.stage.pickHover(this.hoverPos.x, this.hoverPos.y);
       const a = this.stage.buildings.setHover(h?.type === 'building' ? h.bi : -1);
       const c = this.stage.streets.setHover(h?.type === 'street' ? h.id : null);
-      const d = this.stage.flows.setHover(h?.type === 'flow' ? h.id : null);
+      const d = this.stage.flows.setHover(h?.type === 'flow' ? h.id : null) || (h?.type === 'traffic') !== this.trafficHover;
+      this.trafficHover = h?.type === 'traffic';
       // a road under the pointer lights up the highlighted route riding it
       const rid = h?.type === 'segment' ? this.routeOnSegment(h.id, true) : null;
       const r = rid ? this.idx!.route(rid) : undefined;

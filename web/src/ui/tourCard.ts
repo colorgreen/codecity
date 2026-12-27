@@ -1,12 +1,12 @@
 // The stop card of the walk ("Obchód"), docked bottom-centre: step dots, kind, title, reason, the details of the
-// subject (estate reasons with compact score bars, the flow and its rule, the decision, the site), the stop's actions
+// subject (estate level and up to two more reasons, the flow and its rule, the decision, the site), the stop's actions
 // and the owner's judgement. Also the end screen and the empty walk. Pure rendering: the controller passes callbacks.
 import type { App } from '../app/app';
 import type { Stop, StopAction } from '../types';
 import { h, plural } from './dom';
 import { icon } from './icons';
 import { SPOT_CHECK_WHY, STOP_KIND_LABEL, hitRate, ratedLine, type TourMachine } from '../logic/tour';
-import { dec1, LEVEL_LABEL, partBars, SITE_STATUS } from '../logic/insights';
+import { dec1, LEVEL_LABEL, SITE_STATUS } from '../logic/insights';
 import { FLAG_LABEL, FLAG_WHY, flowTone } from '../logic/flows';
 import { flowTitle } from './cards/flow';
 import { levelBadge, usdShort } from './where';
@@ -45,21 +45,16 @@ function detail(app: App, s: Stop, cb: TourCallbacks): HTMLElement | null {
   if (s.kind === 'critical-area' || s.kind === 'spot-check') {
     const ai = s.areaId ? ins.byArea.get(s.areaId) : undefined;
     if (!ai) return s.kind === 'spot-check' ? h('p', { class: 'tc-why' }, SPOT_CHECK_WHY) : null;
-    const bars = partBars(ai.parts);
-    const top = Math.max(...bars.map((b) => b.points));
+    // the reasons say why; the score breakdown stays on the estate card ("Więcej")
+    const others = ai.reasons.filter((r) => r !== s.reason).slice(0, 2);
     return h('div', { class: 'tc-detail tc-estate' },
       s.kind === 'spot-check' ? h('p', { class: 'tc-why' }, h('span', { class: 'ico-wrap', html: icon('eye') }), SPOT_CHECK_WHY) : null,
-      h('div', { class: 'tc-est-head' }, levelBadge(ai.level, null), h('b', null, `${LEVEL_LABEL[ai.level]} · wynik ${ai.score}`)),
-      h('div', { class: 'tc-est-body' },
-        ai.reasons.some((r) => r !== s.reason) ? h('ul', { class: 'tc-reasons' }, ...ai.reasons.filter((r) => r !== s.reason).slice(0, 3).map((r) => h('li', null, r))) : null,
-        h('ul', { class: 'tc-parts', 'aria-label': 'Z czego wynika wynik' }, ...bars.map((b) => h('li', { title: `${b.label}: ${b.hint}` },
-          h('span', { class: 'pt-l' }, b.label),
-          h('span', { class: 'pt-bar' }, h('span', { class: 'pt-fill' + (b.points === top && top > 0 ? ' top lvl-' + ai.level : ''), style: `width:${(b.value * 100).toFixed(0)}%` })),
-          h('span', { class: 'pt-v' }, b.points ? '+' + b.points : '0'))))));
+      h('div', { class: 'tc-est-head' }, levelBadge(ai.level, null), h('b', null, `${LEVEL_LABEL[ai.level]} · wynik ${ai.score}/100`)),
+      others.length ? h('ul', { class: 'tc-reasons' }, ...others.map((r) => h('li', null, r))) : null);
   }
   if (s.kind === 'flow') {
     const f = app.world!.flows.find((x) => x.id === s.flowId);
-    if (!f) return h('p', { class: 'muted' }, 'Tego przepływu nie ma już na mapie.');
+    if (!f) return h('p', { class: 'muted' }, 'Tej zależności nie ma już na mapie.');
     const back = f.reverse?.imports ?? app.world!.flows.find((x) => x.fromAreaId === f.toAreaId && x.toAreaId === f.fromAreaId)?.imports ?? 0;
     const rule = app.plan.rule(f);
     const tone = flowTone(f.flags);
@@ -83,8 +78,7 @@ function detail(app: App, s: Stop, cb: TourCallbacks): HTMLElement | null {
       d.options.length ? h('div', { class: 'opt-chips' }, ...d.options.map((o) => {
         const rec = d.recommendation !== null && (o.key === d.recommendation || o.label === d.recommendation);
         return h('span', { class: 'opt-chip' + (rec ? ' rec' : ''), title: o.label }, rec ? h('span', { class: 'ico-wrap', html: icon('accept') }) : null, o.label, rec ? h('span', { class: 'rec-l' }, 'rekomendowane') : null);
-      })) : null,
-      h('p', { class: 'muted small' }, 'Odpowiadasz we frameworku; Code City niczego tam nie wysyła.'));
+      })) : null);
   }
   if (s.kind === 'site' || s.kind === 'agent-trouble') {
     const st = s.prId ? ins.sites.get(s.prId) : undefined;

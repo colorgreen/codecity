@@ -975,3 +975,99 @@ body.compact .movebar .mv-ctrls { width: 100%; justify-content: flex-end; }
 .warn-row { background: color-mix(in srgb, var(--bad) 14%, var(--card)); border-left: 4px solid var(--bad); padding: 6px 9px; border-radius: 6px; }
 /* on phones the card steps aside while an estate is being moved: the map needs the room */
 body.compact.moving .panel, body.compact.moving .where, body.compact.moving .wh-chips, body.compact.moving .tour-card { display: none; }
+
+/* "Plan | Ruch": two maps of the same roads; in the top bar on wide screens, at the bottom left on phones */
+.mode-switch { display: inline-flex; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; background: var(--card-solid, var(--card)); flex: none; }
+.mode-switch .seg-btn { border: 0; background: none; color: var(--ink); font: inherit; font-size: 13.5px; font-weight: 600; padding: 5px 12px; cursor: pointer; min-height: 32px; }
+.mode-switch .seg-btn + .seg-btn { border-left: 1px solid var(--line); }
+.mode-switch .seg-btn.on { background: var(--accent); color: var(--accent-ink); }
+.mode-switch .seg-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.mode-switch .seg-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.mode-switch.floating { display: none; }
+body.compact .topbar > .mode-switch.in-bar { display: none; }
+body.compact .mode-switch.floating { display: inline-flex; position: absolute; left: 8px; z-index: 16; box-shadow: var(--shadow);
+  bottom: calc(var(--chips-h, 0px) + 18px + env(safe-area-inset-bottom, 0px)); }
+body.compact .mode-switch.floating .seg-btn { min-height: 44px; min-width: 64px; font-size: 15px; }
+body.compact.in-turn .mode-switch.floating { bottom: calc(64px + 16px + env(safe-area-inset-bottom, 0px)); }
+body.compact.panel-open .mode-switch.floating, body.compact.where-sheet .mode-switch.floating, body.compact.touring .mode-switch.floating,
+body.compact.has-chronicle .mode-switch.floating, body.compact.has-matrix .mode-switch.floating { display: none; }
+body.compact.in-turn.panel-open:has(.panel.min) .mode-switch.floating { display: inline-flex; }
+.mode-switch[hidden] { display: none !important; }
+
+/* Ruch: the standing note that the routes are read from the code, not measured */
+.ruch-note { position: absolute; top: 66px; right: 10px; z-index: 14; display: inline-flex; align-items: center; gap: 7px;
+  max-width: min(440px, calc(100% - 24px)); font: inherit; font-size: 12.5px; color: var(--ink); background: var(--card); border: 1px solid var(--line);
+  border-radius: 8px; padding: 4px 10px; box-shadow: var(--shadow); cursor: default; text-align: left; }
+.ruch-note[hidden] { display: none; }
+.ruch-note .rn-mark { flex: none; display: grid; place-items: center; width: 17px; height: 17px; border-radius: 50%; background: var(--info); color: #fff; font-weight: 700; font-size: 11px; font-style: italic; }
+.ruch-note .rn-short { display: none; }
+body.in-turn .ruch-note { display: none; }
+body.compact .ruch-note { top: calc(var(--bar-top, 8px) + 60px); right: auto; left: 50%; transform: translateX(-50%); cursor: pointer; font-size: 12px; }
+body.panel-open:not(.compact) .ruch-note { right: calc(var(--panel-w) + 26px); }
+body.compact .ruch-note:not(.open) .rn-long { display: none; } body.compact .ruch-note:not(.open) .rn-short { display: inline; }
+body.compact.panel-open .ruch-note:not(.open) { opacity: 0.85; }
+
+/* a PR's plan changes: signs on the conduits and at the gates, the block in the turn cards */
+.sign.sg-plan { height: 22px; min-width: 22px; padding: 0 6px 0 4px; border-radius: 999px; justify-content: center; background: #6f665a; font-size: 12px; }
+.sign.sg-plan.pl-added { background: #2fa84f; } .sign.sg-plan.pl-deleted { background: #d9433a; } .sign.sg-plan.pl-modified { background: #2f7fe0; }
+.sign.sg-plan .sg-ico .ico { width: 13px; height: 13px; }
+.sign.sg-plan.warn { background: #b3121a; height: 26px; padding: 0 10px 0 6px; font-size: 12.5px; border-color: #ffd7d2; z-index: 2;
+  box-shadow: 0 0 0 3px rgba(216, 54, 47, 0.45), 0 3px 10px rgba(0, 0, 0, 0.45); max-width: 300px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sign.sg-plan.warn .sg-ico .ico { width: 15px; height: 15px; }
+.sign.sg-plan.ep { border-radius: 5px; padding: 0 6px; }
+.sign.sg-plan.focus { outline: 3px solid #ffd21f; outline-offset: 1px; z-index: 3; }
+body.compact .sign.sg-plan.warn { max-width: 280px; font-size: 11.5px; }
+.plan-legend .pl-title { font-weight: 600; color: var(--muted); }
+.plan-legend .pl-warn { color: var(--bad); font-weight: 700; } .plan-legend .pl-warn .ico { width: 15px; height: 15px; }
+.turnbar .caption .plan-legend { margin-left: 14px; }
+.btn.plan-warn, button.plan-warn { display: flex; gap: 8px; align-items: flex-start; width: 100%; text-align: left; font: inherit; color: var(--ink); cursor: pointer; margin: 6px 0; border-top: 0; border-right: 0; border-bottom: 0; }
+.plan-warn .ico-wrap, .plan-unavail .ico-wrap, .plan-legend .ico-wrap { display: inline; }
+.plan-warn .ico, .plan-unavail .ico { width: 15px; height: 15px; vertical-align: -2px; color: var(--bad); }
+.plan-row.warn { font-weight: 600; } .plan-row.on { background: color-mix(in srgb, #ffd21f 22%, transparent); border-radius: 4px; }
+.plan-ex { margin: 2px 0 2px 24px; }
+.plan-unavail { background: color-mix(in srgb, var(--info) 14%, var(--card)); border-left: 4px solid var(--info); padding: 6px 9px; border-radius: 6px; }
+.p-sec h4 { margin: 8px 0 2px; font-size: 13px; }
+
+/* Ruch: a traffic kind chip, the lineage caption */
+.chip.tr-kind { background: var(--tr); color: #fff; font-weight: 600; }
+.lineage-cap { font-weight: 600; margin: 2px 0 6px; }
+.tr-honest { border-left: 3px solid var(--info); padding-left: 8px; }
+.sign.sg-plan.warn { justify-content: flex-start; }
+.sign.sg-plan.warn .sg-ico { flex: none; }
+.sign.sg-plan.warn .sg-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* the "Plan | Ruch" switch takes room in the top bar: in a turn (long PR button) the scan time steps aside first */
+@media (max-width: 1800px) { body.in-turn:not(.compact) .topbar > .scan-info { display: none; } }
+
+/* the shared shape of a card: verdict, up to three reasons, actions, then one folded "Więcej" */
+.verdict { margin: 2px 0 6px; font-weight: 600; display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.verdict::before { content: ""; flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--muted); }
+.verdict:has(.lvl-badge)::before, .verdict:has(.ch-dot)::before, .verdict:has(.flow-tone)::before, .verdict:has(.tr-kind)::before { display: none; }
+.verdict.v-bad::before { background: var(--bad); } .verdict.v-warn::before { background: #e0a020; } .verdict.v-ok::before { background: #4c9a5e; }
+.reasons { margin: 0 0 8px; padding-left: 18px; } .reasons li { margin: 2px 0; }
+.card-actions { margin: 8px 0; }
+.top-list h4 { margin: 8px 0 2px; font-size: 12.5px; color: var(--muted); font-weight: 600; }
+details.more { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 4px; }
+details.more > summary { cursor: pointer; font-weight: 600; color: var(--accent); padding: 6px 0; list-style: none; }
+details.more > summary::-webkit-details-marker { display: none; }
+details.more > summary::before { content: "▸"; margin-right: 5px; } details.more[open] > summary::before { content: "▾"; }
+details.all-list > summary { cursor: pointer; color: var(--accent); font-size: 13px; padding: 3px 0; }
+.m-group { margin: 8px 0; } .m-group > h4 { margin: 0 0 3px; font-size: 12.5px; text-transform: uppercase; letter-spacing: 0.3px; color: var(--muted); }
+body.compact details.more > summary { min-height: 40px; display: flex; align-items: center; }
+
+/* wide screens: "⋯" holds the rarely used tools; the rows the bar and the corner already show stay for phones */
+body:not(.compact) .topbar .more-btn { display: grid; place-items: center; width: 36px; height: 36px; flex: none; color: var(--ink); }
+body:not(.compact) .more-menu .mm-compact { display: none; }
+
+/* "Gdzie patrzeć": construction sites, the plan and the numbers folded under the two lists */
+.wh-fold { margin: 4px 0 2px; border-top: 1px solid var(--line, rgba(0,0,0,.1)); }
+.wh-fold > summary { cursor: pointer; list-style: none; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 9px 2px; min-height: 36px; box-sizing: border-box; }
+.wh-fold > summary::marker { content: ""; }
+.wh-fold > summary::-webkit-details-marker { display: none; }
+.wh-fold > summary .wh-fold-t { color: var(--accent); font-weight: 600; }
+.wh-fold > summary .wh-fold-t::before { content: "▸ "; }
+.wh-fold[open] > summary .wh-fold-t::before { content: "▾ "; }
+.wh-fold > summary .wh-fold-sum { color: var(--muted); font-size: 12px; margin-left: 8px; }
+
+/* long texts in a card start as three lines; a click opens them */
+.clamp3 { display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; cursor: pointer; }
+.clamp3.open { display: block; }

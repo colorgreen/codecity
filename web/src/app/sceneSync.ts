@@ -5,11 +5,10 @@ import { TILE_H, GATE_H as WALL_H } from '../scene/levels';
 import { CHANGE_STYLE, changeMarks } from '../logic/changes';
 import { linksFor } from '../logic/resources';
 import type { BubbleData } from '../ui/bubbles';
-import type { Flow, Shape, Street, StreetQuery, Turn } from '../types';
+import type { Flow, PlanChanges, Shape, Street, StreetQuery, Turn } from '../types';
 import { modelTop } from '../logic/kinds';
 import { shapeTraffic } from '../logic/cargo';
 import type { StreetItem } from '../scene/streets';
-import type { Traffic } from '../scene/carts';
 import type { FlowState } from '../scene/flows';
 import { isStrongShared } from '../logic/shared';
 import { flowsBetween, flowsOfArea, onSide, routesOfFlow, streetsOfFlow } from '../logic/flows';
@@ -19,12 +18,13 @@ import { midpoint, type Sign } from '../ui/signs';
 import { chronicleGround } from '../logic/chronicle';
 import { agentWorkValues, clusterPoint, decisionGroupLabel, groupByPlace, levelMarker, SITE_STATUS } from '../logic/insights';
 import { insightBuildingColor, insightGroundColor, isInsightLens } from '../logic/lens';
+import { lineageTint, selectedLineage, trafficLanes, trafficStyle } from './ruch';
+import { dependencySentence, endpointSentence, isWarning, PLAN_FLAG_TEXT, planLines, planShown, resourceSentence, worstFlags } from '../logic/planChanges';
 
 export const COL = {
   sel: 0xffd21f, writer: 0xff7a1a, reader: 0x2f8fff, caller: 0x22c3c3, user: 0xc77dd6, shared: 0xd9822a,
   change: 0xffb547, defer: 0xf08c2b, accept: 0x7f93b0, decision: 0xe6b400,
 };
-const AMBIENT_ROUTES = 24;
 /** A city-to-city flow asks for the streets of at most this many source estates. */
 const FLOW_QUERY_MAX = 8;
 
@@ -202,11 +202,6 @@ export function syncScene(app: App): void {
   }
   if (app.follow !== null) { const fi = idx.routeIndex.get(app.follow); if (fi !== undefined && !focusRoutes.includes(fi)) focusRoutes = [...focusRoutes, fi]; }
   app.focusRoutes = focusRoutes;
-  const ambient: number[] = [];
-  if (!app.reduced && world.routes.length) {
-    const step = Math.max(1, Math.floor(world.routes.length / AMBIENT_ROUTES));
-    for (let i = 0; i < world.routes.length && ambient.length < AMBIENT_ROUTES; i += step) ambient.push(i);
-  }
   // highlighted roads: the network segments of the focus routes (an older server: the route polylines)
   const net = stage.netIdx, segIds: string[] = [], legacy: XZ[][] = [];
   for (const ri of focusRoutes) {
@@ -214,16 +209,23 @@ export function syncScene(app: App): void {
     if (ids.length) segIds.push(...ids); else legacy.push(world.routes[ri].points);
   }
   stage.network.highlight(segIds, legacy);
+  // two maps of the same roads: the plan (dependencies as conduits, nothing moves) and Ruch (traffic lines and carts)
+  const ruch = app.shown === 'ruch';
   // flows (a flow stop of the walk shows them even when the layer is off), coloured by the owner's plan
   const fs = flowStyle(app);
-  stage.flows.style(app.layers.flows || tourStop?.kind === 'flow', fs.state, fs.selected, (f) => app.plan.state(f.id));
-  // streets for the selection context, fetched from the server (a selected street keeps its context)
-  app.requestStreets();
-  const items = streetItems(app, app.streetContext, app.streetLoader.value ?? []);
+  stage.flows.style(!ruch && (app.layers.flows || tourStop?.kind === 'flow'), fs.state, fs.selected, (f) => app.plan.state(f.id));
+  const ts = trafficStyle(app);
+  stage.traffic.style(ruch, ts.state, ts.selected);
+  // the changes of a PR in the plan
+  stage.planChanges.set(turn && turn.phase !== 'accepted' ? planLines(turn.plan) : [], app.turnCtl.planFocus);
+  // streets (shared shapes of data, a part of the plan) for the selection context, fetched from the server
+  if (!ruch) app.requestStreets();
+  const items = ruch ? [] : streetItems(app, app.streetContext, app.streetLoader.value ?? []);
   stage.streets.set(items);
   if (sel?.t === 'fl') for (const it of items) for (const rid of it.roadIds) { const r = idx.roads.get(rid); if (r) { ring(r.from, COL.caller); ring(r.to, COL.sel); } }
   stage.streets.select(sel?.t === 'st' ? items.find((i) => i.roadIds.includes(sel.id) && (!sel.ids || sel.ids.length === i.roadIds.length))?.id ?? null : null);
-  stage.carts.setTraffic(traffic(app, focusRoutes, ambient, items));
+  // carts drive only in Ruch: on the plan nothing moves
+  stage.carts.setTraffic(ruch ? trafficLanes(app, ts.focus, (id) => stage.traffic.offsetOf(id)) : []);
   stage.carts.update(0);
   // a turn: changed buildings in the four change colours, ghosts on the provisional sites, the rest dimmed; outside a
   // turn the open PRs stand as scaffolding
@@ -261,7 +263,8 @@ export function syncScene(app: App): void {
   // resources: the links of a selected resource, or of the selected estate's district
   const topArea = sel?.t === 'a' ? idx.tree.chain(sel.id)[0]?.id ?? null : null;
   const rsel = sel?.t === 'rs' ? sel.id : null;
-  stage.resources.show(linksFor(world.resources, { resourceId: rsel, topAreaId: topArea }), rsel);
+  // (in Ruch the reads and writes are traffic lines; the plan's links step aside)
+  stage.resources.show(ruch ? [] : linksFor(world.resources, { resourceId: rsel, topAreaId: topArea }), rsel);
   if (rsel) {
     const r = world.resources.find((x) => x.id === rsel);
     for (const id of r?.users ?? []) ring(id, r!.writers.includes(id) ? COL.writer : COL.reader);
@@ -272,6 +275,7 @@ export function syncScene(app: App): void {
   const dim = tourStop ? 0.45 : 0.7;
   const subject = tourStop ? subjectAreas(app) : null;
   const calm = (a: { id: string }) => (subject && !subject.some((s) => idx.tree.contains(s, a.id) || idx.tree.contains(a.id, s)) ? { color: 0xa8a49a, mix: 0.3 } : null);
+  const lineage = selectedLineage(app);
   if (week) {
     // estates tinted by that week's outcome
     stage.buildings.paint(null, focus, accent, 0.6);
@@ -280,6 +284,10 @@ export function syncScene(app: App): void {
     // a turn: the four change colours are the reading; the lens colours step back so they do not compete
     stage.buildings.paint(null, focus, accent, 0.8, strong);
     stage.areas.tint(null);
+  } else if (lineage) {
+    // Ruch, an entity selected: its producers and consumers in colour on the ground
+    stage.buildings.paint(app.lens === 'kind' || isInsightLens(app.lens) ? null : (b) => lensColor(b, app.lens), focus, accent, dim);
+    stage.areas.tint(lineageTint(app, lineage));
   } else if (ins && isInsightLens(app.lens)) {
     const work = app.lens === 'agents' ? agentWorkValues(ins.areas) : null;
     const lens = app.lens;
@@ -316,7 +324,7 @@ function subjectAreas(app: App): string[] | null {
 export function signItems(app: App): Sign[] {
   const idx = app.idx!, world = app.world!, out: Sign[] = [];
   const turn = app.turnCtl.turn;
-  if ((app.layers.flows || app.tour.stop?.kind === 'flow') && !turn) {
+  if ((app.layers.flows || app.tour.stop?.kind === 'flow') && !turn && app.shown === 'plan') {
     for (const f of world.flows) {
       const st = app.plan.state(f.id);
       if (st !== 'forbidden' && !(st === 'allowed' && f.flags.length)) continue;
@@ -326,11 +334,12 @@ export function signItems(app: App): Sign[] {
       const name = `${idx.area(f.fromAreaId)?.name ?? '?'} → ${idx.area(f.toAreaId)?.name ?? '?'}`;
       out.push(st === 'forbidden'
         ? { id: 'fr:' + f.id, x: m.x, y: TILE_H + 0.4, z: m.z, kind: 'barrier', icon: 'barrier', along: [m.dx, m.dz],
-          title: `Zakazany przepływ ${name}${rule?.note ? ': ' + rule.note : ''} · wciąż ${f.imports} importów`, onPick: () => app.select({ t: 'fl', id: f.id }) }
+          title: `Zakazana zależność ${name}${rule?.note ? ': ' + rule.note : ''} · wciąż ${f.imports} importów`, onPick: () => app.select({ t: 'fl', id: f.id }) }
         : { id: 'fr:' + f.id, x: m.x, y: TILE_H + 0.4, z: m.z, kind: 'seal', icon: 'seal',
-          title: `Dopuszczony przepływ ${name}${rule?.note ? ': ' + rule.note : ''}`, onPick: () => app.select({ t: 'fl', id: f.id }) });
+          title: `Dopuszczona zależność ${name}${rule?.note ? ': ' + rule.note : ''}`, onPick: () => app.select({ t: 'fl', id: f.id }) });
     }
   }
+  if (turn && turn.phase !== 'accepted') out.push(...planSigns(app));
   const week = app.chronicle.view();
   if (week) {
     for (const [areaId, o] of week.outcome) {
@@ -349,6 +358,50 @@ export function signItems(app: App): Sign[] {
   return out;
 }
 
+const GLYPH = { added: '+', deleted: '−', modified: '✎', renamed: '↷' } as const;
+
+/**
+ * Signs of a PR's plan changes: an icon in the change colour at the middle of every new, removed or changed
+ * dependency and resource use, a red warning sign with the reason on a flagged one, and a sign at the gate of every
+ * new, changed or removed endpoint. A pick flies to the line (or opens the gate).
+ */
+export function planSigns(app: App): Sign[] {
+  const p: PlanChanges | null | undefined = app.turnCtl.turn?.plan;
+  if (!p || p.basis === 'unavailable') return [];
+  const idx = app.idx!, out: Sign[] = [];
+  const name = (id: string) => idx.area(id)?.name ?? id;
+  const focus = app.turnCtl.planFocus;
+  p.dependencies.forEach((d, i) => {
+    const m = midpoint(d.points);
+    if (!m) return;
+    const warn = isWarning(d), st = planShown(d.status), key = `d${i}`;
+    const flags = worstFlags(d.flags).map((f) => PLAN_FLAG_TEXT[f]);
+    out.push({ id: 'pd:' + i, x: m.x, y: TILE_H + 0.6, z: m.z, kind: `plan pl-${st}${warn ? ' warn' : ''}${focus === key ? ' focus' : ''}`, icon: warn ? 'alert' : 'flow',
+      text: warn ? `${name(d.fromAreaId)} → ${name(d.toAreaId)}: ${flags[0] ?? ''}` : GLYPH[st],
+      title: dependencySentence(d, name), onPick: () => app.turnCtl.focusPlan(key) });
+  });
+  p.resources.forEach((r, i) => {
+    const m = midpoint(r.points), rs = app.world!.resources.find((x) => x.id === r.resourceId);
+    const at = m ?? (rs ? { x: rs.x + rs.w / 2, z: rs.z + rs.d / 2 } : null);
+    if (!at) return;
+    const warn = r.status === 'added' && r.flags.includes('bypass'), st = planShown(r.status), key = `r${i}`;
+    out.push({ id: 'pr:' + i, x: at.x, y: TILE_H + 0.6, z: at.z, kind: `plan pl-${st}${warn ? ' warn' : ''}${focus === key ? ' focus' : ''}`, icon: warn ? 'alert' : 'entity',
+      text: warn ? `${r.name}: na skróty` : GLYPH[st], title: resourceSentence(r, name(r.areaId)),
+      onPick: m ? () => app.turnCtl.focusPlan(key) : rs ? () => app.select({ t: 'rs', id: rs.id }) : null });
+  });
+  p.endpoints.forEach((e, i) => {
+    const g = e.gateId ? idx.gates.get(e.gateId) : undefined;
+    const br = !g && e.bridgeId ? idx.bridges.get(e.bridgeId) : undefined;
+    const b = !g && !br && e.buildingId ? idx.building(e.buildingId) : undefined;
+    const at = g ? { x: g.x, z: g.z } : br ? midpoint(br.points) : b ? { x: b.x + b.w / 2, z: b.z + b.d / 2 } : null;
+    if (!at) return;
+    const st = planShown(e.status);
+    out.push({ id: 'pe:' + i, x: at.x, y: TILE_H + 3.2, z: at.z, kind: `plan ep pl-${st}`, icon: 'gate', text: `${GLYPH[st]} ${e.method}`,
+      title: endpointSentence(e), onPick: g ? () => app.select({ t: 'g', id: g.id }) : null });
+  });
+  return out;
+}
+
 function shapeFocus(s: Shape, ring: (id: string, c: number) => void, bi: (id: string) => number | undefined): Set<number> {
   const focus = new Set<number>();
   for (const w of s.writers) ring(w, COL.writer);
@@ -356,25 +409,6 @@ function shapeFocus(s: Shape, ring: (id: string, c: number) => void, bi: (id: st
   for (const u of s.users) ring(u, COL.user);
   for (const id of [...s.writers, ...s.readers, ...s.users]) { const i = bi(id); if (i !== undefined) focus.add(i); }
   return focus;
-}
-
-function traffic(app: App, focusRoutes: number[], ambient: number[], streets: StreetItem[]): Traffic[] {
-  const idx = app.idx!, world = app.world!;
-  const kindOf = (id: string | null | undefined) => (id ? idx.shapes.get(id)?.kind ?? null : null);
-  const lanes: Traffic[] = [];
-  const fset = new Set(focusRoutes);
-  for (const ri of [...focusRoutes, ...ambient.filter((i) => !fset.has(i))]) {
-    const r = world.routes[ri];
-    lanes.push({ owner: { type: 'route', id: r.id }, points: r.points, out: kindOf(r.cargo?.request), back: kindOf(r.cargo?.response), carts: fset.has(ri) ? 3 : 1 });
-  }
-  const sel = app.sel?.t === 'st' ? app.sel : null;
-  for (const s of streets) {
-    const cargo = s.cargo.length ? s.cargo : [...new Set(s.roadIds.flatMap((id) => idx.roads.get(id)?.cargo ?? []))];
-    const selected = !!sel && s.roadIds.includes(sel.id);
-    if (!cargo.length && !selected) continue;
-    lanes.push({ owner: { type: 'street', id: s.id }, points: s.points, out: kindOf(cargo[0]), back: kindOf(cargo[1] ?? cargo[0]), carts: selected ? 3 : 1 });
-  }
-  return lanes;
 }
 
 export function bubbleItems(app: App): BubbleData[] {

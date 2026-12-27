@@ -4,6 +4,7 @@ import type { Phase } from '../types';
 import { h, num, plural, usd } from './dom';
 import { canFinish, crewsLeft, PHASES } from '../logic/turnRules';
 import { changeLegend } from './cards/common';
+import { planLegend } from './cards/planBlock';
 
 const PHASE_LABEL: Record<Phase, string> = { build: 'Budowa', inspect: 'Inspekcja', result: 'Po rundzie', accepted: 'Odebrane' };
 const NOTE_KEY = 'codecity:local-note-seen';
@@ -40,9 +41,9 @@ export class TurnBar {
       row.push(
         h('div', { class: 'caption' },
           tc.whole
-            ? [h('strong', null, 'Cały PR: '), `${t.steps.length} ${plural(t.steps.length, 'krok', 'kroki', 'kroków')}`, changeLegend(all), lines]
+            ? [h('strong', null, 'Cały PR: '), `${t.steps.length} ${plural(t.steps.length, 'krok', 'kroki', 'kroków')}`, changeLegend(all), lines, planLegend(t.plan)]
             : [h('strong', null, `Krok ${tc.step + 1}/${t.steps.length}: `), st ? st.title : 'brak kroków',
-              changeLegend(t.steps.filter((x) => x.index <= tc.step).flatMap((x) => x.changes)), st ? lines : null]),
+              changeLegend(t.steps.filter((x) => x.index <= tc.step).flatMap((x) => x.changes)), st ? lines : null, planLegend(t.plan)]),
         h('div', { class: 'ctrls' },
           wholeBtn(),
           btn('Wstecz', () => tc.prev(), '', { disabled: tc.whole, title: 'Poprzedni krok (P)' }),
@@ -76,7 +77,7 @@ export class TurnBar {
     const title = h('div', { class: 'tb-title' }, h('span', { class: 'pr-num' }, pr.number ? '#' + pr.number : 'hipot.'), ' ', pr.title);
     let note: HTMLElement | null = null;
     if (!localStorage.getItem(NOTE_KEY)) {
-      note = h('p', { class: 'local-note' }, 'Decyzje w tym demo zapisują się tylko lokalnie w Code City i nie są wysyłane do Friday. ',
+      note = h('p', { class: 'local-note' }, 'Decyzje zapisują się tylko tutaj, nie trafiają do Friday. ',
         h('button', { class: 'link', type: 'button', onclick: () => { localStorage.setItem(NOTE_KEY, '1'); this.render(); } }, 'Rozumiem'));
     }
     this.el.replaceChildren(h('div', { class: 'tb-top' }, title, stepper), h('div', { class: 'tb-row' }, ...row), note ?? '');

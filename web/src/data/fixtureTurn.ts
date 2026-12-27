@@ -1,4 +1,5 @@
 // Invented pull requests and their turns for fixture mode.
+import { EMPTY_PLAN, UNAVAILABLE_PLAN, coloursPlan } from './fixturePlan';
 import type { Change, ChangeSite, PrSummary, Rect, Step, Turn, TurnEvent, World } from '../types';
 import { idOf, kindOf, sizeClassOf } from './fixtureWorld';
 import { rectGap } from '../logic/coast';
@@ -105,8 +106,8 @@ const OBSERVATIONS: Record<string, TurnEvent[]> = {
       detail: 'Agent zmienił api/app/core/config.py spoza swojego zakresu (dopisał ścieżkę eksportu) i musiał go oddać.', evidence: 'api/app/core/config.py' }),
     obs({ id: 'ob-43-2', kind: 'rework', severity: 'warn', title: 'Agenci poprawiali ten PR 3 razy', file: '', buildingId: null, cityId: null,
       detail: '3 poprawki i 1 nieudane zadanie (próg: 3 poprawki albo 2 nieudane zadania). CI nadal czerwone.', evidence: 'fixups: 3, failed work: 1' }),
-    obs({ id: 'ob-43-3', kind: 'flagged-flow', severity: 'warn', title: 'Zmiana bierze udział w podejrzanym przepływie orders → payments', file: 'api/app/orders/service.py',
-      detail: 'orders/service.py importuje payments, a payments importuje orders: przepływ wzajemny i cykl. Ten PR dokłada kolejny import.', evidence: 'orders → payments: 1 import, payments → orders: 1 import' }),
+    obs({ id: 'ob-43-3', kind: 'flagged-flow', severity: 'warn', title: 'Zmiana bierze udział w podejrzanej zależności orders → payments', file: 'api/app/orders/service.py',
+      detail: 'orders/service.py importuje payments, a payments importuje orders: zależność wzajemna i cykl. Ten PR dokłada kolejny import.', evidence: 'orders → payments: 1 import, payments → orders: 1 import' }),
   ],
   'pr-39': [
     obs({ id: 'ob-39-1', kind: 'tests-touched', severity: 'warn', title: 'Agent osłabił test walidacji adresu', file: 'web/src/features/checkout/AddressForm.tsx',
@@ -207,7 +208,7 @@ function coloursSteps(w: Pick<World, 'areas' | 'buildings'> | null): Step[] {
   ];
 }
 
-export function fixtureTurn(prId: string, world: Pick<World, 'areas' | 'buildings'> | null = null): Turn | null {
+export function fixtureTurn(prId: string, world: (Pick<World, 'areas' | 'buildings'> & Partial<World>) | null = null): Turn | null {
   const pr = FIXTURE_PRS.find((p) => p.id === prId);
   if (!pr) return null;
   const is42 = prId === 'pr-42';
@@ -221,6 +222,8 @@ export function fixtureTurn(prId: string, world: Pick<World, 'areas' | 'building
     steps,
     events: [...(is42 ? EVENTS_42 : []), ...(OBSERVATIONS[prId] ?? [])],
     budget: { crews: 3, avgFixupUsd: is42 ? 0.42 : null },
+    plan: prId === COLOURS_PR ? coloursPlan(world?.network && world.flows && world.gates && world.resources ? world as Parameters<typeof coloursPlan>[0] : null)
+      : prId === 'pr-41' ? UNAVAILABLE_PLAN : EMPTY_PLAN,
     decisions: {}, phase: 'build', summary: { fixed: 0, deferred: 0, accepted: 0, open: 0, crewsUsed: 0 },
     agent: AGENT[prId] ?? null,
   };

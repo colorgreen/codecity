@@ -1,11 +1,12 @@
 // Selection model and URL state.
+import { modeOf, setModeParam, type MapMode } from '../logic/mode';
 // b building, a area (estate), g gate, br bridge (or pier) carrying one or more gates, rs resource (mine, quarry, harbour...), ep endpoint, r route (road through a gate), st street (import roads; `ids`
 // holds every road of a bundled street), fl flow between estates, sh data shape, ev turn event, sm smell, grp bubble group,
-// dec owner decision (open question), site construction site (open PR, id = prId).
-export type SelType = 'b' | 'a' | 'g' | 'br' | 'rs' | 'ep' | 'r' | 'st' | 'fl' | 'sh' | 'ev' | 'sm' | 'grp' | 'dec' | 'site';
+// dec owner decision (open question), site construction site (open PR, id = prId), tr traffic line (Ruch: data in motion).
+export type SelType = 'b' | 'a' | 'g' | 'br' | 'rs' | 'ep' | 'r' | 'st' | 'fl' | 'tr' | 'sh' | 'ev' | 'sm' | 'grp' | 'dec' | 'site';
 export interface Sel { t: SelType; id: string; ids?: string[] }
 
-const URL_TYPES: SelType[] = ['b', 'a', 'g', 'br', 'rs', 'ep', 'r', 'st', 'fl', 'sh', 'ev', 'sm', 'dec', 'site'];
+const URL_TYPES: SelType[] = ['b', 'a', 'g', 'br', 'rs', 'ep', 'r', 'st', 'fl', 'tr', 'sh', 'ev', 'sm', 'dec', 'site'];
 
 export function encodeSel(s: Sel | null): string | null {
   if (!s || s.t === 'grp') return null;
@@ -27,13 +28,15 @@ export interface UrlState {
   project: string | null; pr: string | null; sel: Sel | null; fixture: boolean; catalog?: boolean;
   /** building whose prefab view is open */
   inside?: string | null;
+  /** plan (default) or traffic */
+  mode?: MapMode;
 }
 
 export function readUrl(search = location.search): UrlState {
   const q = new URLSearchParams(search);
   return {
     project: q.get('project'), pr: q.get('pr'), sel: decodeSel(q.get('sel')), fixture: q.get('fixture') === '1',
-    catalog: q.get('catalog') === '1', inside: q.get('inside') || null,
+    catalog: q.get('catalog') === '1', inside: q.get('inside') || null, mode: modeOf(q),
   };
 }
 
@@ -46,6 +49,7 @@ export function urlQuery(s: UrlState): string {
   const sel = encodeSel(s.sel);
   if (sel) q.set('sel', sel);
   if (s.inside) q.set('inside', s.inside);
+  setModeParam(q, s.mode ?? 'plan');
   return q.toString();
 }
 

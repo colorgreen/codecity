@@ -1,12 +1,13 @@
 // Cargo panel of a street (one import, or imports bundled between two estates or into one building): how many
-// imports, which shapes travel on it with their fields, and the props the importing file passes to a component.
+// imports and between whom, the first shapes on it; the imports, the shapes' fields and the props in "Więcej".
 import type { App } from '../../app/app';
 import { h, plural } from '../dom';
-import { facts, section } from '../panel';
-import { aLink, bLink, shapeBlock, shapeLinks } from './common';
+import { link } from '../panel';
+import { allList, group, more, reasons, topList, verdict } from './brief';
+import { aLink, bLink, shapeBlock, shapeChip } from './common';
 import { KIND_INFO } from '../../logic/kinds';
 
-const BUNDLE_LIST = 30, CARGO_BLOCKS = 12;
+const CARGO_BLOCKS = 12;
 const SCOPE: Record<string, string> = { area: 'w obrębie osiedla', city: 'między osiedlami', 'cross-city': 'między miastami' };
 
 export function streetCard(app: App, id: string, ids?: string[]): boolean {
@@ -26,30 +27,29 @@ export function streetCard(app: App, id: string, ids?: string[]): boolean {
   const cargo = street?.cargo.length ? [...street.cargo, ...own.filter((c) => !street.cargo.includes(c))] : own;
   const count = street?.count ?? roads.length;
   const det = to ? app.details.get(to.id) : undefined;
-  const content: (Node | null)[] = [
-    facts(bundle
-      ? [['Z osiedla', aLink(app, fromAreas[0])], ['Do osiedla', aLink(app, toAreas[0])], ['Importów', String(count)]]
-      : spoke
-      ? [['Osiedle', aLink(app, idx.areaOf(first.from))], ['Do', bLink(app, first.to)], ['Importów', String(count)]]
-      : [['Importuje', bLink(app, first.from)], ['Importowany', bLink(app, first.to)], ['Zasięg', SCOPE[first.scope] ?? first.scope]]),
-    bundle ? section(`Importy (${roads.length})`, h('ul', { class: 'links' }, ...roads.slice(0, BUNDLE_LIST).map((r) => h('li', null, bLink(app, r.from), ' → ', bLink(app, r.to))),
-      roads.length > BUNDLE_LIST ? h('li', { class: 'muted' }, `i ${roads.length - BUNDLE_LIST} więcej`) : null))
-      : spoke ? section('Pliki tego osiedla', h('ul', { class: 'links' }, ...roads.map((r) => h('li', null, bLink(app, r.from))))) : null,
-    section(`Ładunek (${cargo.length})`, cargo.length ? h('div', { class: 'cargo-list' }, ...cargo.slice(0, CARGO_BLOCKS).map((s) => shapeBlock(app, s)),
-      cargo.length > CARGO_BLOCKS ? h('p', { class: 'muted small' }, `i ${cargo.length - CARGO_BLOCKS} więcej:`) : null,
-      cargo.length > CARGO_BLOCKS ? shapeLinks(app, cargo.slice(CARGO_BLOCKS)) : null)
-      : h('p', { class: 'muted' }, 'Obie strony nie używają wspólnego kształtu danych: ulica wiezie tylko wywołania.')),
-  ];
-  if (!bundle && to && (to.kind === 'component' || to.kind === 'hook' || to.kind === 'layout' || to.kind === 'page')) {
-    content.push(section('Właściwości przekazywane do ' + to.name, !det ? h('p', { class: 'muted' }, 'Wczytuję…')
+  const kind = to ? (KIND_INFO[to.kind] ?? KIND_INFO.other).name : '';
+  const imp = `${count} ${plural(count, 'import', 'importy', 'importów')}`;
+  const shapeRow = (sid: string) => { const sh = idx.shapes.get(sid); return h('span', null, sh ? shapeChip(sh.kind) : null, ' ', link(sh?.name ?? sid, () => app.select({ t: 'sh', id: sid }), sh ? `${sh.fields.length} pól` : undefined)); };
+  const roadRow = (r: (typeof roads)[number]) => h('span', null, bLink(app, r.from), ' → ', bLink(app, r.to));
+  const props = !bundle && to && (to.kind === 'component' || to.kind === 'hook' || to.kind === 'layout' || to.kind === 'page')
+    ? group('Właściwości przekazywane do ' + to.name, !det ? h('p', { class: 'muted' }, 'Wczytuję…')
       : det.props.length ? h('table', { class: 'fields' }, h('tbody', null, ...det.props.map((p) => h('tr', null,
         h('td', { class: 'mono' }, p.name, p.optional ? h('span', { class: 'opt' }, '?') : null), h('td', { class: 'mono muted' }, p.type)))))
-        : h('p', { class: 'muted' }, 'brak właściwości')));
-  }
-  const kind = to ? (KIND_INFO[to.kind] ?? KIND_INFO.other).name : '';
+        : h('p', { class: 'muted' }, 'brak właściwości')) : null;
   app.panel.show(bundle ? 'Ulica osiedla · zbiór importów' : spoke ? 'Ulica · importy osiedla do jednego budynku' : 'Ulica · import',
     bundle ? `${idx.area(fromAreas[0])?.name ?? '?'} → ${idx.area(toAreas[0])?.name ?? '?'}`
       : spoke ? `${idx.area(idx.areaOf(first.from))?.name ?? '?'} → ${to?.name ?? '?'}` : `${idx.building(first.from)?.name ?? '?'} → ${to?.name ?? '?'}`,
-    ...content, h('p', { class: 'muted small' }, bundle ? `${count} ${plural(count, 'import', 'importy', 'importów')} między osiedlami, jedną ulicą.` : `${count} ${plural(count, 'import', 'importy', 'importów')} do: ${kind}.`));
+    verdict(bundle ? `${imp} między osiedlami` : spoke ? `${imp} do: ${kind}` : `Import · ${SCOPE[first.scope] ?? first.scope}`, 'info'),
+    reasons([
+      bundle ? h('span', null, aLink(app, fromAreas[0]), ' → ', aLink(app, toAreas[0])) : spoke ? h('span', null, aLink(app, idx.areaOf(first.from)), ' → ', bLink(app, first.to))
+        : h('span', null, bLink(app, first.from), ' → ', bLink(app, first.to)),
+      cargo.length ? h('span', null, `Wspólne kształty (${cargo.length}): `, ...cargo.slice(0, 3).flatMap((c, i) => [i ? ', ' : '', shapeRow(c)]), cargo.length > 3 ? ' …' : '')
+        : 'Bez wspólnego kształtu danych: ulica to samo wywołanie',
+    ]),
+    more(
+      spoke ? group(`${bundle ? 'Importy' : 'Pliki tego osiedla'} (${roads.length})`, topList('Importy', roads, roadRow), allList('Importy', roads, roadRow)) : null,
+      ...cargo.slice(0, CARGO_BLOCKS).map((c) => shapeBlock(app, c)),
+      cargo.length > CARGO_BLOCKS ? allList('Pozostałe kształty', cargo.slice(CARGO_BLOCKS), shapeRow, 0) : null,
+      props));
   return true;
 }

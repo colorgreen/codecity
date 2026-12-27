@@ -1,4 +1,5 @@
-// Legend: building colours under the current lens, estates, cargo, map symbols and keyboard help. A popover: Escape
+// Legend: building colours under the current lens, estates, the two maps (plan and traffic), map symbols and keyboard
+// help. A popover: Escape
 // and a click outside close it.
 import type { App } from '../app/app';
 import { h } from './dom';
@@ -17,6 +18,9 @@ import type { AttentionLevel, SiteStatus } from '../types';
 import { CHANGE_STYLE, SHOWN } from '../logic/changes';
 import { LINK_COL, RESOURCE_INFO } from '../logic/resources';
 import { changeDot } from './cards/common';
+import { TRAFFIC_KINDS, TRAFFIC_STYLE } from '../logic/traffic';
+import { num, plural } from './dom';
+import { roadLength } from '../logic/roadStats';
 
 export class Legend {
   el: HTMLElement;
@@ -47,8 +51,9 @@ export class Legend {
   }
 
   render(force = false): void {
-    if (this.el.hidden || (!force && this.lastLens === this.app.lens)) return;
-    this.lastLens = this.app.lens;
+    const key = this.app.lens + '|' + this.app.shown + '|' + this.app.key + '|' + (this.app.world?.project.sha ?? '');
+    if (this.el.hidden || (!force && this.lastLens === key)) return;
+    this.lastLens = key;
     const sw = (c: number | string, label: string, cls = '') => h('li', null, h('span', { class: 'sw ' + cls, style: `background:${typeof c === 'number' ? toCss(c) : c}` }), label);
     const lens = this.app.lens;
     const thumbs = kindThumbnails(this.app.stage.renderer);
@@ -74,11 +79,22 @@ export class Legend {
         ...(Object.keys(SITE_STATUS) as SiteStatus[]).map((k) => h('li', null,
           h('span', { class: 'lg-mk site', style: `--st:${SITE_STATUS[k].color}`, html: icon(SITE_STATUS[k].icon) }), 'plac budowy: ' + SITE_STATUS[k].label)),
         h('li', null, h('span', { class: 'lg-mk more' }, '+2'), 'więcej znaczników w tym miejscu')),
+      h('p', { class: 'muted' }, 'Obchód (O) prowadzi po kilku miejscach, które dziś potrzebują człowieka. Oceń każde („przydatne” albo „szum”): tak obchód uczy się, co pomijać.'),
+    ] : [];
+    // the project's numbers: once here, not on the map
+    const w = this.app.world, s = w?.stats, road = s ? roadLength(s.roads) : null;
+    const project = s && w ? [
+      h('h3', null, 'Ten projekt'),
+      h('p', { class: 'muted lg-stats', title: `Ref ${w.project.ref} (${w.project.sha.slice(0, 8)})` + (road ? ` · ${road.title}` : '') },
+        `${num(s.files)} ${plural(s.files, 'budynek', 'budynki', 'budynków')} · ${num(s.nloc)} linii · ${num(w.areas.length)} ${plural(w.areas.length, 'osiedle', 'osiedla', 'osiedli')} · `
+        + `${num(s.endpoints)} ${plural(s.endpoints, 'furtka', 'furtki', 'furtek')} · ${num(s.shapes)} ${plural(s.shapes, 'ładunek', 'ładunki', 'ładunków')} · `
+        + `${num(s.routes)} ${plural(s.routes, 'droga', 'drogi', 'dróg')} · funkcji ze złożonością ponad 10: ${num(s.overCc)}` + (road ? ` · sieć dróg ${num(road.total)} m` : '')),
     ] : [];
     this.body.replaceChildren(
+      ...project,
       ...owner,
       h('h3', null, 'Budynki'),
-      h('p', { class: 'muted' }, 'Kształt budynku = rola pliku, wielkość = rozmiar pliku (wysokość niczego nie mierzy). Wyspa z miastem = komponent, osiedle = katalog, budka celna przy moście = grupa endpointów. Encje, schematy i typy nie są budynkami: jeżdżą wozami jako ładunek.'),
+      h('p', { class: 'muted' }, 'Kształt budynku = rola pliku, wielkość = rozmiar pliku (wysokość niczego nie mierzy). Wyspa z miastem = komponent, osiedle = katalog, budka celna przy moście = grupa endpointów. Encje, schematy i typy nie są budynkami: jeżdżą wozami jako ładunek (na mapie Ruch).'),
       ...(colours ? [colours, h('p', { class: 'muted' }, 'Soczewka barwi całe budynki; kształty nadal pokazują rolę pliku.')] : []),
       kinds,
       h('h3', null, 'Osiedla'),
@@ -96,42 +112,49 @@ export class Legend {
         sw(this.app.theme.deck, 'pomost: API, którego nikt na mapie nie woła (kończy się nad wodą)'),
         sw(this.app.theme.net.ferry, 'prom: przerywana linia na wodzie, import między wyspami bez mostu', 'road-w'),
         sw(this.app.theme.toll, 'budka celna: brama, wejście API na brzegu backendu')),
+      h('h3', null, 'Dwie mapy: Plan i Ruch'),
+      h('p', { class: 'muted' }, 'Te same drogi, dwie mapy (przełącznik „Plan | Ruch” na górnym pasku, na telefonie w lewym dolnym rogu, klawisz T). Plan pokazuje zależności: kto bez kogo nie zadziała. Ruch pokazuje, którędy jadą dane: zapytania przez mosty i dostawy do zasobów.'),
+      h('h3', null, 'Plan: zależności'),
+      h('p', { class: 'muted' }, 'Przewód (kolorowe pasmo w ciemnej osłonie) = wszystkie importy i wywołania z jednego osiedla (lub miasta) do drugiego, ułożone prawą stroną drogi. Nieruchome strzałki wskazują od zależnego do tego, od czego zależy. Szerszy przewód = więcej importów. Na planie nic nie jeździ: to przyłącza, nie ruch. Przełącznik „Zależności” chowa przewody.'),
+      h('ul', { class: 'lg-list' },
+        sw(FLOW_COL.clean, 'czysta zależność', 'band'),
+        sw(FLOW_COL.warn, 'podejrzana: importy w obie strony albo w górę warstw', 'band'),
+        sw(FLOW_COL.bad, 'zła architektura: cykl osiedli albo import między miastami z pominięciem API', 'band'),
+        h('li', null, h('span', { class: 'sign sg-seal static' }, h('span', { class: 'sg-ico', html: icon('seal') })), 'pieczęć: kierunek dopuszczony przez Ciebie (przewód spokojny)'),
+        h('li', null, h('span', { class: 'sign sg-barrier static' }, h('span', { class: 'sg-ico', html: icon('barrier') })), 'szlaban: kierunek zakazany, który wciąż istnieje'),
+        sw(this.app.theme.street[0], 'ulica: wspólne kształty danych dwóch budynków (import, strzałka do importowanego)', 'band'), sw(this.app.theme.street[1], 'ulica: importowany przez', 'band'),
+        sw(STREET_COL.cargo, 'ulica z wybranym kształtem danych', 'band'), sw(STREET_COL.flow, 'przyłącze tworzące wybraną zależność', 'band'),
+        sw(LINK_COL.plain, 'przyłącze zasobu: osiedle używa bazy, plików, kolejki', 'band'), sw(LINK_COL.bypass, 'przyłącze na skróty (bypass): warstwa API/UI sięga do zasobu bezpośrednio', 'band')),
+      h('p', { class: 'muted' }, 'Z daleka czyste zależności są cienkie i półprzezroczyste, najmniejsze znikają; podejrzane i zakazane zostają w pełnej sile. Flagi, plątaniny, Twoje reguły, macierz i „Zleć refaktor” należą do planu.'),
+      h('h3', null, 'Ruch: dane w drodze'),
+      h('p', { class: 'muted' }, 'Linie ruchu jadą w stronę danych. Zapytanie wyjeżdża z osiedla, które woła API, przez most do osiedla, które je obsługuje; odpowiedź wraca tą samą drogą drugim pasem. Zapis to dostawa do zasobu, odczyt to urobek, który z niego wyjeżdża. Szerokość = liczba miejsc w kodzie.'),
+      h('ul', { class: 'lg-list' }, ...TRAFFIC_KINDS.map((k) => sw(TRAFFIC_STYLE[k].color, `${TRAFFIC_STYLE[k].label}: ${TRAFFIC_STYLE[k].what}`, 'band'))),
+      h('p', { class: 'muted' }, 'Wozy mają kolor linii (zapytanie niebieskie, odpowiedź fioletowa), więc tam i z powrotem widać od razu. Ładunek na wozie: spichlerz = encja, skrzynie = schemat (DTO), biblioteczka = typ; pusty wóz nie wiezie rozpoznanych danych. Zaznacz encję (z urobku kopalni, z wyszukiwarki albo z ładunku), żeby zobaczyć jej rodowód: kto ją zapisuje, gdzie leży i kto ją czyta.'),
       h('h3', null, 'Zasoby'),
-      h('p', { class: 'muted' }, 'Skąd system bierze surowce: każdy zasób wynika z integracji widocznej w kodzie. Po zaznaczeniu zasobu (albo dzielnicy) widać tory do dzielnic, które go używają: szerokość = odczyty i zapisy, strzałki = kierunek. Czerwony tor: warstwa API/UI sięga do zasobu bezpośrednio, z pominięciem logiki.'),
-      h('ul', { class: 'lg-list' }, ...(Object.keys(RESOURCE_INFO) as (keyof typeof RESOURCE_INFO)[]).map((k) => h('li', null, h('b', null, RESOURCE_INFO[k].place), ': ' + RESOURCE_INFO[k].what)),
-        sw(LINK_COL.plain, 'tor zasobu', 'band'), sw(LINK_COL.bypass, 'tor na skróty (bypass)', 'band')),
+      h('p', { class: 'muted' }, 'Skąd system bierze surowce: każdy zasób wynika z integracji widocznej w kodzie.'),
+      h('ul', { class: 'lg-list' }, ...(Object.keys(RESOURCE_INFO) as (keyof typeof RESOURCE_INFO)[]).map((k) => h('li', null, h('b', null, RESOURCE_INFO[k].place), ': ' + RESOURCE_INFO[k].what))),
       h('h3', null, 'Drogi'),
-      h('p', { class: 'muted' }, 'Jedna zaplanowana sieć dróg z łukami; wywołania, przepływy i ulice jeżdżą po niej. Szersza droga = więcej wywołań i importów. Z daleka widać tylko aleje, mosty i prom; uliczki i dojazdy pojawiają się z bliska.'),
+      h('p', { class: 'muted' }, 'Jedna zaplanowana sieć dróg z łukami, o możliwie najmniejszej łącznej długości; zależności (na planie) i ruch (na mapie Ruch) leżą na tych samych drogach. Z daleka widać tylko aleje, mosty i prom; uliczki i dojazdy pojawiają się z bliska.'),
       h('ul', { class: 'lg-list' },
         sw(this.app.theme.net.avenue, 'aleja: przez wyspę, w zieleni między dzielnicami, od mostów', 'road-w'), sw(this.app.theme.deck, 'most i pomost: przez rzekę', 'road-w'),
         sw(this.app.theme.net.lane, 'uliczka: wewnątrz osiedla', 'road-w'), sw(this.app.theme.net.drive, 'dojazd: do drzwi budynku', 'road-w'),
         sw(this.app.theme.roadSel, 'podświetlona droga: wywołania zaznaczonego obiektu', 'road-w')),
-      h('h3', null, 'Przepływy'),
-      h('p', { class: 'muted' }, 'Pasmo ze strzałkami = wszystkie importy i wywołania z jednego osiedla (lub miasta) do drugiego, prawą stroną drogi w kierunku zależności. Szerokość rośnie z liczbą. Przełącznik „Przepływy” na górnym pasku.'),
+      h('h3', null, 'Znaki na budynkach'),
       h('ul', { class: 'lg-list' },
-        sw(FLOW_COL.clean, 'czysty przepływ', 'band'),
-        sw(FLOW_COL.warn, 'podejrzany: importy w obie strony albo w górę warstw', 'band'),
-        sw(FLOW_COL.bad, 'zła architektura: cykl osiedli albo import między miastami z pominięciem API', 'band'),
-        h('li', null, h('span', { class: 'sign sg-seal static' }, h('span', { class: 'sg-ico', html: icon('seal') })), 'pieczęć: kierunek dopuszczony przez Ciebie (pasmo spokojne)'),
-        h('li', null, h('span', { class: 'sign sg-barrier static' }, h('span', { class: 'sg-ico', html: icon('barrier') })), 'szlaban: kierunek zakazany, który wciąż istnieje')),
-      h('p', { class: 'muted' }, 'Z daleka czyste przepływy są cienkie i półprzezroczyste, najmniejsze znikają; podejrzane i zakazane zostają w pełnej sile. Przybliż albo zaznacz osiedle, żeby zobaczyć wszystkie.'),
-      h('h3', null, 'Ładunki i ulice'),
-      h('ul', { class: 'lg-list' },
-        sw('#d9b45a', 'spichlerz na wozie: encja'), sw('#8fa85e', 'skrzynie na wozie: schemat (DTO)'), sw('#7a2e45', 'biblioteczka na wozie: typ'),
-        sw(this.app.theme.street[0], 'ulica: importuje (strzałka do importowanego)', 'band'), sw(this.app.theme.street[1], 'ulica: importowany przez', 'band'),
-        sw(STREET_COL.cargo, 'ulica z wybranym ładunkiem', 'band'), sw(STREET_COL.flow, 'ulica tworząca wybrany przepływ', 'band'),
         sw(this.app.theme.plinth, 'cokół i chorągiew z liczbą osiedli: budynek współdzielony'),
-        sw(COL.writer, 'pisze encję', 'ring'), sw(COL.reader, 'czyta encję', 'ring'), sw(COL.user, 'używa ładunku', 'ring'),
+        sw(COL.writer, 'pisze encję', 'ring'), sw(COL.reader, 'czyta encję', 'ring'), sw(COL.user, 'używa kształtu danych', 'ring'),
         sw(COL.caller, 'woła wybrany endpoint', 'ring'), sw('#f0a02a', 'rusztowanie i dźwig: otwarty PR (poza turą)'),
         sw('#d9433a', 'dymek: poważne'), sw('#f0b429', 'dymek: ostrzeżenie'), sw('#6b8fb5', 'dymek: informacja')),
       h('h3', null, 'Zmiany w PR (tura)'),
-      h('p', { class: 'muted' }, 'W turze zmienione pliki mają kolor i znaczek nad budynkiem; reszta miasta jest przygaszona. Pliki bez budynku stoją jako półprzezroczyste duchy na tymczasowej działce, przerywana żółta strzałka łączy dwa końce przeniesienia między osiedlami.'),
+      h('p', { class: 'muted' }, 'Tura zawsze pokazuje plan: PR to zmiana planu. Zmienione pliki mają kolor i znaczek nad budynkiem; reszta miasta jest przygaszona. Pliki bez budynku stoją jako półprzezroczyste duchy na tymczasowej działce, przerywana żółta strzałka łączy dwa końce przeniesienia między osiedlami.'),
       h('ul', { class: 'lg-list lg-changes' }, ...SHOWN.map((s) => h('li', null, changeDot(s), CHANGE_STYLE[s].label))),
+      h('p', { class: 'muted' }, 'Zmiany planu: nowe, usunięte (przerywane) i zmienione zależności oraz nowe użycia zasobów jako przewody w tych samych kolorach, furtki przy swoich bramach. Nowa zależność, która zamyka cykl albo idzie w zakazanym kierunku, leży w czerwonej poświacie z czerwonym znakiem i zdaniem po polsku; blok „Zmiany planu” w karcie tury wymienia ją na początku.'),
+      h('ul', { class: 'lg-list' }, h('li', null, h('span', { class: 'sign sg-plan pl-added warn static' }, h('span', { class: 'sg-ico', html: icon('alert') }), h('span', { class: 'sg-t' }, 'zamyka cykl')), 'ostrzeżenie planu')),
       h('h3', null, 'Klawisze'),
       h('ul', { class: 'keys' },
         h('li', null, h('kbd', null, 'lewy'), ' obrót, ', h('kbd', null, 'prawy'), '/', h('kbd', null, 'Shift'), ' przesuwanie, ', h('kbd', null, 'kółko'), ' zoom do kursora'),
         h('li', null, h('kbd', null, 'W A S D'), '/strzałki przesuwanie, ', h('kbd', null, 'Q E'), ' obrót, ', h('kbd', null, 'R F'), ' pochylenie, ', h('kbd', null, '+ −'), ' zoom'),
-        h('li', null, h('kbd', null, 'Home'), ' cała kraina, ', h('kbd', null, 'Esc'), ' zamknij lub odznacz, ', h('kbd', null, '/'), ' szukaj'),
+        h('li', null, h('kbd', null, 'Home'), ' cała kraina, ', h('kbd', null, 'Esc'), ' zamknij lub odznacz, ', h('kbd', null, '/'), ' szukaj, ', h('kbd', null, 'T'), ' plan albo ruch'),
         h('li', null, 'Podwójne kliknięcie budynku: wejście do środka (prefabrykat); kierunki kamery: przycisk „Sterowanie”'),
         h('li', null, 'Dotyk: jeden palec przesuwa mapę; dwa palce: rozsunięcie przybliża, przesunięcie obraca i pochyla, skręt obraca'),
         h('li', null, h('kbd', null, '1'), '…', h('kbd', null, '9'), ' osiedla z rankingu, ', h('kbd', null, 'G'), ' lista „Gdzie patrzeć”'),

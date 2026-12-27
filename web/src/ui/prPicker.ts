@@ -1,7 +1,8 @@
-// Pull-request picker: search, "with findings" filter, counts and source.
+// Pull-request picker: search, "with findings" filter; a row says the title, author, size, how the agents did and
+// the findings (the source only when it is a scenario).
 import type { App } from '../app/app';
 import type { PrSummary } from '../types';
-import { dateShort, h, num, plural, toast } from './dom';
+import { dateShort, h, num, toast } from './dom';
 import { outcomeChip } from './cards/agent';
 import { usdShort } from './where';
 import { norm } from '../logic/search';
@@ -30,16 +31,16 @@ export function openPrPicker(app: App): void {
     },
     h('span', { class: 'pr-num' }, p.number ? '#' + p.number : 'hipot.'),
     h('span', { class: 'pr-main' }, h('span', { class: 'pr-title' }, p.title),
-      h('span', { class: 'pr-meta' }, `${p.author} · ${dateShort(p.updatedAt)} · ${num(p.files)} plików · `,
+      h('span', { class: 'pr-meta' }, `${p.author} · ${dateShort(p.updatedAt)} · `,
         h('span', { class: 'add' }, '+' + num(p.additions)), ' ', h('span', { class: 'del' }, '−' + num(p.deletions))),
       p.outcome ? h('span', { class: 'pr-agent' }, outcomeChip(p.outcome),
         p.costUsd !== null && p.costUsd !== undefined ? h('span', { class: 'muted', title: 'koszt agentów' }, usdShort(p.costUsd)) : null,
-        p.fixups ? h('span', { class: 'muted', title: 'poprawki agentów' }, `${p.fixups} ${plural(p.fixups, 'poprawka', 'poprawki', 'poprawek')}`) : null,
-        p.observations ? h('span', { class: 'chip obs-chip', title: 'obserwacje pracy agenta (bez decyzji)' }, h('span', { class: 'obs-mk', 'aria-hidden': 'true' }), `${p.observations} ${plural(p.observations, 'obserwacja', 'obserwacje', 'obserwacji')}`) : null) : null),
+        null) : null),
     h('span', { class: 'pr-side' },
       h('span', { class: 'chip ' + (p.findings ? 'warn' : 'ok') }, p.findings ? `${p.findings} zgłoszeń` : 'bez zgłoszeń'),
       p.verdict ? h('span', { class: 'chip' }, VERDICT[p.verdict] ?? p.verdict) : null,
-      h('span', { class: 'chip src' }, p.source === 'friday' ? 'z Friday' : 'scenariusz'))))) : [h('li', { class: 'muted' }, 'Brak pull requestów dla tych filtrów.')]));
+      // only the exception is worth a chip: a made-up scenario among real PRs
+      p.source === 'friday' ? null : h('span', { class: 'chip src' }, 'scenariusz'))))) : [h('li', { class: 'muted' }, 'Brak pull requestów dla tych filtrów.')]));
   };
   q.addEventListener('input', render);
   only.addEventListener('change', async () => { await load(); });
@@ -52,7 +53,6 @@ export function openPrPicker(app: App): void {
   const box = h('div', { class: 'modal', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'pr-h' },
     h('div', { class: 'm-head' }, h('h2', { id: 'pr-h' }, 'Wybierz pull request do rozegrania'),
       h('button', { class: 'btn', type: 'button', onclick: close }, 'Zamknij')),
-    h('p', { class: 'muted' }, 'Jeden pull request to jedna tura: budowa, inspekcja, decyzje i odbiór.'),
     h('div', { class: 'm-tools' }, q, h('label', { class: 'check', for: 'pr-only' }, only, ' tylko ze zgłoszeniami'),
       h('label', { class: 'check', for: 'pr-trouble', title: 'kłopoty, potem poprawki, każde od najnowszych' }, trouble, ' najpierw kłopoty')),
     list,

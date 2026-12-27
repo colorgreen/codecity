@@ -14,7 +14,7 @@ export interface TourLog {
 }
 
 export const STOP_KIND_LABEL: Record<StopKind, string> = {
-  decision: 'Decyzja czeka', site: 'Plac budowy', 'critical-area': 'Osiedle do uwagi', flow: 'Przepływ do decyzji',
+  decision: 'Decyzja czeka', site: 'Plac budowy', 'critical-area': 'Osiedle do uwagi', flow: 'Zależność do decyzji',
   'agent-trouble': 'Agenci utknęli', 'spot-check': 'Kontrola wyrywkowa',
 };
 export const SPOT_CHECK_WHY = 'Losowa kontrola osiedla, które wygląda dobrze — żeby zieleń nie usypiała.';

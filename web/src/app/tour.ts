@@ -72,6 +72,8 @@ export class TourController {
     if (!ins || this.app.prefab.open) return;
     if (this.app.turnCtl.turn) this.app.turnCtl.clear();
     this.app.closeChronicle?.();
+    // the walk is about the plan (tangles, dependencies to decide): it runs on the plan map
+    if (this.app.mode !== 'plan') this.app.setMode('plan');
     this.saved = { flows: this.app.layers.flows };
     this.m.start(ins.tour);
     this.enter();

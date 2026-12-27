@@ -143,6 +143,55 @@ export interface Smell {
 
 export interface WorldStats {
   files: number; nloc: number; functions: number; endpoints: number; shapes: number; entities: number; routes: number; overCc: number;
+  /** what the road planner built (newer servers): metres of road per level and the traffic-weighted detour */
+  roads?: { lengthByLevel: Partial<Record<SegmentLevel, number>>; meanDetour: number | null } | null;
+}
+
+export type TrafficKind = 'request' | 'response' | 'write' | 'read';
+/** Live numbers from telemetry; null until a telemetry source (OTLP) is connected. */
+export interface TrafficMeasured { perMinute: number | null; p95Ms: number | null; errorRate: number | null }
+/**
+ * Data in motion, read from the code (docs/contract.md, "Two maps of one town"): a request from the calling estate
+ * over the bridge to the handler's estate and its response back; a write from an estate to a resource and a read from
+ * the resource to an estate. `count` is the number of places in the code, never volume.
+ */
+export interface Traffic {
+  id: string; kind: TrafficKind;
+  /** top-level areas; null on the resource side */
+  fromAreaId: string | null; toAreaId: string | null;
+  resourceId: string | null; bridgeId: string | null;
+  fromCityId: string; toCityId: string;
+  count: number;
+  /** request/response schemas, or the entities written / read */
+  cargo: string[];
+  /** in the direction the data travels */
+  points: [number, number][]; segments: string[];
+  measured: TrafficMeasured | null;
+}
+
+export type PlanStatus = 'added' | 'removed' | 'modified';
+export type PlanFlag = 'mutual' | 'cycle' | 'upward' | 'cross-city' | 'forbidden';
+export interface PlanDependency {
+  status: PlanStatus; fromAreaId: string; toAreaId: string; fromCityId: string; toCityId: string;
+  importsBefore: number; importsAfter: number; flowId: string | null; flags: PlanFlag[];
+  examples: { from: string; to: string }[];
+  points: [number, number][]; segments: string[];
+}
+export interface PlanEndpoint {
+  status: PlanStatus; method: string; path: string; gateId: string | null; bridgeId: string | null; buildingId: string | null;
+  /** that schema changes */
+  request: boolean; response: boolean;
+}
+export interface PlanResource {
+  status: 'added' | 'removed'; resourceId: string | null; kind: ResourceKind; name: string; areaId: string; buildingId: string | null;
+  flags: 'bypass'[]; points: [number, number][]; segments: string[];
+}
+/** What a PR changes in the plan of the town (dependencies, contracts, resources). */
+export interface PlanChanges {
+  basis: 'diff' | 'scenario' | 'unavailable';
+  /** Polish, shown when unavailable or partial */
+  note: string | null;
+  dependencies: PlanDependency[]; endpoints: PlanEndpoint[]; resources: PlanResource[];
 }
 /** One island per component: a closed, smooth coastline (counter-clockwise seen from above). */
 export interface Island { id: string; cityId: string; outline: [number, number][] }
@@ -183,6 +232,8 @@ export interface World {
   terrain: Terrain;
   /** databases, file storage, outside systems...: where the raw materials come from (empty from an older server) */
   resources: Resource[];
+  /** data in motion (empty from an older server) */
+  traffic: Traffic[];
   stats: WorldStats;
 }
 
@@ -258,6 +309,8 @@ export interface Turn {
   steps: Step[];
   events: TurnEvent[];
   budget: { crews: number; avgFixupUsd: number | null };
+  /** what the PR changes in the plan; null from an older server */
+  plan: PlanChanges | null;
   decisions: Record<string, Action>;
   phase: Phase;
   summary: TurnSummary;

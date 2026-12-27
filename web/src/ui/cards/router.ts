@@ -9,6 +9,7 @@ import { shapeCard } from './shape';
 import { areaCard } from './area';
 import { streetCard } from './street';
 import { flowCard } from './flow';
+import { trafficCard } from './traffic';
 import { eventCard, smellCard } from './event';
 import { groupCard, overviewCard, stepCard } from './turnCards';
 import { decisionCard, siteCard } from './insight';
@@ -28,6 +29,7 @@ export function showCard(app: App): void {
               : s.t === 'a' ? areaCard(app, s.id)
                 : s.t === 'st' ? streetCard(app, s.id, s.ids)
                 : s.t === 'fl' ? flowCard(app, s.id)
+                : s.t === 'tr' ? trafficCard(app, s.id)
                 : s.t === 'ev' ? eventCard(app, s.id)
                   : s.t === 'sm' ? smellCard(app, s.id)
                   : s.t === 'dec' ? decisionCard(app, s.id)

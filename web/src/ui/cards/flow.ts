@@ -1,16 +1,15 @@
-// Card of a flow: all imports and calls from one estate (or city) to another. From → to, counts, cargo, each flag
-// explained in one plain sentence, the calls behind it, and the streets (buildings) that cause it, loaded on demand.
+// Card of a flow: all imports and calls from one estate (or city) to another. The tone and count, each flag explained
+// in one plain sentence, the owner's decision and the streets on demand; ends, cargo, files and calls in "Więcej".
 import type { App } from '../../app/app';
 import { h, num, plural } from '../dom';
-import { chip, facts, link, section } from '../panel';
+import { facts, link } from '../panel';
+import { actions, allList, group, more, reasons, topList, verdict } from './brief';
 import { aLink, bLink, methodChip, shapeLinks } from './common';
 import { FLAG_LABEL, FLAG_WHY, FLOW_COL, FLOW_TONE_LABEL, flowTone } from '../../logic/flows';
 import { toCss } from '../../logic/lens';
 import { flowSide, routesOfFlowIdx, streetItems } from '../../app/sceneSync';
 import type { Flow } from '../../types';
 import { icon } from '../icons';
-
-const LIST = 30;
 
 export function flowEnd(app: App, areaId: string | null, cityId: string): string {
   return areaId ? app.idx!.tree.label(areaId) || areaId : app.idx!.cities.get(cityId)?.name ?? cityId;
@@ -33,44 +32,36 @@ export function flowCard(app: App, id: string): boolean {
     ?? world.flows.find((x) => x.fromAreaId === f.toAreaId && x.toAreaId === f.fromAreaId && x.fromCityId === f.toCityId && x.toCityId === f.fromCityId);
   const shown = app.flowStreets === f.id;
   const streets = shown ? streetItems(app, { t: 'fl', id: f.id }, app.streetLoader.value ?? []) : [];
+  const streetRow = (st: (typeof streets)[number]) => h('span', null,
+    link(streetLabel(app, st.roadIds), () => app.select({ t: 'st', id: st.roadIds[0], ids: st.roadIds.length > 1 ? st.roadIds : undefined })),
+    h('span', { class: 'muted' }, ` · ${st.count} ${plural(st.count, 'import', 'importy', 'importów')}`));
+  const fileRow = (r: (typeof imports)[number]) => h('span', null, bLink(app, r.from, idx.building(r.from)?.name), ' → ', bLink(app, r.to, idx.building(r.to)?.name));
+  const callRow = (r: (typeof routes)[number]) => {
+    const e = idx.endpoints.get(r.endpointId);
+    return h('span', null, e ? methodChip(e.ep.method) : null, ' ', link(e ? e.ep.path : r.id, () => app.select({ t: 'r', id: r.id })),
+      h('span', { class: 'muted' }, ' od ', bLink(app, r.fromBuildingId, idx.building(r.fromBuildingId)?.name)));
+  };
+  const count = [f.imports ? `${num(f.imports)} ${plural(f.imports, 'import', 'importy', 'importów')}` : '', f.calls ? `${num(f.calls)} ${plural(f.calls, 'wywołanie', 'wywołania', 'wywołań')}` : ''].filter(Boolean).join(', ');
   const content: (Node | null)[] = [
-    h('div', { class: 'chips' }, h('span', { class: 'chip flow-tone', style: `background:${toCss(FLOW_COL[tone])};color:#fff` }, FLOW_TONE_LABEL[tone]),
-      ...f.flags.map((x) => chip(FLAG_LABEL[x], tone === 'bad' ? 'sev-bad' : 'warn'))),
-    facts([['Z', end(f.fromAreaId, f.fromCityId)], ['Do', end(f.toAreaId, f.toCityId)],
-      ['Importy', num(f.imports)], ['Wywołania endpointów', num(f.calls)],
-      ['Miasta', f.fromCityId === f.toCityId ? idx.cities.get(f.fromCityId)?.name : `${idx.cities.get(f.fromCityId)?.name ?? f.fromCityId} → ${idx.cities.get(f.toCityId)?.name ?? f.toCityId}`]]),
-    f.wiring > 0 ? h('p', { class: 'muted small' }, `w tym ${f.wiring} ${plural(f.wiring, 'import', 'importy', 'importów')} pliku startowego (okablowanie — nie liczą się jako splątanie)`) : null,
+    verdict([h('span', { class: 'chip flow-tone', style: `background:${toCss(FLOW_COL[tone])};color:#fff` }, FLOW_TONE_LABEL[tone]), ' ', count], tone === 'bad' ? 'bad' : tone === 'clean' ? 'ok' : 'warn'),
+    reasons(f.flags.length ? f.flags.map((x) => h('span', null, h('b', null, FLAG_LABEL[x] + ': '), FLAG_WHY[x])) : ['Czysta zależność: biegnie w jedną stronę i nie łamie warstw.']),
     ruleBlock(app, f),
-    f.flags.length
-      ? section('Dlaczego to podejrzane', h('ul', { class: 'why' }, ...f.flags.map((x) => h('li', null, h('b', null, FLAG_LABEL[x] + ': '), FLAG_WHY[x]))))
-      : h('p', { class: 'muted' }, 'Czysty przepływ: zależność biegnie w jedną stronę i nie łamie warstw.'),
-    back ? h('p', { class: 'small' }, 'Przeciwny kierunek: ', link(`${flowTitle(app, back)} (${back.imports + back.calls})`, () => app.select({ t: 'fl', id: back.id }), 'Przepływ w przeciwną stronę')) : null,
-    section(`Ładunek (${f.cargo.length})`, shapeLinks(app, f.cargo, 'bez wspólnych kształtów danych')),
+    f.imports ? actions(h('button', { class: 'btn', type: 'button', disabled: shown && app.streetLoader.pending, onclick: () => app.showFlowStreets(f.id),
+      title: 'Pokazuje, które budynki tworzą tę zależność' }, shown ? (app.streetLoader.pending ? 'Wczytuję ulice…' : 'Ulice pokazane na mapie') : 'Pokaż ulice na mapie')) : null,
+    shown && !app.streetLoader.pending ? (streets.length ? topList('Ulice', streets, streetRow, { score: (x) => x.count, which: 'najgęstsze' })
+      : h('p', { class: 'muted small' }, 'Serwer nie zwrócił przyłączy dla tej zależności.')) : null,
+    more(
+      facts([['Z', end(f.fromAreaId, f.fromCityId)], ['Do', end(f.toAreaId, f.toCityId)],
+        ['Importy', num(f.imports)], ['Wywołania endpointów', num(f.calls)],
+        ['Miasta', f.fromCityId === f.toCityId ? idx.cities.get(f.fromCityId)?.name : `${idx.cities.get(f.fromCityId)?.name ?? f.fromCityId} → ${idx.cities.get(f.toCityId)?.name ?? f.toCityId}`]]),
+      f.wiring > 0 ? h('p', { class: 'muted small' }, `w tym ${f.wiring} ${plural(f.wiring, 'import', 'importy', 'importów')} pliku startowego (okablowanie — nie liczą się jako splątanie)`) : null,
+      back ? h('p', { class: 'small' }, 'Przeciwny kierunek: ', link(`${flowTitle(app, back)} (${back.imports + back.calls})`, () => app.select({ t: 'fl', id: back.id }), 'Zależność w przeciwną stronę')) : null,
+      f.cargo.length ? group(`Wspólne kształty danych (${f.cargo.length})`, shapeLinks(app, f.cargo, '')) : null,
+      shown ? allList('Ulice', streets, streetRow) : null,
+      imports.length ? group(`Pliki (${imports.length})`, topList('Pliki', imports, fileRow), allList('Pliki', imports, fileRow)) : null,
+      routes.length ? group(`Wywołania (${routes.length})`, topList('Wywołania', routes, callRow), allList('Wywołania', routes, callRow)) : null),
   ];
-  if (f.imports) {
-    content.push(section(`Importy (${f.imports})`,
-      h('div', { class: 'row-btns' },
-        h('button', { class: 'btn primary', type: 'button', disabled: shown && app.streetLoader.pending, onclick: () => app.showFlowStreets(f.id) },
-          shown ? (app.streetLoader.pending ? 'Wczytuję ulice…' : 'Ulice pokazane na mapie') : 'Pokaż ulice na mapie'),
-        h('span', { class: 'muted small' }, 'pokazuje, które budynki tworzą ten przepływ')),
-      shown && !app.streetLoader.pending ? (streets.length
-        ? h('ul', { class: 'links' }, ...streets.slice(0, LIST).map((s) => h('li', null,
-          link(streetLabel(app, s.roadIds), () => app.select({ t: 'st', id: s.roadIds[0], ids: s.roadIds.length > 1 ? s.roadIds : undefined })),
-          h('span', { class: 'muted' }, ` · ${s.count} ${plural(s.count, 'import', 'importy', 'importów')}`))))
-        : h('p', { class: 'muted' }, 'Serwer nie zwrócił ulic dla tego przepływu.')) : null,
-      h('h4', null, 'Pliki'),
-      h('ul', { class: 'links' }, ...imports.slice(0, LIST).map((r) => h('li', null, bLink(app, r.from, idx.building(r.from)?.name), ' → ', bLink(app, r.to, idx.building(r.to)?.name))),
-        imports.length > LIST ? h('li', { class: 'muted' }, `i ${imports.length - LIST} więcej`) : null)));
-  }
-  if (routes.length) {
-    content.push(section(`Wywołania (${routes.length})`, h('ul', { class: 'links' }, ...routes.slice(0, LIST).map((r) => {
-      const e = idx.endpoints.get(r.endpointId);
-      return h('li', null, e ? methodChip(e.ep.method) : null, ' ', link(e ? e.ep.path : r.id, () => app.select({ t: 'r', id: r.id })),
-        h('span', { class: 'muted' }, ' od ', bLink(app, r.fromBuildingId, idx.building(r.fromBuildingId)?.name)));
-    }), routes.length > LIST ? h('li', { class: 'muted' }, `i ${routes.length - LIST} więcej`) : null)));
-  }
-  content.push(h('p', { class: 'muted small' }, 'Pasmo na mapie biegnie prawą stroną drogi w kierunku zależności (strzałki), szerokość rośnie z liczbą importów i wywołań.'));
-  app.panel.show('Przepływ', flowTitle(app, f), ...content);
+  app.panel.show('Zależność', flowTitle(app, f), ...content);
   return true;
 }
 
@@ -86,7 +77,7 @@ export function ruleBlock(app: App, f: Flow): HTMLElement | null {
         h('b', null, live ? 'Zakazałeś tego kierunku' : 'Dopuściłeś ten kierunek'),
         rule.createdAt ? h('span', { class: 'muted' }, ' · ' + new Date(rule.createdAt).toLocaleDateString('pl-PL', { day: 'numeric', month: 'short' })) : null),
       rule.note ? h('p', { class: 'rule-note' }, '„' + rule.note + '”') : null,
-      h('p', { class: 'muted small' }, live ? `Dopóki ten przepływ istnieje (${f.imports} ${plural(f.imports, 'import', 'importy', 'importów')}), jest naruszeniem: liczy się podwójnie i wraca w obchodzie.`
+      h('p', { class: 'muted small' }, live ? `Dopóki ta zależność istnieje (${f.imports} ${plural(f.imports, 'import', 'importy', 'importów')}), jest naruszeniem: liczy się podwójnie i wraca w obchodzie.`
         : 'Ten kierunek nie liczy się już jako podejrzany w wynikach, rankingu i obchodzie.'),
       h('div', { class: 'row-btns' }, h('button', { class: 'btn small', type: 'button', disabled: busy, onclick: () => void app.plan.undo(f) }, 'Cofnij decyzję')));
   }

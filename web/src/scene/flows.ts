@@ -1,7 +1,8 @@
-// The flows layer ("Przepływy"): one directed band per flow along its points, laid on the road, offset to the
-// right-hand side of travel, as wide as its volume, coloured by its flags, with chevrons and an arrowhead. One mesh
-// of bands and one of chevrons (vertex colours with alpha, restyled in place for selection and dimming), an
-// invisible mesh for picking and an outline for the selected flow.
+// The dependency layer ("Zależności", the plan): one conduit per flow along its points, laid at the right-hand side
+// of the road from the dependent estate to the one it depends on, as wide as its number of imports, coloured by its
+// flags, with static direction marks (nothing moves on the plan). A conduit is a coloured core in a dark casing.
+// One mesh of casings, one of cores and one of marks (vertex colours with alpha, restyled in place for selection
+// and dimming), an invisible mesh for picking and an outline for the selected flow.
 import * as THREE from 'three';
 import type { Flow } from '../types';
 import type { Theme } from './theme';
@@ -16,13 +17,14 @@ export type FlowState = 'normal' | 'on' | 'dim';
 /** From this band scale on (zoomed far out) clean flows calm down (thin, translucent, the smallest hidden). */
 export const FAR_SCALE = 2.5;
 
-interface Item { flow: Flow; offset: number[]; width: number; look: FlowLook; band: [number, number]; chev: [number, number] }
+interface Item { flow: Flow; offset: number[]; width: number; look: FlowLook; band: [number, number]; chev: [number, number]; casing: [number, number] }
 
 export class FlowLayer {
   group = new THREE.Group();
   pick: THREE.Mesh;
   private band: THREE.Mesh;
   private chev: THREE.Mesh;
+  private casing: THREE.Mesh;
   private items: Item[] = [];
   private owner: number[] = [];
   private outline: THREE.Mesh | null = null;
@@ -43,14 +45,17 @@ export class FlowLayer {
     const mat = (f: number) => this.k(new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide, ...polygonOffset(f) }));
     this.band = new THREE.Mesh(new THREE.BufferGeometry(), mat(-6));
     this.chev = new THREE.Mesh(new THREE.BufferGeometry(), mat(-7));
+    this.casing = new THREE.Mesh(new THREE.BufferGeometry(), mat(-5));
+    this.casing.renderOrder = 3;
+    this.casing.name = 'flow-casings';
     this.pick = new THREE.Mesh(new THREE.BufferGeometry(), this.k(new THREE.MeshBasicMaterial()));
     this.band.renderOrder = 4;
     this.chev.renderOrder = 5;
     this.band.name = 'flows';
     this.chev.name = 'flow-chevrons';
-    for (const m of [this.band, this.chev]) m.raycast = () => {};
+    for (const m of [this.band, this.chev, this.casing]) m.raycast = () => {};
     this.pick.visible = false;
-    this.group.add(this.band, this.chev, this.pick);
+    this.group.add(this.casing, this.band, this.chev, this.pick);
     this.build(1);
   }
 
@@ -88,12 +93,14 @@ export class FlowLayer {
     const usable = this.flows.filter((f) => f.points.length >= 2 && !looks.get(f.id)?.hidden);
     const widths = new Map(usable.map((f) => [f.id, flowWidth(flowWeight(f)) * scale * (looks.get(f.id)?.widthK ?? 1)]));
     const offsets = flowOffsets(usable.map((f) => ({ id: f.id, points: f.points, width: widths.get(f.id)!, weight: flowWeight(f) })));
-    const band: XZ[] = [], chev: XZ[] = [], pick: XZ[] = [];
+    const band: XZ[] = [], chev: XZ[] = [], pick: XZ[] = [], casing: XZ[] = [];
     usable.forEach((f, i) => {
       const width = widths.get(f.id)!, offset = offsets.get(f.id) ?? [0];
       const b = bandTriangles(f.points, offset, width), c = chevronTriangles(f.points, offset, width, 7 * scale);
-      this.items.push({ flow: f, offset, width, look: looks.get(f.id)!, band: [band.length, b.length], chev: [chev.length, c.length] });
+      const cs = bandTriangles(f.points, offset, width + 0.45 * scale);
+      this.items.push({ flow: f, offset, width, look: looks.get(f.id)!, band: [band.length, b.length], chev: [chev.length, c.length], casing: [casing.length, cs.length] });
       band.push(...b);
+      casing.push(...cs);
       chev.push(...c);
       const p = bandTriangles(f.points, offset, width + 1.4 * scale);
       pick.push(...p);
@@ -102,6 +109,7 @@ export class FlowLayer {
     const swap = (m: THREE.Mesh, g: THREE.BufferGeometry) => { m.geometry.dispose(); m.geometry = g; };
     swap(this.band, flatGeometry(band, FLOW_Y, new Array(band.length * 4).fill(1)));
     swap(this.chev, flatGeometry(chev, FLOW_Y + 0.02, new Array(chev.length * 4).fill(1)));
+    swap(this.casing, flatGeometry(casing, FLOW_Y - 0.01, new Array(casing.length * 4).fill(1)));
     swap(this.pick, flatGeometry(pick, FLOW_Y));
     this.sig = '';
     const hover = this.hoverId;
@@ -124,7 +132,8 @@ export class FlowLayer {
     if (sig === this.sig) return;
     this.sig = sig;
     this.group.visible = visible && this.items.length > 0;
-    const bandC: number[] = [], chevC: number[] = [];
+    const bandC: number[] = [], chevC: number[] = [], caseC: number[] = [];
+    const sheath = this.theme.name === 'night' ? 0x0b0e14 : 0x2e2a25;
     const grey = this.theme.name === 'night' ? 0x6c7280 : 0x9a9a94;
     this.items.forEach((it, i) => {
       const st = it.flow.id === selected ? 'on' : states[i];
@@ -133,10 +142,12 @@ export class FlowLayer {
       const col = st === 'dim' ? mix(base, grey, tone === 'forbidden' ? 0.3 : 0.55) : base;
       const a = it.look.alpha;
       pushColor(bandC, col, a, it.band[1]);
+      pushColor(caseC, sheath, st === 'dim' ? a * 0.35 : Math.min(0.85, a * 0.9), it.casing[1]);
       // calm bands far away carry no chevrons (they would be noise)
       pushColor(chevC, mix(col, 0xffffff, 0.78), it.look.widthK < 0.6 ? 0 : st === 'dim' ? 0.2 : 0.95, it.chev[1]);
     });
     (this.band.geometry.getAttribute('color') as THREE.BufferAttribute).copyArray(bandC).needsUpdate = true;
+    (this.casing.geometry.getAttribute('color') as THREE.BufferAttribute).copyArray(caseC).needsUpdate = true;
     (this.chev.geometry.getAttribute('color') as THREE.BufferAttribute).copyArray(chevC).needsUpdate = true;
     if (this.outline) { this.group.remove(this.outline); this.outline.geometry.dispose(); this.outline = null; }
     const sel = selected ? this.items.find((it) => it.flow.id === selected) : undefined;
@@ -170,7 +181,7 @@ export class FlowLayer {
   dispose(): void {
     this.setHover(null);
     if (this.outline) this.outline.geometry.dispose();
-    for (const m of [this.band, this.chev, this.pick]) m.geometry.dispose();
+    for (const m of [this.band, this.chev, this.casing, this.pick]) m.geometry.dispose();
     for (const d of this.keep) d.dispose();
   }
 }

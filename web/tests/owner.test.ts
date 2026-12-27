@@ -362,8 +362,9 @@ describe('fixture owner endpoints', () => {
 
 describe('panel compaction', () => {
   it('a short window shows compact rows with smaller caps', () => {
-    expect(panelCaps(720)).toEqual({ dec: 2, rank: 4, site: 2, plan: 2, compact: true });
+    expect(panelCaps(720)).toEqual({ dec: 2, rank: 3, site: 2, plan: 2, compact: true });
     expect(panelCaps(1000).compact).toBe(false);
-    expect(panelCaps(1000).rank).toBeGreaterThan(panelCaps(720).rank);
+    // the top three at most, whatever the height: the rest behind "Pokaż wszystkie"
+    expect(Math.max(...Object.values(panelCaps(1000)).filter((v): v is number => typeof v === 'number'))).toBe(3);
   });
 });

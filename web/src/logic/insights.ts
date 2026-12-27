@@ -11,7 +11,7 @@ export const PART_LABEL: Record<keyof ScoreParts, string> = {
 export const PART_HINT: Record<keyof ScoreParts, string> = {
   churn: 'zmienione linie względem rozmiaru osiedla w oknie',
   complexity: 'funkcje ponad limit CC na 1000 linii i duże pliki',
-  tangle: 'splątania osiedli i oflagowane przepływy',
+  tangle: 'splątania osiedli i oflagowane zależności',
   findings: 'potwierdzone uwagi recenzji (poważne ×3)',
   rework: 'poprawki, nieudana praca i oddane pliki agentów',
   attention: 'pytania, na które musiałeś odpowiedzieć sam',
@@ -226,7 +226,7 @@ function clamp01(v: number): number { return Number.isFinite(v) ? Math.max(0, Ma
  * compact one-line rows and fewer of them, so every section head stays in view.
  */
 export function panelCaps(height: number): { dec: number; rank: number; site: number; plan: number; compact: boolean } {
-  return height < 820 ? { dec: 2, rank: 4, site: 2, plan: 2, compact: true } : { dec: 3, rank: 5, site: 4, plan: 3, compact: false };
+  return height < 820 ? { dec: 2, rank: 3, site: 2, plan: 2, compact: true } : { dec: 3, rank: 3, site: 3, plan: 3, compact: false };
 }
 
 /** Items standing at the same place (within `eps` metres of the group's first) merged into one group, in first-seen order. */

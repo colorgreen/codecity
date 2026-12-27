@@ -1,5 +1,6 @@
 // Camera targets for selections and the preset views.
 import type { App } from './app';
+import { lineageOf } from '../logic/traffic';
 import type { Sel } from './state';
 import * as THREE from 'three';
 import { PITCH_MAX, type View } from '../camera/rig';
@@ -162,7 +163,13 @@ export function anchorsOf(app: App, sel: Sel): { x: number; z: number }[] {
     case 'r': { const r = idx.route(sel.id); return r ? r.points.map(([x, z]) => ({ x, z })) : []; }
     case 'a': { const a = idx.area(sel.id); return a ? [{ x: a.rect.x, z: a.rect.z }, { x: a.rect.x + a.rect.w, z: a.rect.z + a.rect.d }] : []; }
     case 'st': return bpts((sel.ids ?? [sel.id]).flatMap((id) => { const r = idx.roads.get(id); return r ? [r.from, r.to] : []; }));
-    case 'sh': { const s = idx.shapes.get(sel.id); return s ? bpts([...s.users, ...s.writers, ...s.readers]) : []; }
+    case 'sh': {
+      const s = idx.shapes.get(sel.id);
+      if (!s) return [];
+      // Ruch: the lineage includes the resources the shape is kept in
+      const res = app.shown === 'ruch' ? lineageOf(app.world!.traffic, sel.id).resources.map((id) => app.world!.resources.find((r) => r.id === id)).filter((r) => !!r) : [];
+      return [...bpts([...s.users, ...s.writers, ...s.readers]), ...res.flatMap((r) => [{ x: r!.x, z: r!.z }, { x: r!.x + r!.w, z: r!.z + r!.d }])];
+    }
     case 'sm': {
       const s = app.world!.smells.find((x) => x.id === sel.id);
       if (!s) return [];
@@ -170,6 +177,7 @@ export function anchorsOf(app: App, sel: Sel): { x: number; z: number }[] {
       return bpts(s.buildingIds.slice(0, 1));
     }
     case 'fl': { const f = app.world!.flows.find((x) => x.id === sel.id); return f ? f.points.map(([x, z]) => ({ x, z })) : []; }
+    case 'tr': { const t = app.world!.traffic.find((x) => x.id === sel.id); return t ? t.points.map(([x, z]) => ({ x, z })) : []; }
     case 'ev': {
       const e = app.turnCtl.turn?.events.find((x) => x.id === sel.id);
       if (!e) return [];

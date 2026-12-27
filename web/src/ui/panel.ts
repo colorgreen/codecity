@@ -42,8 +42,11 @@ export class Panel {
     this.kicker.textContent = kicker;
     this.titleEl.textContent = title;
     this.titleEl.title = title;
+    // "Więcej" and full lists stay open while the same card re-renders; a new card opens with them folded
+    const open = same ? new Set([...this.body.querySelectorAll<HTMLDetailsElement>('details[data-k]')].filter((d) => d.open).map((d) => d.dataset.k)) : new Set();
     clear(this.body);
     for (const c of content) if (c) this.body.append(c);
+    if (open.size) for (const d of this.body.querySelectorAll<HTMLDetailsElement>('details[data-k]')) if (open.has(d.dataset.k)) d.open = true;
     this.el.hidden = false;
     this.el.classList.toggle('min', min);
     this.body.scrollTop = keepScroll;

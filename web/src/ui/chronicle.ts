@@ -128,7 +128,7 @@ export class ChronicleBar {
         h('span', { class: 'muted' }, ` · ${w.prs} PR · ${usdShort(w.costUsd)} · ${w.fixups} ${plural(w.fixups, 'poprawka', 'poprawki', 'poprawek')}${w.failedWork ? ` · nieudane: ${w.failedWork}` : ''}`),
         bars[this.week].counts ? h('span', { class: 'ch-counts' }, ...OUTCOMES.filter((o) => bars[this.week].counts![o] > 0).map((o) =>
           h('span', null, h('span', { class: 'ch-sw o-' + o, style: `--c:${OUTCOME_COL[o]}` }), `${OUTCOME_LABEL[o]} ${bars[this.week].counts![o]}`))) : null),
-      w.top.length ? h('ol', { class: 'ch-top' }, ...w.top.map((t) => h('li', null, h('button', { class: 'ch-pr', type: 'button', title: 'Otwórz turę tego PR-a', onclick: () => void openTurn(app, t.prId) },
+      w.top.length ? h('ol', { class: 'ch-top', title: 'Trzy najdroższe PR-y tygodnia' }, ...w.top.slice(0, 3).map((t) => h('li', null, h('button', { class: 'ch-pr', type: 'button', title: 'Otwórz turę tego PR-a', onclick: () => void openTurn(app, t.prId) },
         outcomeChip(t.outcome), h('span', { class: 'ch-prt' }, t.number !== null ? h('span', { class: 'pr-num' }, `#${t.number} `) : null, t.title),
         h('span', { class: 'muted ch-prc' }, usdShort(t.costUsd))))))
         : h('p', { class: 'muted small' }, w.prs ? 'Brak listy PR-ów dla tego tygodnia.' : 'Tego tygodnia agenci nic nie budowali.'),

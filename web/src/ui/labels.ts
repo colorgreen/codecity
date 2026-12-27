@@ -46,8 +46,9 @@ export class LabelOverlay {
       el.title = `${RESOURCE_INFO[r.kind].place}: ${r.name} · kliknij, żeby zaznaczyć`;
       el.addEventListener('click', (e) => { e.stopPropagation(); this.onPickResource(r.id); });
       this.el.append(el);
-      // shown like a district name (depth 0): from far, as long as the yard is not a speck
-      this.labels.push({ el, x: r.x + r.w / 2, y: 9.5, z: r.z + r.d / 2, prio: 7.5, depth: 0, areaId: null, rect: { x: r.x - 10, z: r.z - 10, w: r.w + 20, d: r.d + 20 } });
+      // shown like an estate name (depth 1): not at rest over the whole land, where the yard's shape says enough,
+      // only once the camera comes closer
+      this.labels.push({ el, x: r.x + r.w / 2, y: 9.5, z: r.z + r.d / 2, prio: 6.5, depth: 1, areaId: null, rect: { x: r.x - 10, z: r.z - 10, w: r.w + 20, d: r.d + 20 } });
     }
     for (const a of world.areas) {
       const depth = labelDepth(a);

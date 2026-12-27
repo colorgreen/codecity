@@ -1,7 +1,7 @@
 // Make whatever a server sends conform to the current contract, in place. A server that is mid-change may omit the
 // new optional parts (areas, shapes, cargo, shared, props...) or still send the old ones (districts, entities,
 // schemas, data-only building kinds): nothing missing may crash the client.
-import type { AgentSummary, Outcome, PrSummary, Area, Bridge, Building, BuildingDetail, BuildingKind, Change, ChangeSite, City, Flow, FlowFlag, Gate, Island, MoveResult, NetNode, Network, Rect, River, Road, Segment, SegmentLevel, Shape, ShapeField, Smell, Street, Terrain, Turn, TurnEvent, World, Resource, ResourceKind } from '../types';
+import type { AgentSummary, Outcome, PrSummary, Area, Bridge, Building, BuildingDetail, BuildingKind, Change, ChangeSite, City, Flow, FlowFlag, Gate, Island, MoveResult, NetNode, Network, Rect, River, Road, Segment, SegmentLevel, Shape, ShapeField, Smell, Street, Terrain, Turn, TurnEvent, World, Resource, ResourceKind, Traffic, TrafficKind, TrafficMeasured, PlanChanges, PlanDependency, PlanEndpoint, PlanResource, PlanStatus, PlanFlag } from '../types';
 import { KINDS, normalizeBuilding } from '../logic/kinds';
 import { roundedRect } from '../logic/coast';
 
@@ -206,6 +206,58 @@ export function normalizeResource(r: Loose): Resource | null {
   };
 }
 
+const TRAFFIC_KINDS: TrafficKind[] = ['request', 'response', 'write', 'read'];
+
+/** Telemetry numbers, or null when absent (today always: nothing is measured yet). */
+export function normalizeMeasured(v: unknown): TrafficMeasured | null {
+  if (!v || typeof v !== 'object') return null;
+  const m = v as Loose;
+  const n = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : null);
+  const out = { perMinute: n(m.perMinute), p95Ms: n(m.p95Ms), errorRate: n(m.errorRate) };
+  return out.perMinute === null && out.p95Ms === null && out.errorRate === null ? null : out;
+}
+
+/** One traffic line; dropped (null) without an id, a known kind or a drawable path. */
+export function normalizeTraffic(t: Loose): Traffic | null {
+  const pts = points(t.points);
+  if (typeof t.id !== 'string' || !TRAFFIC_KINDS.includes(t.kind as TrafficKind) || pts.length < 2) return null;
+  return {
+    id: t.id, kind: t.kind as TrafficKind, fromAreaId: strOrNull(t.fromAreaId), toAreaId: strOrNull(t.toAreaId),
+    resourceId: strOrNull(t.resourceId), bridgeId: strOrNull(t.bridgeId), fromCityId: str(t.fromCityId), toCityId: str(t.toCityId),
+    count: Math.max(0, Math.round(num(t.count, 1))), cargo: arr<string>(t.cargo).filter((x) => typeof x === 'string'),
+    points: pts, segments: arr<string>(t.segments), measured: normalizeMeasured(t.measured),
+  };
+}
+
+const PLAN_STATUS: PlanStatus[] = ['added', 'removed', 'modified'];
+const PLAN_FLAGS: PlanFlag[] = ['mutual', 'cycle', 'upward', 'cross-city', 'forbidden'];
+
+/** What a PR changes in the plan; null when the server does not send it (older servers). */
+export function normalizePlan(v: unknown): PlanChanges | null {
+  if (!v || typeof v !== 'object') return null;
+  const p = v as Loose;
+  const status = (x: unknown): PlanStatus => (PLAN_STATUS.includes(x as PlanStatus) ? x as PlanStatus : 'modified');
+  const basis = p.basis === 'diff' || p.basis === 'scenario' || p.basis === 'unavailable' ? p.basis : 'diff';
+  const dependencies: PlanDependency[] = arr<Loose>(p.dependencies).map((d) => ({
+    status: status(d.status), fromAreaId: str(d.fromAreaId), toAreaId: str(d.toAreaId), fromCityId: str(d.fromCityId), toCityId: str(d.toCityId),
+    importsBefore: num(d.importsBefore), importsAfter: num(d.importsAfter), flowId: strOrNull(d.flowId),
+    flags: arr<string>(d.flags).filter((f): f is PlanFlag => PLAN_FLAGS.includes(f as PlanFlag)),
+    examples: arr<Loose>(d.examples).slice(0, 5).map((e) => ({ from: str(e.from), to: str(e.to) })),
+    points: points(d.points), segments: arr<string>(d.segments),
+  }));
+  const endpoints: PlanEndpoint[] = arr<Loose>(p.endpoints).map((e) => ({
+    status: status(e.status), method: str(e.method, 'GET').toUpperCase(), path: str(e.path), gateId: strOrNull(e.gateId), bridgeId: strOrNull(e.bridgeId),
+    buildingId: strOrNull(e.buildingId), request: !!e.request, response: !!e.response,
+  }));
+  const resources: PlanResource[] = arr<Loose>(p.resources).map((r) => ({
+    status: r.status === 'removed' ? 'removed' : 'added', resourceId: strOrNull(r.resourceId),
+    kind: RESOURCE_KINDS.includes(r.kind as ResourceKind) ? r.kind as ResourceKind : 'external', name: str(r.name),
+    areaId: str(r.areaId), buildingId: strOrNull(r.buildingId), flags: arr<string>(r.flags).filter((f): f is 'bypass' => f === 'bypass'),
+    points: points(r.points), segments: arr<string>(r.segments),
+  }));
+  return { basis, note: strOrNull(p.note), dependencies, endpoints, resources };
+}
+
 const RESOURCE_DEFAULT_NAME: Record<ResourceKind, string> = {
   database: 'Baza danych', files: 'Pliki', cache: 'Pamięć podręczna', queue: 'Kolejka', mail: 'Poczta', external: 'System zewnętrzny', storage: 'Pamięć przeglądarki',
 };
@@ -258,13 +310,25 @@ export function normalizeWorld(input: World): World {
     cities, areas, buildings, gates, shapes, roads, routes, smells,
     network: normalizeNetwork(w.network), flows: arr<Loose>(w.flows).map(normalizeFlow), terrain,
     resources: arr<Loose>(w.resources).map(normalizeResource).filter((r): r is Resource => !!r),
+    traffic: arr<Loose>(w.traffic).map(normalizeTraffic).filter((t): t is Traffic => !!t),
     stats: {
       files: st.files ?? buildings.length, nloc: st.nloc ?? 0, functions: st.functions ?? 0, endpoints: st.endpoints ?? 0,
       shapes: st.shapes ?? shapes.length, entities: st.entities ?? shapes.filter((s) => s.kind === 'entity').length,
-      routes: st.routes ?? routes.length, overCc: st.overCc ?? 0,
+      routes: st.routes ?? routes.length, overCc: st.overCc ?? 0, roads: normalizeRoadStats((st as Loose).roads),
     },
   };
   return out;
+}
+
+/** Road statistics of the planner, or null when absent or empty. */
+export function normalizeRoadStats(v: unknown): NonNullable<World['stats']['roads']> | null {
+  if (!v || typeof v !== 'object') return null;
+  const r = v as Loose;
+  const by: Partial<Record<SegmentLevel, number>> = {};
+  const l = (r.lengthByLevel ?? {}) as Loose;
+  for (const k of LEVELS) if (typeof l[k] === 'number' && Number.isFinite(l[k] as number)) by[k] = l[k] as number;
+  if (!Object.keys(by).length) return null;
+  return { lengthByLevel: by, meanDetour: typeof r.meanDetour === 'number' && Number.isFinite(r.meanDetour) ? r.meanDetour : null };
 }
 
 export function normalizeDetail(input: BuildingDetail): BuildingDetail {
@@ -323,6 +387,7 @@ export function normalizeTurn(t: Turn): Turn {
   t.events = arr<TurnEvent>(t.events).map((e) => ({ ...e, shapeIds: arr(e.shapeIds) }));
   t.decisions = t.decisions ?? {};
   t.agent = normalizeAgent((t as unknown as Loose).agent);
+  t.plan = normalizePlan((t as unknown as Loose).plan);
   if (t.pr) t.pr = normalizePr(t.pr as unknown as Loose) as Turn['pr'];
   return t;
 }

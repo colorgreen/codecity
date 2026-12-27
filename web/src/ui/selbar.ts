@@ -1,8 +1,10 @@
 // Selection bar at the bottom edge, like a city-builder's: picture, name, role, a few key facts and actions for the
 // selected building, estate, gate, road, street or shape. The side panel keeps the long details.
 import { RESOURCE_INFO } from '../logic/resources';
+import { TRAFFIC_STYLE, lineageCaption, lineageOf, placesText } from '../logic/traffic';
+import { lineName } from './cards/traffic';
 import type { App } from '../app/app';
-import { h, num, plural } from './dom';
+import { h, plural } from './dom';
 import { icon } from './icons';
 import { KIND_INFO } from '../logic/kinds';
 import { kindThumbnails } from '../scene/thumbs';
@@ -13,6 +15,7 @@ import { SHAPE_KIND } from './cards/common';
 import { flyToBox, flyToSel } from '../app/camera';
 import { FLAG_LABEL, FLOW_TONE_LABEL, flowTone } from '../logic/flows';
 import { flowTitle } from './cards/flow';
+import { buildingBrief, toneWord } from '../logic/brief';
 
 interface Bar { thumb: Node; kicker: string; name: string; facts: string[]; actions: [string, () => void, string?][] }
 
@@ -44,10 +47,14 @@ export class SelBar {
     this.app.panel.el.querySelector<HTMLElement>('.p-body')?.focus?.();
   }
 
+  /** Scroll the card to a section; sections folded under "Więcej" (or a "Pokaż wszystkie") are opened first. */
   private scrollPanel(title: string): void {
     this.details();
-    const sec = [...this.app.panel.body.querySelectorAll('h3')].find((x) => x.textContent?.startsWith(title));
-    sec?.scrollIntoView({ block: 'start', behavior: this.app.reduced ? 'auto' : 'smooth' });
+    const want = title.toLowerCase();
+    const sec = [...this.app.panel.body.querySelectorAll('h3, h4, summary')].find((x) => (x.textContent ?? '').toLowerCase().replace(/^pokaż wszystkie: /, '').startsWith(want));
+    if (!sec) return;
+    for (let d = sec.closest('details'); d; d = d.parentElement?.closest('details') ?? null) d.open = true;
+    sec.scrollIntoView({ block: 'start', behavior: this.app.reduced ? 'auto' : 'smooth' });
   }
 
   private icon(name: string): HTMLElement { return h('span', { class: 'sb-ico', html: icon(name) }); }
@@ -62,11 +69,13 @@ export class SelBar {
         const info = KIND_INFO[b.kind] ?? KIND_INFO.other;
         const src = kindThumbnails(app.stage.renderer).get(b.kind);
         const usedBy = (app.details.get(b.id)?.importsIn ?? []).map((x) => idx.building(x)).filter(Boolean);
+        const brief = buildingBrief(b, app.world!.buildings);
         return {
           thumb: src ? h('img', { src, alt: '', width: '56', height: '56' }) : this.icon('area'),
           kicker: `${info.name} · ${info.role}`, name: b.name,
-          facts: [idx.tree.label(b.areaId) || (idx.cities.get(b.cityId)?.name ?? ''), `${num(b.nloc)} linii`, `CC ${b.maxCc}`,
-            b.shared ? `wspólny: ${shareCount(b)} ${plural(shareCount(b), 'osiedle', 'osiedla', 'osiedli')}` : `${b.usedBy.length ? b.usedBy.length + ' innych osiedli' : 'tylko swoje osiedle'}`],
+          // the verdict and its first reason, not raw metrics
+          facts: [idx.tree.label(b.areaId) || (idx.cities.get(b.cityId)?.name ?? ''), brief.reasons[0] ?? toneWord(brief.tone),
+            ...(b.shared ? [`wspólny: ${shareCount(b)} ${plural(shareCount(b), 'osiedle', 'osiedla', 'osiedli')}`] : [])],
           actions: [
             ['Wejdź do środka', () => void app.prefab.enter(b.id), 'primary'],
             ['Pokaż użycia', () => {
@@ -129,7 +138,7 @@ export class SelBar {
         const shapes = routeShapes(r).map((x) => idx.shapes.get(x)?.name ?? x);
         return { thumb: this.icon('road'), kicker: 'Droga przez bramę · wywołanie endpointu', name: e ? `${e.ep.method} ${e.ep.path}` : r.id,
           facts: [`od ${idx.building(r.fromBuildingId)?.name ?? '?'}`, `do ${idx.building(r.toBuildingId)?.name ?? '?'}`, shapes.length ? 'ładunek: ' + shapes.join(', ') : 'bez ładunku'],
-          actions: [['Ładunek', () => this.scrollPanel('Ładunek'), 'primary'], ['Jedź za wozem', () => app.startFollow(r.id)], ['Nadawca', () => app.select({ t: 'b', id: r.fromBuildingId })]] };
+          actions: [['Ładunek', () => this.scrollPanel('Ładunek'), 'primary'], ['Nadawca', () => app.select({ t: 'b', id: r.fromBuildingId })]] };
       }
       case 'st': {
         const roads = (s.ids ?? [s.id]).map((x) => idx.roads.get(x)).filter((x): x is NonNullable<typeof x> => !!x);
@@ -138,28 +147,41 @@ export class SelBar {
         const to = idx.building(roads[0].to), from = idx.building(roads[0].from);
         return { thumb: this.icon('street'), kicker: roads.length > 1 ? 'Ulica · zbiór importów' : 'Ulica · import',
           name: `${roads.length > 1 && new Set(roads.map((r) => r.from)).size > 1 ? idx.area(from?.areaId)?.name : from?.name} → ${roads.length > 1 && new Set(roads.map((r) => r.to)).size > 1 ? idx.area(to?.areaId)?.name : to?.name ?? '?'}`,
-          facts: [`${cargo.length} ${plural(cargo.length, 'ładunek', 'ładunki', 'ładunków')}`, cargo.slice(0, 3).map((c) => idx.shapes.get(c)?.name ?? c).join(', ') || 'same wywołania'],
-          actions: [['Ładunek', () => this.scrollPanel('Ładunek'), 'primary'], ...(to ? [['Wejdź do ' + to.name, () => void app.prefab.enter(to.id)] as [string, () => void]] : []),
+          facts: [`${cargo.length} ${plural(cargo.length, 'wspólny kształt', 'wspólne kształty', 'wspólnych kształtów')} danych`, cargo.slice(0, 3).map((c) => idx.shapes.get(c)?.name ?? c).join(', ') || 'same wywołania'],
+          actions: [['Kształty danych', () => this.scrollPanel('Wspólne kształty'), 'primary'], ...(to ? [['Wejdź do ' + to.name, () => void app.prefab.enter(to.id)] as [string, () => void]] : []),
             ...(from && roads.length === 1 ? [['Importujący', () => app.select({ t: 'b', id: from.id })] as [string, () => void]] : [])] };
       }
       case 'fl': {
         const f = app.world!.flows.find((x) => x.id === s.id);
         if (!f) return null;
-        return { thumb: this.icon('flow'), kicker: `Przepływ · ${FLOW_TONE_LABEL[flowTone(f.flags)]}`, name: flowTitle(app, f),
+        return { thumb: this.icon('flow'), kicker: `Zależność · ${FLOW_TONE_LABEL[flowTone(f.flags)]}`, name: flowTitle(app, f),
           facts: [`${f.imports} ${plural(f.imports, 'import', 'importy', 'importów')}`, `${f.calls} ${plural(f.calls, 'wywołanie', 'wywołania', 'wywołań')}`,
             ...(f.flags.length ? [f.flags.map((x) => FLAG_LABEL[x]).join(', ')] : [])],
           actions: [
             ...(f.imports ? [['Pokaż ulice', () => app.showFlowStreets(f.id), 'primary'] as [string, () => void, string]] : []),
-            ['Cały przepływ', () => flyToSel(app, s)],
+            ['Cała zależność', () => flyToSel(app, s)],
             ...(f.fromAreaId ? [['Z: ' + (idx.area(f.fromAreaId)?.name ?? '?'), () => app.select({ t: 'a', id: f.fromAreaId! })] as [string, () => void]] : []),
             ...(f.toAreaId ? [['Do: ' + (idx.area(f.toAreaId)?.name ?? '?'), () => app.select({ t: 'a', id: f.toAreaId! })] as [string, () => void]] : []),
           ] };
       }
+      case 'tr': {
+        const t = app.world!.traffic.find((x) => x.id === s.id);
+        if (!t) return null;
+        const cargo = t.cargo.map((c) => idx.shapes.get(c)?.name ?? c);
+        return { thumb: this.icon('road'), kicker: `Ruch · ${TRAFFIC_STYLE[t.kind].label}`, name: lineName(app, t),
+          facts: [placesText(t.count), cargo.length ? 'ładunek: ' + cargo.slice(0, 3).join(', ') : 'bez ładunku'],
+          actions: [['Ładunek', () => this.scrollPanel('Ładunek'), 'primary'], ['Jedź za wozem', () => app.startFollow(t.id)], ['Cała linia', () => flyToSel(app, s)]] };
+      }
       case 'sh': {
         const sh = idx.shapes.get(s.id);
         if (!sh) return null;
+        if (app.shown === 'ruch') {
+          const l = lineageOf(app.world!.traffic, sh.id);
+          return { thumb: this.icon(sh.kind), kicker: `Ruch · ${SHAPE_KIND[sh.kind] ?? sh.kind}`, name: sh.name, facts: [lineageCaption(sh.name, l).replace(/^[^:]*: /, '')],
+            actions: [['Pokaż na mapie', () => flyToSel(app, s), 'primary'], ['W ruchu', () => this.scrollPanel('W ruchu')]] };
+        }
         return { thumb: this.icon(sh.kind), kicker: `Ładunek · ${SHAPE_KIND[sh.kind] ?? sh.kind}`, name: sh.name,
-          facts: [sh.file, `${sh.fields.length} ${plural(sh.fields.length, 'pole', 'pola', 'pól')}`, `${sh.users.length} ${plural(sh.users.length, 'użytkownik', 'użytkowników', 'użytkowników')}`],
+          facts: [`${sh.fields.length} ${plural(sh.fields.length, 'pole', 'pola', 'pól')}`, `${sh.users.length} ${plural(sh.users.length, 'użytkownik', 'użytkowników', 'użytkowników')}`],
           actions: [['Pokaż na mapie', () => flyToSel(app, s), 'primary'], ['Pola', () => this.scrollPanel('Pola')]] };
       }
       default: return null;

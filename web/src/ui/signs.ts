@@ -55,12 +55,27 @@ export class SignOverlay {
   }
 
   update(): void {
+    // signs with text (the warnings of a PR's plan) step aside when they would cover each other
+    const placed: { x0: number; y0: number; x1: number; y1: number }[] = [];
     for (const s of this.items) {
       const n = this.nodes.get(s.id);
       if (!n) continue;
       const p = this.stage.project(s.x, s.y, s.z);
       n.hidden = !p.visible;
       if (!p.visible) continue;
+      if (s.text && !s.along) {
+        const w = n.offsetWidth, hgt = n.offsetHeight, W = this.el.clientWidth;
+        // a long sign near the edge stays on screen (its text is the point)
+        if (W > w + 8) p.sx = Math.min(W - w / 2 - 4, Math.max(w / 2 + 4, p.sx));
+        let y = p.sy;
+        for (let k = 0; k < 6; k++) {
+          const hit = placed.find((b) => p.sx - w / 2 < b.x1 && p.sx + w / 2 > b.x0 && y - hgt / 2 < b.y1 && y + hgt / 2 > b.y0);
+          if (!hit) break;
+          y = hit.y1 + hgt / 2 + 3;
+        }
+        placed.push({ x0: p.sx - w / 2, y0: y - hgt / 2, x1: p.sx + w / 2, y1: y + hgt / 2 });
+        p.sy = y;
+      }
       let rot = '';
       if (s.along) {
         const q = this.stage.project(s.x + s.along[0] * 4, s.y, s.z + s.along[1] * 4);

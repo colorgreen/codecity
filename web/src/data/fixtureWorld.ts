@@ -1,7 +1,7 @@
 // Builds a contract-conforming World for the invented shop: islands in a sea, a river between the frontend and the
 // backend with the API contracts as bridges, planned curved avenues. Positions are computed here because in fixture
 // mode we play the server's role; in real mode the server does this.
-import type { Area, Bridge, Building, BuildingKind, City, Gate, Island, Rect, Resource, River, Road, Route, Shape, ShapeField, Smell, World } from '../types';
+import type { Area, Bridge, Building, BuildingKind, City, Gate, Island, Rect, Resource, River, Road, Route, Shape, ShapeField, SegmentLevel, Smell, World } from '../types';
 import { rng, hashStr } from '../logic/rng';
 import { CITIES, ENTITIES, GATES, IMPORTS, SCHEMAS, TYPES, type FileSpec } from './fixtureCatalog';
 import { LOT, SPACING, areasFromPaths, layoutCity, type Container } from './fixtureLayout';
@@ -9,7 +9,8 @@ import { Graph, NetAssembly, NetBuilder, entranceOf, joinPaths, nodeId, planLane
 import { buildFlows, tangleSmells } from './fixtureFlows';
 import { ferryLine, islandOutline, makeRiver, riverFrame, riverX, spreadAlong } from './fixtureLand';
 import { planRoads, type Demand, type Terminal } from './fixtureRoads';
-import type { XZ } from '../logic/polyline';
+import { polyLength, type XZ } from '../logic/polyline';
+import { fixtureTraffic } from './fixtureTraffic';
 
 /** File role by path, roughly like the server's heuristics (explicit kinds in the catalogue win). */
 export function kindOf(path: string, role: string): BuildingKind {
@@ -271,12 +272,15 @@ export function buildFixtureWorld(opt: FixtureOptions = {}): World {
   const resources = resourceLinks(res, graph, areas, byId, topOf);
   for (const r of resources) if (r.kind === 'database') r.shapes = shapes.filter((x) => x.kind === 'entity').map((x) => x.id);
   const pts = islands.flatMap((i) => i.outline);
+  const traffic = fixtureTraffic({ areas, buildings, gates, routes, resources, shapes, cities });
+  const lengthByLevel: Partial<Record<SegmentLevel, number>> = {};
+  for (const sg of network.segments) lengthByLevel[sg.level] = Math.round((lengthByLevel[sg.level] ?? 0) + polyLength(sg.points));
   return {
     project: { key: 'kramik', name: 'Kramik (sklep demo)', ref: 'main', sha: 'f1x7ur3a0c0de', scannedAt: '2026-12-20T10:00:00Z' },
     bounds: { minX: Math.min(...pts.map((p) => p[0])) - 20, minZ: Math.min(...pts.map((p) => p[1])) - 20, maxX: Math.max(...pts.map((p) => p[0])) + 20, maxZ: Math.max(...pts.map((p) => p[1])) + 20 },
     cities, areas, buildings, gates, shapes, roads, routes, smells, network, flows,
-    terrain: { islands, river, bridges }, resources,
-    stats: { files: buildings.length, nloc: buildings.reduce((s, b) => s + b.nloc, 0),
+    terrain: { islands, river, bridges }, resources, traffic,
+    stats: { roads: { lengthByLevel, meanDetour: 1.18 }, files: buildings.length, nloc: buildings.reduce((s, b) => s + b.nloc, 0),
       functions: buildings.reduce((s, b) => s + b.functions, 0), endpoints: gates.reduce((s, g) => s + g.endpoints.length, 0),
       shapes: shapes.length, entities: shapes.filter((s) => s.kind === 'entity').length, routes: routes.length,
       overCc: buildings.filter((b) => b.maxCc > 10).length },

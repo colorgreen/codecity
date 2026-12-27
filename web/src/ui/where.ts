@@ -1,5 +1,6 @@
-// "Gdzie patrzeć": the owner's short list, docked left under the top bar. Three sections (decisions waiting for him,
-// the worst estates, construction sites), the totals of the window and the owner's lenses. Collapsible, remembers
+// "Gdzie patrzeć": the owner's short list, docked left under the top bar. Two sections in view (decisions waiting for
+// him, the worst estates, three of each), then one fold with the construction sites, the plan and the totals of the
+// window, and the owner's lenses. Collapsible, remembers
 // its state. Hover lights the place on the map, a click flies there and opens the card.
 // Built as one "view" of the owner's panel so later rounds (the walk, the plan, the chronicle) can add theirs.
 import type { App } from '../app/app';
@@ -55,6 +56,8 @@ export class WherePanel {
   private sig = '';
   /** sections showing every row instead of the first few */
   private open = new Set<string>();
+  /** the fold with construction sites, the plan and the numbers (closed by default) */
+  private foldOpen = false;
 
   constructor(root: HTMLElement, private app: App) {
     let c = false;
@@ -267,7 +270,14 @@ export class WherePanel {
             caps.compact ? null : h('span', { class: 'wh-meta' }, info.label + (st.draft ? ' · szkic' : ''))),
           caps.compact ? h('span', { class: 'wh-side' }, h('span', { class: 'wh-age' }, info.label)) : null);
       }), caps.site) : [h('p', { class: 'wh-empty' }, 'Żaden PR nie jest teraz otwarty.')]));
-    return [totals, decSec, rankSec, siteSec, this.planSection(caps.plan)].filter((x): x is HTMLElement => !!x);
+    // construction sites, the plan and the window's numbers: one fold under the two lists that need the owner
+    const plan = this.planSection(caps.plan);
+    const undecided = app.plan.data && app.world ? planSummary(app.world.flows, app.plan.data).undecided.length : 0;
+    const label = [`place budowy ${ins.sites.length}`, plan ? `plan: do decyzji ${undecided}` : '', ins.hasFriday ? `${ins.days} dni w liczbach` : ''].filter(Boolean).join(' · ');
+    const fold = h('details', { class: 'wh-fold', open: this.foldOpen, ontoggle: (e: Event) => { this.foldOpen = (e.target as HTMLDetailsElement).open; } },
+      h('summary', null, h('span', { class: 'wh-fold-t' }, 'Więcej'), h('span', { class: 'wh-fold-sum' }, label)),
+      siteSec, plan, totals);
+    return [decSec, rankSec, fold].filter((x): x is HTMLElement => !!x);
   }
 
   /** The land-use plan: what the owner allowed, forbade (and still stands), and the flagged flows still to decide. */
@@ -287,10 +297,10 @@ export class WherePanel {
       h('h3', null, 'Plan', sum.undecided.length ? h('span', { class: 'wh-n' }, String(sum.undecided.length)) : null,
         h('span', { class: 'wh-keys', title: 'Macierz zależności (M)' }, h('button', { class: 'link', type: 'button', onclick: () => app.matrix.toggle() }, 'macierz'), h('kbd', null, 'M'))),
       h('p', { class: 'wh-plan' },
-        h('span', { class: 'pl-allow', title: 'przepływy, które dopuściłeś' }, h('span', { class: 'ico-wrap', html: icon('seal') }), `dopuszczone ${sum.allowed}`),
+        h('span', { class: 'pl-allow', title: 'zależności, które dopuściłeś' }, h('span', { class: 'ico-wrap', html: icon('seal') }), `dopuszczone ${sum.allowed}`),
         h('span', { class: 'pl-forbid' + (sum.forbiddenLive ? ' live' : ''), title: 'zakazane przez Ciebie, a wciąż istnieją' }, h('span', { class: 'ico-wrap', html: icon('barrier') }), `zakazane i wciąż są ${sum.forbiddenLive}`),
-        h('span', { class: 'pl-open', title: 'podejrzane przepływy bez Twojej decyzji' }, `do decyzji ${sum.undecided.length}`)),
-      ...(rows.length ? this.capped('plan', rows, cap) : [h('p', { class: 'wh-empty' }, 'Każdy podejrzany przepływ ma już Twoją decyzję.')]));
+        h('span', { class: 'pl-open', title: 'podejrzane zależności bez Twojej decyzji' }, `do decyzji ${sum.undecided.length}`)),
+      ...(rows.length ? this.capped('plan', rows, cap) : [h('p', { class: 'wh-empty' }, 'Każda podejrzana zależność ma już Twoją decyzję.')]));
   }
 
   /** The owner's lenses as two buttons, with the key of the active one. */

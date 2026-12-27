@@ -147,7 +147,7 @@ export class MatrixPanel {
           cell.addEventListener('pointerenter', () => { app.stage.flows.setHover(fid); app.stage.wake(); });
           cell.addEventListener('pointerleave', () => { app.stage.flows.setHover(null); app.stage.wake(); });
           cell.addEventListener('click', () => { this.min = true; app.stage.flows.setHover(null); this.render(); app.select({ t: 'fl', id: fid }); });
-        } else if (c.count) cell.setAttribute('title', tip + ' · bez przepływu na mapie (importy między osiedlami różnych poziomów)');
+        } else if (c.count) cell.setAttribute('title', tip + ' · bez zależności na mapie (importy między osiedlami różnych poziomów)');
         grid.append(cell);
       }
     }

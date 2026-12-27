@@ -6,6 +6,7 @@ import { canFinish, crewsLeft, needsDecision } from '../logic/turnRules';
 import { ApiError } from '../data/source';
 import { flyToBox, flyToSel } from './camera';
 import { changeBox } from '../logic/changes';
+import { planBox, planLines, unionBox } from '../logic/planChanges';
 
 const AUTO_MS = 2600;
 
@@ -31,6 +32,8 @@ export class TurnController {
   whole = false;
   busy = false;
   panelDismissed = false;
+  /** the line of the plan picked from the card or a sign (it stays bright, the others step back) */
+  planFocus: string | null = null;
   private auto: number | null = null;
 
   constructor(private app: App) {}
@@ -42,6 +45,7 @@ export class TurnController {
     this.turn = null;
     this.step = 0;
     this.whole = false;
+    this.planFocus = null;
   }
 
   async open(prId: string, quiet = false): Promise<void> {
@@ -69,6 +73,7 @@ export class TurnController {
     if (!this.turn) return;
     this.step = Math.max(0, Math.min(this.turn.steps.length - 1, i));
     this.whole = false;
+    this.planFocus = null;
     this.panelDismissed = false;
     this.app.sel = null;
     this.app.sync();
@@ -196,8 +201,19 @@ export class TurnController {
   /** Frame every change of the PR: changed buildings, provisional sites and the old ends of renames. */
   flyToSite(): void {
     if (!this.turn) return;
-    const box = changeBox(this.turn, (id) => this.app.idx?.building(id));
+    // flagged new dependencies are framed too: they must not fall off the screen
+    const box = unionBox(changeBox(this.turn, (id) => this.app.idx?.building(id)), planBox(planLines(this.turn.plan)));
     if (box) flyToBox(this.app, box[0], box[1], box[2], box[3], 75);
+  }
+
+  /** Fly to one line of the plan (a dependency or resource use picked from the card or a sign) and keep it bright. */
+  focusPlan(key: string | null): void {
+    this.planFocus = key;
+    this.app.sel = null;
+    this.app.sync();
+    const line = key ? planLines(this.turn?.plan ?? null).find((l) => l.key === key) : undefined;
+    const box = line ? planBox([line], false) : null;
+    if (box) flyToBox(this.app, box[0], box[1], box[2], box[3], 40);
   }
 
   private flyToIds(ids: string[]): void {
