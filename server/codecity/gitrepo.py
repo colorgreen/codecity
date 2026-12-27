@@ -136,6 +136,23 @@ class GitRepo:
                 counts[line] = counts.get(line, 0) + 1
         return counts
 
+    def changed_lines(self, sha: str, since: int, paths: list[str] | None = None) -> dict[str, int]:
+        """Changed lines (added + deleted, `git log --numstat`) per file in the commits reachable from `sha` with a
+        commit date after the unix time `since`. Binary files count 0."""
+        args = ["log", "--no-renames", f"--since=@{int(since)}", "--format=%x00", "--numstat", sha]
+        if paths:
+            args += ["--", *paths]
+        out: dict[str, int] = {}
+        for line in self._text(args).splitlines():
+            parts = line.strip("\0").split("\t")
+            if len(parts) != 3:
+                continue
+            add, dele, path = parts
+            n = (int(add) if add.isdigit() else 0) + (int(dele) if dele.isdigit() else 0)
+            if path and not is_sensitive(path):
+                out[path] = out.get(path, 0) + n
+        return out
+
     def pr_commits(self, sha: str, limit: int = 5000) -> dict[int, str]:
         """PR number -> commit on the ref whose subject ends with `(#<number>)` (squash merge) or starts with
         `Merge pull request #<number>` (merge commit; diff against its first parent)."""

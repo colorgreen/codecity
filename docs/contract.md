@@ -142,7 +142,8 @@ Segment   {id, a: nodeId, b: nodeId, level: "highway"|"avenue"|"lane"|"drive", c
 Flow      {id, fromAreaId: id|null, toAreaId: id|null, fromCityId, toCityId,   // area ids null for a city-to-city flow
            imports: int, calls: int, cargo: [shapeId],                 // most frequent shapes first, at most 12
            points: [[x, z], ...], segments: [segmentId],
-           flags: ["mutual"|"cycle"|"cross-city"|"upward"]}
+           flags: ["mutual"|"cycle"|"cross-city"|"upward"],
+           reverse: {flowId, imports} | null}   // the opposite-direction flow between the same pair, if it exists
 Street    {id, roadIds: [roadId], fromBuildingId: id|null, toBuildingId: id|null, fromAreaId, toAreaId,
            count: int, cargo: [shapeId], points: [[x, z], ...], segments: [segmentId]}
 Route     {id, fromBuildingId, gateId, endpointId, toBuildingId, points: [[x, z], ...], segments: [segmentId],
@@ -201,7 +202,7 @@ Smell limits: function CC above 10, file above 400 lines, import cycles, a `cont
 (`layer`), a new or existing import crossing cities (`coupling`), two estates that import each other or a cycle of
 estates (`tangle`, located on the areas through `areaIds`).
 
-Flow flags: `mutual` = imports run in both directions between the two areas; `cycle` = the flow closes a cycle of three or more areas (it runs against the dominant direction of that cycle; the
+Flow flags: `mutual` = imports run in both directions between the two areas; when the directions are lopsided (weaker / stronger below 0.5) only the weaker direction is `mutual` (those are the imports to cut) and the stronger one stays unflagged, when balanced both are; `cycle` = the flow closes a cycle of three or more areas (it runs against the dominant direction of that cycle; the
 imports to cut are these); `cross-city` = an import (not an endpoint call) between cities; `upward` = a lower layer importing a
 higher one (for example logic importing an API handler, or a shared/central area importing a feature area).
 

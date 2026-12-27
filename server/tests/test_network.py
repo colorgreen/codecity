@@ -252,6 +252,32 @@ class TownTest(unittest.TestCase):
                 self.assertLessEqual(levels, {"avenue"})
             self.assertTrue(f["points"])
 
+    def test_mutual_lopsided_flags_only_weaker_direction(self):
+        from codecity.flows import AreaIndex, build_flows
+        areas = [{"id": "A", "cityId": "c", "parentId": None, "path": "x/a", "name": "a", "central": False},
+                 {"id": "B", "cityId": "c", "parentId": None, "path": "x/b", "name": "b", "central": False}]
+        bs = [{"id": f"a{i}", "areaId": "A", "cityId": "c", "kind": "other", "path": f"x/a/{i}.py"} for i in range(4)] + \
+             [{"id": f"b{i}", "areaId": "B", "cityId": "c", "kind": "other", "path": f"x/b/{i}.py"} for i in range(4)]
+        idx = AreaIndex(areas, bs)
+
+        def flows_for(n_ab, n_ba):
+            roads = [{"from": f"a{i}", "to": "b0", "cargo": []} for i in range(n_ab)] + \
+                    [{"from": f"b{i}", "to": "a0", "cargo": []} for i in range(n_ba)]
+            flows, smells = build_flows(idx, roads, [], {"c": "backend"})
+            return {(f["fromAreaId"], f["toAreaId"]): f for f in flows}, smells
+
+        fl, smells = flows_for(4, 1)                       # 1/4 < 0.5: only the weaker direction is mutual
+        self.assertNotIn("mutual", fl[("A", "B")]["flags"])
+        self.assertIn("mutual", fl[("B", "A")]["flags"])
+        self.assertEqual(fl[("A", "B")]["reverse"], {"flowId": fl[("B", "A")]["id"], "imports": 1})
+        self.assertEqual(fl[("B", "A")]["reverse"], {"flowId": fl[("A", "B")]["id"], "imports": 4})
+        self.assertEqual(len([s for s in smells if s["kind"] == "tangle"]), 1)   # the pair tangle stays
+        fl, _ = flows_for(4, 2)                            # balanced (0.5): both directions
+        self.assertIn("mutual", fl[("A", "B")]["flags"])
+        self.assertIn("mutual", fl[("B", "A")]["flags"])
+        fl, _ = flows_for(3, 0)                            # one way: no mutual, no reverse
+        self.assertEqual((fl[("A", "B")]["flags"], fl[("A", "B")]["reverse"]), ([], None))
+
     def test_tangle_smells(self):
         name = {a["id"]: a["path"] for a in self.w["areas"]}
         tangles = [s for s in self.w["smells"] if s["kind"] == "tangle"]

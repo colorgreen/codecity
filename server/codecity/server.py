@@ -15,6 +15,7 @@ from . import VERSION
 from .config import Config
 from .friday import FridayDB
 from .gitrepo import GitError, GitRepo
+from .insights import InsightsService, OwnerError
 from .sensitive import is_sensitive
 from .store import Store
 from .turn import TurnError, TurnService
@@ -42,6 +43,7 @@ class App:
         self.worlds = WorldService(self.store)
         self.friday = FridayDB(conf.friday_db) if conf.friday_db else None
         self.turns = TurnService(conf, self.store, self.worlds, self.friday)
+        self.owner = InsightsService(self.store, self.worlds, self.friday, self.turns.has_friday)
         self.routes = [
             ("GET", r"/api/health", self.health),
             ("GET", r"/api/projects", self.projects),
@@ -55,6 +57,13 @@ class App:
             ("POST", r"/api/projects/([^/]+)/prs/([^/]+)/phase", self.phase),
             ("POST", r"/api/projects/([^/]+)/prs/([^/]+)/reset", self.reset),
             ("POST", r"/api/projects/([^/]+)/rescan", self.rescan),
+            ("GET", r"/api/projects/([^/]+)/insights", self.insights),
+            ("POST", r"/api/projects/([^/]+)/tour/([^/]+)/rating", self.tour_rating),
+            ("GET", r"/api/projects/([^/]+)/plan", self.plan),
+            ("PUT", r"/api/projects/([^/]+)/plan/rules", self.put_rule),
+            ("DELETE", r"/api/projects/([^/]+)/plan/rules/([^/]+)", self.delete_rule),
+            ("GET", r"/api/projects/([^/]+)/areas/([^/]+)/refactor-draft", self.refactor_draft),
+            ("GET", r"/api/projects/([^/]+)/chronicle", self.chronicle),
         ]
         self.routes = [(m, re.compile("^" + p + "$"), fn) for m, p, fn in self.routes]
 
@@ -171,7 +180,52 @@ class App:
             built, _sc, changed = self.worlds.get(project, force=True)
         except GitError as e:
             raise ApiError(502, "git_error", str(e)) from None
+        self.owner.invalidate(project.key)
         return {"sha": built.world["project"]["sha"], "changed": changed}
+
+    # -- owner's view -----------------------------------------------------------------------------------------------
+    def _days(self, req):
+        v = req.q("days")
+        days = _int(v, None) if v is not None else 30
+        if days is None or not 1 <= days <= 365:
+            raise ApiError(400, "bad_query", "days musi być liczbą od 1 do 365.")
+        return days
+
+    def _owner_call(self, fn, *args):
+        try:
+            return fn(*args)
+        except GitError as e:
+            raise ApiError(502, "git_error", f"Nie udało się odczytać repozytorium: {e}") from None
+
+    def insights(self, req, key):
+        return self._owner_call(self.owner.insights, self._project(key), self._days(req))
+
+    def tour_rating(self, req, key, stop):
+        project = self._project(key)
+        body = req.json()
+        if "rating" not in body:
+            raise ApiError(400, "bad_query", "Podaj rating: useful, noise albo null.")
+        return self._owner_call(self.owner.rate, project, stop, body.get("rating"), self._days(req))
+
+    def plan(self, req, key):
+        return self._owner_call(self.owner.plan, self._project(key))
+
+    def put_rule(self, req, key):
+        project = self._project(key)
+        return self._owner_call(self.owner.put_rule, project, req.json())
+
+    def delete_rule(self, req, key, rule_id):
+        return self._owner_call(self.owner.delete_rule, self._project(key), rule_id)
+
+    def refactor_draft(self, req, key, area_id):
+        return self._owner_call(self.owner.refactor_draft, self._project(key), area_id)
+
+    def chronicle(self, req, key):
+        v = req.q("weeks")
+        weeks = _int(v, None) if v is not None else 12
+        if weeks is None or not 1 <= weeks <= 52:
+            raise ApiError(400, "bad_query", "weeks musi być liczbą od 1 do 52.")
+        return self._owner_call(self.owner.chronicle, self._project(key), weeks)
 
     def dispatch(self, method, path):
         allowed = False
@@ -274,7 +328,7 @@ def make_handler(app: App, quiet: bool = False):
                 fn, args = app.dispatch(method, url.path.rstrip("/") or "/")
                 req = Request(self, urllib.parse.parse_qs(url.query))
                 self._json(200, fn(req, *args))
-            except (ApiError, TurnError) as e:
+            except (ApiError, TurnError, OwnerError) as e:
                 self._error(e.status, e.code, e.message)
             except Exception as e:  # noqa: BLE001 - report as 500 JSON
                 traceback.print_exc()

@@ -65,7 +65,7 @@ class ServerTest(unittest.TestCase):
         for key in ("project", "bounds", "cities", "areas", "buildings", "gates", "shapes", "roads",
                     "routes", "smells", "network", "flows", "stats"):
             self.assertIn(key, w)
-        self.assertIn("-v4-", headers.get("ETag"))
+        self.assertIn("-v5-", headers.get("ETag"))
         bid = w["buildings"][0]["id"]
         st, d, _ = self.call(f"/api/projects/demo/building?id={bid}")
         self.assertEqual(st, 200)

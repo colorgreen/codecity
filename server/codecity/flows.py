@@ -8,7 +8,9 @@ sub-areas of their common district (imports from or to a district's own building
 Calls inside one city count only when a component holds both callers and handlers.
 
 Flags (per ordered pair, imports only unless said otherwise):
-- `mutual`: imports run both ways between the two areas;
+- `mutual`: imports run both ways between the two areas. When the directions are lopsided (weaker / stronger below
+  MUTUAL_BALANCED) only the weaker direction is flagged (those are the imports to cut); balanced, both are. Every flow
+  carries `reverse` = the opposite-direction flow between the same pair (`{flowId, imports}`) or None;
 - `cycle`: the flow closes a longer cycle of areas. Inside a strongly connected component of three or more sibling
   areas of the import graph every import lies on some cycle, so only the flows against the component's dominant
   direction are flagged: its areas are ordered by import balance (imports made minus imports received, highest
@@ -36,6 +38,7 @@ from collections import Counter
 from .layout import short_hash
 
 UPWARD_MIN = 2
+MUTUAL_BALANCED = 0.5      # weaker / stronger direction at or above this: both directions are `mutual`
 TANGLE_BAD_MIN = 5
 CARGO_TOP = 12
 LAYER_BACK = {"entry": 0, "controller": 0, "service": 1, "job": 1, "security": 1, "repository": 2, "integration": 2,
@@ -220,10 +223,12 @@ def build_flows(idx: AreaIndex, roads: list[dict], routes: list[dict], city_role
     for (lvl, a, b) in sorted(agg):
         e = agg[(lvl, a, b)]
         flags = []
+        back = agg.get((lvl, b, a))
         if lvl == "area":
-            back = agg.get(("area", b, a))
             if e["imports"] and back and back["imports"]:
-                flags.append("mutual")
+                lo, hi = sorted((e["imports"], back["imports"]))
+                if lo / hi >= MUTUAL_BALANCED or e["imports"] < back["imports"]:
+                    flags.append("mutual")
             if (a, b) in closing:
                 flags.append("cycle")
             up = e["up"] >= UPWARD_MIN and 3 * e["up"] >= 2 * (e["up"] + e["down"])
@@ -242,7 +247,9 @@ def build_flows(idx: AreaIndex, roads: list[dict], routes: list[dict], city_role
         cargo = [s for s, _n in sorted(e["cargo"].items(), key=lambda kv: (-kv[1], kv[0]))[:CARGO_TOP]]
         flows.append({"id": "f-" + short_hash(f"{a}>{b}"), "fromAreaId": fa, "toAreaId": ta, "fromCityId": fc,
                       "toCityId": tc, "imports": e["imports"], "calls": e["calls"], "cargo": cargo,
-                      "points": [], "segments": [], "flags": flags, "_from": src, "_to": dst})
+                      "points": [], "segments": [], "flags": flags,
+                      "reverse": {"flowId": "f-" + short_hash(f"{b}>{a}"), "imports": back["imports"]} if back else None,
+                      "_from": src, "_to": dst})
 
     def name(aid):
         return idx.area[aid]["path"] or idx.area[aid]["name"]

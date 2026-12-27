@@ -31,6 +31,10 @@ CREATE TABLE IF NOT EXISTS layout_meta (project TEXT PRIMARY KEY, version INTEGE
 CREATE TABLE IF NOT EXISTS turns (project TEXT, pr TEXT, phase TEXT, updated_at REAL, PRIMARY KEY (project, pr));
 CREATE TABLE IF NOT EXISTS decisions (project TEXT, pr TEXT, event TEXT, action TEXT, updated_at REAL,
     PRIMARY KEY (project, pr, event));
+CREATE TABLE IF NOT EXISTS flow_rules (project TEXT, id TEXT, from_area TEXT, to_area TEXT, verdict TEXT, note TEXT,
+    created_at REAL, PRIMARY KEY (project, from_area, to_area));
+CREATE TABLE IF NOT EXISTS tour_ratings (project TEXT, stop TEXT, rating TEXT, rated_at REAL,
+    PRIMARY KEY (project, stop));
 """
 
 
@@ -103,6 +107,32 @@ class Store:
             self.x("DELETE FROM decisions WHERE project=? AND pr=? AND event=?", (project, pr, event))
         else:
             self.x("INSERT OR REPLACE INTO decisions VALUES (?,?,?,?,?)", (project, pr, event, action, time.time()))
+
+    # -- owner's view: flow rules and tour ratings ------------------------------------------------------------------
+    def flow_rules(self, project: str) -> list[dict]:
+        rows = self.q("SELECT id, from_area, to_area, verdict, note, created_at FROM flow_rules WHERE project=? "
+                      "ORDER BY created_at, id", (project,))
+        return [{"id": r[0], "fromAreaId": r[1], "toAreaId": r[2], "verdict": r[3], "note": r[4] or "",
+                 "createdAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(r[5]))} for r in rows]
+
+    def put_flow_rule(self, project: str, rule_id: str, from_area: str, to_area: str, verdict: str, note: str) -> None:
+        self.x("INSERT OR REPLACE INTO flow_rules VALUES (?,?,?,?,?,?,?)",
+               (project, rule_id, from_area, to_area, verdict, note, time.time()))
+
+    def delete_flow_rule(self, project: str, rule_id: str) -> bool:
+        with self.lock:
+            return self.conn.execute("DELETE FROM flow_rules WHERE project=? AND id=?", (project, rule_id)).rowcount > 0
+
+    def tour_ratings(self, project: str) -> dict[str, tuple[str, float]]:
+        return {r[0]: (r[1], r[2]) for r in self.q("SELECT stop, rating, rated_at FROM tour_ratings WHERE project=?",
+                                                   (project,))}
+
+    def set_tour_rating(self, project: str, stop: str, rating: str | None, at: float | None = None) -> None:
+        if rating is None:
+            self.x("DELETE FROM tour_ratings WHERE project=? AND stop=?", (project, stop))
+        else:
+            self.x("INSERT OR REPLACE INTO tour_ratings VALUES (?,?,?,?)",
+                   (project, stop, rating, time.time() if at is None else at))
 
     def reset_turn(self, project: str, pr: str) -> None:
         with self.tx():

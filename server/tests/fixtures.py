@@ -315,7 +315,7 @@ def make_config(root: Path, repo: Path, friday_db: Path | None = None, crews: in
 FRIDAY_SCHEMA = """
 CREATE TABLE items (repo TEXT, number INTEGER, kind TEXT, title TEXT, body TEXT, state TEXT, author TEXT, labels TEXT,
     url TEXT, created_at TEXT, updated_at TEXT, closed_at TEXT, draft INTEGER, head_sha TEXT, head_ref TEXT,
-    base_ref TEXT, is_fork INTEGER, additions INTEGER, deletions INTEGER, files TEXT, ci_state TEXT,
+    base_ref TEXT, is_fork INTEGER, additions INTEGER, deletions INTEGER, files TEXT, ci_state TEXT, mergeable TEXT,
     PRIMARY KEY (repo, number));
 CREATE TABLE reviews (id INTEGER PRIMARY KEY, repo TEXT, number INTEGER, head_sha TEXT, verdict TEXT, confidence REAL,
     summary TEXT, findings TEXT, risks TEXT, model TEXT, cost REAL, posted INTEGER, created_at TEXT, mode TEXT,
@@ -324,19 +324,52 @@ CREATE TABLE finding_checks (id INTEGER PRIMARY KEY, review_id INTEGER, finding_
     evidence TEXT, by TEXT, repro_test TEXT, created_at TEXT);
 CREATE TABLE model_runs (id INTEGER PRIMARY KEY, stage TEXT, repo TEXT, number INTEGER, model TEXT, started_at TEXT,
     secs REAL, cost REAL, status TEXT);
+CREATE TABLE work (id INTEGER PRIMARY KEY, kind TEXT, repo TEXT, number INTEGER, head_sha TEXT, state TEXT, round INTEGER,
+    detail TEXT, result TEXT, requested_by TEXT, created_at TEXT, updated_at TEXT, params TEXT);
+CREATE TABLE decisions (id INTEGER PRIMARY KEY, app TEXT, repo TEXT, number INTEGER, kind TEXT, question TEXT,
+    summary TEXT, options TEXT, recommendation TEXT, context TEXT, state TEXT, answer TEXT, note TEXT, answered_by TEXT,
+    answered_at TEXT, result TEXT, created_by TEXT, created_at TEXT, answer_data TEXT, snoozed_at TEXT);
+CREATE TABLE risks (id INTEGER PRIMARY KEY, ts TEXT, app TEXT, repo TEXT, number INTEGER, actor TEXT, actor_type TEXT,
+    kind TEXT, severity TEXT, title TEXT, detail TEXT, decision_id INTEGER, state TEXT, ack_by TEXT, ack_at TEXT,
+    ack_note TEXT);
 """
 
 
-def make_friday_db(path: Path, prs: list[dict], reviews: list[dict], checks: list[dict], runs: list[dict]) -> Path:
+def make_friday_db(path: Path, prs: list[dict], reviews: list[dict], checks: list[dict], runs: list[dict],
+                   work: list[dict] | None = None, decisions: list[dict] | None = None,
+                   risks: list[dict] | None = None) -> Path:
     conn = sqlite3.connect(path)
     conn.executescript(FRIDAY_SCHEMA)
     for p in prs:
         conn.execute("INSERT INTO items (repo, number, kind, title, state, author, created_at, updated_at, head_sha, "
-                     "base_ref, additions, deletions, files) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                     "base_ref, additions, deletions, files, closed_at, draft, ci_state, mergeable) "
+                     "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                      (p.get("repo", "acme/demo"), p["number"], p.get("kind", "pr"), p.get("title", "t"),
                       p.get("state", "MERGED"), "dev", p.get("created_at", "2026-01-01T00:00:00Z"),
                       p.get("updated_at", "2026-01-02T00:00:00Z"), p.get("head_sha"), "main", 10, 2,
-                      json.dumps(p.get("files", []))))
+                      json.dumps(p.get("files", [])), p.get("closed_at"), int(bool(p.get("draft"))),
+                      p.get("ci_state"), p.get("mergeable", "UNKNOWN")))
+    for i, w in enumerate(work or [], 1):
+        conn.execute("INSERT INTO work (id, kind, repo, number, head_sha, state, result, created_at, updated_at) "
+                     "VALUES (?,?,?,?,?,?,?,?,?)",
+                     (w.get("id", i), w["kind"], w.get("repo", "acme/demo"), w["number"], w.get("head_sha"),
+                      w.get("state", "done"), json.dumps(w["result"]) if "result" in w else None,
+                      w.get("created_at", "2026-01-01T00:00:00Z"), w.get("updated_at", w.get("created_at",
+                                                                                            "2026-01-01T00:00:00Z"))))
+    for i, d in enumerate(decisions or [], 1):
+        conn.execute("INSERT INTO decisions (id, app, repo, number, kind, question, summary, options, recommendation, "
+                     "state, answered_by, answered_at, created_at, snoozed_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                     (d.get("id", i), "demo", d.get("repo", "acme/demo"), d.get("number"), d.get("kind", "scope"),
+                      d.get("question", "Pytanie?"), d.get("summary", "s"),
+                      json.dumps(d.get("options", {"yes": "Tak", "no": "Nie"})), d.get("recommendation"),
+                      d.get("state", "open"), d.get("answered_by"), d.get("answered_at"),
+                      d.get("created_at", "2026-01-01T00:00:00Z"), d.get("snoozed_at")))
+    for r in risks or []:
+        conn.execute("INSERT INTO risks (ts, app, repo, number, actor_type, kind, severity, detail, state) "
+                     "VALUES (?,?,?,?,?,?,?,?,?)",
+                     (r.get("ts", "2026-01-01T00:00:00Z"), "demo", r.get("repo", "acme/demo"), r.get("number"),
+                      r.get("actor_type", "agent"), r["kind"], r.get("severity", "medium"),
+                      json.dumps(r.get("detail", {})), "open"))
     for r in reviews:
         conn.execute("INSERT INTO reviews (id, repo, number, head_sha, verdict, summary, findings, created_at) "
                      "VALUES (?,?,?,?,?,?,?,?)", (r["id"], r.get("repo", "acme/demo"), r["number"], r.get("head_sha"),
@@ -347,8 +380,9 @@ def make_friday_db(path: Path, prs: list[dict], reviews: list[dict], checks: lis
                      "VALUES (?,?,?,?,?)", (c["review_id"], c["finding_index"], c["verdict"], c.get("evidence"),
                                             "2026-01-03T00:00:00Z"))
     for m in runs:
-        conn.execute("INSERT INTO model_runs (stage, repo, number, cost) VALUES (?,?,?,?)",
-                     (m["stage"], m.get("repo", "acme/demo"), m.get("number", 1), m["cost"]))
+        conn.execute("INSERT INTO model_runs (stage, repo, number, cost, started_at) VALUES (?,?,?,?,?)",
+                     (m["stage"], m.get("repo", "acme/demo"), m.get("number", 1), m["cost"],
+                      m.get("started_at", "2026-01-01T00:00:00Z")))
     conn.commit()
     conn.close()
     return path

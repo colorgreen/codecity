@@ -1,11 +1,12 @@
 """Adapter for Friday's SQLite database: the only module that knows its schema.
 
 The database is opened read-only (`file:<path>?mode=ro`, plus `PRAGMA query_only`); nothing is ever written.
-Tables read: items, reviews, finding_checks, model_runs.
+Tables read: items, reviews, finding_checks, model_runs, work, decisions, risks.
 """
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import urllib.parse
 from contextlib import closing
@@ -103,6 +104,139 @@ class FridayDB:
             v = c.execute("SELECT AVG(cost) FROM model_runs WHERE stage='fixup' AND repo=? AND cost IS NOT NULL",
                           (repo,)).fetchone()[0]
         return round(float(v), 4) if v is not None else None
+
+    # -- owner's view (insights, chronicle) -------------------------------------------------------------------------
+    def owner_data(self, repo: str, since: str) -> dict:
+        """Everything the owner's view needs about one repository, as plain dicts. Item numbers of issues are mapped
+        to the PR their `implement` work opened (`result.pr_url`), so cost, risks and questions keyed by an issue
+        land on its PR (`pr` key; None when the issue never got a PR).
+
+        `since` (ISO time) bounds the window-only figures: `runCostWindow`, the reviews read."""
+        with closing(self.connect()) as c:
+            kinds = {r["number"]: r["kind"] for r in c.execute("SELECT number, kind FROM items WHERE repo=?", (repo,))}
+            issue_pr: dict[int, int] = {}
+            work = []
+            for r in c.execute(
+                    "SELECT id, kind, number, head_sha, state, created_at, updated_at, "
+                    "CASE WHEN json_valid(result) THEN json_extract(result, '$.files') END AS files, "
+                    "CASE WHEN json_valid(result) THEN json_extract(result, '$.reverted') END AS reverted, "
+                    "CASE WHEN json_valid(result) THEN json_extract(result, '$.pr_url') END AS pr_url "
+                    "FROM work WHERE repo=? ORDER BY id", (repo,)):
+                pr_no = None
+                if r["kind"] == "implement" and isinstance(r["pr_url"], str):
+                    m = _PULL.search(r["pr_url"])
+                    if m and kinds.get(int(m.group(1))) == "pr":
+                        pr_no = int(m.group(1))
+                        issue_pr[r["number"]] = pr_no          # the latest implement of the issue wins
+                work.append({"id": r["id"], "kind": r["kind"], "number": r["number"], "headSha": r["head_sha"],
+                             "state": r["state"], "createdAt": r["created_at"], "updatedAt": r["updated_at"],
+                             "files": _str_list(r["files"]), "reverted": _str_list(r["reverted"]), "prFromUrl": pr_no})
+
+            def to_pr(number):
+                if number is None:
+                    return None
+                if kinds.get(number) == "pr":
+                    return number
+                return issue_pr.get(number)
+
+            for w in work:
+                w["pr"] = w.pop("prFromUrl") or to_pr(w["number"])
+            prs = []
+            for r in c.execute("SELECT number, title, state, draft, head_sha, ci_state, mergeable, additions, deletions, "
+                               "files, created_at, updated_at, closed_at FROM items WHERE repo=? AND kind='pr'",
+                               (repo,)):
+                prs.append({"number": r["number"], "title": r["title"] or "", "state": (r["state"] or "").upper(),
+                            "draft": bool(r["draft"]), "headSha": r["head_sha"], "ciState": r["ci_state"],
+                            "mergeable": r["mergeable"], "additions": r["additions"], "deletions": r["deletions"],
+                            "files": _str_list(r["files"]), "createdAt": r["created_at"], "updatedAt": r["updated_at"],
+                            "closedAt": r["closed_at"]})
+            cost: dict[int, float] = {}
+            unattributed = 0.0
+            for r in c.execute("SELECT number, SUM(cost) AS s FROM model_runs WHERE repo=? AND cost IS NOT NULL "
+                               "GROUP BY number", (repo,)):
+                pr_no = to_pr(r["number"])
+                if pr_no is None:
+                    unattributed += r["s"] or 0.0
+                else:
+                    cost[pr_no] = cost.get(pr_no, 0.0) + (r["s"] or 0.0)
+            window_cost = c.execute("SELECT COALESCE(SUM(cost), 0) FROM model_runs WHERE repo=? AND cost IS NOT NULL "
+                                    "AND started_at >= ?", (repo, since)).fetchone()[0]
+            reviews = []
+            rows = c.execute("SELECT id, number, head_sha, verdict, findings, created_at FROM reviews WHERE repo=? "
+                             "ORDER BY created_at, id", (repo,)).fetchall()
+            ids = [r["id"] for r in rows if (r["created_at"] or "") >= since]
+            checks: dict[int, dict[int, str]] = {}
+            for i in range(0, len(ids), 500):
+                chunk = ids[i:i + 500]
+                for ch in c.execute(f"SELECT review_id, finding_index, verdict FROM finding_checks WHERE review_id IN "
+                                    f"({','.join('?' * len(chunk))}) ORDER BY created_at, id", chunk):
+                    if ch["verdict"] in VERDICTS:
+                        checks.setdefault(ch["review_id"], {})[ch["finding_index"]] = ch["verdict"]
+            for r in rows:
+                inside = (r["created_at"] or "") >= since
+                reviews.append({"id": r["id"], "number": r["number"], "pr": to_pr(r["number"]),
+                                "headSha": r["head_sha"], "verdict": r["verdict"], "createdAt": r["created_at"],
+                                "inWindow": inside,
+                                "findings": [{"severity": SEVERITY.get(str(f.get("severity") or "").lower(), "warn"),
+                                              "file": f.get("file") if isinstance(f.get("file"), str) else None,
+                                              "title": str(f.get("title") or "")}
+                                             for f in _findings(r["findings"])] if inside else [],
+                                "checks": checks.get(r["id"], {})})
+            decisions = []
+            for r in c.execute("SELECT id, number, kind, question, summary, options, recommendation, state, "
+                               "answered_by, answered_at, created_at, snoozed_at FROM decisions WHERE repo=? "
+                               "ORDER BY created_at, id", (repo,)):
+                decisions.append({"id": r["id"], "number": r["number"], "pr": to_pr(r["number"]),
+                                  "kind": r["kind"] or "", "question": r["question"] or "", "summary": r["summary"] or "",
+                                  "options": _options(r["options"]), "recommendation": r["recommendation"] or None,
+                                  "state": r["state"], "answeredBy": r["answered_by"], "answeredAt": r["answered_at"],
+                                  "createdAt": r["created_at"], "snoozedAt": r["snoozed_at"]})
+            risks = []
+            marks = ",".join("?" * len(AGENT_RISKS))
+            for r in c.execute(f"SELECT number, kind, severity, ts, detail FROM risks WHERE repo=? AND "
+                               f"(actor_type='agent' OR kind IN ({marks})) ORDER BY ts", (repo, *AGENT_RISKS)):
+                files = []
+                try:
+                    d = json.loads(r["detail"]) if r["detail"] else {}
+                except (TypeError, ValueError):
+                    d = {}
+                if isinstance(d, dict):
+                    if isinstance(d.get("file"), str):
+                        files.append(d["file"])
+                    files += [f for f in d.get("files") or [] if isinstance(f, str)] \
+                        if isinstance(d.get("files"), list) else []
+                risks.append({"number": r["number"], "pr": to_pr(r["number"]), "kind": r["kind"],
+                              "severity": r["severity"], "ts": r["ts"], "files": files})
+        return {"prs": prs, "work": work, "costByPr": cost, "unattributedCost": unattributed,
+                "runCostWindow": float(window_cost or 0.0), "reviews": reviews, "decisions": decisions,
+                "risks": risks}
+
+
+# Risk kinds about agent behaviour (counted whatever the actor); any other kind counts when the actor is an agent.
+AGENT_RISKS = ("forbidden_edit", "test_deleted", "test_change", "dependency_failed", "no_tests")
+_PULL = re.compile(r"/pull/(\d+)\b")
+
+
+def _str_list(raw) -> list[str]:
+    if not raw:
+        return []
+    try:
+        data = json.loads(raw) if isinstance(raw, str) else raw
+    except (TypeError, ValueError):
+        return []
+    return [x for x in data if isinstance(x, str)] if isinstance(data, list) else []
+
+
+def _options(raw) -> list[dict]:
+    try:
+        data = json.loads(raw) if raw else {}
+    except (TypeError, ValueError):
+        return []
+    if isinstance(data, dict):
+        return [{"key": str(k), "label": str(v)} for k, v in data.items()]
+    if isinstance(data, list):
+        return [{"key": str(x), "label": str(x)} for x in data if isinstance(x, (str, int))]
+    return []
 
 
 def _findings(raw) -> list[dict]:

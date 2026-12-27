@@ -19,7 +19,7 @@ from .layout import Layout, LayoutResult, Rect, building_id, ideal_assignment, s
 from .network import Network
 from .store import Store
 
-WORLD_VERSION = 4          # format of the served world (part of its ETag); bump when the world changes for one sha
+WORLD_VERSION = 5          # format of the served world (part of its ETag); bump when the world changes for one sha
 CC_LIMIT = 10
 SIZE_LIMIT = 400
 _STDLIB = set(getattr(sys, "stdlib_module_names", ()))
