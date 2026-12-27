@@ -18,7 +18,7 @@ repositories through read-only git commands and reads Friday's SQLite database r
 | data shape (database entity, DTO/schema, type declaration) | cargo, not a building: it travels on roads and streets; clicking a road lists the shapes carried and their fields |
 | file used from two or more estates | a shared building: still exactly one building, standing in the central quarter of its city, with spokes to every estate that uses it |
 | inside of a file (props, exports, functions, usages) | the prefab view, entered from the bottom bar of the selected building |
-| import between files | a street (shown on demand), carrying the data shapes both ends use |
+| import between files | a dependency: a connection (przyłącze) between the two buildings, shown on demand along the streets; the data shapes both ends use are listed as shared shapes, not as traffic |
 | external resource the code integrates with (database, file system, cache, queue, mail, an outside system such as a payment or tax API, a model, a CLI tool) | a resource site on the island that uses it: a mine for a database, a quarry for the file system, a harbour with a ship for an outside system; tracks lead from it to the estates that use it |
 | pull request | a construction site: changed buildings are coloured by what happens to them (blue = modified, green = new, red = removed, yellow = renamed or moved) |
 | review finding, code smell, architecture violation | a clickable notification bubble above the building |
@@ -123,11 +123,16 @@ network, like the streets of a town that grew along its traffic, not one line pe
 - **Levels.** `bridge`: over the river (and piers). `ferry`: over water, for imports between islands. `avenue`: on an
   island, in the green between top-level areas, from the bridgeheads through the island. `lane`: inside an area,
   between its sub-areas and rows of buildings. `drive`: the short stub from a lane to one building's door.
-- **Planning.** Avenues are planned by a routing algorithm on the free ground, not drawn by rule: the traffic (flows
-  between areas, routes to the bridges) is routed over a mesh of the free space with a cost that prefers the middle
-  of the gaps and reuses roads that already carry traffic, so that calls sharing a direction share one road
-  (edge-bundling by routing, as in "Winding Roads", Lambert, Bourqui, Auber 2010, or ordered bundles, Pupyrev et al.
-  2011); every area is connected; unused mesh edges are dropped. The result is simplified and smoothed into arcs.
+- **Planning.** Roads are planned by an algorithm on the free ground, not drawn by rule, with one objective: **the
+  shortest total length of road that still serves the traffic well**. Avenues: connect all terminals of an island
+  (area entrances, bridgeheads, resources) with an approximately minimal Steiner tree on a mesh of the free space
+  (e.g. Takahashi-Matsuyama or Kou-Markowsky-Berman), then add a shortcut only where a demand (a flow between areas,
+  routes to a bridge) would otherwise detour too far: a shortcut is worth building when traffic x saved distance
+  outweighs its length (the network design trade-off of Gastner & Newman 2006); roads sharing a direction are one
+  road. Lanes inside an area follow the same rule: a tree that reaches every door and the area's entrance, not a ring
+  around every block; a loop is closed only where it saves a long way round. Dead ends that serve nothing are removed.
+  Paths are pulled taut (no needless bends) before they are smoothed into arcs. `World.stats.roads` reports the result
+  (`lengthByLevel`, `meanDetour` = traffic-weighted network distance / free-space distance).
 - **Rules.** Segments are polylines (`Segment.points`, already smoothed; a straight segment has two points). Avenues,
   bridges and ferries are curved where they turn: no corner sharper than a 6 m radius. Segments cross or join only at
   nodes. They never pass through a building footprint and keep at least 1 from it. They never cut across an area: a
@@ -142,6 +147,25 @@ network, like the streets of a town that grew along its traffic, not one line pe
 - **Flows.** `World.flows` aggregates all imports and calls between areas (between sibling top-level areas of an
   island and between islands), routed on avenues, bridges and ferries, with flags that mark suspicious architecture.
   The island-to-island flow of calls has no line of its own: its `segments` are the bridge segments that carry it.
+
+### Two maps of one town: plan and traffic
+
+The same town is read in two ways, and the client shows them as two modes of one map on the same roads.
+
+- **Plan (dependencies), the default.** Who cannot work without whom. `World.flows` and `Resource.links` are
+  dependencies: an import, a call to a contract, the use of a resource. Their direction is from the dependent to what
+  it depends on. Flags, tangles, flow rules and refactor orders belong here. They are drawn as connections laid along
+  the roads (conduits), not as moving traffic.
+- **Traffic (data in motion).** Where data actually travels, and only where the code shows its direction:
+  `World.traffic`. A request goes from the calling estate over the bridge to the handler's estate and the response
+  comes back; a write goes from an estate to a resource and a read comes from the resource to the estate. Imports are
+  not traffic: code does not say which way data moves along an import. Following one entity (a `Shape` of kind
+  `entity`) through the traffic that carries it gives its lineage: producers, the database, consumers; the two
+  estates both depend on the database while the data moves from one to the other.
+- **Derived, not measured.** Everything in `traffic` today is read from the code: `count` is the number of places in
+  the code (calls, reads, writes), not volume. `Traffic.measured` is reserved for live numbers and is `null` until a
+  telemetry source is connected (planned: OTLP traces and metrics, matched by HTTP method + route to endpoints and by
+  database / peer attributes to resources). Nothing may present derived counts as load, congestion or failures.
 
 ## HTTP API (JSON, camelCase, UTF-8)
 
@@ -174,7 +198,7 @@ World {
   shapes:    [Shape], roads: [Road], routes: [Route], smells: [Smell],
   network:   {nodes: [Node], segments: [Segment]}, flows: [Flow],
   terrain:   {islands: [Island], river: River, bridges: [Bridge]},
-  resources: [Resource],
+  resources: [Resource], traffic: [Traffic],
   stats: {files, nloc, functions, endpoints, shapes, entities, routes, overCc}
 }
 City      {id, name, role: "backend"|"frontend"|"infra"|"other", stack, rect, stats: {buildings, nloc}}   // rect = bounding box of the built-up ground
@@ -221,6 +245,14 @@ Flow      {id, fromAreaId: id|null, toAreaId: id|null, fromCityId, toCityId,   /
            points: [[x, z], ...], segments: [segmentId],
            flags: ["mutual"|"cycle"|"cross-city"|"upward"],
            reverse: {flowId, imports} | null}   // the opposite-direction flow between the same pair, if it exists
+Traffic   {id, kind: "request"|"response"|"write"|"read",
+           fromAreaId: id|null, toAreaId: id|null,          // top-level areas; null on the resource side
+           resourceId: id|null, bridgeId: id|null,           // write/read: the resource; request/response: the bridge
+           fromCityId, toCityId,
+           count: int,                                       // places in the code, not volume
+           cargo: [shapeId],                                 // request/response schemas, or the entities written / read
+           points: [[x, z], ...], segments: [segmentId],     // in the direction the data travels
+           measured: null}                                   // reserved: {perMinute, p95Ms, errorRate} from telemetry
 Street    {id, roadIds: [roadId], fromBuildingId: id|null, toBuildingId: id|null, fromAreaId, toAreaId,
            count: int, cargo: [shapeId], points: [[x, z], ...], segments: [segmentId]}
 Route     {id, fromBuildingId, gateId, endpointId, toBuildingId, points: [[x, z], ...], segments: [segmentId],
@@ -296,6 +328,7 @@ Turn {
   steps:  [Step],                                               // construction replay, foundations first
   events: [Event],
   budget: {crews: int, avgFixupUsd: number|null},                // avgFixupUsd = real average from Friday's model_runs
+  plan: PlanChanges,                                             // what the PR changes in the plan of the town
   decisions: {eventId: "fix"|"defer"|"accept"},
   phase: "build"|"inspect"|"result"|"accepted",
   summary: {fixed, deferred, accepted, open, crewsUsed}
@@ -330,6 +363,33 @@ commits exist in the clone, from `git diff`/`git show --name-status --numstat`; 
 for that PR that has findings, joined with `finding_checks` verdicts; `smell` events are the world's smells located in
 buildings the PR changes. `scenario`: JSON files `local/scenarios/<project key>/*.json` holding `{pr, steps?, events}`
 in the shapes above (ids prefixed `s-`), for hypothetical pull requests; steps are derived when omitted. A scenario has exactly its authored events (no `smell` events are added).
+
+A pull request is a change of the plan, not only of buildings. `Turn.plan` says what it changes in dependencies,
+contracts and resources, so the map can draw it in the same four colours (green = new, red = removed, blue = changed):
+
+```
+PlanChanges {
+  basis: "diff"|"scenario"|"unavailable",   // diff = both commits were readable in the clone; unavailable = they were not
+  note: string|null,                         // Polish, shown when unavailable or partial
+  dependencies: [{status: "added"|"removed"|"modified", fromAreaId, toAreaId, fromCityId, toCityId,
+                  importsBefore: int, importsAfter: int,
+                  flowId: id|null,                       // the existing flow between the pair, if any
+                  flags: ["mutual"|"cycle"|"upward"|"cross-city"|"forbidden"],   // what the change causes; forbidden = breaks a flow rule
+                  examples: [{from: path, to: path}],    // at most 5 imports behind the change
+                  points: [[x, z], ...], segments: [segmentId]}],
+  endpoints:    [{status: "added"|"removed"|"modified", method, path, gateId: id|null, bridgeId: id|null,
+                  buildingId: id|null, request: bool, response: bool}],   // request/response: that schema changes
+  resources:    [{status: "added"|"removed", resourceId: id|null, kind, name, areaId, buildingId: id|null,
+                  flags: ["bypass"], points: [[x, z], ...], segments: [segmentId]}]
+}
+```
+
+Dependencies are compared between areas (the deepest pair of sibling areas, as flows are), from the imports of the
+changed files before and after the PR. For `friday` PRs both sides are read with read-only git plumbing when the base
+and head commits exist in the clone (never fetched); otherwise `basis` is `unavailable` with a note. A scenario may
+author `plan` inputs (`imports: [{from, to, status}]`, `endpoints`, `resources`), which the server resolves and routes.
+A dependency the PR adds is flagged when it creates a mutual import, closes a cycle, runs upward, crosses islands, or
+breaks a flow rule of the land-use plan (`forbidden`).
 
 Rules of the turn (enforced by the server). At most `budget.crews` events may be set to `fix` (default 3, configurable).
 `phase` moves `build → inspect → result → accepted`; moving to `result` requires a decision for every event whose
