@@ -17,6 +17,9 @@ repositories through read-only git commands and reads Friday's SQLite database r
 | call from a frontend file to an endpoint | a road from that building, across the bridge and through the gate to the handler building, with carts |
 | data shape (database entity, DTO/schema, type declaration) | cargo, not a building: it travels on roads and streets; clicking a road lists the shapes carried and their fields |
 | file used from two or more estates | a shared building: still exactly one building, standing in the central quarter of its city, with spokes to every estate that uses it |
+| a file with its satellite files of the same name (stories, tests, styles, fixtures, docs) | a homestead (zagroda): ONE building with annexes on its lot: a garden for the stories, a watchtower for the tests, and so on; the satellites are not buildings, and a directory that holds just one homestead is not an estate |
+| an estate nothing outside reaches into except through one entrance and one gate | a walled estate (osiedle za murem): a bounded context; open estates have no wall |
+| the look of a UI component (its Storybook stories) | the preview in the building's card |
 | inside of a file (props, exports, functions, usages) | the prefab view, entered from the bottom bar of the selected building |
 | import between files | a dependency: a connection (przyłącze) between the two buildings, shown on demand along the streets; the data shapes both ends use are listed as shared shapes, not as traffic |
 | external resource the code integrates with (database, file system, cache, queue, mail, an outside system such as a payment or tax API, a model, a CLI tool) | a resource site on the island that uses it: a mine for a database, a quarry for the file system, a harbour with a ship for an outside system; tracks lead from it to the estates that use it |
@@ -36,7 +39,8 @@ repositories through read-only git commands and reads Friday's SQLite database r
 ## Configuration (`local/config.toml`)
 
 `[server] host, port, state_db` · `[friday] db` (optional) · `[[project]] key, name, repo, ref, friday_repo (optional),
-components = [{name, role, path, stack}]`, optional `roles = [{match = ["glob", ...], kind}]`. Areas always follow the
+components = [{name, role, path, stack}]`, optional `roles = [{match = ["glob", ...], kind}]`, optional `preview = "dir"` (a
+static Storybook build of the project, see Previews). Areas always follow the
 directory tree (no configuration).
 
 ## Coordinates
@@ -193,6 +197,7 @@ The same town is read in two ways, and the client shows them as two modes of one
 | `POST /api/projects/{key}/prs/{prId}/decisions` body `{eventId, action}` | `Turn` (`action`: `fix`, `defer`, `accept` or `null` to clear) |
 | `POST /api/projects/{key}/prs/{prId}/phase` body `{phase}` | `Turn` |
 | `POST /api/projects/{key}/prs/{prId}/reset` | `Turn` |
+| `GET /api/projects/{key}/prs/{prId}/world` | `World` after the PR (`project.hypothetical` true); 404 `no_after_world` when `Turn.after` is false |
 | `POST /api/projects/{key}/rescan` | `{sha, changed}` |
 | `POST /api/projects/{key}/areas/{areaId}/move` body `{x, z}` (new minimum corner of the area) | `{area: Area, previous: {x, z}}`; the world must be fetched again. Errors: 404 `not_found`, 409 `overlap` (too close to another area or building), 409 `outside` (outside its parent or off its bank), 400 `bad_request` |
 | `DELETE /api/projects/{key}/areas/{areaId}/move` | `{area: Area, previous: {x, z}}`: forgets the manual position (idempotent: an area that was not moved is returned unchanged); the world must be fetched again. Errors: 404 `not_found`, 409 `overlap` (another estate has since been moved onto its planned place; nothing changes) |
@@ -204,7 +209,9 @@ Errors: `{error: {code, message}}` with a 4xx/5xx status. Everything else (`/`, 
 
 ```
 World {
-  project: {key, name, ref, sha, scannedAt},
+  project: {key, name, ref, sha, scannedAt,
+            preview: {sha: string|null, builtAt: string|null, stale: bool} | null,   // the Storybook build, see Previews
+            hypothetical: bool},                                                     // true for the world after a PR
   bounds: {minX, minZ, maxX, maxZ},
   cities:    [City], areas: [Area], buildings: [Building], gates: [Gate],
   shapes:    [Shape], roads: [Road], routes: [Route], smells: [Smell],
@@ -231,14 +238,28 @@ Bridge    {id, name, gateIds: [gateId], fromCityId, toCityId: id|null,   // from
 Area      {id, cityId, parentId: id|null, name, path, depth,      // depth 0 = district (top-level area of a city)
            rect, buildings,                                       // buildings = count in the whole subtree
            central: bool,                                         // part of the island's central quarter
-           moved: bool}                                           // placed by hand (move)
+           moved: bool,                                           // placed by hand (move)
+           boundary: Boundary}                                    // how the estate meets the rest, see Boundaries
+Boundary  {buildings: int, gates: int, endpoints: int,            // of the whole subtree
+           entrances: [buildingId],                               // its buildings imported from outside the estate
+           inbound: {imports: int, areas: int},                   // imports from outside into it (wiring of `entry` buildings not counted)
+           outbound: {imports: int, areas: int},                  // imports from it to the outside
+           internal: int,                                         // imports inside it
+           sealed: bool}                                          // a bounded context, see Boundaries
 Building  {id, cityId, areaId, path, name,                        // areaId = the deepest area containing it
            kind: BuildingKind,               // role of the file, see the table below
            size: 1|2|3|4,                    // size class from nloc; the footprint w,d follows it
-           x, z, w, d,                       // x,z = minimum corner. (`h` may still be sent; clients ignore it)
+           x, z, w, d,                       // footprint of the whole homestead (house and annexes), minimum corner;
+                                             // every spacing and road rule applies to it. (`h` may still be sent; clients ignore it)
+           house: {x, z, w, d},              // where the main building's model stands (equal to the footprint without annexes); the door is on it
+           annexes: [Annex],                 // satellite files, see Homesteads; [] when none
+           preview: {stories: [{id, name}]} | null,   // stories of this component in the project's Storybook, see Previews
            nloc, functions, maxCc, churn,    // churn = commits touching the file in the last 60 days before ref
            hasTests: bool|null, flags: ["overCc"|"big"|"cycle"|"layer"],
            shared: bool, usedBy: [areaId]}   // usedBy = other areas (deepest) whose buildings import it; shared = 2+
+Annex     {kind: "stories"|"tests"|"styles"|"fixtures"|"docs"|"index", path, nloc,
+           count: int|null,                  // stories: number of stories, tests: number of test cases, when known
+           x, z, w, d}                       // its plot inside the homestead's footprint, never on the door side
 Gate      {id, cityId, name, x, z, angle, width, bridgeId: id|null, buildingId,  // buildingId = file with the handlers
            endpoints: [{id, method, path, function, line, request: shapeId|null, response: shapeId|null,
                        callers: [buildingId]}]}   // buildings (frontend files) calling this endpoint; count = length
@@ -330,6 +351,55 @@ Flow flags: `mutual` = imports run in both directions between the two areas; whe
 imports to cut are these); `cross-city` = an import (not an endpoint call) between cities; `upward` = a lower layer importing a
 higher one (for example logic importing an API handler, or a shared/central area importing a feature area).
 
+### Homesteads: a file and its satellites
+
+A file `X.<ext>` and the files of the same directory that only accompany it form one **homestead**: one building (the
+main file `X`) with annexes. Satellites are not buildings and never get a lot of their own:
+
+| Annex kind | Files (same directory as `X`, or its `__tests__/`, `__stories__/`, `__mocks__/`) | In the world |
+|---|---|---|
+| `stories` | `X.stories.*`, `X.story.*` | ogródek: a fenced garden, one bed per story (at most 8 drawn) |
+| `tests` | `X.test.*`, `X.spec.*`, `X_test.*`, `test_X.*`, and the tests the `hasTests` matcher pairs with `X` | strażnica: a small watchtower with a flag |
+| `styles` | `X.css`, `X.scss`, `X.module.css`, `X.styles.*` | farbiarnia: dye vats |
+| `fixtures` | `X.fixtures.*`, `X.fixture.*`, `X.mock.*`, `X.mocks.*` | skrzynie: stacked crates |
+| `docs` | `X.mdx`, `X.md`, `X-rules.mdx`, `X.docs.*` | tablica: a notice board |
+| `index` | an `index.*` that only re-exports, in a directory with exactly one homestead | szyld: a signpost at the door |
+
+- A satellite without its main file in the directory stays what it is today (a stories file is a `component`
+  building; tests are no building).
+- **A directory that holds exactly one homestead and nothing else** (optionally a re-exporting `index.*`) is not an
+  area: the homestead stands in the parent area, its `path` is the main file's path. Two or more main files keep the
+  directory an estate.
+- The building's `nloc`, `functions`, `maxCc`, `kind`, `size` are those of the main file. `churn` counts commits to the
+  main file or any annex. `hasTests` is true when it has a `tests` annex.
+- Imports made by a satellite are not roads and count in no flow (as for tests). An import of an `index` annex is an
+  import of its building.
+- A change of a satellite in a turn is a change of its building: `Step.changes[]` carries `buildingId` and
+  `annex: kind` (null for the main file), and the client colours only that annex.
+- The search finds a building by the path of any of its annexes.
+
+### Boundaries: which estates are bounded contexts
+
+Every area carries `boundary`, counted over its whole subtree from the imports and gates of the world. An estate is
+**sealed** when the outside reaches into it through at most one building (`entrances` has 0 or 1 element: its facade,
+for example a package `__init__` or an `index`), it has at most one gate, and it holds at least two buildings. Wiring
+imports made by `entry` buildings are not counted (registering a router in the startup file does not open the estate).
+Calls over a bridge come in through the gate, not through an import. The client draws a sealed estate with a wall and
+one gatehouse, and says in its card in one line how it meets the rest ("1 brama, 1 wejście, wychodzi do 4 osiedli").
+
+### Previews: what a component looks like
+
+`[[project]] preview = "dir"` names a static Storybook build (the directory with `index.json` and `iframe.html`, built
+offline by the owner's tooling, never by the server; an optional `codecity-preview.json {sha, ref, builtAt}` says what
+it was built from). At world build the server reads `index.json` and gives every building whose main file is a
+story's `componentPath`, or whose `stories` annex is its `importPath` (paths compared as suffixes of the repository
+path), `preview.stories` = its entries of type `story` in index order (at most 24). `World.project.preview.stale` is
+true when the build's sha is not the world's. `GET /preview/{key}/<path>` serves the files of that directory (never a
+path outside it, never a sensitive name; hashed assets cached as the client's own). The client shows the preview in
+the building's card, open by default, in a sandboxed `iframe` on `/preview/{key}/iframe.html?id=<storyId>&viewMode=story`,
+loaded only while the card is visible, with the stories as chips. No build configured, or no story for the file: no
+preview section at all.
+
 ### Pull requests and the turn
 
 ```
@@ -342,6 +412,8 @@ Turn {
   events: [Event],
   budget: {crews: int, avgFixupUsd: number|null},                // avgFixupUsd = real average from Friday's model_runs
   plan: PlanChanges,                                             // what the PR changes in the plan of the town
+  after: bool,                                                   // the town after the PR can be fetched (`.../prs/{prId}/world`)
+  contexts: [Context],                                           // estates whose boundary the PR changes, see below
   decisions: {eventId: "fix"|"defer"|"accept"},
   phase: "build"|"inspect"|"result"|"accepted",
   summary: {fixed, deferred, accepted, open, crewsUsed}
@@ -349,6 +421,7 @@ Turn {
 Step  {index, title, layer: "data"|"logic"|"api"|"ui"|"tests"|"other",
        changes: [{path, buildingId: id|null, status: "added"|"modified"|"deleted"|"renamed"|"unknown",
                   from: path|null,                                 // renamed: the old path
+                  annex: string|null,                              // the change is in this annex of the building (Homesteads)
                   site: Site|null,                                 // where a file with no building stands, see below
                   additions: int|null, deletions: int|null,
                   shapeIds: [shapeId]}]}                           // shapes defined in the changed file (cargo changes)
@@ -382,7 +455,8 @@ contracts and resources, so the map can draw it in the same four colours (green 
 
 ```
 PlanChanges {
-  basis: "diff"|"scenario"|"unavailable",   // diff = both commits were readable in the clone; unavailable = they were not
+  basis: "diff"|"scenario"|"refactor"|"unavailable",   // diff = both commits were readable in the clone; refactor = from the
+                                                       // town after the PR; unavailable = they were not
   note: string|null,                         // Polish, shown when unavailable or partial
   dependencies: [{status: "added"|"removed"|"modified", fromAreaId, toAreaId, fromCityId, toCityId,
                   importsBefore: int, importsAfter: int,
@@ -420,6 +494,43 @@ Rules of the turn (enforced by the server). At most `budget.crews` events may be
 `phase` moves `build → inspect → result → accepted`; moving to `result` requires a decision for every event whose
 verdict is not `refuted`. `reset` clears decisions and returns to `build`. Decisions can change only in `build` and `inspect`. Errors of the turn
 (409): `crew_limit`, `undecided`, `phase_locked`, `phase_order`; the client shows its own Polish text per code.
+
+### The town after a pull request (refactor proposals)
+
+A scenario may describe a reorganisation of files instead of authoring changes by hand:
+
+```
+refactor: {
+  moves:   [{from: path, to: path}],                 // a file moves; everything that imports it follows
+  adds:    [{path, nloc: int, kind: BuildingKind|null, imports: [path]}],   // new files (paths after the moves)
+  deletes: [path],
+  rewires: [{file: path, drop: path|null, add: path|null}],                 // a file stops importing one file and/or starts importing another (paths after the moves)
+  note: string|null
+}
+```
+
+From it the server derives the scenario's `pr.changes` (`renamed` for moves, `added`, `deleted`, `modified` for rewired
+files; authored `changes` win when present) and builds **the town after the PR**: the analysed files of the scanned ref
+with the refactor applied (moved files keep their content, endpoints, shapes and metrics under the new path; imports
+are remapped), run through the same world builder. Everything that exists keeps its place (the persisted geography is
+used and never written); a new directory becomes a new estate placed by the usual rules for a new area; a moved
+building gets a lot in its new area and leaves its old lot empty. `Turn.after` is true and
+`GET .../prs/{prId}/world` returns that world. For such a turn `Turn.plan` has `basis: "refactor"` and is the
+difference between the two worlds' dependencies, endpoints and resource uses, drawn on the CURRENT world's network as
+for any turn (an area that does not exist yet counts as its nearest existing ancestor).
+
+```
+Context {path, name, status: "added"|"removed"|"changed",
+         areaIdBefore: id|null, areaIdAfter: id|null,      // ids in the current world and in the world after
+         before: Boundary|null, after: Boundary|null}
+```
+
+`Turn.contexts` lists the estates whose `boundary` differs between the two worlds (new estates first, then by the size
+of the change), at most 8. The client shows the PR on either map with one switch **Przed | Po**: "Przed" is the
+current town with the change colours as for any turn; "Po" is the town after, with the same colours on the moved,
+new and rewired buildings, new estates outlined in green, and a sealed new estate behind its wall. The PR card says
+per context in one line what changed at the boundary ("superadmin: nowe osiedle za murem, 1 brama, 1 wejście,
+wychodzi do 4 osiedli").
 
 ## Owner's view: attention, decisions, agents
 
