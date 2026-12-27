@@ -393,6 +393,9 @@ class InsightsTest(unittest.TestCase):
         self.assertEqual(len(items), 15)
         self.assertIn("f18", items[0])                      # bad and the highest value first
         self.assertIn("oraz 8 innych problemów", body)
+        self.assertIn(f"`{SVC}:118` — funkcja `f18`: złożoność cyklomatyczna 29 (limit 10)\n", body + "\n")
+        self.assertNotIn("Złożona funkcja", body)
+        self.assertNotIn("Złożoność cyklomatyczna", body)
         # a forbidden flow lists its offending imports with the import line
         src, feats = self.area["frontend/src"], self.area["frontend/src/features"]
         self.svc.put_rule(p, {"fromAreaId": feats, "toAreaId": src, "verdict": "forbid", "note": ""})

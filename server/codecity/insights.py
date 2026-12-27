@@ -216,14 +216,16 @@ class Ctx:
 
     # -- flows ----------------------------------------------------------------------------------------------------
     def _flow_index(self):
-        """Flow id -> import pairs (from, to building ids) and every building at its ends."""
+        """Flow id -> import pairs (from, to building ids; wiring from `entry` buildings is not offending, so left
+        out) and every building at its ends."""
         self.flow = {f["id"]: f for f in self.w["flows"]}
         self.flow_pairs: dict[str, list[tuple[str, str]]] = {}
         self.flow_ends: dict[str, set[str]] = {}
         for r in self.built.roads:
             fid = self._fid(r["from"], r["to"])
             if fid:
-                self.flow_pairs.setdefault(fid, []).append((r["from"], r["to"]))
+                if self.idx.b_kind.get(r["from"]) != "entry":
+                    self.flow_pairs.setdefault(fid, []).append((r["from"], r["to"]))
                 self.flow_ends.setdefault(fid, set()).update((r["from"], r["to"]))
         for r in self.w["routes"]:
             fid = self._fid(r["fromBuildingId"], r["toBuildingId"])
@@ -936,6 +938,29 @@ def _import_lines(cx: Ctx, pairs: list[tuple[str, str]]) -> dict[tuple[str, str]
     return out
 
 
+def _problem_line(s: dict) -> str:
+    """One clean line for a smell of the refactor draft (no title + detail repetition)."""
+    kind, f = s["kind"], s.get("file")
+    where = f"`{f}:{s['line']}`" if f and s.get("line") else f"`{f}`" if f else ""
+    detail = (s.get("detail") or "").strip().rstrip(".")
+    if kind == "complexity":
+        fn = f" — funkcja `{s['function']}`" if s.get("function") else ""
+        return f"{where}{fn}: złożoność cyklomatyczna {s['value']} (limit {s['limit']})"
+    if kind == "size":
+        return f"{where} — plik ma {s['value']} linii kodu (limit {s['limit']})"
+    if kind == "tangle":
+        if s["title"].startswith("Cykl"):
+            names, _sep, closing = detail.partition(". Cykl zamykają importy pod prąd: ")
+            line = s["title"] + ": " + names.split(": ", 1)[-1]
+            return line + (f"; zamykają go importy pod prąd: {closing}" if closing else "")
+        return f"{s['title']} (słabszy kierunek: {s['value']}×)"
+    if kind == "cycle":
+        return f"{where} — {s['title'][0].lower()}{s['title'][1:]}: {detail.split(': ', 1)[-1]}"
+    if kind == "layer":
+        return f"{where} — {detail[0].lower()}{detail[1:]}"
+    return f"{where} — {detail or s['title']}"
+
+
 def _draft(cx: Ctx, area_id: str, insights_by_area: dict) -> dict:
     area = cx.area[area_id]
     label = cx.area_label(area_id)
@@ -980,10 +1005,7 @@ def _draft(cx: Ctx, area_id: str, insights_by_area: dict) -> dict:
     md += ["", "## Problemy (od najpoważniejszych)"]
     if problems:
         for k, (*_x, s) in enumerate(problems[:DRAFT_PROBLEMS], 1):
-            where = f"`{s['file']}:{s['line']}`" if s.get("line") else f"`{s['file']}`"
-            fn = f" — funkcja `{s['function']}`" if s.get("function") else ""
-            val = f" — {s['value']} (limit {s['limit']})" if s.get("limit") else ""
-            md.append(f"{k}. {where}{fn}: {s['title']}{val}. {s['detail']}".rstrip())
+            md.append(f"{k}. {_problem_line(s)}")
             if s.get("file"):
                 files.add(s["file"])
         if len(problems) > DRAFT_PROBLEMS:
@@ -994,8 +1016,9 @@ def _draft(cx: Ctx, area_id: str, insights_by_area: dict) -> dict:
         md += ["", "## Przepływy do naprawy"]
         for *_k, f, st in flows:
             kind = "zakazany przez właściciela" if st == "forbidden" else ", ".join(FLAG_PL.get(x, x) for x in f["flags"])
+            n = len(cx.flow_pairs.get(f["id"], []))
             md.append(f"### {cx.area_label(f['fromAreaId'])} → {cx.area_label(f['toAreaId'])} ({kind}, "
-                      f"{f['imports']} {plural(f['imports'], 'import', 'importy', 'importów')})")
+                      f"{n} {plural(n, 'import', 'importy', 'importów')})")
             prs = sorted(cx.flow_pairs.get(f["id"], []), key=lambda p: (p[0] not in in_area, cx.built.paths[p[0]],
                                                                          cx.built.paths[p[1]]))
             for a, b in prs[:DRAFT_IMPORTS]:
@@ -1004,7 +1027,8 @@ def _draft(cx: Ctx, area_id: str, insights_by_area: dict) -> dict:
                 md.append(f"- `{pa}{':' + str(ln) if ln else ''}` importuje `{pb}`")
                 files.update((pa, pb))
             if len(prs) > DRAFT_IMPORTS:
-                md.append(f"- oraz {len(prs) - DRAFT_IMPORTS} innych importów")
+                rest = len(prs) - DRAFT_IMPORTS
+                md.append(f"- oraz {rest} {plural(rest, 'inny import', 'inne importy', 'innych importów')}")
     md += ["", "## Zakres", "- Bez zmiany zachowania.",
            "- Bez zmian poza osiedlem, chyba że wymaga tego usunięcie zależności.", "",
            "## Kryteria akceptacji"]
@@ -1013,13 +1037,15 @@ def _draft(cx: Ctx, area_id: str, insights_by_area: dict) -> dict:
         md.append(f"- [ ] Żadna funkcja w osiedlu nie ma złożoności cyklomatycznej powyżej {CC_LIMIT}.")
     if "size" in kinds:
         md.append(f"- [ ] Żaden plik osiedla nie ma więcej niż {SIZE_LIMIT} linii kodu.")
-    if kinds & {"cycle", "tangle"}:
-        md.append("- [ ] Cykle importów i wzajemne zależności osiedli wymienione wyżej zniknęły.")
+    if "cycle" in kinds:
+        md.append("- [ ] Cykle importów między plikami wymienione wyżej zniknęły.")
+    if "tangle" in kinds:
+        md.append("- [ ] Wzajemne zależności i cykle osiedli wymienione wyżej zniknęły.")
     if "layer" in kinds:
         md.append("- [ ] Pliki z endpointami nie zapisują encji bezpośrednio (zapis przez warstwę usług).")
     for *_k, f, st in flows:
-        md.append(f"- [ ] Brak importów z `{cx.area_label(f['fromAreaId'])}` do `{cx.area_label(f['toAreaId'])}`"
-                  + (" (reguła właściciela)." if st == "forbidden" else "."))
+        md.append(f"- [ ] Brak importów wymienionych wyżej z `{cx.area_label(f['fromAreaId'])}` do "
+                  f"`{cx.area_label(f['toAreaId'])}`" + (" (reguła właściciela)." if st == "forbidden" else "."))
     md.append("- [ ] Wszystkie testy przechodzą.")
     return {"title": f"Refaktor osiedla {label}", "body": "\n".join(md) + "\n", "type": "improvement",
             "components": [city["name"]] if city else [], "areaId": area_id, "files": sorted(files)}

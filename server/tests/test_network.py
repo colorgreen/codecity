@@ -278,6 +278,34 @@ class TownTest(unittest.TestCase):
         fl, _ = flows_for(3, 0)                            # one way: no mutual, no reverse
         self.assertEqual((fl[("A", "B")]["flags"], fl[("A", "B")]["reverse"]), ([], None))
 
+    def test_composition_root_is_not_a_tangle(self):
+        from codecity.flows import AreaIndex, build_flows
+        areas = [{"id": x, "cityId": "c", "parentId": None, "path": f"x/{x.lower()}", "name": x.lower(),
+                  "central": False} for x in "ABC"]
+
+        def run(kind):
+            bs = [{"id": "a0", "areaId": "A", "cityId": "c", "kind": kind, "path": "x/a/main.py"},
+                  {"id": "a1", "areaId": "A", "cityId": "c", "kind": "util", "path": "x/a/util.py"},
+                  {"id": "b0", "areaId": "B", "cityId": "c", "kind": "service", "path": "x/b/s.py"},
+                  {"id": "b1", "areaId": "B", "cityId": "c", "kind": "service", "path": "x/b/t.py"},
+                  {"id": "c0", "areaId": "C", "cityId": "c", "kind": "service", "path": "x/c/s.py"}]
+            roads = [{"from": "a0", "to": "b0", "cargo": []}, {"from": "a0", "to": "c0", "cargo": []},
+                     {"from": "b0", "to": "c0", "cargo": []}, {"from": "b1", "to": "a1", "cargo": []},
+                     {"from": "c0", "to": "a1", "cargo": []}]
+            flows, smells = build_flows(AreaIndex(areas, bs), roads, [], {"c": "backend"})
+            return {(f["fromAreaId"], f["toAreaId"]): f for f in flows}, [s for s in smells if s["kind"] == "tangle"]
+
+        fl, tangles = run("entry")
+        self.assertEqual(tangles, [])
+        self.assertTrue(all(not f["flags"] for f in fl.values()), [f["flags"] for f in fl.values()])
+        self.assertEqual((fl[("A", "B")]["imports"], fl[("A", "B")]["wiring"], fl[("B", "A")]["wiring"]), (1, 1, 0))
+        self.assertEqual(fl[("A", "B")]["reverse"]["imports"], 1)              # still on the map
+        fl, tangles = run("service")                                           # same imports, not wiring
+        self.assertIn("mutual", fl[("A", "B")]["flags"])
+        self.assertTrue(any("cycle" in f["flags"] for f in fl.values()))
+        self.assertTrue(tangles)
+        self.assertEqual(fl[("A", "B")]["wiring"], 0)
+
     def test_tangle_smells(self):
         name = {a["id"]: a["path"] for a in self.w["areas"]}
         tangles = [s for s in self.w["smells"] if s["kind"] == "tangle"]

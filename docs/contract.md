@@ -140,7 +140,7 @@ Node      {id, x, z, kind: "junction"|"gate"|"exit"|"entrance"|"door", cityId: i
 Segment   {id, a: nodeId, b: nodeId, level: "highway"|"avenue"|"lane"|"drive", cityId: id|null,
            routes: int, imports: int}        // load: endpoint calls and imports routed over this segment
 Flow      {id, fromAreaId: id|null, toAreaId: id|null, fromCityId, toCityId,   // area ids null for a city-to-city flow
-           imports: int, calls: int, cargo: [shapeId],                 // most frequent shapes first, at most 12
+           imports: int, wiring: int, calls: int, cargo: [shapeId],   // wiring: imports of the flow made by `entry` buildings                 // most frequent shapes first, at most 12
            points: [[x, z], ...], segments: [segmentId],
            flags: ["mutual"|"cycle"|"cross-city"|"upward"],
            reverse: {flowId, imports} | null}   // the opposite-direction flow between the same pair, if it exists
@@ -201,6 +201,8 @@ Metrics come from `lizard` when installed (functions, nloc, cyclomatic complexit
 Smell limits: function CC above 10, file above 400 lines, import cycles, a `controller` writing an entity directly
 (`layer`), a new or existing import crossing cities (`coupling`), two estates that import each other or a cycle of
 estates (`tangle`, located on the areas through `areaIds`).
+
+Composition root: an import whose importing building has kind `entry` (the startup file that wires routers, schedulers and services together) is wiring. It counts in the flow's `imports`, its cargo and on the map, and in `Flow.wiring` (0 when none; the client can say "w tym 4 importy pliku startowego (okablowanie)"), but it does not count for the `mutual`, `cycle` and `upward` flags, for `tangle` smells, or among the offending imports of a refactor order. A direction left with no other import is absent for those purposes.
 
 Flow flags: `mutual` = imports run in both directions between the two areas; when the directions are lopsided (weaker / stronger below 0.5) only the weaker direction is `mutual` (those are the imports to cut) and the stronger one stays unflagged, when balanced both are; `cycle` = the flow closes a cycle of three or more areas (it runs against the dominant direction of that cycle; the
 imports to cut are these); `cross-city` = an import (not an endpoint call) between cities; `upward` = a lower layer importing a
@@ -358,10 +360,11 @@ IssueDraft {title, body: markdown, type: "improvement", components: [componentNa
 ```
 
 Body, in Polish: goal in one sentence; why now (the estate's reasons with numbers); the list of problems, worst first,
-each with `path:line`, function and value against the limit (at most 15, the rest as a count); flagged or forbidden
-flows with the offending imports (at most 5 per flow); scope limits ("bez zmiany zachowania", "bez zmian poza
-osiedlem, chyba że wymaga tego usunięcie zależności"); acceptance criteria the agents can check (limits met, cycle gone,
-tests green). The fields match what the framework accepts for a new issue (`title`, `body`, `type`, `components`).
+one clean line each, without repeating title and detail (`` `path:314` — funkcja `f`: złożoność cyklomatyczna 17 (limit 10) ``,
+`` `path` — plik ma 435 linii kodu (limit 400) ``, layer and tangle problems one sentence) (at most 15, the rest as a count);
+flagged or forbidden flows with the offending imports, never wiring from `entry` buildings (at most 5 per flow); scope limits ("bez zmiany zachowania", "bez zmian poza
+osiedlem, chyba że wymaga tego usunięcie zależności"); acceptance criteria the agents can check, only what the listed problems justify (limits met, cycles gone, the listed
+imports gone, tests green). The fields match what the framework accepts for a new issue (`title`, `body`, `type`, `components`).
 
 ### Chronicle
 
