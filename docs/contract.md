@@ -1,6 +1,6 @@
 # Code City: contract between server and web client
 
-Code City shows a software project as a land of walled cities you can fly around in 3D, and lets you play the review of
+Code City shows a software project as a land of islands with towns on them you can fly around in 3D, and lets you play the review of
 one pull request as a turn of a game. It is a standalone application: it shares no code with Friday. It reads
 repositories through read-only git commands and reads Friday's SQLite database read-only through one adapter module.
 
@@ -9,17 +9,17 @@ repositories through read-only git commands and reads Friday's SQLite database r
 | In the code | In the world |
 |---|---|
 | project (application) | the land |
-| component (backend, frontend, infra) | a walled city |
+| component (backend, frontend, infra) | an island with a town on it; frontends and backends lie on opposite banks of the river |
 | directory tree inside a component | nested neighbourhoods: every directory is an estate (osiedle) made of its sub-estates and its own buildings; small estates build bigger ones, the top-level ones are the districts |
 | source file | a building: its model shows the role of the file (factory, church, windmill...), its overall size shows the size of the file; height carries no metric |
-| group of API endpoints (one router / path prefix) | a gate in the city wall; each endpoint is a wicket of that gate |
-| request / response schema of an endpoint | cargo of the carts driving through the gate |
-| call from a frontend file to an endpoint | a road from that building, out of its city, through the gate to the handler building, with carts |
+| group of API endpoints (one router / path prefix) | a bridge over the river with a toll house (gate) at its backend end; each endpoint is a wicket of that gate |
+| request / response schema of an endpoint | cargo of the carts driving over the bridge |
+| call from a frontend file to an endpoint | a road from that building, across the bridge and through the gate to the handler building, with carts |
 | data shape (database entity, DTO/schema, type declaration) | cargo, not a building: it travels on roads and streets; clicking a road lists the shapes carried and their fields |
 | file used from two or more estates | a shared building: still exactly one building, standing in the central quarter of its city, with spokes to every estate that uses it |
 | inside of a file (props, exports, functions, usages) | the prefab view, entered from the bottom bar of the selected building |
 | import between files | a street (shown on demand), carrying the data shapes both ends use |
-| pull request | a construction site: scaffolding on changed buildings |
+| pull request | a construction site: changed buildings are coloured by what happens to them (blue = modified, green = new, red = removed, yellow = renamed or moved) |
 | review finding, code smell, architecture violation | a clickable notification bubble above the building |
 
 ## Hard rules
@@ -41,48 +41,80 @@ directory tree (no configuration).
 ## Coordinates
 
 Ground is the XZ plane, Y is up, units are abstract "metres". Rectangles are `{x, z, w, d}` with `(x, z)` the minimum
-corner. The server computes every position; the client only renders. **Geography is stable**: positions are persisted in
-`state_db` per project. Areas are nested rectangles following the directory tree: an area lies inside its parent's
-rectangle and gets its own rectangle, with spare room, when first seen. A new file gets a free lot in its directory's
-area; a new subdirectory gets free room in its parent, or an annex at the city edge when the parent is full; a deleted
-file leaves an empty lot; nothing that already exists ever moves; cities are placed once. A rescan after new commits
-must not move any existing building or area (covered by a test). Changing the layout model itself (a new layout
-version) rebuilds the geography once.
+corner; polylines and outlines are `[[x, z], ...]`. The server computes every position; the client only renders.
+**Geography is stable**: positions are persisted in `state_db` per project. A rescan after new commits must not move
+any existing building, area, island coast point that still has land behind it, or bridge (covered by a test); roads
+may be re-routed locally. A new file gets a free lot in its directory's area; a new subdirectory gets free room in its
+parent, or new ground next to it (the island grows there); a deleted file leaves an empty lot. Changing the layout
+model itself (a new layout version) rebuilds the geography once, including manual moves.
 
-Areas. A directory forms an area when its subtree holds at least two buildings; chains of single-child directories
-collapse into one area named by the joined path; a lone file sits in its parent's area. Areas are packed densely (lanes
-between sibling areas, buildings covering roughly a third or more of their area's ground) so building shapes read from
-the overview. Each city has a **central quarter**: top-level areas whose buildings are mostly shared (used from two or
-more other estates) are placed in the middle of the city, the other areas around them.
+### The land: islands, the river, bridges (layout version 5)
 
-Gate geometry. `side` is the wall the gate stands in: `N` is the minimum-z wall (`z = city.rect.z`), `S` the maximum-z
-wall, `W` the minimum-x wall (`x = city.rect.x`), `E` the maximum-x wall. `gate.x`/`gate.z` is the centre of the opening
-and lies exactly on that wall line; `width` is the opening along the wall.
+- **Sea and islands.** The land lies in a sea. Every component is one **island** with an organic, smooth coastline
+  that follows the built-up ground with a green margin (`COAST_MARGIN`); it is not a rectangle and has no wall.
+- **The river.** A meandering river (a smooth centreline with a width) runs through the land. Islands of role
+  `backend` lie on one bank, islands of role `frontend` on the other, facing each other; their riverside coasts follow
+  the river so that it reads as a river, not as open sea. Islands of other roles lie downstream or off the coast,
+  never between a frontend and its backend.
+- **Bridges are the API contracts.** A call from a frontend file to an endpoint crosses the river on a bridge. One
+  bridge carries one gate (one router / path prefix); when a pair of islands would get more than `MAX_BRIDGES` (about
+  14), gates are merged into one bridge per common path prefix so the bank stays readable, and the bridge lists its
+  gates. Bridges are spread along the bank in the order of their handler buildings, do not cross each other and are
+  roughly perpendicular to the river; their width follows their traffic. A gate that no frontend file calls gets a
+  short **pier** on its own bank (a bridge with `toCityId: null`): an API nobody on the map uses.
+- **Gates** are the toll houses at the backend end of their bridge (several stand side by side on a merged bridge);
+  `gate.x, gate.z` is the house, `gate.angle` the direction it faces (towards the bridge), in radians from +X towards +Z.
+- **Imports across islands** are not bridges. Such a flow (`cross-city`) crosses the water as a `ferry` segment.
+
+### Areas and spacing
+
+Areas are nested, axis-aligned rectangles following the directory tree: an area lies inside its parent's rectangle. A
+directory forms an area when its subtree holds at least two buildings; chains of single-child directories collapse
+into one area named by the joined path; a lone file sits in its parent's area. Each island has a **central quarter**:
+top-level areas whose buildings are mostly shared stand in the middle, the others around them.
+
+The city must read as planned, not packed. Minimum clear distances (constants in `layout.py`, tune by eye, never
+below these): between neighbouring buildings 2.5; from a building to its area's border 3; between sibling sub-areas 7
+(a lane with verges); between top-level areas 14 (an avenue with green on both sides); from any area to the coast 12;
+river width at least 30. Top-level areas are **not** laid out on a grid or in shelves: their positions come from a
+graph layout of the areas weighted by the flows between them (areas that exchange a lot stand close, the central
+quarter in the middle), followed by overlap removal that keeps the minimum distances, so gaps and offsets vary like in
+a grown town. The layout is deterministic for the same input.
+
+**Moving an estate by hand.** The player may move any area to another place of its island
+(`POST .../areas/{areaId}/move`). The area keeps its size; its sub-areas and buildings move with it. A top-level area
+may stand anywhere that keeps the minimum distance to the other top-level areas of its island and stays on the bank
+side of its island (the coast then follows it); a nested area may stand anywhere inside its parent that keeps the
+distances to its siblings and to the parent's own buildings. After a move the roads, routes, flows and coast of that
+island are planned again; nothing else moves. Manual positions are persisted and survive rescans.
 
 ### Road network
 
 Purpose: the roads exist so that flows can be read at a glance and bad architecture stands out. They form one planned
-network, like streets in a city builder, not one line per call.
+network, like the streets of a town that grew along its traffic, not one line per call and not a grid.
 
-- **Levels.** `highway`: outside the walls, between cities. `avenue`: inside a city, in the lanes between top-level areas
-  and along the inside of the wall. `lane`: inside an estate, between its sub-areas and rows of buildings. `drive`: the
-  short stub from a lane to one building's door.
-- **Rules.** Segments are axis-aligned. They cross or join only at nodes. They never pass through a building footprint.
-  They never cut across an area: a segment lies in the free ground between areas, and enters an area only through that
-  area's entrance (a node on its border) to reach something inside it. Highways never overlap a city rectangle. Parallel
-  segments keep a clear distance; calls that share a stretch share the same segments instead of running side by side.
-- **Cities are arranged for the flows.** Cities stand side by side, south of one common highway trunk; their north
-  walls share a line. Every gate and every exit is in the north wall, facing the trunk. A city has at most one exit node per wall
-  (a postern on its wall line). Gates are ordered along their wall in the same order as their handler buildings stand
-  behind it, and handler buildings stand in the area nearest that wall, so the stubs from gates to handlers do not
-  cross. A trunk highway runs parallel to a gate wall with one short spur per gate (a comb), never a fan of diagonals.
-- **Routes ride the network.** `Route.points` follows network segments exactly, from the caller's door to the handler's
-  door through the exit node and the gate node; `Route.segments` lists the segment ids in order. Each segment carries
-  its load (`routes`, `imports`) so the client can draw busy roads wider.
+- **Levels.** `bridge`: over the river (and piers). `ferry`: over water, for imports between islands. `avenue`: on an
+  island, in the green between top-level areas, from the bridgeheads through the island. `lane`: inside an area,
+  between its sub-areas and rows of buildings. `drive`: the short stub from a lane to one building's door.
+- **Planning.** Avenues are planned by a routing algorithm on the free ground, not drawn by rule: the traffic (flows
+  between areas, routes to the bridges) is routed over a mesh of the free space with a cost that prefers the middle
+  of the gaps and reuses roads that already carry traffic, so that calls sharing a direction share one road
+  (edge-bundling by routing, as in "Winding Roads", Lambert, Bourqui, Auber 2010, or ordered bundles, Pupyrev et al.
+  2011); every area is connected; unused mesh edges are dropped. The result is simplified and smoothed into arcs.
+- **Rules.** Segments are polylines (`Segment.points`, already smoothed; a straight segment has two points). Avenues,
+  bridges and ferries are curved where they turn: no corner sharper than a 6 m radius. Segments cross or join only at
+  nodes. They never pass through a building footprint and keep at least 1 from it. They never cut across an area: a
+  segment lies in the free ground between areas, and enters an area only through that area's entrance (a node on its
+  border). Avenues keep at least 2 from area borders and 4 from the coast. Parallel roads do not run closer than 5 to
+  each other: they merge instead. Bridges cross only water and meet land only at their two bridgeheads.
+- **Routes ride the network.** `Route.points` follows network segments exactly, from the caller's door over its
+  island's avenues, the bridge and the gate to the handler's door; `Route.segments` lists the segment ids in order.
+  Each segment carries its load (`routes`, `imports`) so the client can draw busy roads wider.
 - **Streets on demand.** Imports (`Road`) carry no geometry in the world. `GET .../streets` returns them routed on the
   same network and bundled (imports between the same pair of estates share one street).
-- **Flows.** `World.flows` aggregates all imports and calls between areas (between sibling top-level areas of a city and
-  between cities), routed on avenues and highways, with flags that mark suspicious architecture.
+- **Flows.** `World.flows` aggregates all imports and calls between areas (between sibling top-level areas of an
+  island and between islands), routed on avenues, bridges and ferries, with flags that mark suspicious architecture.
+  The island-to-island flow of calls has no line of its own: its `segments` are the bridge segments that carry it.
 
 ## HTTP API (JSON, camelCase, UTF-8)
 
@@ -100,6 +132,7 @@ network, like streets in a city builder, not one line per call.
 | `POST /api/projects/{key}/prs/{prId}/phase` body `{phase}` | `Turn` |
 | `POST /api/projects/{key}/prs/{prId}/reset` | `Turn` |
 | `POST /api/projects/{key}/rescan` | `{sha, changed}` |
+| `POST /api/projects/{key}/areas/{areaId}/move` body `{x, z}` (new minimum corner of the area) | `{area: Area, previous: {x, z}}`; the world must be fetched again. Errors: 404 `not_found`, 409 `overlap` (too close to another area or building), 409 `outside` (outside its parent or off its bank), 400 `bad_request` |
 
 Errors: `{error: {code, message}}` with a 4xx/5xx status. Everything else (`/`, assets) serves the built web client from
 `web/dist`.
@@ -113,12 +146,19 @@ World {
   cities:    [City], areas: [Area], buildings: [Building], gates: [Gate],
   shapes:    [Shape], roads: [Road], routes: [Route], smells: [Smell],
   network:   {nodes: [Node], segments: [Segment]}, flows: [Flow],
+  terrain:   {islands: [Island], river: River, bridges: [Bridge]},
   stats: {files, nloc, functions, endpoints, shapes, entities, routes, overCc}
 }
-City      {id, name, role: "backend"|"frontend"|"infra"|"other", stack, rect, stats: {buildings, nloc}}
+City      {id, name, role: "backend"|"frontend"|"infra"|"other", stack, rect, stats: {buildings, nloc}}   // rect = bounding box of the built-up ground
+Island    {id, cityId, outline: [[x, z], ...]}   // closed, smooth, counter-clockwise seen from above, at most 240 points
+River     {points: [[x, z], ...], width}         // smooth centreline through the whole land, upstream first
+Bridge    {id, name, gateIds: [gateId], fromCityId, toCityId: id|null,   // from = the backend island; toCityId null = pier
+           points: [[x, z], ...], width, routes: int,                   // from the backend bridgehead to the far end
+           segmentId}                                                   // its network segment
 Area      {id, cityId, parentId: id|null, name, path, depth,      // depth 0 = district (top-level area of a city)
            rect, buildings,                                       // buildings = count in the whole subtree
-           central: bool}                                         // part of the city's central quarter
+           central: bool,                                         // part of the island's central quarter
+           moved: bool}                                           // placed by hand (move)
 Building  {id, cityId, areaId, path, name,                        // areaId = the deepest area containing it
            kind: BuildingKind,               // role of the file, see the table below
            size: 1|2|3|4,                    // size class from nloc; the footprint w,d follows it
@@ -126,7 +166,7 @@ Building  {id, cityId, areaId, path, name,                        // areaId = th
            nloc, functions, maxCc, churn,    // churn = commits touching the file in the last 60 days before ref
            hasTests: bool|null, flags: ["overCc"|"big"|"cycle"|"layer"],
            shared: bool, usedBy: [areaId]}   // usedBy = other areas (deepest) whose buildings import it; shared = 2+
-Gate      {id, cityId, name, side: "N"|"E"|"S"|"W", x, z, width, buildingId,   // buildingId = file with the handlers
+Gate      {id, cityId, name, x, z, angle, width, bridgeId, buildingId,          // buildingId = file with the handlers
            endpoints: [{id, method, path, function, line, request: shapeId|null, response: shapeId|null,
                        callers: [buildingId]}]}   // buildings (frontend files) calling this endpoint; count = length
 Shape     {id, name, kind: "entity"|"schema"|"type", file, line,   // a data shape; it has no building
@@ -135,9 +175,10 @@ Shape     {id, name, kind: "entity"|"schema"|"type", file, line,   // a data sha
            users: [buildingId]}                                    // every building that references the shape
 Road      {id, from: buildingId, to: buildingId, scope: "area"|"city"|"cross-city",   // an import
            cargo: [shapeId]}                                       // shapes referenced by both ends (may be empty)
-Node      {id, x, z, kind: "junction"|"gate"|"exit"|"entrance"|"door", cityId: id|null,
-           refId: id|null}                   // gateId, areaId (entrance) or buildingId (door)
-Segment   {id, a: nodeId, b: nodeId, level: "highway"|"avenue"|"lane"|"drive", cityId: id|null,
+Node      {id, x, z, kind: "junction"|"gate"|"bridgehead"|"entrance"|"door", cityId: id|null,
+           refId: id|null}                   // gateId, bridgeId (bridgehead: the far end of a bridge), areaId (entrance) or buildingId (door)
+Segment   {id, a: nodeId, b: nodeId, level: "bridge"|"ferry"|"avenue"|"lane"|"drive", cityId: id|null,
+           points: [[x, z], ...],            // from node a to node b, smoothed; two points when straight
            routes: int, imports: int}        // load: endpoint calls and imports routed over this segment
 Flow      {id, fromAreaId: id|null, toAreaId: id|null, fromCityId, toCityId,   // area ids null for a city-to-city flow
            imports: int, wiring: int, calls: int, cargo: [shapeId],   // wiring: imports of the flow made by `entry` buildings                 // most frequent shapes first, at most 12
@@ -225,14 +266,27 @@ Turn {
 }
 Step  {index, title, layer: "data"|"logic"|"api"|"ui"|"tests"|"other",
        changes: [{path, buildingId: id|null, status: "added"|"modified"|"deleted"|"renamed"|"unknown",
+                  from: path|null,                                 // renamed: the old path
+                  site: Site|null,                                 // where a file with no building stands, see below
                   additions: int|null, deletions: int|null,
                   shapeIds: [shapeId]}]}                           // shapes defined in the changed file (cargo changes)
+Site  {x, z, w, d, areaId, cityId, kind: BuildingKind, size: 1|2|3|4}   // a provisional lot, never persisted
 Event {id, source: "review"|"codemap"|"smell"|"scenario",
        kind: "bug"|"smell"|"architecture"|"tests"|"security"|"docs"|"other",
        severity: "bad"|"warn"|"info", title, detail, fix, file, line: int|null,
        buildingId: id|null, cityId: id|null, shapeIds: [shapeId],     // shapes defined in `file`, if any
        verdict: "confirmed"|"refuted"|"unclear"|null, evidence: string|null}
 ```
+
+Changes on the map. Every change of a turn is shown in one colour, with a shape so that colour is not the only cue:
+`modified` blue, `added` green, `deleted` red, `renamed` yellow (also a file moved to another directory). A changed
+file that has a building at the scanned ref is coloured there (`buildingId`). A file with no building at the ref (a
+file a not yet merged PR adds, or one a merged PR deleted) gets a `site`: a provisional free lot in its directory's
+area (the nearest existing ancestor area when the directory is new), with the kind and size class estimated from its
+path and line counts; the client draws a ghost building there. Sites of one turn do not overlap each other or existing
+buildings and are stable for the same turn; they are never persisted and never move anything. A `renamed` change
+points at the building that exists (old or new path) and, when the other path lies in a different area, carries a
+`site` for that other end so the client can draw the move. Data-only files and tests have neither building nor site.
 
 Sources. `friday`: PRs from `items` (kind `pr`, repo = `friday_repo`); changed files from `items.files` and, when the
 commits exist in the clone, from `git diff`/`git show --name-status --numstat`; events from the latest row of `reviews`
