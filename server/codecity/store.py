@@ -1,8 +1,9 @@
 """Code City's own SQLite state: analysis cache, persisted geography, player decisions.
 
-Geography (cities, areas, lots, placements, gates) is versioned per project in `layout_meta` and discarded when the
-layout model changes (`layout.LAYOUT_VERSION`); the `districts` table is a leftover of layout version 1. Turns and
-decisions never depend on the geography and are kept."""
+Geography (islands, areas, lots, placements, bridges and the gates they carry) is versioned per project in
+`layout_meta` and discarded when the layout model changes (`layout.LAYOUT_VERSION`); the `districts`, `cities` and
+`gates` tables are leftovers of earlier layout versions (emptied, never read). `areas.moved` marks an area placed by
+hand (added to older files by `ALTER TABLE`). Turns and decisions never depend on the geography and are kept."""
 from __future__ import annotations
 
 import json
@@ -24,7 +25,15 @@ CREATE INDEX IF NOT EXISTS placements_lot ON placements (project, district, lot)
 CREATE TABLE IF NOT EXISTS gates (project TEXT, id TEXT, city TEXT, side TEXT, slot INTEGER, x REAL, z REAL,
     width REAL, created_at REAL, PRIMARY KEY (project, id));
 CREATE TABLE IF NOT EXISTS areas (project TEXT, id TEXT, city TEXT, path TEXT, name TEXT, parent TEXT,
-    x REAL, z REAL, w REAL, d REAL, central INTEGER, annex INTEGER, created_at REAL, PRIMARY KEY (project, id));
+    x REAL, z REAL, w REAL, d REAL, central INTEGER, annex INTEGER, created_at REAL, moved INTEGER DEFAULT 0,
+    PRIMARY KEY (project, id));
+CREATE TABLE IF NOT EXISTS islands (project TEXT, name TEXT, role TEXT, side INTEGER, lattice REAL, created_at REAL,
+    PRIMARY KEY (project, name));
+CREATE TABLE IF NOT EXISTS bridges (project TEXT, id TEXT, city TEXT, to_city TEXT, pos REAL, pier INTEGER,
+    created_at REAL, PRIMARY KEY (project, id));
+CREATE TABLE IF NOT EXISTS bridge_gates (project TEXT, gate TEXT, bridge TEXT, slot INTEGER, PRIMARY KEY (project, gate));
+CREATE TABLE IF NOT EXISTS resources (project TEXT, id TEXT, city TEXT, x REAL, z REAL, w REAL, d REAL,
+    created_at REAL, PRIMARY KEY (project, id));
 CREATE TABLE IF NOT EXISTS lots (project TEXT, area TEXT, idx INTEGER, x REAL, z REAL, w REAL, d REAL,
     PRIMARY KEY (project, area, idx));
 CREATE TABLE IF NOT EXISTS layout_meta (project TEXT PRIMARY KEY, version INTEGER, updated_at REAL);
@@ -48,6 +57,9 @@ class Store:
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.execute("PRAGMA synchronous=NORMAL")
         self.conn.executescript(SCHEMA)
+        cols = {r[1] for r in self.conn.execute("PRAGMA table_info(areas)")}
+        if "moved" not in cols:
+            self.conn.execute("ALTER TABLE areas ADD COLUMN moved INTEGER DEFAULT 0")
 
     def close(self):
         with self.lock:

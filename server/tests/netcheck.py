@@ -1,297 +1,513 @@
-"""Geometry checker of the road network (docs/contract.md, "Road network"): counts every rule violation of a world
-(and of streets fetched for it). Used by the unit tests and runnable against a live server:
+"""Geometry checker of a world (docs/contract.md, "Coordinates", "Areas and spacing", "Road network"): counts every
+rule violation of a world (and of streets fetched for it). Used by the unit tests and runnable against a server:
 
     python3 server/tests/netcheck.py http://127.0.0.1:8792 ksef friday
+
+Rules (key: what is counted):
+- missingNodes: segments whose ends are no nodes, or whose points do not start / end at them.
+- nearBuilding: segments passing closer than 1 to a building footprint (a drive touches its own building's door).
+- crossingArea: segments that are partly inside and partly outside an area (they enter only at its entrance node).
+- avenueArea / avenueCoast: avenue points closer than 2 to a top-level area or 4 to the coast (except near the
+  entrance, gate, bridgehead or landing they serve).
+- areaGaps: spacing of buildings (2.5), building to its area border (3), child area to its parent's border (3),
+  siblings (7), districts of one island (14).
+- areaCoast: areas not inside their island or closer than 12 to its coast.
+- banks: backend and frontend districts not on opposite banks of the river, or closer than the river half-width to
+  its centreline.
+- bridgeLand: bridge points over land away from their two ends; bridgeEnds: ends not on their islands;
+  bridgeCrossings: bridges crossing each other.
+- joinOffNode: pieces of two segments crossing or touching away from a shared node.
+- sharpCorners: corners (turns of 6 degrees or more) of avenues, bridges and ferries with a radius below 6, the
+  radius estimated from the shorter leg and the turn as for a sampled arc.
+- parallelClose: pairs of avenue segments running closer than 5 to each other away from their shared nodes.
+- offNetwork / unknownSegmentIds: route, flow and street polylines whose consecutive points are not consecutive
+  points of a network segment, and segment ids that do not exist.
+- routesMissingGate: routes that do not cross the bridge of their gate.
+- unreachable: buildings whose door is not connected to the entrance of their district.
+- flowsWithoutPath: flows with no points.
+- resourcesUnlinked: resources without their network node, and links without segments.
+Resource footprints count as top-level areas for crossingArea, avenueArea, areaGaps and areaCoast; their links are
+checked like routes (offNetwork / unknownSegmentIds "links").
 """
 from __future__ import annotations
 
 import json
+import math
 import sys
 import urllib.request
 from collections import defaultdict
 
 EPS = 1e-6
+TOL = 0.05          # rounding of published coordinates (2 decimals) and smoothing
+CELL = 8.0
+EXEMPT = 10.0       # radius around a port node where its own clearances do not apply
 
 
-def _open_hit(seg, r) -> bool:
-    """Axis-aligned segment intersects the open interior of rect r."""
-    (ax, az), (bx, bz) = seg
-    lx, hx, lz, hz = min(ax, bx), max(ax, bx), min(az, bz), max(az, bz)
-    return lx < r["x"] + r["w"] - EPS and hx > r["x"] + EPS and lz < r["z"] + r["d"] - EPS and hz > r["z"] + EPS
+def _seg_dist(px, pz, ax, az, bx, bz) -> float:
+    dx, dz = bx - ax, bz - az
+    ln = dx * dx + dz * dz
+    t = 0.0 if ln < 1e-12 else max(0.0, min(1.0, ((px - ax) * dx + (pz - az) * dz) / ln))
+    return math.hypot(px - ax - t * dx, pz - az - t * dz)
 
 
-def _inside(seg, r) -> bool:
-    (ax, az), (bx, bz) = seg
-    return all(r["x"] - EPS <= x <= r["x"] + r["w"] + EPS and r["z"] - EPS <= z <= r["z"] + r["d"] + EPS
-               for x, z in ((ax, az), (bx, bz)))
+def _rect_dist(px, pz, r) -> float:
+    dx = max(r["x"] - px, 0.0, px - r["x"] - r["w"])
+    dz = max(r["z"] - pz, 0.0, pz - r["z"] - r["d"])
+    return math.hypot(dx, dz)
 
 
-def _on_border(p, r) -> bool:
-    x, z = p
-    inx = r["x"] - EPS <= x <= r["x"] + r["w"] + EPS
-    inz = r["z"] - EPS <= z <= r["z"] + r["d"] + EPS
-    return inx and inz and (abs(x - r["x"]) < EPS or abs(x - r["x"] - r["w"]) < EPS or abs(z - r["z"]) < EPS or
-                            abs(z - r["z"] - r["d"]) < EPS)
+def _piece_rect_dist(ax, az, bx, bz, r) -> float:
+    """Distance from a straight piece to a rectangle (0 when they meet)."""
+    if _piece_hits_rect(ax, az, bx, bz, r, 0.0):
+        return 0.0
+    x0, z0, x1, z1 = r["x"], r["z"], r["x"] + r["w"], r["z"] + r["d"]
+    d = min(_rect_dist(ax, az, r), _rect_dist(bx, bz, r))
+    for cx, cz in ((x0, z0), (x1, z0), (x1, z1), (x0, z1)):
+        d = min(d, _seg_dist(cx, cz, ax, az, bx, bz))
+    return d
 
 
-def _cover(pieces: list[tuple[float, float, float, float]], index) -> bool:
-    """Every axis-aligned piece of a polyline lies on network segments."""
-    for ax, az, bx, bz in pieces:
-        if abs(ax - bx) > EPS and abs(az - bz) > EPS:
-            return False
-        if abs(az - bz) < EPS:
-            ivs = index[("h", round(az, 3))]
-            lo, hi = min(ax, bx), max(ax, bx)
+def _piece_hits_rect(ax, az, bx, bz, r, shrink: float) -> bool:
+    """The piece meets the rectangle shrunk by `shrink` (Liang-Barsky clipping)."""
+    x0, z0 = r["x"] + shrink, r["z"] + shrink
+    x1, z1 = r["x"] + r["w"] - shrink, r["z"] + r["d"] - shrink
+    if x1 <= x0 or z1 <= z0:
+        return False
+    t0, t1 = 0.0, 1.0
+    dx, dz = bx - ax, bz - az
+    for p, q in ((-dx, ax - x0), (dx, x1 - ax), (-dz, az - z0), (dz, z1 - az)):
+        if abs(p) < 1e-12:
+            if q < 0:
+                return False
+            continue
+        t = q / p
+        if p < 0:
+            t0 = max(t0, t)
         else:
-            ivs = index[("v", round(ax, 3))]
-            lo, hi = min(az, bz), max(az, bz)
-        cur = lo
-        for a, b in sorted(ivs):
-            if a <= cur + EPS and b > cur:
-                cur = b
-            if cur >= hi - EPS:
-                break
-        if cur < hi - EPS:
+            t1 = min(t1, t)
+        if t0 > t1:
             return False
     return True
+
+
+def _inside_rect(x, z, r, tol=TOL) -> bool:
+    return r["x"] - tol <= x <= r["x"] + r["w"] + tol and r["z"] - tol <= z <= r["z"] + r["d"] + tol
+
+
+def _gap(a, b) -> float:
+    dx = max(a["x"] - b["x"] - b["w"], b["x"] - a["x"] - a["w"], 0.0)
+    dz = max(a["z"] - b["z"] - b["d"], b["z"] - a["z"] - a["d"], 0.0)
+    return math.hypot(dx, dz)
+
+
+def _in_poly(x, z, poly) -> bool:
+    inside = False
+    j = len(poly) - 1
+    for i in range(len(poly)):
+        xi, zi = poly[i]
+        xj, zj = poly[j]
+        if (zi > z) != (zj > z) and x < (xj - xi) * (z - zi) / (zj - zi + 1e-300) + xi:
+            inside = not inside
+        j = i
+    return inside
+
+
+def _poly_dist(x, z, poly) -> float:
+    n = len(poly)
+    return min(_seg_dist(x, z, *poly[i], *poly[(i + 1) % n]) for i in range(n))
+
+
+def _cross(ax, az, bx, bz, cx, cz, dx, dz) -> tuple[float, float] | None:
+    """Intersection point of two straight pieces (touching included), else None."""
+    rx, rz = bx - ax, bz - az
+    sx, sz = dx - cx, dz - cz
+    den = rx * sz - rz * sx
+    if abs(den) < 1e-12:
+        if abs((cx - ax) * rz - (cz - az) * rx) > 1e-9:
+            return None
+        ln = rx * rx + rz * rz
+        if ln < 1e-12:
+            return None
+        t0 = ((cx - ax) * rx + (cz - az) * rz) / ln
+        t1 = ((dx - ax) * rx + (dz - az) * rz) / ln
+        lo, hi = max(0.0, min(t0, t1)), min(1.0, max(t0, t1))
+        if lo > hi + 1e-9:
+            return None
+        t = (lo + hi) / 2
+        return (ax + rx * t, az + rz * t)
+    t = ((cx - ax) * sz - (cz - az) * sx) / den
+    u = ((cx - ax) * rz - (cz - az) * rx) / den
+    if -1e-9 <= t <= 1 + 1e-9 and -1e-9 <= u <= 1 + 1e-9:
+        return (ax + rx * t, az + rz * t)
+    return None
 
 
 def _pieces(points):
     return [(points[i][0], points[i][1], points[i + 1][0], points[i + 1][1]) for i in range(len(points) - 1)]
 
 
-def _crossings_at_nodes(paths: list[list[list[float]]]) -> int:
-    """Transversal crossings of polylines at shared points (two paths passing straight through each other) plus
-    proper crossings of their pieces."""
-    def dirs_at(pts):
-        out = {}
-        for i in range(1, len(pts) - 1):
-            p = (round(pts[i][0], 3), round(pts[i][1], 3))
-            out[p] = (_dir(pts[i], pts[i - 1]), _dir(pts[i], pts[i + 1]))
-        return out
-
-    def straight(pts):
-        """Interior points of pieces (for straight pass-through crossings at a point on another's corner)."""
-        return pts
-
-    order = {"E": 0, "S": 1, "W": 2, "N": 3}
-    n = 0
-    info = [dirs_at(p) for p in paths]
-    pieces = [_pieces(p) for p in paths]
-    for i in range(len(paths)):
-        for j in range(i + 1, len(paths)):
-            for p, (a1, a2) in info[i].items():
-                b = info[j].get(p)
-                if b is None:
-                    b = _through(pieces[j], p)
-                if b is None:
-                    continue
-                b1, b2 = b
-                if len({a1, a2, b1, b2}) < 4:
-                    continue
-                oa = sorted((order[a1], order[a2]))
-                inside = oa[0] < order[b1] < oa[1]
-                if inside != (oa[0] < order[b2] < oa[1]):
-                    n += 1
-            for p, (b1, b2) in info[j].items():           # straight pieces of i through corners of j handled above;
-                if p in info[i]:                           # straight piece of i through a corner of j:
-                    continue
-                a = _through(pieces[i], p)
-                if a is None:
-                    continue
-                a1, a2 = a
-                if len({a1, a2, b1, b2}) < 4:
-                    continue
-                oa = sorted((order[a1], order[a2]))
-                if (oa[0] < order[b1] < oa[1]) != (oa[0] < order[b2] < oa[1]):
-                    n += 1
-            for ax, az, bx, bz in pieces[i]:              # straight pieces crossing straight pieces
-                for cx, cz, dx, dz in pieces[j]:
-                    if _proper(ax, az, bx, bz, cx, cz, dx, dz):
-                        n += 1
-    return n
+def _cells(ax, az, bx, bz, pad=0.0):
+    for i in range(int((min(ax, bx) - pad) // CELL), int((max(ax, bx) + pad) // CELL) + 1):
+        for j in range(int((min(az, bz) - pad) // CELL), int((max(az, bz) + pad) // CELL) + 1):
+            yield (i, j)
 
 
-def _dir(p, q):
-    if abs(p[0] - q[0]) > abs(p[1] - q[1]):
-        return "E" if q[0] > p[0] else "W"
-    return "S" if q[1] > p[1] else "N"
+def _river_z(river, x) -> float:
+    pts = river["points"]
+    for (ax, az), (bx, bz) in zip(pts, pts[1:]):
+        if ax <= x <= bx:
+            t = 0.0 if bx == ax else (x - ax) / (bx - ax)
+            return az + (bz - az) * t
+    return pts[0][1] if x < pts[0][0] else pts[-1][1]
 
 
-def _through(pieces, p):
-    x, z = p
-    for ax, az, bx, bz in pieces:
-        if abs(az - bz) < EPS and abs(az - z) < EPS and min(ax, bx) + EPS < x < max(ax, bx) - EPS:
-            return ("E", "W")
-        if abs(ax - bx) < EPS and abs(ax - x) < EPS and min(az, bz) + EPS < z < max(az, bz) - EPS:
-            return ("N", "S")
-    return None
-
-
-def _proper(ax, az, bx, bz, cx, cz, dx, dz) -> bool:
-    h1 = abs(az - bz) < EPS
-    h2 = abs(cz - dz) < EPS
-    if h1 == h2:
-        return False
-    if not h1:
-        ax, az, bx, bz, cx, cz, dx, dz = cx, cz, dx, dz, ax, az, bx, bz
-    # (ax..bx, az) horizontal, (cx, cz..dz) vertical
-    return min(ax, bx) + EPS < cx < max(ax, bx) - EPS and min(cz, dz) + EPS < az < max(cz, dz) - EPS
+def _turn(ax, az, vx, vz, bx, bz) -> float:
+    d1, d2 = (vx - ax, vz - az), (bx - vx, bz - vz)
+    l1, l2 = math.hypot(*d1), math.hypot(*d2)
+    if l1 < EPS or l2 < EPS:
+        return 0.0
+    c = (d1[0] * d2[0] + d1[1] * d2[1]) / (l1 * l2)
+    return math.acos(max(-1.0, min(1.0, c)))
 
 
 def check(world: dict, streets: list[dict] | None = None) -> dict:
     net = world["network"]
     nodes = {n["id"]: n for n in net["nodes"]}
     segs = net["segments"]
-    geo = {s["id"]: ((nodes[s["a"]]["x"], nodes[s["a"]]["z"]), (nodes[s["b"]]["x"], nodes[s["b"]]["z"])) for s in segs}
     areas = world["areas"]
-    cities = world["cities"]
+    area_by = {a["id"]: a for a in areas}
+    blds = world["buildings"]
+    terrain = world.get("terrain") or {}
+    islands = {i["cityId"]: i["outline"] for i in terrain.get("islands", [])}
+    role = {c["id"]: c["role"] for c in world["cities"]}
     res = {"nodes": len(nodes), "segments": len(segs)}
-    res["notAxisAligned"] = sum(1 for g in geo.values() if abs(g[0][0] - g[1][0]) > EPS and abs(g[0][1] - g[1][1]) > EPS)
-    res["missingNodes"] = sum(1 for s in segs if s["a"] not in nodes or s["b"] not in nodes)
-    # buildings
-    cell = 8.0
-    bgrid = defaultdict(list)
-    for b in world["buildings"]:
-        for i in range(int(b["x"] // cell), int((b["x"] + b["w"]) // cell) + 1):
-            for j in range(int(b["z"] // cell), int((b["z"] + b["d"]) // cell) + 1):
-                bgrid[(i, j)].append(b)
+    rsites = [{"id": r["id"], "cityId": r["cityId"], "parentId": None, "depth": 0,
+               "rect": {"x": r["x"], "z": r["z"], "w": r["w"], "d": r["d"]}} for r in world.get("resources", [])]
 
-    def cells(g):
-        (ax, az), (bx, bz) = g
-        for i in range(int(min(ax, bx) // cell), int(max(ax, bx) // cell) + 1):
-            for j in range(int(min(az, bz) // cell), int(max(az, bz) // cell) + 1):
-                yield (i, j)
-
-    hit_b = 0
-    for sid, g in geo.items():
-        seen = set()
-        for c in cells(g):
-            for b in bgrid.get(c, ()):
-                if b["id"] in seen:
-                    continue
-                seen.add(b["id"])
-                if _open_hit(g, b):
-                    hit_b += 1
-    res["throughBuilding"] = hit_b
-    # areas: a segment touching an area's interior must lie inside it; border passages only at its entrance
-    cross_a = 0
-    for g in geo.values():
-        for a in areas:
-            if _open_hit(g, a["rect"]) and not _inside(g, a["rect"]):
-                cross_a += 1
-    res["crossingArea"] = cross_a
-    inc = defaultdict(list)
-    for s in segs:
-        inc[s["a"]].append(s["id"])
-        inc[s["b"]].append(s["id"])
-    bad_pass = 0
-    for nid, sids in inc.items():
+    def npos(nid):
         n = nodes[nid]
-        p = (n["x"], n["z"])
-        for a in areas:
-            if not _on_border(p, a["rect"]):
-                continue
-            ins = any(_open_hit(geo[s], a["rect"]) for s in sids)
-            outs = any(not _inside(geo[s], a["rect"]) for s in sids)
-            if ins and outs and not (n["kind"] == "entrance" and n["refId"] == a["id"]):
-                bad_pass += 1
-        for c in cities:
-            if not _on_border(p, c["rect"]):
-                continue
-            ins = any(_open_hit(geo[s], c["rect"]) for s in sids)
-            outs = any(not _inside(geo[s], c["rect"]) for s in sids)
-            if ins and outs and n["kind"] not in ("gate", "exit"):
-                bad_pass += 1
-    res["borderPassNotEntrance"] = bad_pass
-    along = 0
-    for g in geo.values():
-        for a in areas + [{"rect": c["rect"]} for c in cities]:
+        return (n["x"], n["z"])
+
+    # ---- nodes and segment ends
+    res["missingNodes"] = sum(1 for s in segs if s["a"] not in nodes or s["b"] not in nodes or len(s["points"]) < 2 or
+                              math.dist(s["points"][0], npos(s["a"])) > TOL or
+                              math.dist(s["points"][-1], npos(s["b"])) > TOL)
+    segs = [s for s in segs if s["a"] in nodes and s["b"] in nodes]
+    pieces = {s["id"]: _pieces(s["points"]) for s in segs}
+    grid = defaultdict(list)
+    for s in segs:
+        for k, (ax, az, bx, bz) in enumerate(pieces[s["id"]]):
+            for c in _cells(ax, az, bx, bz):
+                grid[c].append((s["id"], k))
+
+    # ---- buildings
+    bgrid = defaultdict(list)
+    for b in blds:
+        r = {"x": b["x"], "z": b["z"], "w": b["w"], "d": b["d"]}
+        for c in _cells(b["x"], b["z"], b["x"] + b["w"], b["z"] + b["d"], 1.0):
+            bgrid[c].append((b["id"], r))
+    near_b = 0
+    for s in segs:
+        own = {nodes[s["a"]]["refId"], nodes[s["b"]]["refId"]} if s["level"] == "drive" else set()
+        bad = False
+        for ax, az, bx, bz in pieces[s["id"]]:
+            for c in _cells(ax, az, bx, bz):
+                for bid, r in bgrid.get(c, ()):
+                    if bid in own:
+                        continue
+                    if _piece_rect_dist(ax, az, bx, bz, r) < 1.0 - TOL:
+                        bad = True
+                        break
+                if bad:
+                    break
+            if bad:
+                break
+        near_b += bad
+    res["nearBuilding"] = near_b
+
+    # ---- areas: a segment is inside an area or outside it, passing its border only at the area's entrance
+    agrid = defaultdict(list)
+    for a in areas + rsites:
+        r = a["rect"]
+        for c in _cells(r["x"], r["z"], r["x"] + r["w"], r["z"] + r["d"]):
+            agrid[c].append(a)
+    cross = 0
+    for s in segs:
+        cand = {}
+        for ax, az, bx, bz in pieces[s["id"]]:
+            for c in _cells(ax, az, bx, bz):
+                for a in agrid.get(c, ()):
+                    cand[a["id"]] = a
+        for a in cand.values():
             r = a["rect"]
-            (ax, az), (bx, bz) = g
-            if abs(az - bz) < EPS and (abs(az - r["z"]) < EPS or abs(az - r["z"] - r["d"]) < EPS) and \
-                    min(ax, bx) < r["x"] + r["w"] - EPS and max(ax, bx) > r["x"] + EPS:
-                along += 1
-            if abs(ax - bx) < EPS and (abs(ax - r["x"]) < EPS or abs(ax - r["x"] - r["w"]) < EPS) and \
-                    min(az, bz) < r["z"] + r["d"] - EPS and max(az, bz) > r["z"] + EPS:
-                along += 1
-    res["alongBorder"] = along
-    res["highwayInCity"] = sum(1 for s in segs if s["level"] == "highway"
-                               for c in cities if _open_hit(geo[s["id"]], c["rect"]))
-    # pairs of segments: crossing or overlapping away from a shared node
-    hs = [(min(g[0][0], g[1][0]), max(g[0][0], g[1][0]), g[0][1], s["id"]) for s in segs
-          for g in [geo[s["id"]]] if abs(g[0][1] - g[1][1]) < EPS]
-    vs = [(min(g[0][1], g[1][1]), max(g[0][1], g[1][1]), g[0][0], s["id"]) for s in segs
-          for g in [geo[s["id"]]] if abs(g[0][0] - g[1][0]) < EPS and abs(g[0][1] - g[1][1]) > EPS]
-    bad_pairs = 0
-    for group in (hs, vs):
-        by = defaultdict(list)
-        for lo, hi, c, sid in group:
-            by[round(c, 3)].append((lo, hi, sid))
-        for items in by.values():
-            items.sort()
-            for k in range(1, len(items)):
-                if items[k][0] < max(x[1] for x in items[:k]) - EPS:
-                    bad_pairs += 1
-    ends = {s["id"]: {s["a"], s["b"]} for s in segs}
-    pos_node = {(round(n["x"], 3), round(n["z"], 3)): n["id"] for n in nodes.values()}
-    vcol = defaultdict(list)
-    for lo, hi, x, sid in vs:
-        vcol[int(x // cell)].append((lo, hi, x, sid))
-    for lo, hi, z, sid in hs:
-        for ci in range(int(lo // cell), int(hi // cell) + 1):
-            for vlo, vhi, x, vid in vcol.get(ci, ()):
-                if lo - EPS <= x <= hi + EPS and vlo - EPS <= z <= vhi + EPS:
-                    n = pos_node.get((round(x, 3), round(z, 3)))
-                    if n is None or n not in ends[sid] or n not in ends[vid]:
-                        bad_pairs += 1
-    res["badSegmentPairs"] = bad_pairs
-    # polylines on the network
-    index = defaultdict(list)
-    for (ax, az), (bx, bz) in geo.values():
-        if abs(az - bz) < EPS:
-            index[("h", round(az, 3))].append((min(ax, bx), max(ax, bx)))
-        if abs(ax - bx) < EPS:
-            index[("v", round(ax, 3))].append((min(az, bz), max(az, bz)))
-    seg_ids = set(geo)
+            inside = all(_inside_rect(x, z, r) for x, z in s["points"])
+            if inside:
+                continue
+            if any(_piece_hits_rect(*p, r, TOL) for p in pieces[s["id"]]):
+                cross += 1
+    res["crossingArea"] = cross
+
+    # ---- avenue clearances
+    tops = [a for a in areas if a["depth"] == 0] + rsites
+    landings = {x for s in segs if s["level"] == "ferry" for x in (s["a"], s["b"])}
+    av_a = av_c = 0
+    for s in segs:
+        if s["level"] != "avenue":
+            continue
+        ports = [npos(x) for x in (s["a"], s["b"]) if nodes[x]["kind"] != "junction" or x in landings]
+        poly = islands.get(s["cityId"])
+        bad_a = bad_c = False
+        for ax, az, bx, bz in pieces[s["id"]]:
+            ln = math.hypot(bx - ax, bz - az)
+            n = max(1, int(ln / 1.0))
+            for i in range(n + 1):
+                x, z = ax + (bx - ax) * i / n, az + (bz - az) * i / n
+                if min((math.hypot(x - p[0], z - p[1]) for p in ports), default=math.inf) < EXEMPT:
+                    continue
+                if not bad_a and any(_rect_dist(x, z, a["rect"]) < 2.0 - TOL for a in tops):
+                    bad_a = True
+                if not bad_c and poly and (not _in_poly(x, z, poly) or _poly_dist(x, z, poly) < 4.0 - TOL):
+                    bad_c = True
+        av_a += bad_a
+        av_c += bad_c
+    res["avenueArea"], res["avenueCoast"] = av_a, av_c
+
+    # ---- spacing of areas and buildings
+    gaps = 0
+    by_area = defaultdict(list)
+    for b in blds:
+        by_area[b["areaId"]].append(b)
+    kids = defaultdict(list)
+    for a in areas + rsites:
+        kids[a["parentId"] or ("city", a["cityId"])].append(a)
+    for aid, bs in by_area.items():
+        r = area_by[aid]["rect"]
+        for i, b in enumerate(bs):
+            if min(b["x"] - r["x"], b["z"] - r["z"], r["x"] + r["w"] - b["x"] - b["w"],
+                   r["z"] + r["d"] - b["z"] - b["d"]) < 3.0 - TOL:
+                gaps += 1
+            for o in bs[i + 1:]:
+                if _gap(b, o) < 2.5 - TOL:
+                    gaps += 1
+            for k in kids.get(aid, ()):
+                if _gap(b, k["rect"]) < 3.0 - TOL:
+                    gaps += 1
+    for parent, ks in kids.items():
+        need = 14.0 if isinstance(parent, tuple) else 7.0
+        for i, a in enumerate(ks):
+            if not isinstance(parent, tuple):
+                pr, r = area_by[parent]["rect"], a["rect"]
+                if min(r["x"] - pr["x"], r["z"] - pr["z"], pr["x"] + pr["w"] - r["x"] - r["w"],
+                       pr["z"] + pr["d"] - r["z"] - r["d"]) < 3.0 - TOL:
+                    gaps += 1
+            for o in ks[i + 1:]:
+                if _gap(a["rect"], o["rect"]) < need - TOL:
+                    gaps += 1
+    res["areaGaps"] = gaps
+
+    # ---- areas inside their island, 12 from its coast
+    ac = 0
+    for a in tops:
+        poly = islands.get(a["cityId"])
+        if not poly:
+            ac += 1
+            continue
+        r = a["rect"]
+        pts = []
+        for t in (0.0, 0.25, 0.5, 0.75, 1.0):
+            pts += [(r["x"] + t * r["w"], r["z"]), (r["x"] + t * r["w"], r["z"] + r["d"]),
+                    (r["x"], r["z"] + t * r["d"]), (r["x"] + r["w"], r["z"] + t * r["d"])]
+        if any(not _in_poly(x, z, poly) for x, z in pts) or \
+                any(_rect_dist(x, z, r) < 12.0 - TOL for x, z in poly) or \
+                any(_poly_dist(x, z, poly) < 12.0 - TOL for x, z in pts):
+            ac += 1
+    res["areaCoast"] = ac
+
+    # ---- banks of the river
+    river = terrain.get("river")
+    banks = 0
+    if river:
+        half = river["width"] / 2
+        sides = defaultdict(set)
+        for a in tops:
+            r = a["rect"]
+            rl = role.get(a["cityId"])
+            if rl not in ("backend", "frontend"):
+                continue
+            vals = []
+            for t in (0.0, 0.25, 0.5, 0.75, 1.0):
+                x = r["x"] + t * r["w"]
+                rz = _river_z(river, x)
+                vals += [r["z"] - rz, r["z"] + r["d"] - rz]
+            if min(vals) > half:
+                sides[rl].add(1)
+            elif max(vals) < -half:
+                sides[rl].add(-1)
+            else:
+                banks += 1
+        if any(len(v) > 1 for v in sides.values()) or (sides["backend"] and sides["frontend"] and
+                                                       sides["backend"] == sides["frontend"]):
+            banks += 1
+    res["banks"] = banks
+
+    # ---- bridges
+    bl = be = bc = 0
+    brs = terrain.get("bridges", [])
+    for br in brs:
+        (gx, gz), (fx, fz) = br["points"][0], br["points"][-1]
+        home = islands.get(br["fromCityId"])
+        if not home or not _in_poly(gx, gz, home):
+            be += 1
+        far = islands.get(br["toCityId"]) if br["toCityId"] else None
+        if br["toCityId"] and (not far or not _in_poly(fx, fz, far)):
+            be += 1
+        if not br["toCityId"] and any(_in_poly(fx, fz, p) for p in islands.values()):
+            be += 1
+        for ax, az, bx, bz in _pieces(br["points"]):
+            ln = math.hypot(bx - ax, bz - az)
+            n = max(1, int(ln / 1.0))
+            for i in range(n + 1):
+                x, z = ax + (bx - ax) * i / n, az + (bz - az) * i / n
+                if math.hypot(x - gx, z - gz) < 4.0 or math.hypot(x - fx, z - fz) < 4.0:
+                    continue
+                if any(_in_poly(x, z, p) for p in islands.values()):
+                    bl += 1
+                    break
+    for i, a in enumerate(brs):
+        for b in brs[i + 1:]:
+            if any(_cross(*p, *q) for p in _pieces(a["points"]) for q in _pieces(b["points"])):
+                bc += 1
+    res["bridgeLand"], res["bridgeEnds"], res["bridgeCrossings"] = bl, be, bc
+
+    # ---- segments meet only at shared nodes
+    ends = {s["id"]: (npos(s["a"]), npos(s["b"])) for s in segs}
+    bad_pairs = set()
+    for c, items in grid.items():
+        for i in range(len(items)):
+            sa, ka = items[i]
+            pa = pieces[sa][ka]
+            for j in range(i + 1, len(items)):
+                sb, kb = items[j]
+                if sa == sb:
+                    continue
+                key = (min(sa, sb), max(sa, sb))
+                if key in bad_pairs:
+                    continue
+                pt = _cross(*pa, *pieces[sb][kb])
+                if pt is None:
+                    continue
+                shared = [e for e in ends[sa] if any(math.dist(e, f) < TOL for f in ends[sb])]
+                if not any(math.dist(pt, e) < 0.2 for e in shared):
+                    bad_pairs.add(key)
+    res["joinOffNode"] = len(bad_pairs)
+
+    # ---- corner radius of avenues, bridges and ferries
+    sharp = 0
+    for s in segs:
+        if s["level"] not in ("avenue", "bridge", "ferry"):
+            continue
+        p = s["points"]
+        for k in range(1, len(p) - 1):
+            th = _turn(*p[k - 1], *p[k], *p[k + 1])
+            if th < math.radians(6):          # a kink below 6 degrees (an arc's tangent point) is no corner
+                continue
+            ln = min(math.dist(p[k - 1], p[k]), math.dist(p[k], p[k + 1]))
+            if ln / (2 * math.sin(th / 2)) < 6.0 - 0.3:
+                sharp += 1
+    res["sharpCorners"] = sharp
+
+    # ---- parallel avenues closer than 5
+    avs = [s for s in segs if s["level"] == "avenue"]
+    agrid2 = defaultdict(list)
+    for s in avs:
+        for k, (ax, az, bx, bz) in enumerate(pieces[s["id"]]):
+            for c in _cells(ax, az, bx, bz, 5.0):
+                agrid2[c].append((s["id"], k))
+    close = set()
+    for s in avs:
+        e0 = ends[s["id"]]
+        for ax, az, bx, bz in pieces[s["id"]]:
+            ln = math.hypot(bx - ax, bz - az)
+            n = max(1, int(ln / 2.0))
+            for i in range(n + 1):
+                x, z = ax + (bx - ax) * i / n, az + (bz - az) * i / n
+                for c in [(int(x // CELL), int(z // CELL))]:
+                    for o, k in agrid2.get(c, ()):
+                        if o == s["id"] or (min(o, s["id"]), max(o, s["id"])) in close:
+                            continue
+                        e1 = ends[o]
+                        if min(math.hypot(x - e[0], z - e[1]) for e in e0 + e1) < 12.0:
+                            continue
+                        if _seg_dist(x, z, *pieces[o][k]) < 5.0 - TOL:
+                            close.add((min(o, s["id"]), max(o, s["id"])))
+    res["parallelClose"] = len(close)
+
+    # ---- polylines on the network
+    pairs = set()
+    for s in segs:
+        p = [tuple(q) for q in s["points"]]
+        for a, b in zip(p, p[1:]):
+            pairs.add((a, b))
+            pairs.add((b, a))
+    seg_ids = {s["id"] for s in segs}
     off = {"routes": 0, "flows": 0, "streets": 0}
-    unknown_ids = {"routes": 0, "flows": 0, "streets": 0}
-    for name, items in (("routes", world["routes"]), ("flows", world["flows"]), ("streets", streets or [])):
+    unknown = {"routes": 0, "flows": 0, "streets": 0}
+    links = [ln for r in world.get("resources", []) for ln in r["links"]]
+    off["links"] = unknown["links"] = 0
+    for name, items in (("routes", world["routes"]), ("flows", world["flows"]), ("streets", streets or []),
+                        ("links", links)):
         for it in items:
-            if len(it["points"]) < 2 or not _cover(_pieces(it["points"]), index):
+            p = [tuple(q) for q in it["points"]]
+            if len(p) < 2 or any((a, b) not in pairs for a, b in zip(p, p[1:])):
                 off[name] += 1
-            unknown_ids[name] += sum(1 for s in it["segments"] if s not in seg_ids)
-    res["offNetwork"] = off
-    res["unknownSegmentIds"] = unknown_ids
+            unknown[name] += sum(1 for x in it["segments"] if x not in seg_ids)
+    res["offNetwork"], res["unknownSegmentIds"] = off, unknown
+
+    # ---- routes cross their gate's bridge
     gates = {g["id"]: g for g in world["gates"]}
-    gate_nodes = {n["refId"]: n for n in nodes.values() if n["kind"] == "gate"}
-    miss = 0
-    for r in world["routes"]:
-        g = gates[r["gateId"]]
-        gn = gate_nodes.get(r["gateId"])
-        if [g["x"], g["z"]] not in r["points"] or gn is None or \
-                not any(gn["id"] in ends.get(s, ()) for s in r["segments"]):
-            miss += 1
-    res["routesMissingGate"] = miss
-    # crossings
-    hw = [s for s in segs if s["level"] == "highway"]
-    res["highwayCrossings"] = sum(1 for i, s in enumerate(hw) for t in hw[i + 1:]
-                                  if _proper(*geo[s["id"]][0], *geo[s["id"]][1], *geo[t["id"]][0], *geo[t["id"]][1]))
-    cross = [f["points"] for f in world["flows"] if f["fromAreaId"] is None and f["points"]]
-    inner = defaultdict(list)
-    for f in world["flows"]:
-        if f["fromAreaId"] is not None and f["points"]:
-            inner[f["fromCityId"]].append(f["points"])
-    res["flowCrossingsCrossCity"] = _crossings_at_nodes(cross)
-    res["flowCrossingsInCity"] = {c: _crossings_at_nodes(v) for c, v in sorted(inner.items())}
+    br_seg = {b["id"]: b["segmentId"] for b in brs}
+    res["routesMissingGate"] = sum(1 for r in world["routes"]
+                                   if gates.get(r["gateId"], {}).get("bridgeId") and
+                                   br_seg.get(gates[r["gateId"]]["bridgeId"]) not in r["segments"])
+
+    # ---- every building reachable from its district's entrance
+    parent = {n: n for n in nodes}
+
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    for s in segs:
+        ra, rb = find(s["a"]), find(s["b"])
+        if ra != rb:
+            parent[ra] = rb
+    door = {n["refId"]: nid for nid, n in nodes.items() if n["kind"] == "door"}
+    entrance = {n["refId"]: nid for nid, n in nodes.items() if n["kind"] == "entrance"}
+    unreach = 0
+    for b in blds:
+        a = area_by.get(b["areaId"])
+        while a is not None and a["parentId"]:
+            a = area_by.get(a["parentId"])
+        d, e = door.get(b["id"]), entrance.get(a["id"]) if a else None
+        if d is None or e is None or find(d) != find(e):
+            unreach += 1
+    res["unreachable"] = unreach
     res["flowsWithoutPath"] = sum(1 for f in world["flows"] if not f["points"])
+    rnodes = {n["refId"] for n in nodes.values() if n["kind"] == "resource"}
+    res["resourcesUnlinked"] = sum(1 for r in world.get("resources", []) if r["id"] not in rnodes) + \
+        sum(1 for r in world.get("resources", []) for ln in r["links"] if not ln["segments"])
     return res
 
 
+KEYS = ("missingNodes", "nearBuilding", "crossingArea", "avenueArea", "avenueCoast", "areaGaps", "areaCoast", "banks",
+        "bridgeLand", "bridgeEnds", "bridgeCrossings", "joinOffNode", "sharpCorners", "parallelClose",
+        "routesMissingGate", "unreachable", "flowsWithoutPath", "resourcesUnlinked")
+
+
 def violations(res: dict) -> int:
-    keys = ("notAxisAligned", "missingNodes", "throughBuilding", "crossingArea", "borderPassNotEntrance",
-            "alongBorder", "highwayInCity", "badSegmentPairs", "routesMissingGate", "flowsWithoutPath")
-    return sum(res[k] for k in keys) + sum(res["offNetwork"].values()) + sum(res["unknownSegmentIds"].values())
+    return sum(res[k] for k in KEYS) + sum(res["offNetwork"].values()) + sum(res["unknownSegmentIds"].values())
 
 
 def _get(url):
@@ -310,4 +526,5 @@ if __name__ == "__main__":
             streets += _get(f"{base}/api/projects/{key}/streets?areaId={a['id']}")
         for s in [s for s in w["shapes"] if s["users"]][:6]:
             streets += _get(f"{base}/api/projects/{key}/streets?shapeId={s['id']}")
-        print(key, json.dumps(check(w, streets), ensure_ascii=False))
+        res = check(w, streets)
+        print(key, violations(res), json.dumps(res, ensure_ascii=False))

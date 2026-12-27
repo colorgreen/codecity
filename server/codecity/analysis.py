@@ -6,7 +6,7 @@ import ast
 import os
 from concurrent.futures import ProcessPoolExecutor
 
-from . import analyze_py, analyze_ts
+from . import analyze_py, analyze_ts, resources
 
 try:  # optional dependency
     import lizard  # type: ignore
@@ -15,7 +15,7 @@ except Exception:  # noqa: BLE001 - any import problem = fallback
     lizard = None
     HAVE_LIZARD = False
 
-ANALYZER_NUMBER = "13"
+ANALYZER_NUMBER = "15"
 ANALYZER_VERSION = f"{ANALYZER_NUMBER}{'L' if HAVE_LIZARD else 'F'}"
 ANALYZER_VERSIONS = [ANALYZER_NUMBER + "L", ANALYZER_NUMBER + "F"]     # current results (with / without lizard)
 
@@ -100,8 +100,10 @@ def analyze_blob(path: str, data: bytes, metrics: bool = True) -> dict:
     name = path.rsplit("/", 1)[-1]
     if lang == "py":
         res["py"] = analyze_py.analyze(source, name)
+        res["res"] = resources.detect_py(source)
     elif lang == "ts":
         res["ts"] = analyze_ts.analyze(source, name)
+        res["res"] = resources.detect_ts(analyze_ts.strip_comments(source))
     return res
 
 

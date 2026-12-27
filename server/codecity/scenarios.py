@@ -1,6 +1,6 @@
 """Hypothetical pull requests from `local/scenarios/<project key>/*.json`: `{pr, steps?, events}` (contract shapes).
 
-Optional extra in `pr`: `changes: [{path, status?, additions?, deletions?}]`; without `steps` the steps are derived
+Optional extra in `pr`: `changes: [{path, status?, from?, additions?, deletions?}]` (`from` = old path of a rename); without `steps` the steps are derived
 from `pr.changes`, or else from the files named by the events."""
 from __future__ import annotations
 

@@ -1,9 +1,9 @@
 """Road network, routes on it, flows, tangles and streets (docs/contract.md, "Road network")."""
 import json
+import math
 import unittest
 
 from codecity import config as cfg
-from codecity import layout as lay
 from codecity.store import Store
 from codecity.world import WorldService
 
@@ -157,49 +157,47 @@ class TownTest(unittest.TestCase):
     def test_geometry_rules(self):
         res = check(self.w, all_streets(self.built))
         self.assertEqual(violations(res), 0, res)
-        self.assertEqual(res["highwayCrossings"], 0)
-        self.assertEqual(res["flowCrossingsCrossCity"], 0)
         self.assertEqual(self.built.net.unattached, [])
         levels = {s["level"] for s in self.w["network"]["segments"]}
-        self.assertEqual(levels, {"highway", "avenue", "lane", "drive"})
-        # every node but the highway's own junctions belongs to a city, and so does every non-highway segment
-        nodes = {n["id"]: n for n in self.w["network"]["nodes"]}
-        hw_nodes = {x for s in self.w["network"]["segments"] if s["level"] == "highway" for x in (s["a"], s["b"])}
-        for n in nodes.values():
-            if n["cityId"] is None:
-                self.assertIn(n["id"], hw_nodes)
-                self.assertEqual(n["kind"], "junction")
-                self.assertLess(n["z"], 0)
+        self.assertEqual(levels, {"bridge", "avenue", "lane", "drive"})
+        # only bridges belong to no city; every node stands on an island
+        for n in self.w["network"]["nodes"]:
+            self.assertIn(n["cityId"], {"c-svc", "c-web"}, n)
         for sg in self.w["network"]["segments"]:
-            self.assertEqual(sg["cityId"] is None, sg["level"] == "highway")
+            self.assertEqual(sg["cityId"] is None, sg["level"] == "bridge", sg)
+            self.assertGreaterEqual(len(sg["points"]), 2)
 
-    def test_cities_along_the_corridor_with_gates_in_the_n_wall(self):
-        cities = {c["name"]: c["rect"] for c in self.w["cities"]}
-        self.assertEqual({r["z"] for r in cities.values()}, {0.0})
-        nodes = self.w["network"]["nodes"]
+    def test_islands_on_both_banks_with_bridges_and_toll_houses(self):
+        t = self.w["terrain"]
+        self.assertEqual(sorted(i["cityId"] for i in t["islands"]), ["c-svc", "c-web"])
+        self.assertGreaterEqual(t["river"]["width"], 30)
+        nodes = {n["id"]: n for n in self.w["network"]["nodes"]}
+        segs = {s["id"]: s for s in self.w["network"]["segments"]}
+        bridges = {b["id"]: b for b in t["bridges"]}
+        self.assertEqual(len(bridges), 3)                   # three routers, three prefixes, no merge needed
         for g in self.w["gates"]:
-            self.assertEqual((g["side"], g["z"]), ("N", 0.0))
-        # gates in the order of their handler buildings
-        hx = {b["id"]: b["x"] + b["w"] / 2 for b in self.w["buildings"]}
-        gates = sorted(self.w["gates"], key=lambda g: g["x"])
-        self.assertEqual([g["id"] for g in gates], [g["id"] for g in sorted(gates, key=lambda g: (hx[g["buildingId"]], g["name"]))])
-        # the handlers' district stands in the row nearest the N wall
-        api = self.area["backend/api"]["rect"]
-        others = [a["rect"] for a in self.w["areas"] if a["depth"] == 0 and a["cityId"] == "c-svc" and a["path"] != "backend/api"]
-        self.assertTrue(all(o["z"] >= api["z"] + api["d"] for o in others))
-        # one postern per calling city, on its N wall; the highway stays north of every city
-        exits = [n for n in nodes if n["kind"] == "exit"]
-        self.assertEqual(sorted(n["cityId"] for n in exits), ["c-svc", "c-web"])
-        for n in exits:
-            self.assertEqual(n["z"], 0.0)
-        byid = {n["id"]: n for n in nodes}
-        for s in self.w["network"]["segments"]:
-            if s["level"] == "highway":
-                self.assertTrue(all(byid[x]["z"] <= 0.0 for x in (s["a"], s["b"])))
+            br = bridges[g["bridgeId"]]
+            self.assertIn(g["id"], br["gateIds"])
+            self.assertEqual((br["fromCityId"], br["toCityId"]), ("c-svc", "c-web"))
+            self.assertTrue(3 <= br["width"] <= 8)
+            self.assertTrue(1.6 <= g["width"] <= 3)
+            # the toll house stands at the backend bridgehead, next to the bridge's first point
+            self.assertLess(math.dist((g["x"], g["z"]), br["points"][0]), 6)
+            sg = segs[br["segmentId"]]
+            self.assertEqual(sg["level"], "bridge")
+            ends = {nodes[sg["a"]]["kind"], nodes[sg["b"]]["kind"]}
+            self.assertEqual(ends, {"gate", "bridgehead"})
+            self.assertEqual(sg["routes"], br["routes"])
+        # the gate nodes refer to their gates, the bridgeheads to their bridges
+        self.assertEqual(sorted(n["refId"] for n in nodes.values() if n["kind"] == "gate"),
+                         sorted(g["id"] for g in self.w["gates"]))
+        self.assertEqual(sorted(n["refId"] for n in nodes.values() if n["kind"] == "bridgehead"), sorted(bridges))
 
     def test_routes_ride_the_network(self):
         segs = {s["id"]: s for s in self.w["network"]["segments"]}
         nodes = {n["id"]: n for n in self.w["network"]["nodes"]}
+        gates = {g["id"]: g for g in self.w["gates"]}
+        bridge_seg = {b["id"]: b["segmentId"] for b in self.w["terrain"]["bridges"]}
         self.assertEqual(len(self.w["routes"]), 4)
         load = {}
         gate_nodes = {n["refId"]: n["id"] for n in nodes.values() if n["kind"] == "gate"}
@@ -211,17 +209,20 @@ class TownTest(unittest.TestCase):
             self.assertEqual((first["level"], last["level"]), ("drive", "drive"))
             on = {x for s in ids for x in (segs[s]["a"], segs[s]["b"])}
             self.assertIn(gate_nodes[r["gateId"]], on)
-            self.assertTrue(any(nodes[x]["kind"] == "exit" for x in on))
-            self.assertIn("highway", {segs[s]["level"] for s in ids})
+            self.assertEqual([s for s in ids if segs[s]["level"] == "bridge"], [bridge_seg[gates[r["gateId"]]["bridgeId"]]])
+            self.assertIn(r["points"][0], (first["points"][0], first["points"][-1]))
+            self.assertIn(r["points"][-1], (last["points"][0], last["points"][-1]))
             for s in set(ids):
                 load[s] = load.get(s, 0) + 1
         for sid, s in segs.items():
             self.assertEqual(s["routes"], load.get(sid, 0), sid)
-        # calls to the same gate share the trunk: one highway segment set per gate approach
+        # calls to the same gate share the trunk: one bridge, the same avenues on the backend island
         orders = [r for r in self.w["routes"] if r["gateId"] == self.w["routes"][0]["gateId"]]
-        hw = [{s for s in r["segments"] if segs[s]["level"] == "highway"} for r in orders]
-        for h in hw[1:]:
-            self.assertEqual(h, hw[0])
+        trunk = [{s for s in r["segments"] if segs[s]["level"] in ("bridge", "avenue") and segs[s]["cityId"] != "c-web"}
+                 for r in orders]
+        self.assertGreater(len(orders), 1)
+        for h in trunk[1:]:
+            self.assertEqual(h, trunk[0])
 
     def test_flows_and_flags(self):
         name = {a["id"]: a["path"] for a in self.w["areas"]}
@@ -243,11 +244,12 @@ class TownTest(unittest.TestCase):
         self.assertNotIn("cross-city", city["flags"])
         self.assertEqual(len(fl), len(self.w["flows"]))       # bundled: one flow per ordered pair
         segs = {s["id"]: s for s in self.w["network"]["segments"]}
+        bridge_segs = {b["segmentId"] for b in self.w["terrain"]["bridges"]}
         for f in self.w["flows"]:
             levels = {segs[s]["level"] for s in f["segments"]}
             area = self.w["areas"][[a["id"] for a in self.w["areas"]].index(f["fromAreaId"])] if f["fromAreaId"] else None
             if area is None:
-                self.assertEqual(levels, {"highway"})
+                self.assertEqual(set(f["segments"]), bridge_segs)    # the island-to-island flow is its bridges
             elif area["depth"] == 0:
                 self.assertLessEqual(levels, {"avenue"})
             self.assertTrue(f["points"])
@@ -366,13 +368,14 @@ class GrowthTest(unittest.TestCase):
             self.assertEqual({k: gates2[k] for k in gates1}, gates1)
             store.close()
 
-    def test_new_gate_takes_the_middle_between_its_neighbours(self):
+    def test_new_gate_gets_a_bridge_and_moves_nothing(self):
         with TempDir() as root:
             repo = make_town(root)
             conf = town_config(root, repo)
             store = Store(conf.state_db)
             w1 = WorldService(store).get(conf.projects[0])[0].world
             g1 = {g["id"]: g["x"] for g in w1["gates"]}
+            g1z = {g["id"]: (g["z"], g["bridgeId"]) for g in w1["gates"]}
             commit(repo, "new router", {"backend/api/zz.py": '''from fastapi import APIRouter
 
 router = APIRouter(prefix="/api/zz")
@@ -387,10 +390,12 @@ def list_zz():
             self.assertEqual({k: g2[k]["x"] for k in g1}, g1)
             new = [g for k, g in g2.items() if k not in g1]
             self.assertEqual(len(new), 1)
-            city = next(c for c in w2["cities"] if c["id"] == new[0]["cityId"])["rect"]
-            self.assertEqual((new[0]["side"], new[0]["z"]), ("N", city["z"]))
-            self.assertTrue(city["x"] + lay.MARGIN <= new[0]["x"] <= city["x"] + city["w"] - lay.MARGIN)
-            self.assertNotIn(new[0]["x"], g1.values())
+            # the new router gets its own bridge; the old gates and bridges stay where they were
+            self.assertEqual({k: (g2[k]["z"], g2[k]["bridgeId"]) for k in g1z}, g1z)
+            self.assertNotIn(new[0]["bridgeId"], {b for _, b in g1z.values()})
+            b1 = {b["id"]: b["points"] for b in w1["terrain"]["bridges"]}
+            b2 = {b["id"]: b["points"] for b in w2["terrain"]["bridges"]}
+            self.assertEqual({k: b2[k] for k in b1}, b1)
             self.assertEqual(violations(check(w2)), 0)
             store.close()
 

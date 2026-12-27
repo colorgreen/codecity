@@ -1,8 +1,10 @@
+import math
 import unittest
 
 from codecity.gitrepo import GitError, GitRepo
 from codecity.sensitive import is_sensitive
 from codecity.store import Store
+from codecity.terrain import point_in_poly, poly_dist
 from codecity.world import WorldService, _match, endpoint_segments, frontend_segments
 
 from fixtures import TempDir, make_config, make_repo
@@ -41,7 +43,7 @@ class DetectionTest(unittest.TestCase):
         # one gate per router: the three item endpoints share a gate
         self.assertIs(eps[("GET", "/api/items")][0], gate)
         self.assertEqual(len(gate["endpoints"]), 3)
-        self.assertIn(gate["side"], ("N", "E", "W"))
+        self.assertTrue(gate["bridgeId"])
         self.assertEqual(self.by_path["backend/app/api/items.py"]["kind"], "controller")
 
     def test_schemas_on_endpoints(self):
@@ -92,7 +94,10 @@ class DetectionTest(unittest.TestCase):
             self.assertEqual(r["points"][0], [src["x"], src["z"]])
             self.assertEqual(r["points"][-1], [dst["x"], dst["z"]])
             gate = next(g for g in self.w["gates"] if g["id"] == r["gateId"])
-            self.assertIn([gate["x"], gate["z"]], r["points"])
+            bridge = next(b for b in self.w["terrain"]["bridges"] if b["id"] == gate["bridgeId"])
+            self.assertIn(bridge["segmentId"], r["segments"])                     # over the gate's bridge
+            for end in bridge["points"][0], bridge["points"][-1]:
+                self.assertIn(end, r["points"])
         tag = next(r for r in self.w["routes"] if eps[r["endpointId"]][1].endswith("/tags"))
         names = {s["id"]: s["name"] for s in self.w["shapes"]}
         self.assertEqual(names[tag["cargo"]["request"]], "ItemIn")
@@ -100,15 +105,16 @@ class DetectionTest(unittest.TestCase):
         callers = self.endpoints()[("GET", "/api/items")][1]["callers"]
         self.assertEqual(callers, [self.by_path["frontend/src/features/items/api.ts"]["id"]])
 
-    def test_gates_stand_on_their_wall_line(self):
-        cities = {c["id"]: c["rect"] for c in self.w["cities"]}
+    def test_toll_houses_stand_at_the_backend_bridgehead(self):
+        islands = {i["cityId"]: i["outline"] for i in self.w["terrain"]["islands"]}
+        bridges = {b["id"]: b for b in self.w["terrain"]["bridges"]}
         for g in self.w["gates"]:
-            r = cities[g["cityId"]]
-            wall = {"N": ("z", r["z"]), "S": ("z", r["z"] + r["d"]), "W": ("x", r["x"]), "E": ("x", r["x"] + r["w"])}[g["side"]]
-            self.assertEqual(g[wall[0]], wall[1])
-            lo, hi = (r["x"], r["x"] + r["w"]) if g["side"] in "NS" else (r["z"], r["z"] + r["d"])
-            c = g["x"] if g["side"] in "NS" else g["z"]
-            self.assertTrue(lo < c < hi)
+            br = bridges[g["bridgeId"]]
+            self.assertEqual(br["fromCityId"], g["cityId"])
+            self.assertTrue(point_in_poly(g["x"], g["z"], islands[g["cityId"]]), g)
+            self.assertLess(math.dist((g["x"], g["z"]), br["points"][0]), 6)
+            self.assertLess(poly_dist(g["x"], g["z"], islands[g["cityId"]]), 8)    # on the shore
+            self.assertTrue(-math.pi <= g["angle"] <= math.pi)
 
     def test_kinds_tests_and_smells(self):
         self.assertNotIn("backend/tests/test_items.py", self.by_path)
@@ -146,7 +152,7 @@ class DetectionTest(unittest.TestCase):
         cities = {c["name"]: c for c in self.w["cities"]}
         self.assertEqual(set(cities), {"backend", "frontend"})
         a, b = cities["backend"]["rect"], cities["frontend"]["rect"]
-        self.assertGreater(b["x"], a["x"] + a["w"])         # side by side with a road gap
+        self.assertGreater(b["z"], a["z"] + a["d"] + 30)    # on opposite banks of the river
         for d in self.w["areas"]:
             c = next(c for c in self.w["cities"] if c["id"] == d["cityId"])["rect"]
             r = d["rect"]

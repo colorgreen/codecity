@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import mimetypes
 import re
 import sys
@@ -16,6 +17,7 @@ from .config import Config
 from .friday import FridayDB
 from .gitrepo import GitError, GitRepo
 from .insights import InsightsService, OwnerError
+from .layout import MoveError
 from .sensitive import is_sensitive
 from .store import Store
 from .turn import TurnError, TurnService
@@ -58,6 +60,7 @@ class App:
             ("POST", r"/api/projects/([^/]+)/prs/([^/]+)/phase", self.phase),
             ("POST", r"/api/projects/([^/]+)/prs/([^/]+)/reset", self.reset),
             ("POST", r"/api/projects/([^/]+)/rescan", self.rescan),
+            ("POST", r"/api/projects/([^/]+)/areas/([^/]+)/move", self.move_area),
             ("GET", r"/api/projects/([^/]+)/insights", self.insights),
             ("POST", r"/api/projects/([^/]+)/tour/([^/]+)/rating", self.tour_rating),
             ("GET", r"/api/projects/([^/]+)/plan", self.plan),
@@ -102,7 +105,7 @@ class App:
 
     def world(self, req, key):
         built, _sc, _ = self._world(self._project(key))
-        return RawJson(built.raw, built.gz, etag=f'"{key}-{built.world["project"]["sha"][:16]}-v{WORLD_VERSION}-{len(built.raw)}"')
+        return RawJson(built.raw, built.gz, etag=f'"{key}-{built.world["project"]["sha"][:16]}-v{WORLD_VERSION}-{built.stamp}"')
 
     def building(self, req, key):
         built, _sc, _ = self._world(self._project(key))
@@ -186,6 +189,26 @@ class App:
             raise ApiError(502, "git_error", str(e)) from None
         self.owner.invalidate(project.key)
         return {"sha": built.world["project"]["sha"], "changed": changed}
+
+    def move_area(self, req, key, area_id):
+        """Move an estate by hand (docs/contract.md, "Moving an estate by hand")."""
+        project = self._project(key)
+        try:
+            body = req.json()
+        except ApiError as e:
+            if e.status == 400:
+                raise ApiError(400, "bad_request", e.message) from None
+            raise
+        x, z = body.get("x"), body.get("z")
+        if not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in (x, z)):
+            raise ApiError(400, "bad_request", "Podaj nowy narożnik osiedla: liczby x i z.")
+        self._world(project)
+        try:
+            out = self.worlds.move(project, area_id, float(x), float(z))
+        except MoveError as e:
+            raise ApiError(e.status, e.code, e.message) from None
+        self.owner.invalidate(project.key)
+        return out
 
     # -- owner's view -----------------------------------------------------------------------------------------------
     def _days(self, req):

@@ -63,9 +63,10 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(st, 200)
         self.assertEqual(headers.get("Content-Encoding"), "gzip")
         for key in ("project", "bounds", "cities", "areas", "buildings", "gates", "shapes", "roads",
-                    "routes", "smells", "network", "flows", "stats"):
+                    "routes", "smells", "network", "flows", "terrain", "resources", "stats"):
             self.assertIn(key, w)
-        self.assertIn("-v6-", headers.get("ETag"))
+        self.assertEqual(set(w["terrain"]), {"islands", "river", "bridges"})
+        self.assertIn("-v7-", headers.get("ETag"))
         bid = w["buildings"][0]["id"]
         st, d, _ = self.call(f"/api/projects/demo/building?id={bid}")
         self.assertEqual(st, 200)
@@ -125,6 +126,27 @@ class ServerTest(unittest.TestCase):
         self.assertEqual((st, t["decisions"]), (200, {}))
         st, r, _ = self.call("/api/projects/demo/rescan", {})
         self.assertEqual((st, len(r["sha"])), (200, 40))
+
+    def test_move_area_errors(self):
+        st, w, h1 = self.call("/api/projects/demo/world")
+        sub = next(a for a in w["areas"] if a["depth"] == 1)
+        url = f"/api/projects/demo/areas/{sub['id']}/move"
+        for body in ({"x": 1}, {"x": "a", "z": 2}, {"x": None, "z": 1}, [1, 2]):
+            st, err, _ = self.call(url, body)
+            self.assertEqual((st, err["error"]["code"]), (400, "bad_request"), body)
+            self.assertTrue(err["error"]["message"])
+        st, err, _ = self.call("/api/projects/demo/areas/a-nope/move", {"x": 0, "z": 0})
+        self.assertEqual((st, err["error"]["code"]), (404, "not_found"))
+        st, err, _ = self.call(url, {"x": sub["rect"]["x"] + 999, "z": sub["rect"]["z"]})
+        self.assertEqual((st, err["error"]["code"]), (409, "outside"))
+        # a move to its own place is valid: the answer is the area and its previous corner
+        r = sub["rect"]
+        st, out, _ = self.call(url, {"x": r["x"], "z": r["z"]})
+        self.assertEqual(st, 200)
+        self.assertEqual((out["area"]["id"], out["previous"]), (sub["id"], {"x": r["x"], "z": r["z"]}))
+        self.assertFalse(out["area"]["moved"])
+        st, w2, _ = self.call("/api/projects/demo/world")
+        self.assertEqual(next(a for a in w2["areas"] if a["id"] == sub["id"])["rect"], r)
 
     def test_static_placeholder_without_dist(self):
         with urllib.request.urlopen(self.base + "/") as r:

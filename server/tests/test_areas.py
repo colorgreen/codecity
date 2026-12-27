@@ -9,9 +9,10 @@ from codecity.turn import TurnService
 from codecity.world import WorldService
 
 from fixtures import TempDir, commit, make_config, make_repo
+from netcheck import check, violations
 
 
-def inside(o, i, eps=1e-6):
+def inside(o, i, eps=0.011):          # published coordinates have 2 decimals
     return (i["x"] >= o["x"] - eps and i["z"] >= o["z"] - eps and i["x"] + i["w"] <= o["x"] + o["w"] + eps and
             i["z"] + i["d"] <= o["z"] + o["d"] + eps)
 
@@ -19,6 +20,18 @@ def inside(o, i, eps=1e-6):
 def overlaps(a, b):
     return (a["x"] < b["x"] + b["w"] - 1e-6 and b["x"] < a["x"] + a["w"] - 1e-6 and
             a["z"] < b["z"] + b["d"] - 1e-6 and b["z"] < a["z"] + a["d"] - 1e-6)
+
+
+def _dist(p, r):
+    dx = max(r["x"] - p[0], 0.0, p[0] - r["x"] - r["w"])
+    dz = max(r["z"] - p[1], 0.0, p[1] - r["z"] - r["d"])
+    return (dx * dx + dz * dz) ** 0.5
+
+
+def _gap(a, b):
+    dx = max(a["x"] - b["x"] - b["w"], b["x"] - a["x"] - a["w"], 0.0)
+    dz = max(a["z"] - b["z"] - b["d"], b["z"] - a["z"] - a["d"], 0.0)
+    return (dx * dx + dz * dz) ** 0.5
 
 
 def rect(b):
@@ -107,7 +120,7 @@ def synthetic(n_feat=6, per=5):
 
 class PackingTest(unittest.TestCase):
     def place(self, store, files, central=None):
-        return Layout(store, "p").place([("web", "web/src", [("web/src/" + r, n) for r, n in files])],
+        return Layout(store, "p").place([("web", "frontend", "web/src", [("web/src/" + r, n) for r, n in files])],
                                         {"web": central or set()})
 
     def as_world(self, res, comp="web/src"):
@@ -165,9 +178,15 @@ class PackingTest(unittest.TestCase):
         lib = next(a for a in res.areas.values() if a.path == "lib")
         self.assertTrue(lib.central)
         self.assertFalse(any(a.central for a in res.areas.values() if a.path != "lib"))
-        cx, cz = lib.rect.x + lib.rect.w / 2, lib.rect.z + lib.rect.d / 2
-        self.assertLess(abs(cx - (city.x + city.w / 2)) / city.w, 0.2)
-        self.assertLess(abs(cz - (city.z + city.d / 2)) / city.d, 0.2)
+        # the central district is the one nearest the middle of the island's districts
+        tops = [a for a in res.areas.values() if a.parent is None]
+        mx = sum(a.rect.x + a.rect.w / 2 for a in tops) / len(tops)
+        mz = sum(a.rect.z + a.rect.d / 2 for a in tops) / len(tops)
+
+        def off(a):
+            return ((a.rect.x + a.rect.w / 2 - mx) ** 2 + (a.rect.z + a.rect.d / 2 - mz) ** 2) ** 0.5
+        self.assertEqual(min(tops, key=off).path, "lib")
+        self.assertTrue(city.contains(lib.rect))
         # decided once: a later placement with another central set moves and re-flags nothing
         before = {a.id: (a.rect.as_dict(), a.central) for a in res.areas.values()}
         res2 = self.place(store, [(r, 50) for r in rels], central={"features"})
@@ -245,15 +264,30 @@ class StabilityTest(unittest.TestCase):
             gone = rect(before[deleted])
             for path in new_files:
                 self.assertFalse(overlaps(rect(after[path]), gone), path)
-            # cities only grow towards +Z; gates keep their place
-            c1 = {c["id"]: c["rect"] for c in w1["cities"]}
-            for c in w2["cities"]:
-                r0, r = c1[c["id"]], c["rect"]
-                self.assertEqual((r["x"], r["z"], r["w"]), (r0["x"], r0["z"], r0["w"]))
-                self.assertGreaterEqual(r["d"], r0["d"])
-            g1 = {g["id"]: (g["side"], g["x"], g["z"]) for g in w1["gates"]}
-            g2 = {g["id"]: (g["side"], g["x"], g["z"]) for g in w2["gates"]}
+            # gates, bridges, resources and the coast away from the new ground keep their place
+            g1 = {g["id"]: (g["x"], g["z"], g["bridgeId"]) for g in w1["gates"]}
+            g2 = {g["id"]: (g["x"], g["z"], g["bridgeId"]) for g in w2["gates"]}
             self.assertEqual({k: g2[k] for k in g1}, g1)
+            b1 = {b["id"]: b["points"] for b in w1["terrain"]["bridges"]}
+            b2 = {b["id"]: b["points"] for b in w2["terrain"]["bridges"]}
+            self.assertEqual({k: b2[k] for k in b1}, b1)
+            r1 = {r["id"]: rect(r) for r in w1["resources"]}
+            self.assertEqual({r["id"]: rect(r) for r in w2["resources"] if r["id"] in r1}, r1)
+            kept = 0
+            for isl in w1["terrain"]["islands"]:
+                # coast points far from the new districts stay exactly where they were; the riverside strip spans
+                # the island's districts, so when they widen the island, the coast beyond the old span may follow
+                new_tops = [a["rect"] for a in w2["areas"] if a["depth"] == 0 and a["id"] not in areas1 and
+                            a["cityId"] == isl["cityId"]]
+                now = {tuple(p) for i in w2["terrain"]["islands"] if i["id"] == isl["id"] for p in i["outline"]}
+                old_tops = [a["rect"] for a in w1["areas"] if a["depth"] == 0 and a["cityId"] == isl["cityId"]]
+                x0, x1 = min(r["x"] for r in old_tops), max(r["x"] + r["w"] for r in old_tops)
+                lo = x0 if any(r["x"] < x0 for r in new_tops) else -1e9
+                hi = x1 if any(r["x"] + r["w"] > x1 for r in new_tops) else 1e9
+                far = [p for p in isl["outline"] if all(_dist(p, r) > 60 for r in new_tops) and lo < p[0] < hi]
+                kept += len(far)
+                self.assertEqual([p for p in far if tuple(p) not in now], [], isl["id"])
+            self.assertGreater(kept, 10)
 
             # a rescan without changes gives identical geometry
             w3 = WorldService(store).get(project, force=True)[0].world
@@ -276,7 +310,6 @@ class StabilityTest(unittest.TestCase):
             project = conf.projects[0]
             store = Store(conf.state_db)
             w1 = WorldService(store).get(project)[0].world
-            c1 = {c["name"]: c["rect"] for c in w1["cities"]}
             big = {f"backend/app/api/v2/h{i}.py": f"def h{i}():\n    return {i}\n" for i in range(40)}
             commit(repo, "big new subdirectory", big)
             w2 = WorldService(store).get(project)[0].world
@@ -284,9 +317,10 @@ class StabilityTest(unittest.TestCase):
             v2 = next(a for a in w2["areas"] if a["path"] == "backend/app/api/v2")
             self.assertIsNone(v2["parentId"])                     # no room in its parent: annex at the city edge
             self.assertIn("(aneks)", v2["name"])
-            city = next(c for c in w2["cities"] if c["name"] == "backend")["rect"]
-            self.assertGreater(city["d"], c1["backend"]["d"])         # the city grew towards +Z
-            self.assertGreaterEqual(v2["rect"]["z"], c1["backend"]["z"] + c1["backend"]["d"] - lay.MARGIN - 1e-6)
+            for a in w2["areas"]:                                   # it keeps the gap to the other districts
+                if a["depth"] == 0 and a["cityId"] == v2["cityId"] and a["id"] != v2["id"]:
+                    self.assertGreaterEqual(_gap(a["rect"], v2["rect"]), lay.TOP_GAP - 1e-6)
+            self.assertEqual(violations(check(w2)), 0, check(w2))
             store.close()
 
 

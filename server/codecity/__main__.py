@@ -56,6 +56,13 @@ def _scan(args) -> int:
     print(f"network {len(w['network']['nodes'])} nodes, {len(w['network']['segments'])} segments "
           f"({', '.join(f'{k} {v}' for k, v in sorted(levels.items()))}); flows {len(w['flows'])} "
           f"({', '.join(f'{k} {v}' for k, v in sorted(flags.items())) or 'no flags'}); world {len(built.raw)} bytes")
+    t = w["terrain"]
+    piers = sum(1 for b in t["bridges"] if b["toCityId"] is None)
+    print(f"terrain {len(t['islands'])} islands, {len(t['bridges']) - piers} bridges, {piers} piers, "
+          f"{sum(1 for g in w['gates'] if g['bridgeId'] is None)} gates without a bridge")
+    for r in w["resources"]:
+        print(f"  resource {r['kind']} {r['name']!r} ({r['tech'] or '-'}) on {r['cityId']}: {len(r['users'])} users, "
+              f"{len(r['links'])} links ({sum(1 for l in r['links'] if 'bypass' in l['flags'])} bypass)")
     store.close()
     return 0
 

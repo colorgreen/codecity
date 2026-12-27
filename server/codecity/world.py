@@ -2,24 +2,31 @@
 from __future__ import annotations
 
 import gzip
+import hashlib
 import json
+import math
 import posixpath
 import re
 import sys
 import threading
 import time
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 
 from . import analysis
+from . import resources as resources_mod
 from . import kinds as kinds_mod
 from .config import Project
 from .gitrepo import GitRepo, TreeEntry
 from .flows import AreaIndex, build_flows, sccs as _sccs, street_groups
-from .layout import Layout, LayoutResult, Rect, building_id, ideal_assignment, short_hash
-from .network import Network
+from .layout import (BRIDGE_STEP, Layout, LayoutResult, PlacedBuilding, Rect, building_id, gate_prefix,
+                     ideal_assignment, short_hash)
+from .network import FerryIn, Network, Path, BridgeIn
+from .terrain import bridge_geo, make_field, outline, strip_rect
 from .store import Store
 
-WORLD_VERSION = 6          # format of the served world (part of its ETag); bump when the world changes for one sha
+WORLD_VERSION = 7          # format of the served world (part of its ETag); bump when the world changes for one sha
+RIVER_RUN_OUT = 120.0      # the published river reaches at least this far beyond the land on both sides
 CC_LIMIT = 10
 SIZE_LIMIT = 400
 _STDLIB = set(getattr(sys, "stdlib_module_names", ()))
@@ -336,6 +343,10 @@ class BuiltWorld:
     seg_of: dict[int, str] = field(default_factory=dict)                 # graph segment -> world segment id
     index: AreaIndex | None = None
     roads: list[dict] = field(default_factory=list)
+    layout: LayoutResult | None = None                                   # persisted geography (turn sites use it)
+    comp_paths: dict[str, str] = field(default_factory=dict)             # city id -> component path
+    kinds: dict[str, str] = field(default_factory=dict)                  # building path -> kind
+    stamp: str = ""                                                      # content hash of `raw` (ETag)
 
     def streets(self, building_id: str | None = None, area_id: str | None = None,
                 shape_id: str | None = None) -> list[dict]:
@@ -344,7 +355,7 @@ class BuiltWorld:
         for st in street_groups(self.index, self.roads, building_id, area_id, shape_id):
             p = self.net.path(st.pop("_from"), st.pop("_to"))
             if p is not None:
-                st["points"] = self.net.polyline(p)
+                st["points"] = self.net.points(p, self.seg_of)
                 st["segments"] = Network.seg_ids(p, self.seg_of)
             out.append(st)
         return out
@@ -369,7 +380,11 @@ class WorldBuilder:
         self.store = store
         self.p = scan.project
 
-    def build(self) -> BuiltWorld:
+    def build(self, cache: dict | None = None) -> BuiltWorld:
+        return self.geography(self.semantic(), cache)
+
+    def semantic(self) -> SimpleNamespace:
+        """Everything that does not depend on positions: imports, shapes, kinds, endpoints, calls, smells."""
         sc, p = self.scan, self.p
         files = sc.files
         comps = {c.name: c for c in p.components}
@@ -556,118 +571,130 @@ class WorldBuilder:
         entities = [s for s in shapes if s["kind"] == "entity"]
         smells, flags = self._smells(files, bid, is_b, city_of, strong_all, imports_all, kinds, entities)
 
-        # ---- layout: the central quarter, the district of the endpoint handlers (at the N wall) and the order of
-        # the cities along the corridor are decided from the ideal areas when a city is first created
-        cities_files, central, gate_tops, gate_counts = [], {}, {}, {}
-        handlers = {e["_path"] for e in endpoints}
+        # ---- layout inputs, used when an island or area is first created: the central quarter, the traffic between
+        # top-level areas (imports) and how strongly each belongs at the river (endpoint handlers or callers)
+        ep_count: dict[str, int] = {}
+        for e in endpoints:
+            ep_count[e["_path"]] = ep_count.get(e["_path"], 0) + 1
+        call_count: dict[str, int] = {}
+        for r in routes_raw:
+            call_count[r["_from_path"]] = call_count.get(r["_from_path"], 0) + 1
+        cities_files, central, traffic, bank_w = [], {}, {}, {}
+        top_of: dict[str, str] = {}
         for c in p.components:
             cfiles = [(path, _size_lines(files[path])) for path in bfiles if files[path]["component"] == c.name]
-            cities_files.append((c.name, c.path, cfiles))
+            cities_files.append((c.name, c.role, c.path, cfiles))
             central[c.name] = self._central_tops(c.path, [x for x, _ in cfiles], imports_in)
             rel = {x: (x[len(c.path) + 1:] if c.path else x) for x, _ in cfiles}
             ideal = ideal_assignment(list(rel.values()))
-            tops: dict[str, int] = {}
+            bw: dict[str, float] = {}
             for x in rel:
-                if x in handlers:
-                    tops[ideal[rel[x]][1]] = tops.get(ideal[rel[x]][1], 0) + 1
-            if tops:
-                gate_tops[c.name] = min(tops, key=lambda t: (-tops[t], t))
-            gate_counts[c.name] = len({e["_gate"] for e in endpoints if city_of[e["_path"]] == c.name})
-        weight: dict[frozenset, int] = {}
-        for r in routes_raw:
-            hc = city_of.get(path_of_bid.get(r["toBuildingId"], ""))
-            if hc and hc != r["_from_city"]:
-                k = frozenset((hc, r["_from_city"]))
-                weight[k] = weight.get(k, 0) + 1
-        for a, outs in imports_out.items():
-            for b2 in outs:
-                if city_of[a] != city_of[b2]:
-                    k = frozenset((city_of[a], city_of[b2]))
-                    weight[k] = weight.get(k, 0) + 1
-        cities_files = _city_order(cities_files, weight)
+                top_of[x] = ideal[rel[x]][1]
+                w = ep_count.get(x, 0) + call_count.get(x, 0)
+                if w:
+                    bw[top_of[x]] = bw.get(top_of[x], 0.0) + w
+            bank_w[c.name] = bw
+            traffic[c.name] = {}
+        for a in bfiles:
+            for t in imports_out[a]:
+                if city_of[a] == city_of[t] and top_of.get(a) != top_of.get(t):
+                    k = (top_of[a], top_of[t])
+                    tr = traffic[city_of[a]]
+                    tr[k] = tr.get(k, 0.0) + 1.0
+        res_raw = resources_mod.aggregate(files, bfiles, city_of, entities, short_hash)
+        return SimpleNamespace(res_raw=res_raw, files=files, bfiles=bfiles, data_only=data_only, bid=bid, city_of=city_of,
+                               imports_in=imports_in, imports_out=imports_out, refs=refs, users=users, shapes=shapes,
+                               of_file=of_file, shape_by_id=shape_by_id, tested=tested, city_has_tests=city_has_tests,
+                               endpoints=endpoints, routes_raw=routes_raw, path_of_bid=path_of_bid, kinds=kinds,
+                               smells=smells, flags=flags, cities_files=cities_files, central=central,
+                               traffic=traffic, bank_w=bank_w)
+
+    def geography(self, s: SimpleNamespace, cache: dict | None = None) -> BuiltWorld:
+        """Everything placed: layout, bridges, terrain, the road network and what rides it. `cache` (kept by the
+        service per project) holds coast fields and avenue plans of islands whose input did not change."""
+        sc, p = self.scan, self.p
+        cache = cache if cache is not None else {}
+        files, bid, city_of = s.files, s.bid, s.city_of
+        endpoints, routes_raw, path_of_bid = s.endpoints, s.routes_raw, s.path_of_bid
         layout = Layout(self.store, p.key)
-        lay: LayoutResult = layout.place(cities_files, central, gate_tops, gate_counts)
+        lay: LayoutResult = layout.place(s.cities_files, s.central, s.traffic, s.bank_w)
         lots = lay.buildings
         area_of = {path: pb.area_id for path, pb in lots.items()}
+        live = {c.name: c for c in p.components}
+        res_rect = layout.resources([(r["id"], r["city"], *resources_mod.FOOTPRINT[r["kind"]]) for r in s.res_raw
+                                     if r["city"] in lay.cities], lay)
+        cities = {n: c for n, c in lay.cities.items() if n in live}
 
-        # ---- gates (after callers are known: the wall side faces the calling cities)
-        city_rects = lay.cities
+        # ---- gates, grouped onto bridges (the gate order along the bank follows the handler buildings)
         gate_groups: dict[str, dict] = {}
         for e in endpoints:
             g = gate_groups.setdefault(e["_gate"], {"id": e["_gate"], "name": e["_gate_name"],
                                                     "cityId": "c-" + city_of[e["_path"]], "_city": city_of[e["_path"]],
-                                                    "buildingId": bid[e["_path"]], "endpoints": [], "_callers": set()})
+                                                    "buildingId": bid[e["_path"]], "endpoints": [], "_calls": {}})
             g["endpoints"].append(e)
         callers_by_ep: dict[str, set[str]] = {}
         for r in routes_raw:
             callers_by_ep.setdefault(r["endpointId"], set()).add(r["fromBuildingId"])
-            gate_groups[r["gateId"]]["_callers"].add(r["_from_city"])
-        wanted = []                    # gates stand in the N wall in the order of their handler buildings (x)
+            cl = gate_groups[r["gateId"]]["_calls"]
+            cl[r["_from_city"]] = cl.get(r["_from_city"], 0) + 1
+        handler_at: dict[str, PlacedBuilding] = {}
+        bridge_in = []
         for gid, g in sorted(gate_groups.items()):
             hp = path_of_bid.get(g["buildingId"])
             pb = lots.get(hp) if hp else None
-            if g["_city"] not in city_rects or pb is None:
+            if g["_city"] not in cities or pb is None:
                 continue
-            wanted.append((gid, g["_city"], (round(pb.x + pb.w / 2, 2), g["name"], gid)))
-        gate_pos = layout.gates(wanted, city_rects)
-        gates_out = []
-        for gid, g in sorted(gate_groups.items(), key=lambda kv: (kv[1]["_city"], kv[1]["name"])):
-            pos = gate_pos.get(gid)
-            if pos is None:
-                continue
-            g_eps = []
-            for e in sorted(g["endpoints"], key=lambda e: (e["path"], e["method"])):
-                g_eps.append({"id": e["id"], "method": e["method"], "path": e["path"], "function": e["function"],
-                              "line": e["line"], "request": e["request"], "response": e["response"],
-                              "callers": sorted(callers_by_ep.get(e["id"], set()))})
-            gates_out.append({"id": gid, "cityId": g["cityId"], "name": g["name"], "side": pos["side"],
-                              "x": pos["x"], "z": pos["z"], "width": pos["width"], "buildingId": g["buildingId"],
-                              "endpoints": g_eps})
-        gate_by_id = {g["id"]: g for g in gates_out}
+            handler_at[gid] = pb
+            if cities[g["_city"]].on_river:
+                eps = sorted(e["path"] for e in g["endpoints"])
+                bridge_in.append({"id": gid, "city": g["_city"], "name": g["name"], "x": round(pb.x + pb.w / 2, 2),
+                                  "prefix": gate_prefix(eps), "callers": dict(g["_calls"]), "path": eps[0]})
+        recs = layout.bridges(bridge_in, lay)
+        bridge_of_gate = {gid: r.id for r in recs.values() for gid in r.gates}
+        river = layout.river
+        geo = {r.id: bridge_geo(river, r.pos, cities[r.city].side, r.to_city is None) for r in recs.values()}
 
         # ---- buildings
         buildings, details, path_by_id = [], {}, {}
-        for path in sorted(bfiles):
+        for path in sorted(s.bfiles):
             f = files[path]
             pb = lots.get(path)
             if pb is None:
                 continue
             funcs = f.get("functions") or []
-            used_by = sorted({area_of[x] for x in imports_in[path] if x in area_of} - {pb.area_id})
+            used_by = sorted({area_of[x] for x in s.imports_in[path] if x in area_of} - {pb.area_id})
             b = {"id": pb.id, "cityId": pb.city_id, "areaId": pb.area_id, "path": path,
-                 "name": path.rsplit("/", 1)[-1], "kind": kinds[path], "size": SIZE_OF_FOOTPRINT.get(pb.w, 1),
+                 "name": path.rsplit("/", 1)[-1], "kind": s.kinds[path], "size": SIZE_OF_FOOTPRINT.get(pb.w, 1),
                  "x": pb.x, "z": pb.z, "w": pb.w, "d": pb.d, "nloc": f.get("nloc", 0), "functions": len(funcs),
                  "maxCc": max((x["cc"] for x in funcs), default=0), "churn": sc.churn.get(path, 0),
-                 "hasTests": (path in tested) if f["component"] in city_has_tests else None,
-                 "flags": sorted(flags.get(path, set())), "shared": len(used_by) >= 2, "usedBy": used_by}
+                 "hasTests": (path in s.tested) if f["component"] in s.city_has_tests else None,
+                 "flags": sorted(s.flags.get(path, set())), "shared": len(used_by) >= 2, "usedBy": used_by}
             buildings.append(b)
             path_by_id[pb.id] = path
-            exports, props = self._prefab(f, of_file.get(path, {}), refs.get(path, set()), shape_by_id)
+            exports, props = self._prefab(f, s.of_file.get(path, {}), s.refs.get(path, set()), s.shape_by_id)
             details[pb.id] = dict(b, functions=funcs,
-                                  importsOut=sorted(bid[x] for x in imports_out[path] if x in lots),
-                                  importsIn=sorted(bid[x] for x in imports_in[path] if x in lots),
+                                  importsOut=sorted(bid[x] for x in s.imports_out[path] if x in lots),
+                                  importsIn=sorted(bid[x] for x in s.imports_in[path] if x in lots),
                                   exports=exports, props=props,
-                                  shapes=sorted(refs.get(path, set())),
+                                  shapes=sorted(s.refs.get(path, set())),
                                   endpoints=[e["id"] for e in endpoints if e["_path"] == path],
                                   lines=f.get("lines", 0))
         placed = set(lots)
-        for s in smells:
-            s["buildingIds"] = [x for x in s["buildingIds"] if x in path_by_id]
+        smells = [dict(x, buildingIds=[y for y in x["buildingIds"] if y in path_by_id]) for x in s.smells]
 
         # ---- roads (imports between buildings) with the shapes both ends use
         roads = []
-        for a in sorted(imports_out):
-            for b2 in sorted(imports_out[a]):
+        for a in sorted(s.imports_out):
+            for b2 in sorted(s.imports_out[a]):
                 if a not in placed or b2 not in placed:
                     continue
                 pa, pb2 = lots[a], lots[b2]
                 scope = "area" if pa.area_id == pb2.area_id else (
                     "city" if pa.city_id == pb2.city_id else "cross-city")
                 roads.append({"id": "rd-" + short_hash(a + ">" + b2), "from": bid[a], "to": bid[b2], "scope": scope,
-                              "cargo": sorted(refs.get(a, set()) & refs.get(b2, set()))})
+                              "cargo": sorted(s.refs.get(a, set()) & s.refs.get(b2, set()))})
 
         # ---- areas
-        live = {c.name: c for c in p.components}
         count: dict[str, int] = {}
         for pb in lots.values():
             a = lay.areas.get(pb.area_id)
@@ -676,7 +703,7 @@ class WorldBuilder:
                 a = lay.areas.get(a.parent) if a.parent else None
         areas_out = []
         for a in sorted(lay.areas.values(), key=lambda a: (a.city, a.created_at, a.id)):
-            if a.city not in live:
+            if a.city not in cities:
                 continue
             depth, cur = 0, a
             while cur.parent and cur.parent in lay.areas:
@@ -686,30 +713,179 @@ class WorldBuilder:
             full = "/".join(x for x in (cp, a.path) if x)
             areas_out.append({"id": a.id, "cityId": "c-" + a.city, "parentId": a.parent, "name": a.name,
                               "path": full, "depth": depth, "rect": a.rect.as_dict(), "buildings": count.get(a.id, 0),
-                              "central": a.central})
+                              "central": a.central, "moved": a.moved})
+        idx = AreaIndex(areas_out, buildings)
+        district = {b["id"]: (idx.bchain(b["id"]) or [None])[0] for b in buildings}
+        bcity = {b["id"]: b["cityId"] for b in buildings}
 
-        # ---- road network, routes riding it, flows, tangles, import load (docs/contract.md, "Road network")
-        live_cities = {cr.id: cr.rect for c in p.components if (cr := city_rects.get(c.name)) is not None}
-        net = Network(live_cities,
+        # ---- terrain: one coast field per island (the riverside strip covers its bridges), outlines
+        span: dict[str, tuple[float, float]] = {}
+        for r in recs.values():
+            for cn in (r.city, r.to_city):
+                if cn:
+                    lo, hi = span.get(cn, (math.inf, -math.inf))
+                    span[cn] = (min(lo, r.pos - BRIDGE_STEP), max(hi, r.pos + BRIDGE_STEP))
+        fcache = cache.setdefault("fields", {})
+        fields: dict[str, object] = {}
+        outlines: dict[str, list] = {}
+        for n, c in cities.items():
+            rects = sorted([a.rect.box() for a in lay.areas.values() if a.city == n and a.parent is None] +
+                           [res_rect[r["id"]].box() for r in s.res_raw if r["city"] == n and r["id"] in res_rect])
+            if not rects:
+                continue
+            strip = strip_rect(rects, span.get(n), river, c.side) if c.on_river else None
+            key = (n, tuple(rects), strip, c.side if c.on_river else 0, c.lattice)
+            got = fcache.get(n)
+            if got is None or got[0] != key:
+                fl = make_field(rects, strip, river if c.on_river else None, c.side if c.on_river else 0)
+                got = (key, fl, outline(fl, c.lattice)[0])
+                fcache[n] = got
+            fields[c.id], outlines[c.id] = got[1], got[2]
+
+        # ---- ferries: imports between islands, and calls from an island without a bridge to the gate's island
+        need: set[frozenset] = set()
+        for r in roads:
+            if r["scope"] == "cross-city":
+                need.add(frozenset((bcity[r["from"]], bcity[r["to"]])))
+        for r in routes_raw:
+            br = recs.get(bridge_of_gate.get(r["gateId"], ""))
+            hp = path_of_bid.get(r["toBuildingId"])
+            if hp is None:
+                continue
+            cc, gc = "c-" + r["_from_city"], "c-" + city_of[hp]
+            if cc != gc and (br is None or "c-" + (br.to_city or "") != cc):
+                need.add(frozenset((cc, gc)))
+        ferries = []
+        for pair in sorted(need, key=sorted):
+            ca, cb = sorted(pair)
+            if ca in outlines and cb in outlines:
+                land = _landings(outlines[ca], outlines[cb], fields[ca], fields[cb])
+                if land is not None:
+                    ferries.append(FerryIn("fe-" + short_hash(f"{ca}|{cb}"), ca, cb, *land))
+        ferry_of = {frozenset((fe.a, fe.b)): fe for fe in ferries}
+
+        # ---- traffic of the islands: port demands for the avenues and the point each district entrance faces
+        centre = {a["id"]: (a["rect"]["x"] + a["rect"]["w"] / 2, a["rect"]["z"] + a["rect"]["d"] / 2)
+                  for a in areas_out if a["depth"] == 0}
+        demand: dict[str, dict[tuple[str, str], float]] = {}
+        pull: dict[str, list[tuple[float, float, float]]] = {}
+
+        def want(city, ka, kb, w=1.0):
+            if ka != kb:
+                k = (min(ka, kb), max(ka, kb))
+                dd = demand.setdefault(city, {})
+                dd[k] = dd.get(k, 0.0) + w
+
+        def face(d, pt, w=1.0):
+            if d is not None and pt is not None:
+                pull.setdefault(d, []).append((pt[0], pt[1], w))
+
+        for r in roads:
+            da, db = district.get(r["from"]), district.get(r["to"])
+            if da is None or db is None or da == db:
+                continue
+            ca, cb = bcity[r["from"]], bcity[r["to"]]
+            if ca == cb:
+                want(ca, "a:" + da, "a:" + db)
+                face(da, centre.get(db))
+                face(db, centre.get(da))
+            else:
+                fe = ferry_of.get(frozenset((ca, cb)))
+                if fe is not None:
+                    for d, cx in ((da, ca), (db, cb)):
+                        want(cx, "a:" + d, "f:" + fe.key)
+                        face(d, fe.pa if cx == fe.a else fe.pb)
+        for r in routes_raw:
+            hp = path_of_bid.get(r["toBuildingId"])
+            if r["fromBuildingId"] not in path_by_id or hp is None or hp not in lots:
+                continue
+            dc, dh = district.get(r["fromBuildingId"]), district.get(r["toBuildingId"])
+            cc, hc = bcity[r["fromBuildingId"]], bcity[r["toBuildingId"]]
+            brid = bridge_of_gate.get(r["gateId"])
+            if brid is not None:
+                g = geo[brid]
+                want(hc, "g:" + brid, "a:" + dh)
+                face(dh, g.gate)
+                if cc == hc:
+                    want(cc, "a:" + dc, "g:" + brid)
+                    face(dc, g.gate)
+                    continue
+                if "c-" + (recs[brid].to_city or "") == cc:
+                    want(cc, "a:" + dc, "h:" + brid)
+                    face(dc, g.far)
+                    continue
+            fe = ferry_of.get(frozenset((cc, hc)))
+            if fe is not None and cc != hc:
+                want(cc, "a:" + dc, "f:" + fe.key)
+                face(dc, fe.pa if cc == fe.a else fe.pb)
+                if brid is not None:
+                    want(hc, "f:" + fe.key, "g:" + brid)
+                else:
+                    want(hc, "f:" + fe.key, "a:" + dh)
+        res_live = [r for r in s.res_raw if r["id"] in res_rect and r["city"] in cities]
+        res_users: dict[str, dict[str, list[str]]] = {}          # resource id -> district -> user building ids
+        for r in res_live:
+            for path in r["users"]:
+                b_id = bid[path]
+                d = district.get(b_id)
+                if path in lots and d is not None and bcity.get(b_id) == "c-" + r["city"]:
+                    res_users.setdefault(r["id"], {}).setdefault(d, []).append(b_id)
+        res_target = {}
+        for r in res_live:
+            ux = [(centre[d], len(v)) for d, v in res_users.get(r["id"], {}).items() if d in centre]
+            rr = res_rect[r["id"]]
+            if ux:
+                sw = sum(w for _p, w in ux)
+                res_target[r["id"]] = (sum(p[0] * w for p, w in ux) / sw, sum(p[1] * w for p, w in ux) / sw)
+            else:
+                cr = cities[r["city"]].rect
+                res_target[r["id"]] = (cr.x + cr.w / 2, cr.z + cr.d / 2)
+            for d, v in res_users.get(r["id"], {}).items():
+                want("c-" + r["city"], "a:" + d, "r:" + r["id"], float(len(v)))
+                face(d, (rr.x + rr.w / 2, rr.z + rr.d / 2), 0.5 * len(v))
+        targets = {}
+        for d, pts in pull.items():
+            sw = sum(w for _x, _z, w in pts)
+            targets[d] = (sum(x * w for x, _z, w in pts) / sw, sum(z * w for _x, z, w in pts) / sw)
+        for a in areas_out:                       # no traffic: face the middle of the island
+            if a["depth"] == 0 and a["id"] not in targets:
+                cr = cities[a["cityId"][2:]].rect
+                cx, cz = cr.x + cr.w / 2, cr.z + cr.d / 2
+                ax, az = centre[a["id"]]
+                targets[a["id"]] = (cx, cz) if math.hypot(cx - ax, cz - az) > 1.0 else (ax, az - 1000.0)
+
+        # ---- road network, routes riding it, flows, import load (docs/contract.md, "Road network")
+        net = Network([c.id for c in cities.values()],
                       {a["id"]: (a["cityId"], a["parentId"], lay.areas[a["id"]].rect) for a in areas_out},
                       {b["id"]: (b["cityId"], b["areaId"], Rect(b["x"], b["z"], b["w"], b["d"])) for b in buildings},
-                      [(g["id"], g["cityId"], g["x"], g["z"]) for g in gates_out],
-                      _partners(routes_raw, roads, path_by_id, buildings))
-        idx = AreaIndex(areas_out, buildings)
+                      fields, targets,
+                      [BridgeIn(r.id, "c-" + r.city, ("c-" + r.to_city) if r.to_city else None, r.gates[0], geo[r.id])
+                       for r in recs.values() if r.gates],
+                      ferries,
+                      {c: [(a, b2, w) for (a, b2), w in sorted(dd.items())] for c, dd in demand.items()},
+                      plan_cache=cache.setdefault("plans", {}),
+                      resources=[(r["id"], "c-" + r["city"], res_rect[r["id"]], res_target[r["id"]]) for r in res_live])
         load_r: dict[int, int] = {}
         load_i: dict[int, int] = {}
         used: set[int] = set()
         routes, route_paths = [], []
+        bridge_routes: dict[str, int] = {}
+        calls_over: dict[tuple[str, str], dict[str, int]] = {}
         for r in routes_raw:
-            if r["gateId"] not in gate_by_id or r["fromBuildingId"] not in path_by_id or \
+            if r["gateId"] not in handler_at or r["fromBuildingId"] not in path_by_id or \
                     r["toBuildingId"] not in path_by_id:
                 continue
-            rp = net.path(("building", r["fromBuildingId"]), ("building", r["toBuildingId"]), via=r["gateId"])
+            brid = bridge_of_gate.get(r["gateId"])
+            rp = net.path(("building", r["fromBuildingId"]), ("building", r["toBuildingId"]), via=brid)
             if rp is None:
                 continue
             for sgm in set(rp.segs):
                 load_r[sgm] = load_r.get(sgm, 0) + 1
             used.update(rp.segs)
+            if brid is not None and net.bridge_seg.get(brid) in rp.segs:
+                bridge_routes[brid] = bridge_routes.get(brid, 0) + 1
+                co = calls_over.setdefault((bcity[r["fromBuildingId"]], bcity[r["toBuildingId"]]), {})
+                co[brid] = co.get(brid, 0) + 1
             route_paths.append(rp)
             routes.append({"id": r["id"], "fromBuildingId": r["fromBuildingId"], "gateId": r["gateId"],
                            "endpointId": r["endpointId"], "toBuildingId": r["toBuildingId"], "points": [],
@@ -721,83 +897,172 @@ class WorldBuilder:
             for sgm in set(sp.segs):
                 load_i[sgm] = load_i.get(sgm, 0) + st["count"]
             used.update(sp.segs)
-        with_traffic = {r["from"] for r in roads} | {r["to"] for r in roads} | \
-            {r["fromBuildingId"] for r in routes} | {r["toBuildingId"] for r in routes}
-        for b in buildings:                               # any street of a building starts on this path
-            if b["id"] in with_traffic:
-                top = idx.bchain(b["id"])[0]
-                up = net.path(("building", b["id"]), ("area", top))
-                if up is not None:
-                    used.update(up.segs)
-        flows, tangles = build_flows(idx, roads, routes, {cr.id: c.role for c in p.components
-                                                          if (cr := city_rects.get(c.name)) is not None})
+        for b in buildings:                               # every building is reachable: its path up to its district
+            top = idx.bchain(b["id"])[0]
+            up = net.path(("building", b["id"]), ("area", top))
+            if up is not None:
+                used.update(up.segs)
+        flows, tangles = build_flows(idx, roads, routes, {"c-" + n: c.role for n, c in cities.items()})
         flow_paths = []
         for f in flows:
-            fp_ = net.path(f.pop("_from"), f.pop("_to"))
-            flow_paths.append(fp_)
+            src, dst = f.pop("_from"), f.pop("_to")
+            if src[0] == "city":
+                segs, best = [], None
+                over = calls_over.get((src[1], dst[1]), {})
+                for brid in sorted(over, key=lambda x: (-over[x], x)):
+                    segs.append(net.bridge_seg[brid])
+                    best = best or brid
+                fp_ = net.ferry_path(src[1], dst[1]) if f["imports"] else None
+                if fp_ is not None:
+                    segs += fp_.segs
+                if best is not None:
+                    shown = Path([net.head_node[best], net.gate_node[best]], [net.bridge_seg[best]])
+                else:
+                    shown = fp_
+                flow_paths.append((shown, segs))
+                used.update(segs)
+                continue
+            fp_ = net.path(src, dst)
+            flow_paths.append((fp_, fp_.segs if fp_ is not None else []))
             if fp_ is not None:
                 used.update(fp_.segs)
+        link_paths: dict[tuple[str, str], Path | None] = {}
+        for r in res_live:
+            for d in sorted(res_users.get(r["id"], {})):
+                lp = net.path(("area", d), ("resource", r["id"]))
+                link_paths[(r["id"], d)] = lp
+                if lp is not None:
+                    used.update(lp.segs)
         used |= net.skeleton()
-        keep = set(net.entrance.values()) | set(net.gate.values()) | set(net.postern.values())
+        keep = set(net.entrance.values()) | set(net.gate_node.values()) | set(net.head_node.values()) | \
+            set(net.landing.values()) | set(net.resource.values())
         network, seg_of, _node_ids = net.emit(used, load_r, load_i, keep)
         for r, rp in zip(routes, route_paths):
-            r["points"] = net.polyline(rp)
+            r["points"] = net.points(rp, seg_of)
             r["segments"] = Network.seg_ids(rp, seg_of)
-        for f, fp_ in zip(flows, flow_paths):
-            if fp_ is not None:
-                f["points"] = net.polyline(fp_)
-                f["segments"] = Network.seg_ids(fp_, seg_of)
+        for f, (shown, segs) in zip(flows, flow_paths):
+            if shown is not None:
+                f["points"] = net.points(shown, seg_of)
+                f["segments"] = Network.seg_ids(Path([], segs), seg_of)
         smells += tangles
+
+        # ---- gates and bridges
+        gates_out, bridges_out = [], []
+        for gid, g in sorted(gate_groups.items(), key=lambda kv: (kv[1]["_city"], kv[1]["name"])):
+            pb = handler_at.get(gid)
+            if pb is None:
+                continue
+            brid = bridge_of_gate.get(gid)
+            if brid is not None:
+                rec, bg = recs[brid], geo[brid]
+                n = len(rec.gates)
+                k = rec.gates.index(gid)
+                bw = _bridge_width(bridge_routes.get(brid, 0))
+                gw = round(min(3.0, max(1.6, bw / n)), 2)
+                (ix, iz), (tx, tz) = bg.inland_gate, bg.tangent
+                off = (k - (n - 1) / 2) * gw
+                x, z = bg.gate[0] + ix * 2.0 + tx * off, bg.gate[1] + iz * 2.0 + tz * off
+                angle = math.atan2(-iz, -ix)
+            else:
+                x, z, angle, gw = pb.x + pb.w / 2, pb.z + pb.d / 2, 0.0, 2.0
+            g_eps = []
+            for e in sorted(g["endpoints"], key=lambda e: (e["path"], e["method"])):
+                g_eps.append({"id": e["id"], "method": e["method"], "path": e["path"], "function": e["function"],
+                              "line": e["line"], "request": e["request"], "response": e["response"],
+                              "callers": sorted(callers_by_ep.get(e["id"], set()))})
+            gates_out.append({"id": gid, "cityId": g["cityId"], "name": g["name"], "x": round(x, 2),
+                              "z": round(z, 2), "angle": round(angle, 4), "width": gw, "bridgeId": brid,
+                              "buildingId": g["buildingId"], "endpoints": g_eps})
+        for brid in sorted(recs, key=lambda b: (recs[b].city, recs[b].pos, b)):
+            rec, bg = recs[brid], geo[brid]
+            sid = seg_of.get(net.bridge_seg.get(brid, -1))
+            if not rec.gates or sid is None:
+                continue
+            bridges_out.append({"id": brid, "name": rec.name, "gateIds": list(rec.gates),
+                                "fromCityId": "c-" + rec.city, "toCityId": ("c-" + rec.to_city) if rec.to_city else None,
+                                "points": [[round(bg.gate[0], 2), round(bg.gate[1], 2)],
+                                           [round(bg.far[0], 2), round(bg.far[1], 2)]],
+                                "width": _bridge_width(bridge_routes.get(brid, 0)),
+                                "routes": bridge_routes.get(brid, 0), "segmentId": sid})
+
+        # ---- resources
+        resources_out = []
+        layer_kinds = {"controller", "page", "component", "layout"}
+        for r in res_live:
+            rr = res_rect[r["id"]]
+            ids = lambda paths: sorted(bid[x] for x in paths if x in lots)   # noqa: E731
+            readers, writers = set(r["readers"]), set(r["writers"])
+            links = []
+            for d in sorted(res_users.get(r["id"], {})):
+                users_d = res_users[r["id"]][d]
+                lp = link_paths.get((r["id"], d))
+                links.append({"areaId": d, "buildings": len(users_d),
+                              "reads": sum(1 for b_id in users_d if path_by_id[b_id] in readers),
+                              "writes": sum(1 for b_id in users_d if path_by_id[b_id] in writers),
+                              "points": net.points(lp, seg_of) if lp is not None else [],
+                              "segments": Network.seg_ids(lp, seg_of) if lp is not None else [],
+                              "flags": ["bypass"] if any(s.kinds.get(path_by_id[b_id]) in layer_kinds
+                                                         for b_id in users_d) else []})
+            resources_out.append({"id": r["id"], "cityId": "c-" + r["city"], "kind": r["kind"], "name": r["name"],
+                                  "tech": r["tech"], "x": round(rr.x, 2), "z": round(rr.z, 2), "w": rr.w, "d": rr.d,
+                                  "readers": ids(r["readers"]), "writers": ids(r["writers"]),
+                                  "users": ids(r["users"]), "shapes": r["shapes"],
+                                  "evidence": [{"buildingId": bid[p_], "line": ln, "what": what}
+                                               for p_, ln, what in r["evidence"] if p_ in lots],
+                                  "links": links})
 
         # ---- assemble
         cities_out = []
         for c in p.components:
-            cr = city_rects.get(c.name)
+            cr = cities.get(c.name)
             if cr is None:
                 continue
             cb = [b for b in buildings if b["cityId"] == cr.id]
             cities_out.append({"id": cr.id, "name": c.name, "role": c.role, "stack": c.stack,
                                "rect": cr.rect.as_dict(), "stats": {"buildings": len(cb),
                                                                    "nloc": sum(b["nloc"] for b in cb)}})
-        xs = [c["rect"]["x"] for c in cities_out] + [c["rect"]["x"] + c["rect"]["w"] for c in cities_out]
-        zs = [c["rect"]["z"] for c in cities_out] + [c["rect"]["z"] + c["rect"]["d"] for c in cities_out]
-        for g in gates_out:
-            xs.append(g["x"])
-            zs.append(g["z"])
-        for n in network["nodes"]:
-            xs.append(n["x"])
-            zs.append(n["z"])
+        islands = [{"id": "i-" + cid[2:], "cityId": cid, "outline": outlines[cid]}
+                   for cid in (c["id"] for c in cities_out) if cid in outlines]
+        xs = [pt[0] for i in islands for pt in i["outline"]] + [n["x"] for n in network["nodes"]]
+        zs = [pt[1] for i in islands for pt in i["outline"]] + [n["z"] for n in network["nodes"]]
         pad = 30.0
-        bounds = {"minX": min(xs, default=0) - pad, "minZ": min(zs, default=0) - pad,
-                  "maxX": max(xs, default=0) + pad, "maxZ": max(zs, default=0) + pad}
+        bounds = {"minX": round(min(xs, default=0) - pad, 2), "minZ": round(min(zs, default=0) - pad, 2),
+                  "maxX": round(max(xs, default=0) + pad, 2), "maxZ": round(max(zs, default=0) + pad, 2)}
+        run_out = max(RIVER_RUN_OUT, 0.25 * (bounds["maxX"] - bounds["minX"]))   # the river runs on past the land
+        terrain = {"islands": islands,
+                   "river": {"points": river.points(bounds["minX"] - run_out, bounds["maxX"] + run_out),
+                             "width": river.width},
+                   "bridges": bridges_out}
         shapes_out = []
-        for s in shapes:
-            ent = s["kind"] == "entity"
-            shapes_out.append({"id": s["id"], "name": s["name"], "kind": s["kind"], "file": s["file"],
-                               "line": s["line"], "fields": s["fields"],
-                               "writers": sorted(bid[x] for x in s["_w"] if x in placed) if ent else [],
-                               "readers": sorted(bid[x] for x in s["_r"] if x in placed) if ent else [],
-                               "users": sorted(bid[x] for x in users[s["id"]] if x in placed)})
-        all_funcs = [x for path in bfiles for x in (files[path].get("functions") or [])]
+        for sh in s.shapes:
+            ent = sh["kind"] == "entity"
+            shapes_out.append({"id": sh["id"], "name": sh["name"], "kind": sh["kind"], "file": sh["file"],
+                               "line": sh["line"], "fields": sh["fields"],
+                               "writers": sorted(bid[x] for x in sh["_w"] if x in placed) if ent else [],
+                               "readers": sorted(bid[x] for x in sh["_r"] if x in placed) if ent else [],
+                               "users": sorted(bid[x] for x in s.users[sh["id"]] if x in placed)})
+        all_funcs = [x for path in s.bfiles for x in (files[path].get("functions") or [])]
         world = {
             "project": {"key": p.key, "name": p.name, "ref": p.ref, "sha": sc.sha,
                         "scannedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(sc.scanned_at))},
             "bounds": bounds, "cities": cities_out, "areas": areas_out, "buildings": buildings,
             "gates": gates_out, "shapes": shapes_out, "roads": roads, "routes": routes, "smells": smells,
-            "network": network, "flows": flows,
+            "network": network, "flows": flows, "terrain": terrain, "resources": resources_out,
             "stats": {"files": len(buildings), "nloc": sum(b["nloc"] for b in buildings), "functions": len(all_funcs),
                       "endpoints": sum(len(g["endpoints"]) for g in gates_out), "shapes": len(shapes_out),
-                      "entities": sum(1 for s in shapes_out if s["kind"] == "entity"),
+                      "entities": sum(1 for x in shapes_out if x["kind"] == "entity"),
                       "routes": len(routes), "overCc": sum(1 for x in all_funcs if x["cc"] > CC_LIMIT)},
         }
         raw = json.dumps(world, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         by_file: dict[str, list[str]] = {}
-        for s in shapes:
-            by_file.setdefault(s["file"], []).append(s["id"])
+        for sh in s.shapes:
+            by_file.setdefault(sh["file"], []).append(sh["id"])
         return BuiltWorld(world, details, raw, gzip.compress(raw, 6), path_by_id, {v: k for k, v in path_by_id.items()},
                           smells, gates_out, shapes_by_file={k: sorted(v) for k, v in by_file.items()},
-                          data_only=set(data_only), city_of_file={x: "c-" + c for x, c in city_of.items()},
-                          rebuilt=lay.rebuilt, net=net, seg_of=seg_of, index=idx, roads=roads)
+                          data_only=set(s.data_only), city_of_file={x: "c-" + c for x, c in city_of.items()},
+                          rebuilt=lay.rebuilt, net=net, seg_of=seg_of, index=idx, roads=roads, layout=lay,
+                          comp_paths={"c-" + c.name: c.path for c in p.components}, kinds=dict(s.kinds),
+                          stamp=hashlib.sha1(raw).hexdigest()[:12])
 
     # ---------------------------------------------------------------------------------------------------- shapes
     def _shapes(self, files) -> tuple[list[dict], dict[str, dict[str, dict]]]:
@@ -1256,47 +1521,44 @@ def _best_endpoint(segs, method, endpoints, api_prefix):
     return best
 
 
-def _city_order(cities_files: list, weight: dict[frozenset, int]) -> list:
-    """Order in which new cities are placed along the corridor: the busiest city first, then each time the city
-    with most traffic (calls and imports) to the last placed one; cities without traffic keep config order."""
-    names = [c[0] for c in cities_files]
-    total = {n: sum(w for k, w in weight.items() if n in k) for n in names}
-    order = []
-    rest = [n for n in names if total[n] > 0]
-    if rest:
-        order.append(max(rest, key=lambda n: (total[n], -names.index(n))))
-        rest.remove(order[0])
-        while rest:
-            last = order[-1]
-            nxt = max(rest, key=lambda n: (weight.get(frozenset((n, last)), 0), total[n], -names.index(n)))
-            order.append(nxt)
-            rest.remove(nxt)
-    order += [n for n in names if n not in order]
-    by = {c[0]: c for c in cities_files}
-    return [by[n] for n in order]
+def _bridge_width(routes: int) -> float:
+    """Bridge width from its traffic: 3 for an unused one, growing with the log of the calls, at most 8."""
+    return round(min(8.0, 3.0 + math.log1p(routes)), 2)
 
 
-def _partners(routes_raw, roads, path_by_id, buildings) -> dict[str, set[str]]:
-    """City id -> the cities it exchanges endpoint calls or imports with."""
-    city = {b["id"]: b["cityId"] for b in buildings}
-    out: dict[str, set[str]] = {}
-    pairs = [(r["fromBuildingId"], r["toBuildingId"]) for r in routes_raw] + [(r["from"], r["to"]) for r in roads]
-    for u, v in pairs:
-        cu, cv = city.get(u), city.get(v)
-        if cu and cv and cu != cv:
-            out.setdefault(cu, set()).add(cv)
-            out.setdefault(cv, set()).add(cu)
-    return out
+def _landings(oa, ob, fa, fb, inland: float = 5.0):
+    """Ferry landings of two islands: the nearest pair of coast points, each moved `inland` onto its island."""
+    best = None
+    for i, (ax, az) in enumerate(oa):
+        for (bx, bz) in ob:
+            d = (ax - bx) ** 2 + (az - bz) ** 2
+            if best is None or d < best[0]:
+                best = (d, (ax, az), (bx, bz))
+    if best is None:
+        return None
+    (ax, az), (bx, bz) = best[1], best[2]
+    ln = math.hypot(bx - ax, bz - az) or 1.0
+    ux, uz = (bx - ax) / ln, (bz - az) / ln
+    out = []
+    for (px, pz), (dx, dz), fl in (((ax, az), (-ux, -uz), fa), ((bx, bz), (ux, uz), fb)):
+        step = inland
+        while step < 4 * inland and fl.coast(px + dx * step, pz + dz * step) > -inland:
+            step += 1.0
+        out.append((round(px + dx * step, 3), round(pz + dz * step, 3)))
+    return out[0], out[1]
 
 
 # ---------------------------------------------------------------------------------------------------------- service
 class WorldService:
-    """Scans and worlds cached in memory per (project, sha)."""
+    """Scans and worlds cached in memory per (project, sha); a manual move re-plans the geography from the cached
+    semantic part (coast fields and avenue plans of untouched islands come from the per-project cache)."""
 
     def __init__(self, store: Store):
         self.store = store
         self.store.cache_prune(analysis.ANALYZER_VERSIONS)
         self._cache: dict[str, tuple[str, BuiltWorld, Scan]] = {}
+        self._sem: dict[str, tuple[str, WorldBuilder, SimpleNamespace]] = {}
+        self._geo: dict[str, dict] = {}
         self._locks: dict[str, threading.Lock] = {}
         self._glock = threading.Lock()
 
@@ -1312,7 +1574,21 @@ class WorldService:
             if cur and cur[0] == sha and not force:
                 return cur[1], cur[2], False
             sc = scan(project, self.store, git, sha)
-            built = WorldBuilder(sc, self.store).build()
+            wb = WorldBuilder(sc, self.store)
+            sem = wb.semantic()
+            built = wb.geography(sem, self._geo.setdefault(project.key, {}))
             changed = cur is None or cur[0] != sha
             self._cache[project.key] = (sha, built, sc)
+            self._sem[project.key] = (sha, wb, sem)
             return built, sc, changed
+
+    def move(self, project: Project, area_id: str, x: float, z: float) -> dict:
+        """Move an area by hand (Layout.move) and re-plan the world; `{area, previous}`. Raises layout.MoveError."""
+        self.get(project)
+        with self._lock(project.key):
+            sha, wb, sem = self._sem[project.key]
+            area, prev = Layout(self.store, project.key).move(area_id, x, z)
+            built = wb.geography(sem, self._geo.setdefault(project.key, {}))
+            self._cache[project.key] = (sha, built, wb.scan)
+        out = next(a for a in built.world["areas"] if a["id"] == area.id)
+        return {"area": out, "previous": {"x": round(prev[0], 2), "z": round(prev[1], 2)}}

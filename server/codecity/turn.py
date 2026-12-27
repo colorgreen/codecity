@@ -6,6 +6,7 @@ import threading
 
 from . import scenarios
 from .insights import InsightsService
+from .sites import plan_sites
 from .gitrepo import Change, GitError, GitRepo
 from .world import BuiltWorld, is_test_path
 
@@ -114,6 +115,7 @@ class TurnService:
             pr.update(headSha=s["pr"].get("headSha"), baseRef=s["pr"].get("baseRef"))
             review = None
             steps = self._scenario_steps(s, built, project)
+            plan_sites(steps, built, project)
             events = [self._scenario_event(e, built) for e in s["events"]]
             # a hypothetical PR has exactly the events its author wrote: no smell events are mixed in
             agent = None
@@ -130,6 +132,7 @@ class TurnService:
             review = {k: rv[k] for k in ("id", "createdAt", "verdict", "summary", "headSha")} if rv else None
             changes = self._friday_changes(project, git, sc.sha, raw)
             steps = build_steps(changes, built, project)
+            plan_sites(steps, built, project)
             events = []
             if rv:
                 for i, f in enumerate(rv["findings"]):
@@ -243,7 +246,9 @@ class TurnService:
                 for c in st.get("changes") or []:
                     path = c.get("path") or ""
                     changes.append({"path": path, "buildingId": c.get("buildingId") or built.by_path.get(path),
-                                    "status": c.get("status") or "modified", "additions": c.get("additions"),
+                                    "status": c.get("status") or "modified",
+                                    "from": c.get("from") if isinstance(c.get("from"), str) else None,
+                                    "additions": c.get("additions"),
                                     "deletions": c.get("deletions"),
                                     "shapeIds": list(built.shapes_by_file.get(path, []))})
                 steps.append({"index": i, "title": st.get("title") or f"Etap {i + 1}",
@@ -251,7 +256,8 @@ class TurnService:
             return steps
         raw = s["pr"].get("changes")
         if isinstance(raw, list) and raw:
-            changes = [Change(c.get("path", ""), c.get("status") or "modified", c.get("additions"), c.get("deletions"))
+            changes = [Change(c.get("path", ""), c.get("status") or "modified", c.get("additions"), c.get("deletions"),
+                              c.get("from") if isinstance(c.get("from"), str) else None)
                        for c in raw if isinstance(c, dict) and c.get("path")]
         else:
             paths = list(dict.fromkeys(e.get("file") for e in s["events"] if e.get("file")))
@@ -357,7 +363,7 @@ def build_steps(changes: list[Change], built: BuiltWorld, project) -> list[dict]
     groups: dict[str, list[dict]] = {}
     for c in changes:
         groups.setdefault(layer_of(c.path, built, project), []).append(
-            {"path": c.path, "buildingId": built.by_path.get(c.path), "status": c.status,
+            {"path": c.path, "buildingId": built.by_path.get(c.path), "status": c.status, "from": c.old_path,
              "additions": c.additions, "deletions": c.deletions,
              "shapeIds": list(built.shapes_by_file.get(c.path, []))})
     steps = []

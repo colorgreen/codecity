@@ -62,7 +62,9 @@ model itself (a new layout version) rebuilds the geography once, including manua
   14), gates are merged into one bridge per common path prefix so the bank stays readable, and the bridge lists its
   gates. Bridges are spread along the bank in the order of their handler buildings, do not cross each other and are
   roughly perpendicular to the river; their width follows their traffic. A gate that no frontend file calls gets a
-  short **pier** on its own bank (a bridge with `toCityId: null`): an API nobody on the map uses.
+  short **pier** on its own bank (a bridge with `toCityId: null`): an API nobody on the map uses. A gate has one
+  bridge, to the island that calls it most; calls from other islands (and gates of a backend that is not at the
+  river: `bridgeId: null`, the house stands at its handler) cross the water as a `ferry`.
 - **Gates** are the toll houses at the backend end of their bridge (several stand side by side on a merged bridge);
   `gate.x, gate.z` is the house, `gate.angle` the direction it faces (towards the bridge), in radians from +X towards +Z.
 - **Imports across islands** are not bridges. Such a flow (`cross-city`) crosses the water as a `ferry` segment.
@@ -84,7 +86,8 @@ integration; nothing is invented and nothing is configured by hand.
 
 One resource per (island, kind, system): the backend's database is one mine however many files use it; every outside
 system is its own harbour. A frontend calling its own backend is a bridge, never a resource. A resource stands on the
-island that uses it, on the side away from the river, in a clearing outside the estates (a harbour on the coast), with
+island that uses it, on the side away from the river, in a clearing outside the estates (harbours too, in the same row
+near that far coast), with
 the usual minimum distances; its position is persisted like a building's. It is a node of the road network (`resource`)
 joined to the avenues, and it has one **link** per top-level area that uses it, routed on the network like a flow, so
 the map shows who digs in the mine. A link is flagged `bypass` when a building of the API or UI layer (`controller`,
@@ -183,7 +186,7 @@ Resource  {id, cityId, kind: "database"|"files"|"cache"|"queue"|"mail"|"external
            evidence: [{buildingId, line: int|null, what}],   // at most 40, e.g. "session.commit()", "httpx → api.github.com"
            links: [{areaId, buildings: int, reads: int, writes: int,     // one per top-level area using it
                     points: [[x, z], ...], segments: [segmentId], flags: ["bypass"]}]}
-Island    {id, cityId, outline: [[x, z], ...]}   // closed, smooth, counter-clockwise seen from above, at most 240 points
+Island    {id, cityId, outline: [[x, z], ...]}   // closed, smooth, counter-clockwise seen from above (negative shoelace sum in x, z), at most 240 points
 River     {points: [[x, z], ...], width}         // smooth centreline through the whole land, upstream first
 Bridge    {id, name, gateIds: [gateId], fromCityId, toCityId: id|null,   // from = the backend island; toCityId null = pier
            points: [[x, z], ...], width, routes: int,                   // from the backend bridgehead to the far end
@@ -199,7 +202,7 @@ Building  {id, cityId, areaId, path, name,                        // areaId = th
            nloc, functions, maxCc, churn,    // churn = commits touching the file in the last 60 days before ref
            hasTests: bool|null, flags: ["overCc"|"big"|"cycle"|"layer"],
            shared: bool, usedBy: [areaId]}   // usedBy = other areas (deepest) whose buildings import it; shared = 2+
-Gate      {id, cityId, name, x, z, angle, width, bridgeId, buildingId,          // buildingId = file with the handlers
+Gate      {id, cityId, name, x, z, angle, width, bridgeId: id|null, buildingId,  // buildingId = file with the handlers
            endpoints: [{id, method, path, function, line, request: shapeId|null, response: shapeId|null,
                        callers: [buildingId]}]}   // buildings (frontend files) calling this endpoint; count = length
 Shape     {id, name, kind: "entity"|"schema"|"type", file, line,   // a data shape; it has no building
@@ -209,7 +212,7 @@ Shape     {id, name, kind: "entity"|"schema"|"type", file, line,   // a data sha
 Road      {id, from: buildingId, to: buildingId, scope: "area"|"city"|"cross-city",   // an import
            cargo: [shapeId]}                                       // shapes referenced by both ends (may be empty)
 Node      {id, x, z, kind: "junction"|"gate"|"bridgehead"|"entrance"|"door"|"resource", cityId: id|null,
-           refId: id|null}                   // gateId, bridgeId (bridgehead: the far end of a bridge), areaId (entrance), buildingId (door) or resourceId
+           refId: id|null}                   // gateId (gate: the first gate of its bridge), bridgeId (bridgehead: the far end of a bridge), areaId (entrance), buildingId (door) or resourceId
 Segment   {id, a: nodeId, b: nodeId, level: "bridge"|"ferry"|"avenue"|"lane"|"drive", cityId: id|null,
            points: [[x, z], ...],            // from node a to node b, smoothed; two points when straight
            routes: int, imports: int}        // load: endpoint calls and imports routed over this segment
@@ -315,7 +318,8 @@ Changes on the map. Every change of a turn is shown in one colour, with a shape 
 `modified` blue, `added` green, `deleted` red, `renamed` yellow (also a file moved to another directory). A changed
 file that has a building at the scanned ref is coloured there (`buildingId`). A file with no building at the ref (a
 file a not yet merged PR adds, or one a merged PR deleted) gets a `site`: a provisional free lot in its directory's
-area (the nearest existing ancestor area when the directory is new), with the kind and size class estimated from its
+area (the nearest existing ancestor area when the directory is new or has no area; when that area and its ancestors
+are full, the green next to its district), with the kind and size class estimated from its
 path and line counts; the client draws a ghost building there. Sites of one turn do not overlap each other or existing
 buildings and are stable for the same turn; they are never persisted and never move anything. A `renamed` change
 points at the building that exists (old or new path) and, when the other path lies in a different area, carries a
