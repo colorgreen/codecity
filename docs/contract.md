@@ -372,14 +372,20 @@ imports gone, tests green). The fields match what the framework accepts for a ne
 
 ```
 Chronicle {weeks: [{start: date, prs: int, costUsd, fixups, failedWork,
-                    areas: [{areaId, files: int, prs: int, outcome: "clean"|"rework"|"trouble"}],
+                    outcomes: {clean: int, rework: int, trouble: int},          // PRs of the week by outcome, sums to prs
+                    areas: [{areaId, files: int, prs: int, outcome: "clean"|"rework"|"trouble",
+                             outcomes: {clean, rework, trouble}}],              // same, for the PRs touching the area
                     buildingIds: [id],                       // touched that week, at most 150
                     top: [{prId, number, title, costUsd, fixups, outcome}]}]}   // at most 5 per week, costliest first
 ```
 
 `outcome` of a PR: `trouble` = the last review before the merge said hold, 2 or more failed work items, or a file had to
-be given back; `rework` = 2 or more fixups or exactly 1 failed work item; else `clean`. An area takes the worst outcome
-of its PRs that week, where a given-back file counts for an area only when the file lies in that area.
+be given back; `rework` = 2 or more fixups or exactly 1 failed work item; else `clean`. The `outcome` of an area is
+proportional to its PRs that week (`outcomes` of the area): `trouble` when trouble PRs >= 2, or trouble >= 1 and the area had
+at most 2 PRs; `rework` when not trouble and rework + trouble >= 1; else `clean`. A PR counts as `trouble` for an area only
+when a given-back file lies in that area, or the PR is trouble for a PR-wide reason (hold, 2 or more failed work items) and
+the area is the PR's main area (most of the PR's files; ties: all tied areas); for its other areas such a PR counts as
+`rework`. Week `outcomes` stay per PR.
 
 ### How the agent worked (observations in a turn)
 

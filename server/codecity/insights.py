@@ -1052,15 +1052,30 @@ def _draft(cx: Ctx, area_id: str, insights_by_area: dict) -> dict:
 
 
 # ------------------------------------------------------------------------------------------------------- chronicle
+def _area_outcome(o: dict) -> str:
+    """Proportional: trouble from 2 trouble PRs, or 1 trouble PR among at most 2; rework when any rework/trouble."""
+    prs = o["clean"] + o["rework"] + o["trouble"]
+    if o["trouble"] >= 2 or (o["trouble"] >= 1 and prs <= 2):
+        return "trouble"
+    return "rework" if o["rework"] + o["trouble"] >= 1 else "clean"
+
+
+def _pr_area_outcome(i: dict, given_back_here: bool, main_area: bool) -> str:
+    """A PR's outcome as one of its areas sees it: PR-wide trouble is trouble only in the main area(s), else rework."""
+    if given_back_here:
+        return "trouble"
+    oc = _outcome(i, False)
+    return "rework" if oc == "trouble" and not main_area else oc
+
+
 def _chronicle(cx: Ctx, weeks: int) -> dict:
     pr_info = _pr_info(cx)
     now = datetime.fromtimestamp(cx.now, timezone.utc)
     monday = (now - timedelta(days=now.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
     starts = [monday - timedelta(weeks=weeks - 1 - k) for k in range(weeks)]
     first = starts[0].timestamp()
-    out = [{"start": s.date().isoformat(), "prs": 0, "costUsd": 0.0, "fixups": 0, "failedWork": 0, "_areas": {},
-            "_b": [], "_top": []} for s in starts]
-    rank = {"clean": 0, "rework": 1, "trouble": 2}
+    out = [{"start": s.date().isoformat(), "prs": 0, "costUsd": 0.0, "fixups": 0, "failedWork": 0,
+            "outcomes": {"clean": 0, "rework": 0, "trouble": 0}, "_areas": {}, "_b": [], "_top": []} for s in starts]
     for n, i in pr_info.items():
         t = _ts(i["closedAt"])
         if i["state"] != "MERGED" or t is None or t < first:
@@ -1068,17 +1083,18 @@ def _chronicle(cx: Ctx, weeks: int) -> dict:
         wk = out[min(weeks - 1, int((t - first) // (7 * 86400)))]
         oc = _outcome(i)
         wk["prs"] += 1
+        wk["outcomes"][oc] += 1
         wk["costUsd"] += i["cost"]
         wk["fixups"] += i["fixups"]
         wk["failedWork"] += i["failedWork"]
         back_in = {cx.estate_of_file(f) for f in i["reverted"]}
+        top_files = max(i["estateFiles"].values(), default=0)
         for e, c in i["estateFiles"].items():
-            a = wk["_areas"].setdefault(e, {"areaId": e, "files": 0, "prs": 0, "outcome": "clean"})
+            a = wk["_areas"].setdefault(e, {"areaId": e, "files": 0, "prs": 0, "outcome": "clean",
+                                                  "outcomes": {"clean": 0, "rework": 0, "trouble": 0}})
             a["files"] += c
             a["prs"] += 1
-            aoc = _outcome(i, e in back_in)
-            if rank[aoc] > rank[a["outcome"]]:
-                a["outcome"] = aoc
+            a["outcomes"][_pr_area_outcome(i, e in back_in, c >= top_files)] += 1
         for f in sorted(i["fileSet"]):
             b = cx.built.by_path.get(f)
             if b and b not in wk["_b"]:
@@ -1087,6 +1103,8 @@ def _chronicle(cx: Ctx, weeks: int) -> dict:
                            "fixups": i["fixups"], "outcome": oc})
     for wk in out:
         wk["costUsd"] = round(wk["costUsd"], 2)
+        for a in wk["_areas"].values():
+            a["outcome"] = _area_outcome(a["outcomes"])
         wk["areas"] = sorted(wk.pop("_areas").values(), key=lambda a: (-a["files"], a["areaId"]))
         wk["buildingIds"] = wk.pop("_b")[:CHRONICLE_BUILDINGS]
         wk["top"] = sorted(wk.pop("_top"), key=lambda p: (-p["costUsd"], p["number"]))[:CHRONICLE_TOP]

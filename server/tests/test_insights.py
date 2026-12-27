@@ -430,6 +430,33 @@ class InsightsTest(unittest.TestCase):
         self.assertEqual({a["areaId"]: a["outcome"] for a in wk21["areas"]}[self.area["frontend/src/features"]],
                          "trouble")
         self.assertTrue(all(len(w["buildingIds"]) <= 150 for w in weeks))
+        for w in weeks:
+            self.assertEqual(sum(w["outcomes"].values()), w["prs"])
+            for a in w["areas"]:
+                self.assertEqual(sum(a["outcomes"].values()), a["prs"])
+        self.assertEqual(sum(w["outcomes"]["trouble"] for w in weeks), 3)
+        self.assertEqual(sum(w["outcomes"]["rework"] for w in weeks), 1)
+        self.assertEqual(sum(w["outcomes"]["clean"] for w in weeks), 1)
+
+    def test_pr_area_outcome(self):
+        f = ins_mod._pr_area_outcome
+        hold = {"failedWork": 0, "reverted": set(), "hold": True, "fixups": 0}
+        self.assertEqual(f(hold, False, True), "trouble")
+        self.assertEqual(f(hold, False, False), "rework")
+        self.assertEqual(f(hold, True, False), "trouble")       # a given-back file lies in this area
+        self.assertEqual(f({**hold, "hold": False, "failedWork": 2}, False, False), "rework")
+        self.assertEqual(f({**hold, "hold": False, "fixups": 2}, False, False), "rework")
+        self.assertEqual(f({**hold, "hold": False}, False, False), "clean")
+
+    def test_area_outcome_proportional(self):
+        f = ins_mod._area_outcome
+        self.assertEqual(f({"clean": 0, "rework": 0, "trouble": 1}), "trouble")
+        self.assertEqual(f({"clean": 1, "rework": 0, "trouble": 1}), "trouble")
+        self.assertEqual(f({"clean": 2, "rework": 0, "trouble": 1}), "rework")
+        self.assertEqual(f({"clean": 0, "rework": 0, "trouble": 2}), "trouble")
+        self.assertEqual(f({"clean": 5, "rework": 0, "trouble": 1}), "rework")
+        self.assertEqual(f({"clean": 3, "rework": 1, "trouble": 0}), "rework")
+        self.assertEqual(f({"clean": 3, "rework": 0, "trouble": 0}), "clean")
 
     def test_rework_outcome(self):
         self.assertEqual(ins_mod._outcome({"failedWork": 0, "reverted": set(), "hold": False, "fixups": 2}), "rework")
