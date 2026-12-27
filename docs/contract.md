@@ -19,6 +19,7 @@ repositories through read-only git commands and reads Friday's SQLite database r
 | file used from two or more estates | a shared building: still exactly one building, standing in the central quarter of its city, with spokes to every estate that uses it |
 | inside of a file (props, exports, functions, usages) | the prefab view, entered from the bottom bar of the selected building |
 | import between files | a street (shown on demand), carrying the data shapes both ends use |
+| external resource the code integrates with (database, file system, cache, queue, mail, an outside system such as a payment or tax API, a model, a CLI tool) | a resource site on the island that uses it: a mine for a database, a quarry for the file system, a harbour with a ship for an outside system; tracks lead from it to the estates that use it |
 | pull request | a construction site: changed buildings are coloured by what happens to them (blue = modified, green = new, red = removed, yellow = renamed or moved) |
 | review finding, code smell, architecture violation | a clickable notification bubble above the building |
 
@@ -65,6 +66,29 @@ model itself (a new layout version) rebuilds the geography once, including manua
 - **Gates** are the toll houses at the backend end of their bridge (several stand side by side on a merged bridge);
   `gate.x, gate.z` is the house, `gate.angle` the direction it faces (towards the bridge), in radians from +X towards +Z.
 - **Imports across islands** are not bridges. Such a flow (`cross-city`) crosses the water as a `ferry` segment.
+
+### Resources (mines, quarries, harbours)
+
+A project's map shows where its raw materials come from. A **resource** exists only when the code shows the
+integration; nothing is invented and nothing is configured by hand.
+
+| kind | what it is | detected from (heuristic) | on the map (Polish name) |
+|---|---|---|---|
+| `database` | a database the component reads or writes | database libraries and sessions (SQLAlchemy, sqlite3, psycopg, asyncpg, Django ORM, Prisma, pg, ...), entities with readers/writers | kopalnia: a mine; its ore is the entities |
+| `files` | the file system used as data storage | writes and reads of data files (`open` with a path that is data, `Path.write_text`, `shutil`, `fs.*`), not imports or reading its own config once | kamieniołom: a quarry |
+| `cache` | cache or key-value store | redis, memcached and similar clients | lodownia: an ice house |
+| `queue` | message queue or broker | celery, rq, kafka, rabbit, SQS clients | poczta: a post station |
+| `mail` | outgoing mail or messages to people | smtplib, mail SDKs, chat bots (Telegram, Slack) | gołębnik: a dovecote |
+| `external` | an outside system, one resource per system | HTTP clients with a recognisable host or base URL, SDKs (payment, tax, cloud, model APIs), CLI tools run as a subprocess (`git`, `gh`, a model CLI) | przystań: a harbour with a ship, named after the system |
+| `storage` | browser-side persistence in a frontend | `localStorage`, `sessionStorage`, IndexedDB | spiżarnia: a pantry |
+
+One resource per (island, kind, system): the backend's database is one mine however many files use it; every outside
+system is its own harbour. A frontend calling its own backend is a bridge, never a resource. A resource stands on the
+island that uses it, on the side away from the river, in a clearing outside the estates (a harbour on the coast), with
+the usual minimum distances; its position is persisted like a building's. It is a node of the road network (`resource`)
+joined to the avenues, and it has one **link** per top-level area that uses it, routed on the network like a flow, so
+the map shows who digs in the mine. A link is flagged `bypass` when a building of the API or UI layer (`controller`,
+`page`, `component`, `layout`) uses the resource directly instead of going through logic or a repository.
 
 ### Areas and spacing
 
@@ -147,9 +171,18 @@ World {
   shapes:    [Shape], roads: [Road], routes: [Route], smells: [Smell],
   network:   {nodes: [Node], segments: [Segment]}, flows: [Flow],
   terrain:   {islands: [Island], river: River, bridges: [Bridge]},
+  resources: [Resource],
   stats: {files, nloc, functions, endpoints, shapes, entities, routes, overCc}
 }
 City      {id, name, role: "backend"|"frontend"|"infra"|"other", stack, rect, stats: {buildings, nloc}}   // rect = bounding box of the built-up ground
+Resource  {id, cityId, kind: "database"|"files"|"cache"|"queue"|"mail"|"external"|"storage",
+           name, tech: string|null,          // name shown on the map ("Baza danych", "GitHub"); tech = library or host
+           x, z, w, d,                       // footprint, minimum corner
+           readers: [buildingId], writers: [buildingId], users: [buildingId],   // users = everyone, also when the direction is unknown
+           shapes: [shapeId],                // database: the entities kept in it
+           evidence: [{buildingId, line: int|null, what}],   // at most 40, e.g. "session.commit()", "httpx → api.github.com"
+           links: [{areaId, buildings: int, reads: int, writes: int,     // one per top-level area using it
+                    points: [[x, z], ...], segments: [segmentId], flags: ["bypass"]}]}
 Island    {id, cityId, outline: [[x, z], ...]}   // closed, smooth, counter-clockwise seen from above, at most 240 points
 River     {points: [[x, z], ...], width}         // smooth centreline through the whole land, upstream first
 Bridge    {id, name, gateIds: [gateId], fromCityId, toCityId: id|null,   // from = the backend island; toCityId null = pier
@@ -175,8 +208,8 @@ Shape     {id, name, kind: "entity"|"schema"|"type", file, line,   // a data sha
            users: [buildingId]}                                    // every building that references the shape
 Road      {id, from: buildingId, to: buildingId, scope: "area"|"city"|"cross-city",   // an import
            cargo: [shapeId]}                                       // shapes referenced by both ends (may be empty)
-Node      {id, x, z, kind: "junction"|"gate"|"bridgehead"|"entrance"|"door", cityId: id|null,
-           refId: id|null}                   // gateId, bridgeId (bridgehead: the far end of a bridge), areaId (entrance) or buildingId (door)
+Node      {id, x, z, kind: "junction"|"gate"|"bridgehead"|"entrance"|"door"|"resource", cityId: id|null,
+           refId: id|null}                   // gateId, bridgeId (bridgehead: the far end of a bridge), areaId (entrance), buildingId (door) or resourceId
 Segment   {id, a: nodeId, b: nodeId, level: "bridge"|"ferry"|"avenue"|"lane"|"drive", cityId: id|null,
            points: [[x, z], ...],            // from node a to node b, smoothed; two points when straight
            routes: int, imports: int}        // load: endpoint calls and imports routed over this segment
