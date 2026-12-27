@@ -1,21 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import type { NetNode, Segment, SegmentLevel } from '../src/types';
-import { LEVEL_W, NetIndex, minorOpacity, pixelsPerMetre, quadsOverlap, roadQuads, segmentWidth } from '../src/logic/network';
+import { LEVEL_W, NetIndex, minorOpacity, pixelsPerMetre, roadTris, segmentWidth, type XZ } from '../src/logic/network';
 import { Latest } from '../src/logic/latest';
 import { normalizeFlow, normalizeNetwork, normalizeStreets, normalizeWorld } from '../src/data/normalize';
 import type { World } from '../src/types';
 
 const node = (id: string, x: number, z: number): NetNode => ({ id, x, z, kind: 'junction', cityId: 'c', refId: null });
-const seg = (id: string, a: string, b: string, level: SegmentLevel = 'avenue'): Segment => ({ id, a, b, level, cityId: 'c', routes: 0, imports: 0 });
-const map = (ns: NetNode[]) => new Map(ns.map((n) => [n.id, n]));
-const area = (q: { pts: [number, number][] }) => {
-  const xs = q.pts.map((p) => p[0]), zs = q.pts.map((p) => p[1]);
-  return (Math.max(...xs) - Math.min(...xs)) * (Math.max(...zs) - Math.min(...zs));
-};
+const seg = (id: string, a: string, b: string, level: SegmentLevel = 'avenue'): Segment => ({ id, a, b, level, cityId: 'c', routes: 0, imports: 0, points: [] });
 
 describe('segmentWidth', () => {
   it('starts at the base width, grows with the load and stops at the maximum', () => {
-    for (const l of ['highway', 'avenue', 'lane', 'drive'] as SegmentLevel[]) {
+    for (const l of ['bridge', 'ferry', 'avenue', 'lane', 'drive'] as SegmentLevel[]) {
       expect(segmentWidth(l, 0)).toBeCloseTo(LEVEL_W[l][0]);
       expect(segmentWidth(l, 10)).toBeGreaterThan(segmentWidth(l, 1));
       expect(segmentWidth(l, 1e9)).toBeCloseTo(LEVEL_W[l][1]);
@@ -24,44 +19,34 @@ describe('segmentWidth', () => {
   });
 });
 
-describe('roadQuads joints', () => {
-  // a cross: centre c, arms n/s (vertical, lane) and w/e (horizontal, avenue)
-  const ns = [node('c', 0, 0), node('n', 0, -10), node('s', 0, 10), node('w', -10, 0), node('e', 10, 0)];
+describe('roadTris joints', () => {
+  const ns = [node('c', 0, 0), node('n', 0, -10), node('w', -10, 0), node('e', 10, 0)];
   const width = (s: Segment) => LEVEL_W[s.level][0];
+  const ix = (segs: Segment[]) => new NetIndex({ nodes: ns, segments: segs });
 
-  it('a crossing gets one pad sized by the crossing roads, arms trimmed to it, no overlaps', () => {
-    const segs = [seg('cn', 'c', 'n', 'lane'), seg('cs', 'c', 's', 'lane'), seg('cw', 'c', 'w'), seg('ce', 'c', 'e')];
-    const q = roadQuads(segs, map(ns), width);
-    const pad = q.find((x) => x.node === 'c')!;
-    expect(pad).toBeTruthy();
-    expect(pad.level).toBe('avenue');
-    const xs = pad.pts.map((p) => p[0]), zs = pad.pts.map((p) => p[1]);
-    expect(Math.max(...xs) - Math.min(...xs)).toBeCloseTo(LEVEL_W.lane[0]); // x extent from the vertical roads
-    expect(Math.max(...zs) - Math.min(...zs)).toBeCloseTo(LEVEL_W.avenue[0]); // z extent from the horizontal ones
-    for (let i = 0; i < q.length; i++) for (let j = i + 1; j < q.length; j++) expect(quadsOverlap(q[i], q[j])).toBe(false);
-    // no gaps: arms plus the pad cover exactly the union of the full ribbons minus their overlap
-    const total = q.reduce((s, x) => s + area(x), 0);
-    const full = 20 * LEVEL_W.lane[0] + 20 * LEVEL_W.avenue[0] - LEVEL_W.lane[0] * LEVEL_W.avenue[0];
-    expect(total).toBeCloseTo(full);
+  it('every segment is a ribbon along its points; nodes where two or more meet get a round joint', () => {
+    const segs = [seg('cn', 'c', 'n', 'lane'), seg('cw', 'c', 'w'), seg('ce', 'c', 'e')];
+    const one = roadTris([segs[2]], ix([segs[2]]), width);
+    expect(one).toHaveLength(6);
+    const all = roadTris(segs, ix(segs), width);
+    // three ribbons (2 triangles each) and one joint disc at c
+    expect(all.length).toBeGreaterThan(18);
+    const disc = all.slice(18);
+    for (const p of disc) expect(Math.hypot(p[0], p[1])).toBeLessThanOrEqual(LEVEL_W.avenue[0] / 2 + 1e-6);
   });
 
-  it('corners and tees have a pad and no overlaps', () => {
-    for (const segs of [[seg('cn', 'c', 'n'), seg('ce', 'c', 'e')], [seg('cn', 'c', 'n'), seg('cs', 'c', 's'), seg('ce', 'c', 'e', 'lane')]]) {
-      const q = roadQuads(segs, map(ns), width);
-      expect(q.some((x) => x.node === 'c')).toBe(true);
-      for (let i = 0; i < q.length; i++) for (let j = i + 1; j < q.length; j++) expect(quadsOverlap(q[i], q[j])).toBe(false);
-    }
+  it('a curved segment follows its polyline', () => {
+    const curved: Segment = { ...seg('cw', 'c', 'w'), points: [[0, 0], [-5, -3], [-10, 0]] };
+    const t = roadTris([curved], ix([curved]), width);
+    expect(t).toHaveLength(12);
+    expect(Math.min(...t.map((p) => p[1]))).toBeLessThan(-3);
   });
 
-  it('a straight run through a node has no pad and is not trimmed', () => {
-    const q = roadQuads([seg('cw', 'c', 'w'), seg('ce', 'c', 'e')], map(ns), width);
-    expect(q.every((x) => !x.node)).toBe(true);
-    expect(q.reduce((s, x) => s + area(x), 0)).toBeCloseTo(20 * LEVEL_W.avenue[0]);
-  });
-
-  it('grow widens every quad', () => {
-    const a = roadQuads([seg('ce', 'c', 'e')], map(ns), width), b = roadQuads([seg('ce', 'c', 'e')], map(ns), width, 0.5);
-    expect(area(b[0]) - area(a[0])).toBeCloseTo(10 * 1);
+  it('grow widens the ribbon', () => {
+    const s = [seg('ce', 'c', 'e')];
+    const a = roadTris(s, ix(s), width), b = roadTris(s, ix(s), width, 0.5);
+    const span = (t: XZ[]) => Math.max(...t.map((p) => p[1])) - Math.min(...t.map((p) => p[1]));
+    expect(span(b) - span(a)).toBeCloseTo(1);
   });
 });
 

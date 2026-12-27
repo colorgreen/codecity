@@ -91,17 +91,23 @@ export function offsetPolyline(points: XZ[], d: number | number[]): XZ[] {
   return out;
 }
 
-/** Directed axis-aligned pieces of a polyline (one per pair of consecutive distinct points), bucketed for overlap tests. */
+/**
+ * Directed straight pieces of a polyline (one per pair of consecutive distinct points), bucketed for overlap tests by
+ * their line: the direction (whole degrees) and the side distance of the line from the origin (0.3 m steps); lo/hi
+ * are the ends along that direction. Two flows on the same road share its points exactly, so they land in the same
+ * bucket on straight and curved roads alike; opposite directions never share one.
+ */
 interface Piece { key: string | null; lo: number; hi: number }
 function pieces(points: XZ[]): Piece[] {
   const p = dedupe(points), out: Piece[] = [];
   for (let i = 1; i < p.length; i++) {
     const [ax, az] = p[i - 1], [bx, bz] = p[i];
-    const horiz = Math.abs(az - bz) < 0.05, vert = Math.abs(ax - bx) < 0.05;
-    if (horiz === vert) { out.push({ key: null, lo: 0, hi: 0 }); continue; }
-    const key = horiz ? `h${az.toFixed(1)}${bx > ax ? '+' : '-'}` : `v${ax.toFixed(1)}${bz > az ? '+' : '-'}`;
-    const [lo, hi] = horiz ? [Math.min(ax, bx), Math.max(ax, bx)] : [Math.min(az, bz), Math.max(az, bz)];
-    out.push({ key, lo, hi });
+    if (Math.hypot(bx - ax, bz - az) < 0.05) { out.push({ key: null, lo: 0, hi: 0 }); continue; }
+    const deg = ((Math.round((Math.atan2(bz - az, bx - ax) * 180) / Math.PI) % 360) + 360) % 360;
+    const t = (deg * Math.PI) / 180, ux = Math.cos(t), uz = Math.sin(t);
+    const side = Math.round((-uz * ax + ux * az) / 0.3);
+    const a = ux * ax + uz * az, b = ux * bx + uz * bz;
+    out.push({ key: `${deg}|${side}`, lo: Math.min(a, b), hi: Math.max(a, b) });
   }
   return out;
 }
@@ -175,32 +181,41 @@ export function bandTriangles(points: XZ[], offset: number | number[], width: nu
   return out;
 }
 
-/** Chevrons along a band (every `spacing` metres, pointing in travel direction), as triangles. */
+/**
+ * Chevrons along a band (every `spacing` metres, pointing in travel direction), as triangles. Positions and
+ * directions are taken by length along the line, so chevrons sit on curved roads (many short pieces) as well as on
+ * straight ones; a chevron is skipped where the line bends sharply under it.
+ */
 export function chevronTriangles(points: XZ[], offset: number | number[], width: number, spacing = 7): XZ[] {
-  const p = offsetPolyline(points, offset);
+  const p = dedupe(offsetPolyline(points, offset));
   const out: XZ[] = [];
-  const total = lengthOf(p);
+  if (p.length < 2) return out;
+  const cum = [0];
+  for (let i = 1; i < p.length; i++) cum.push(cum[i - 1] + Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]));
+  const total = cum[cum.length - 1];
+  const at = (d: number): XZ => {
+    let lo = 0, hi = cum.length - 1;
+    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (cum[m] <= d) lo = m; else hi = m; }
+    const f = (d - cum[lo]) / (cum[hi] - cum[lo] || 1);
+    return [p[lo][0] + (p[hi][0] - p[lo][0]) * f, p[lo][1] + (p[hi][1] - p[lo][1]) * f];
+  };
   const head = Math.max(1.8, width * 2.2);
   const size = Math.max(0.32, width * 0.4);
-  let s = spacing * 0.6, walked = 0;
-  for (let i = 1; i < p.length; i++) {
-    const [ax, az] = p[i - 1], [bx, bz] = p[i];
-    const l = Math.hypot(bx - ax, bz - az);
-    if (l < 1e-6) continue;
-    const ux = (bx - ax) / l, uz = (bz - az) / l, nx = -uz, nz = ux;
-    while (s <= walked + l && s < total - head - size) {
-      // a chevron needs a straight stretch around it
-      if (s - walked < size || walked + l - s < size) { s += 1; continue; }
-      const f = s - walked, cx = ax + ux * f, cz = az + uz * f;
-      const tipX = cx + ux * size, tipZ = cz + uz * size;
-      const t = size * 0.42;
-      for (const side of [1, -1]) {
-        const bxx = cx - ux * size * 0.25 + nx * size * side, bzz = cz - uz * size * 0.25 + nz * size * side;
-        out.push([bxx, bzz], [tipX, tipZ], [bxx + ux * t, bzz + uz * t], [tipX, tipZ], [tipX - ux * t, tipZ - uz * t], [bxx + ux * t, bzz + uz * t]);
-      }
-      s += spacing;
+  for (let s = spacing * 0.6; s < total - head - size; s += spacing) {
+    if (s < size) continue;
+    const a = at(s - size), c = at(s), b = at(s + size);
+    const ax = c[0] - a[0], az = c[1] - a[1], bx = b[0] - c[0], bz = b[1] - c[1];
+    const la = Math.hypot(ax, az), lb = Math.hypot(bx, bz);
+    if (la < 1e-6 || lb < 1e-6 || (ax * bx + az * bz) / (la * lb) < 0.82) continue;
+    const dl = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const ux = (b[0] - a[0]) / dl, uz = (b[1] - a[1]) / dl, nx = -uz, nz = ux;
+    const [cx, cz] = c;
+    const tipX = cx + ux * size, tipZ = cz + uz * size;
+    const t = size * 0.42;
+    for (const side of [1, -1]) {
+      const bxx = cx - ux * size * 0.25 + nx * size * side, bzz = cz - uz * size * 0.25 + nz * size * side;
+      out.push([bxx, bzz], [tipX, tipZ], [bxx + ux * t, bzz + uz * t], [tipX, tipZ], [tipX - ux * t, tipZ - uz * t], [bxx + ux * t, bzz + uz * t]);
     }
-    walked += l;
   }
   return out;
 }

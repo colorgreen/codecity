@@ -1,7 +1,7 @@
 // Data source: the real HTTP API or the built-in fixture. Both speak the contract shapes.
-import { normalizeDetail, normalizePr, normalizeStreets, normalizeTurn, normalizeWorld } from './normalize';
+import { normalizeDetail, normalizePr, normalizeStreets, normalizeTurn, normalizeWorld, normalizeMove } from './normalize';
 import { normalizeChronicle, normalizeDraft, normalizeInsights, normalizePlan } from './normalizeInsights';
-import type { Action, BuildingDetail, Chronicle, Insights, IssueDraft, Phase, Plan, ProjectSummary, PrSort, PrSummary, RescanResult, SourceExcerpt, Street, StreetQuery, Turn, World } from '../types';
+import type { Action, BuildingDetail, Chronicle, Insights, IssueDraft, Phase, Plan, ProjectSummary, PrSort, PrSummary, RescanResult, SourceExcerpt, Street, StreetQuery, Turn, World, MoveResult } from '../types';
 
 export class ApiError extends Error {
   constructor(public code: string, message: string, public status = 0) { super(message); }
@@ -35,6 +35,8 @@ export interface DataSource {
   deleteRule?(key: string, id: string): Promise<Plan>;
   /** where the agents built, week by week; null when not offered */
   chronicle?(key: string, weeks: number): Promise<Chronicle | null>;
+  /** move an estate by hand to a new minimum corner; the world must be fetched again afterwards */
+  moveArea?(key: string, areaId: string, x: number, z: number): Promise<MoveResult>;
 }
 
 /** Statuses that mean "this server has no such endpoint" rather than a failure worth reporting. */
@@ -70,6 +72,9 @@ export class HttpSource implements DataSource {
   private p(key: string) { return `${this.base}/projects/${enc(key)}`; }
   projects() { return call<ProjectSummary[]>('GET', `${this.base}/projects`); }
   /** Worlds and buildings are normalised: an older server's kinds are mapped, a missing size is derived from w. */
+  async moveArea(key: string, areaId: string, x: number, z: number) {
+    return normalizeMove(await call('POST', `${this.p(key)}/areas/${enc(areaId)}/move`, { x, z }), { x: NaN, z: NaN });
+  }
   async world(key: string) { return normalizeWorld(await call<World>('GET', `${this.p(key)}/world`)); }
   async building(key: string, id: string) { return normalizeDetail(await call<BuildingDetail>('GET', `${this.p(key)}/building?id=${enc(id)}`)); }
   async streets(key: string, q: StreetQuery) {

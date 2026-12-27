@@ -1,8 +1,7 @@
 // Flat ground geometry: triangles on a horizontal plane (roads, flow bands, streets, outlines), optionally with
-// per-vertex RGBA colours, and a plain ribbon along a polyline.
+// per-vertex RGBA colours.
 import * as THREE from 'three';
-import type { XZ } from '../logic/network';
-import type { Quad } from '../logic/network';
+import type { XZ } from '../logic/polyline';
 
 /** Flat triangles at height y; `rgba` holds 4 floats per vertex (or is omitted). Normals point up. */
 export function flatGeometry(tris: XZ[], y: number, rgba?: number[]): THREE.BufferGeometry {
@@ -21,28 +20,6 @@ export function flatGeometry(tris: XZ[], y: number, rgba?: number[]): THREE.Buff
   if (rgba) g.setAttribute('color', new THREE.Float32BufferAttribute(rgba, 4));
   g.computeBoundingSphere();
   return g;
-}
-
-/** Two triangles per quad. */
-export function quadTris(quads: Quad[]): XZ[] {
-  const out: XZ[] = [];
-  for (const q of quads) out.push(q.pts[0], q.pts[1], q.pts[2], q.pts[0], q.pts[2], q.pts[3]);
-  return out;
-}
-
-/** Triangles of a ribbon along a polyline (ends extended by half the width so corners overlap). */
-export function ribbonTris(points: XZ[], width: number): XZ[] {
-  const out: XZ[] = [];
-  const hw = width / 2;
-  for (let i = 1; i < points.length; i++) {
-    const [ax, az] = points[i - 1], [bx, bz] = points[i];
-    const len = Math.hypot(bx - ax, bz - az);
-    if (len < 1e-6) continue;
-    const ux = (bx - ax) / len, uz = (bz - az) / len, nx = -uz * hw, nz = ux * hw;
-    const sx = ax - ux * hw, sz = az - uz * hw, ex = bx + ux * hw, ez = bz + uz * hw;
-    out.push([sx + nx, sz + nz], [ex + nx, ez + nz], [ex - nx, ez - nz], [sx + nx, sz + nz], [ex - nx, ez - nz], [sx - nx, sz - nz]);
-  }
-  return out;
 }
 
 const tmp = new THREE.Color();

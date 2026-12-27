@@ -1,11 +1,15 @@
-// Builds a contract-conforming World for the invented shop. Positions are computed here because in fixture mode we
-// play the server's role; in real mode the server does this.
-import type { Area, Building, BuildingKind, City, Gate, Rect, Road, Route, Shape, ShapeField, Smell, World } from '../types';
+// Builds a contract-conforming World for the invented shop: islands in a sea, a river between the frontend and the
+// backend with the API contracts as bridges, planned curved avenues. Positions are computed here because in fixture
+// mode we play the server's role; in real mode the server does this.
+import type { Area, Bridge, Building, BuildingKind, City, Gate, Island, Rect, Resource, River, Road, Route, Shape, ShapeField, Smell, World } from '../types';
 import { rng, hashStr } from '../logic/rng';
-import { CITIES, ENTITIES, GATES, IMPORTS, SCHEMAS, TYPES, type FileSpec, type GateSpec } from './fixtureCatalog';
-import { LOT, areasFromPaths, layoutCity, type Container } from './fixtureLayout';
-import { Graph, joinPaths, planNetwork, type Exit } from './fixtureNetwork';
+import { CITIES, ENTITIES, GATES, IMPORTS, SCHEMAS, TYPES, type FileSpec } from './fixtureCatalog';
+import { LOT, SPACING, areasFromPaths, layoutCity, type Container } from './fixtureLayout';
+import { Graph, NetAssembly, NetBuilder, entranceOf, joinPaths, nodeId, planLanes } from './fixtureNetwork';
 import { buildFlows, tangleSmells } from './fixtureFlows';
+import { ferryLine, islandOutline, makeRiver, riverFrame, riverX, spreadAlong } from './fixtureLand';
+import { planRoads, type Demand, type Terminal } from './fixtureRoads';
+import type { XZ } from '../logic/polyline';
 
 /** File role by path, roughly like the server's heuristics (explicit kinds in the catalogue win). */
 export function kindOf(path: string, role: string): BuildingKind {
@@ -42,8 +46,16 @@ export function parseField(spec: string): ShapeField {
   return { name, type: optional ? rawType.slice(0, -1) : rawType, optional, pk: flag === 'pk', fk: flag.startsWith('fk=') ? flag.slice(3) : null };
 }
 
-export function buildFixtureWorld(): World {
-  const cities: City[] = [];
+export interface FixtureOptions {
+  /** areas moved by hand: new minimum corners (the fixture's answer to the move endpoint) */
+  moves?: Record<string, { x: number; z: number }>;
+}
+
+/** Bridges per pair of islands before gates are merged (the contract's MAX_BRIDGES is about 14; the small shop merges sooner so the look shows). */
+export const FIXTURE_MAX_BRIDGES = 4;
+const RIVER_W = 34, MEANDER = 7;
+
+export function buildFixtureWorld(opt: FixtureOptions = {}): World {
   const areas: Area[] = [];
   const buildings: Building[] = [];
   const drafts = CITIES.map((spec) => {
@@ -76,26 +88,56 @@ export function buildFixtureWorld(): World {
     if (from.areaId !== to.areaId && !to.usedBy.includes(from.areaId)) to.usedBy.push(from.areaId);
   }
   for (const b of buildings) b.shared = b.usedBy.length >= 2;
-  // central quarter: top-level areas whose buildings are mostly shared
+  const topOfDraft = new Map<string, string>();
   for (const d of drafts) {
     const parentOf = new Map(d.areas.map((a) => [a.id, a.parentId]));
-    const topOf = (id: string): string => { let x = id; while (parentOf.get(x)) x = parentOf.get(x)!; return x; };
+    for (const a of d.areas) { let x = a.id; while (parentOf.get(x)) x = parentOf.get(x)!; topOfDraft.set(a.id, x); }
+    // central quarter: top-level areas whose buildings are mostly shared
     for (const top of d.areas.filter((a) => a.parentId === null)) {
-      const mine = buildings.filter((b) => b.cityId === d.spec.id && topOf(b.areaId) === top.id);
+      const mine = buildings.filter((b) => b.cityId === d.spec.id && topOfDraft.get(b.areaId) === top.id);
       if (mine.length >= 4 && mine.filter((b) => b.shared).length / mine.length >= 0.5) {
-        for (const a of d.areas) if (topOf(a.id) === top.id) a.central = true;
+        for (const a of d.areas) if (topOfDraft.get(a.id) === top.id) a.central = true;
       }
     }
   }
-  // geography: the backend first, the frontend east of it across the highway corridor, operations below the backend;
-  // the walls carrying gates and exits face the corridor
+  // the graph layout pulls areas that import each other together; handlers lean towards the river, callers too
+  const handlers = new Set(GATES.map((g) => byPath(g.handler)!.id));
+  const callers = new Set(GATES.flatMap((g) => g.endpoints.flatMap((e) => e.callers.map((c) => byPath(c)!.id))));
+  const layoutInput = (d: (typeof drafts)[number], moves?: Map<string, { x: number; z: number }>) => {
+    const links = new Map<string, number>();
+    for (const r of roads) {
+      const a = byId.get(r.from)!, b = byId.get(r.to)!;
+      if (a.cityId !== d.spec.id || b.cityId !== d.spec.id) continue;
+      const ta = topOfDraft.get(a.areaId)!, tb = topOfDraft.get(b.areaId)!;
+      if (ta === tb) continue;
+      const k = [ta, tb].sort().join('|');
+      links.set(k, (links.get(k) ?? 0) + 1);
+    }
+    const lean = new Map<string, number>();
+    for (const top of d.areas.filter((a) => a.parentId === null)) {
+      const mine = buildings.filter((b) => topOfDraft.get(b.areaId) === top.id);
+      const k = d.spec.role === 'backend' ? mine.filter((b) => handlers.has(b.id)).length : d.spec.role === 'frontend' ? -mine.filter((b) => callers.has(b.id)).length : 0;
+      lean.set(top.id, Math.max(-1, Math.min(1, k / 2)));
+    }
+    return { areas: d.areas, links: [...links].map(([k, weight]) => ({ a: k.split('|')[0], b: k.split('|')[1], weight })), lean, moves };
+  };
+  // geography: the backend on the west bank, the frontend facing it on the east bank, operations downstream (south)
+  // on the backend's side across a strait; origins come from the layout without manual moves, so a move moves
+  // nothing else
+  const spec = (id: string) => drafts.find((d) => d.spec.id === id)!;
+  const bare = (id: string) => layoutCity(layoutInput(spec(id)), [0, 0]).city;
+  const rb = bare('c-api'), rf = bare('c-web'), ro = bare('c-ops');
+  const riverX0 = rb.x + rb.w + SPACING.coast + 12 + MEANDER * 1.35 + RIVER_W / 2;
+  const origins = new Map<string, [number, number]>([
+    ['c-api', [0, 0]],
+    ['c-web', [riverX0 + MEANDER * 1.35 + RIVER_W / 2 + SPACING.coast + 12 - rf.x, rb.z + rb.d / 2 - (rf.z + rf.d / 2)]],
+    ['c-ops', [rb.x + rb.w * 0.32 - (ro.x + ro.w / 2), rb.z + rb.d + 62 - ro.z]],
+  ]);
+  const moves = new Map(Object.entries(opt.moves ?? {}));
   const containers = new Map<string, Container[]>();
-  let corridorX = 0;
+  const cities: City[] = [];
   for (const d of drafts) {
-    const api = cities.find((c) => c.id === 'c-api')?.rect;
-    const origin: [number, number] = !api ? [0, 0] : d.spec.id === 'c-web' ? [api.x + api.w + CORRIDOR * 2, 4] : [api.x + 12, api.z + api.d + 26];
-    if (api && d.spec.id === 'c-web') corridorX = api.x + api.w + CORRIDOR;
-    const out = layoutCity({ areas: d.areas }, origin);
+    const out = layoutCity(layoutInput(d, moves), origins.get(d.spec.id)!);
     containers.set(d.spec.id, out.containers);
     for (const b of buildings.filter((x) => x.cityId === d.spec.id)) {
       const lot = out.lots.get(b.path)!;
@@ -106,9 +148,8 @@ export function buildFixtureWorld(): World {
       const { files: _files, ...rest } = a;
       void _files;
       const sub = new Set<string>([a.id]);
-      let grew = true;
-      while (grew) { grew = false; for (const x of d.areas) if (x.parentId && sub.has(x.parentId) && !sub.has(x.id)) { sub.add(x.id); grew = true; } }
-      areas.push({ ...rest, rect: out.rects.get(a.id)!, buildings: buildings.filter((b) => sub.has(b.areaId)).length });
+      for (let grew = true; grew;) { grew = false; for (const x of d.areas) if (x.parentId && sub.has(x.parentId) && !sub.has(x.id)) { sub.add(x.id); grew = true; } }
+      areas.push({ ...rest, rect: out.rects.get(a.id)!, buildings: buildings.filter((b) => sub.has(b.areaId)).length, moved: moves.has(a.id) });
     }
     const mine = buildings.filter((b) => b.cityId === d.spec.id);
     cities.push({ id: d.spec.id, name: d.spec.name, role: d.spec.role, stack: d.spec.stack, rect: out.city,
@@ -119,20 +160,101 @@ export function buildFixtureWorld(): World {
     if (b.nloc > 400) b.flags.push('big');
   }
   const [api, web, ops] = ['c-api', 'c-web', 'c-ops'].map((id) => cities.find((c) => c.id === id)!);
-  // gates in the backend's east wall, ordered like their handlers behind it; one exit per city on its corridor wall
-  const handlerZ = (gs: GateSpec) => { const h = byPath(gs.handler)!; return h.z + h.d / 2; };
-  const zs0 = placeAlong(api.rect, [...GATES.map((g) => ({ id: g.id, z: handlerZ(g) })), { id: 'exit', z: api.rect.z + api.rect.d }]);
-  const gates = buildGates(api, byPath, (id) => zs0.get(id)!);
-  const exits: Exit[] = [
-    { cityId: api.id, side: 'E', x: api.rect.x + api.rect.w, z: zs0.get('exit')! },
-    { cityId: web.id, side: 'W', x: web.rect.x, z: web.rect.z + web.rect.d * 0.45 },
-    { cityId: ops.id, side: 'E', x: ops.rect.x + ops.rect.w, z: ops.rect.z + ops.rect.d / 2 },
+  const all = cities.map((c) => c.rect);
+  const minZ = Math.min(...all.map((r) => r.z)), maxZ = Math.max(...all.map((r) => r.z + r.d));
+  const river = makeRiver(riverX0, minZ - 60, maxZ + 50, MEANDER, 190, RIVER_W);
+  // bridges along the bank in the order of their handlers; gates nobody calls get a pier on their own bank
+  const land = bridgesAndGates(api, web, river, byPath);
+  const { gates, bridges } = land;
+  // the ferry over the strait between operations and the backend (imports between islands)
+  const l1: XZ = [Math.round(ops.rect.x + ops.rect.w / 2), Math.round(ops.rect.z - 6.5)];
+  const l2: XZ = [l1[0], Math.round(api.rect.z + api.rect.d + 6.5)];
+  const ferry = ferryLine(l1, l2);
+  // islands: the built-up ground with its coast margin, the toll houses, bridgeheads and landings
+  const grow = (r: Rect, m: number): Rect => ({ x: r.x - m, z: r.z - m, w: r.w + 2 * m, d: r.d + 2 * m });
+  const around = (p: XZ, m = 6): Rect => ({ x: p[0] - m, z: p[1] - m, w: 2 * m, d: 2 * m });
+  const tops = (cityId: string) => areas.filter((a) => a.cityId === cityId && a.parentId === null);
+  // resources (mines, quarries, harbours) in clearings away from the river; their ground joins the island
+  const res = placeResources(cities, areas, byPath);
+  const groundOf = (c: City, extra: XZ[]) => [...tops(c.id).map((a) => grow(a.rect, SPACING.coast)), ...extra.map((p) => around(p)),
+    ...res.filter((r) => r.cityId === c.id).map((r) => grow(r, r.kind === 'external' ? 1.5 : 10))];
+  const islands: Island[] = [
+    { id: 'i-api', cityId: api.id, outline: islandOutline(groundOf(api, [...gates.map((g) => [g.x, g.z] as XZ), ...bridges.map((b) => b.points[0]), l2]), { seed: 11, side: 1, river }) },
+    { id: 'i-web', cityId: web.id, outline: islandOutline(groundOf(web, bridges.filter((b) => b.toCityId).map((b) => b.points[b.points.length - 1])), { seed: 23, side: -1, river }) },
+    { id: 'i-ops', cityId: ops.id, outline: islandOutline(groundOf(ops, [l1]), { seed: 37 }) },
   ];
-  const network = planNetwork({ cities, containers, buildings, gates, exits, corridorX });
+  // the road network: lanes and drives inside the areas, then bridges, the ferry and the planned avenues
+  const nb = new NetBuilder();
+  for (const c of cities) planLanes(nb, c.id, containers.get(c.id)!, buildings.filter((b) => b.cityId === c.id), new Set(tops(c.id).map((a) => a.id)));
+  const asm = new NetAssembly(nb.build());
+  for (const g of gates) asm.node([g.x, g.z], 'gate', g.cityId, g.id);
+  for (const br of bridges) {
+    const w = br.points[0], far = br.points[br.points.length - 1];
+    asm.node(w, 'junction', null);
+    asm.node(far, 'bridgehead', br.toCityId, br.id);
+    br.segmentId = asm.add(br.points, 'bridge', null);
+    // the road from each toll house onto the bridge
+    for (const gid of br.gateIds) { const g = gates.find((x) => x.id === gid)!; asm.add([[g.x, g.z], w], 'avenue', null); }
+  }
+  asm.node(l1, 'junction', ops.id);
+  asm.node(l2, 'junction', api.id);
+  asm.add(ferry, 'ferry', null);
+  const entrance = (a: Area) => nodeId(entranceOf(a.rect));
+  const topOf = (areaId: string): Area => { let a = areas.find((x) => x.id === areaId)!; while (a.parentId) a = areas.find((x) => x.id === a.parentId)!; return a; };
+  for (const c of cities) {
+    const island = islands.find((i) => i.cityId === c.id)!;
+    const terms: Terminal[] = tops(c.id).map((a) => { const e = entranceOf(a.rect); return { id: entrance(a), p: e, out: [e[0], e[1] - 5.5] as XZ }; });
+    const demands: Demand[] = [];
+    const add = (a: string, b: string, w: number) => { if (a !== b) demands.push({ a, b, w }); };
+    if (c.id === api.id) {
+      for (const g of gates) { terms.push({ id: nodeId([g.x, g.z]), p: [g.x, g.z] }); add(nodeId([g.x, g.z]), entrance(topOf(byId.get(g.buildingId)!.areaId)), 1 + g.endpoints.reduce((s, e) => s + e.callers.length, 0)); }
+      terms.push({ id: nodeId(l2), p: l2, out: [l2[0] + 6, l2[1]] });
+    }
+    if (c.id === web.id) {
+      for (const br of bridges.filter((b) => b.toCityId)) {
+        const far = br.points[br.points.length - 1], fr = riverFrame(river, far[1]);
+        terms.push({ id: nodeId(far), p: far, out: [far[0] + fr.n[0] * 6, far[1] + fr.n[1] * 6] });
+        const per = new Map<string, number>();
+        for (const g of gates.filter((x) => br.gateIds.includes(x.id))) for (const e of g.endpoints) for (const cid of e.callers) {
+          const t = entrance(topOf(byId.get(cid)!.areaId));
+          per.set(t, (per.get(t) ?? 0) + 1);
+        }
+        for (const [t, w] of per) add(nodeId(far), t, w * 2);
+      }
+    }
+    if (c.id === ops.id) terms.push({ id: nodeId(l1), p: l1, out: [l1[0] + 6, l1[1]] });
+    // the access track of every resource, to each top-level area that uses it
+    for (const r of res.filter((x) => x.cityId === c.id)) {
+      terms.push({ id: nodeId(r.door), p: r.door, out: r.out });
+      const per = new Map<string, number>();
+      for (const id of r.users) { const t = entrance(topOf(byId.get(id)!.areaId)); per.set(t, (per.get(t) ?? 0) + 1); }
+      for (const [t, w] of per) add(nodeId(r.door), t, w);
+    }
+    // imports between top-level areas, and the ones that leave over the ferry
+    const between = new Map<string, number>();
+    for (const r of roads) {
+      const a = byId.get(r.from)!, b = byId.get(r.to)!;
+      const ea = a.cityId === c.id ? entrance(topOf(a.areaId)) : c.id === api.id ? nodeId(l2) : c.id === ops.id ? nodeId(l1) : null;
+      const eb = b.cityId === c.id ? entrance(topOf(b.areaId)) : c.id === api.id ? nodeId(l2) : c.id === ops.id ? nodeId(l1) : null;
+      if (!ea || !eb || ea === eb || (a.cityId !== c.id && b.cityId !== c.id)) continue;
+      const k = [ea, eb].sort().join('>');
+      between.set(k, (between.get(k) ?? 0) + 1);
+    }
+    for (const [k, w] of between) { const [a, b] = k.split('>'); add(a, b, w); }
+    const planned = planRoads({ coast: island.outline, blocks: [...tops(c.id).map((a) => a.rect), ...res.filter((r) => r.cityId === c.id)], terminals: terms, demands });
+    for (const road of planned) {
+      for (const end of [road.a, road.b]) if (end.startsWith('j:')) asm.node(end.slice(2).split(',').map(Number) as XZ, 'junction', c.id);
+      asm.add(road.pts, 'avenue', c.id);
+    }
+  }
+  for (const r of res) asm.node(r.door, 'resource', r.cityId, r.id);
+  const network = asm.build();
   const graph = new Graph(network);
   const segById = new Map(network.segments.map((x) => [x.id, x]));
   const routes = buildRoutes(gates, graph, api.id, byPath);
   for (const r of routes) for (const id of r.segments) segById.get(id)!.routes++;
+  for (const br of bridges) br.routes = br.segmentId ? segById.get(br.segmentId)!.routes : 0;
+  for (const br of bridges) br.width = Math.round((4.2 + Math.min(2.2, 0.55 * Math.log2(1 + br.routes))) * 10) / 10;
   const shapes = buildShapes(gates, byPath);
   // road cargo: shapes referenced by both ends
   const usersOf = new Map<string, Set<string>>();
@@ -146,12 +268,14 @@ export function buildFixtureWorld(): World {
     if (s.kind === 'cycle' && !b.flags.includes('cycle')) b.flags.push('cycle');
     if (s.kind === 'layer' && !b.flags.includes('layer')) b.flags.push('layer');
   }
-  const xs = [...cities.flatMap((c) => [c.rect.x, c.rect.x + c.rect.w]), corridorX];
-  const zs = cities.flatMap((c) => [c.rect.z, c.rect.z + c.rect.d]);
+  const resources = resourceLinks(res, graph, areas, byId, topOf);
+  for (const r of resources) if (r.kind === 'database') r.shapes = shapes.filter((x) => x.kind === 'entity').map((x) => x.id);
+  const pts = islands.flatMap((i) => i.outline);
   return {
     project: { key: 'kramik', name: 'Kramik (sklep demo)', ref: 'main', sha: 'f1x7ur3a0c0de', scannedAt: '2026-12-20T10:00:00Z' },
-    bounds: { minX: Math.min(...xs) - 20, minZ: Math.min(...zs) - 20, maxX: Math.max(...xs) + 20, maxZ: Math.max(...zs) + 20 },
+    bounds: { minX: Math.min(...pts.map((p) => p[0])) - 20, minZ: Math.min(...pts.map((p) => p[1])) - 20, maxX: Math.max(...pts.map((p) => p[0])) + 20, maxZ: Math.max(...pts.map((p) => p[1])) + 20 },
     cities, areas, buildings, gates, shapes, roads, routes, smells, network, flows,
+    terrain: { islands, river, bridges }, resources,
     stats: { files: buildings.length, nloc: buildings.reduce((s, b) => s + b.nloc, 0),
       functions: buildings.reduce((s, b) => s + b.functions, 0), endpoints: gates.reduce((s, g) => s + g.endpoints.length, 0),
       shapes: shapes.length, entities: shapes.filter((s) => s.kind === 'entity').length, routes: routes.length,
@@ -159,43 +283,130 @@ export function buildFixtureWorld(): World {
   };
 }
 
-/** Half the width of the free strip between the backend and the frontend; the highway trunk runs in its middle. */
-const CORRIDOR = 22;
-
-/** Positions along a wall (z) for openings wanted at `z`, in order, at least `spacing` apart and clear of the corners. */
-export function placeAlong(r: Rect, wants: { id: string; z: number }[], spacing = 11, margin = 10): Map<string, number> {
-  const list = [...wants].sort((a, b) => a.z - b.z);
-  const lo = r.z + margin, hi = r.z + r.d - margin;
-  const z = list.map((w) => Math.min(hi, Math.max(lo, w.z)));
-  for (let i = 1; i < z.length; i++) z[i] = Math.max(z[i], z[i - 1] + spacing);
-  for (let i = z.length - 1; i >= 0; i--) z[i] = Math.min(z[i], i === z.length - 1 ? hi : z[i + 1] - spacing);
-  return new Map(list.map((w, i) => [w.id, Math.round(z[i] * 100) / 100]));
-}
-
-/** The path of an import: door to door, never through a gate (imports leave a city through its exit). */
+/** The path of an import: door to door, never through a gate (imports between islands take the ferry). */
 export function importPath(graph: Graph, r: Pick<Road, 'from' | 'to'>) {
   const a = graph.find('door', r.from), b = graph.find('door', r.to);
   return a && b ? graph.path(a, b, { through: (n) => n.kind !== 'gate' }) : null;
 }
 
-type ByPath = (p: string) => Building | undefined;
+interface ResourceDraft extends Omit<Resource, 'links'> { door: XZ; out: XZ }
 
-function buildGates(api: City, byPath: ByPath, zOf: (id: string) => number): Gate[] {
-  const r = api.rect;
-  return GATES.map((gs) => ({
-    id: gs.id, cityId: api.id, name: gs.name, side: gs.side, x: r.x + r.w, z: zOf(gs.id), width: 7, buildingId: byPath(gs.handler)!.id,
-    endpoints: gs.endpoints.map((e, i) => ({
-      id: `${gs.id}-e${i}`, method: e.method, path: e.path, function: e.fn, line: 24 + i * 19,
-      request: e.req ? 's-' + e.req : null, response: e.res ? 's-' + e.res : null, callers: e.callers.map((c) => byPath(c)!.id),
-    })),
-  }));
+/**
+ * The shop's raw materials, as a server would detect them from the code: the backend's database (a mine, its ore the
+ * entities), export files (a quarry), the payment provider (a harbour on the coast) and the browser's localStorage on
+ * the frontend (a pantry). The cart's controller writes the database directly: its link is flagged `bypass`.
+ */
+function placeResources(cities: City[], areas: Area[], byPath: ByPath): ResourceDraft[] {
+  const ids = (paths: string[]) => paths.map((p) => byPath(p)!.id);
+  const ev = (path: string, line: number, what: string) => ({ buildingId: byPath(path)!.id, line, what });
+  const list: ResourceDraft[] = [];
+  const box = (cityId: string) => {
+    const t = areas.filter((a) => a.cityId === cityId && !a.parentId).map((a) => a.rect);
+    return { minX: Math.min(...t.map((r) => r.x)), maxX: Math.max(...t.map((r) => r.x + r.w)), minZ: Math.min(...t.map((r) => r.z)), maxZ: Math.max(...t.map((r) => r.z + r.d)) };
+  };
+  const api = cities.find((c) => c.role === 'backend')!, web = cities.find((c) => c.role === 'frontend')!;
+  const ab = box(api.id), wb = box(web.id), gap = SPACING.top;
+  const add = (r: Omit<ResourceDraft, 'door' | 'out' | 'users'>, side: 'E' | 'W' | 'S') => {
+    const users = [...new Set([...r.readers, ...r.writers])];
+    const door: XZ = side === 'E' ? [r.x + r.w, r.z + r.d / 2] : side === 'W' ? [r.x, r.z + r.d / 2] : [r.x + r.w / 2, r.z + r.d];
+    const out: XZ = side === 'E' ? [door[0] + 5, door[1]] : side === 'W' ? [door[0] - 5, door[1]] : [door[0], door[1] + 5];
+    list.push({ ...r, users, door, out });
+  };
+  const midZ = (ab.minZ + ab.maxZ) / 2;
+  add({ id: 'r-db', cityId: api.id, kind: 'database', name: 'Baza danych', tech: 'SQLAlchemy · PostgreSQL', x: ab.minX - gap - 18, z: midZ - 34, w: 18, d: 16,
+    readers: ids(['catalog/repository.py', 'orders/repository.py', 'core/db.py', 'users/service.py', 'orders/reports/daily.py']),
+    writers: ids(['orders/repository.py', 'catalog/repository.py', 'core/db.py', 'cart/router.py', 'payments/ledger.py']),
+    shapes: [], evidence: [ev('core/db.py', 12, 'create_engine(DATABASE_URL)'), ev('orders/repository.py', 31, 'session.add(order)'),
+      ev('catalog/repository.py', 18, 'session.execute(select(Product))'), ev('cart/router.py', 12, 'discount.uses_left -= 1; session.commit()'),
+      ev('payments/ledger.py', 22, 'session.add(LedgerEntry(...))')] }, 'E');
+  add({ id: 'r-files', cityId: api.id, kind: 'files', name: 'Pliki eksportów', tech: 'pathlib', x: ab.minX - gap - 16, z: midZ + 18, w: 16, d: 14,
+    readers: ids(['catalog/importer.py']), writers: ids(['orders/reports/exports.py', 'catalog/images.py']), shapes: [],
+    evidence: [ev('orders/reports/exports.py', 40, "Path(EXPORT_DIR).write_text(csv)"), ev('catalog/images.py', 15, 'shutil.copyfileobj(upload, f)'),
+      ev('catalog/importer.py', 9, "open(path, newline='')")] }, 'E');
+  add({ id: 'r-payu', cityId: api.id, kind: 'external', name: 'PayU', tech: 'httpx → secure.payu.com', x: (ab.minX + ab.maxX) / 2 - 34, z: ab.minZ - gap - 10, w: 16, d: 10,
+    readers: ids(['payments/webhooks.py']), writers: ids(['payments/gateway.py']), shapes: [],
+    evidence: [ev('payments/gateway.py', 27, 'httpx.post(PAYU_URL + "/api/v2_1/orders")'), ev('payments/webhooks.py', 14, 'verify_signature(payload)')] }, 'S');
+  add({ id: 'r-ls', cityId: web.id, kind: 'storage', name: 'localStorage', tech: 'window.localStorage', x: wb.maxX + gap, z: (wb.minZ + wb.maxZ) / 2 + 10, w: 12, d: 12,
+    readers: ids(['features/cart/cartStore.ts', 'features/account/userStore.ts']), writers: ids(['features/cart/cartStore.ts']), shapes: [],
+    evidence: [ev('features/cart/cartStore.ts', 8, "localStorage.setItem('cart', JSON.stringify(state))"), ev('features/account/userStore.ts', 5, "localStorage.getItem('user')")] }, 'W');
+  return list;
 }
 
-/** Calls ride the network: caller's door, out through its city's exit, along the highway, in through the gate, to the handler's door. */
+/** One link per top-level area that uses a resource, routed on the network from the resource to the area's entrance. */
+function resourceLinks(drafts: ResourceDraft[], graph: Graph, areas: Area[], byId: Map<string, Building>, topOf: (id: string) => Area): Resource[] {
+  const LAYER = new Set(['controller', 'page', 'component', 'layout']);
+  return drafts.map(({ door: _d, out: _o, ...r }) => {
+    void _d; void _o;
+    const from = graph.find('resource', r.id);
+    const tops = [...new Set(r.users.map((id) => topOf(byId.get(id)!.areaId).id))];
+    const links = tops.map((areaId) => {
+      const mine = r.users.filter((id) => topOf(byId.get(id)!.areaId).id === areaId);
+      const to = graph.find('entrance', areaId);
+      const p = from && to ? graph.path(from, to, { through: (n) => n.kind !== 'gate' && n.kind !== 'door' }) : null;
+      return { areaId, buildings: mine.length, reads: mine.filter((id) => r.readers.includes(id)).length, writes: mine.filter((id) => r.writers.includes(id)).length,
+        points: p?.points ?? [], segments: p?.segs ?? [], flags: mine.some((id) => LAYER.has(byId.get(id)!.kind)) ? ['bypass' as const] : [] };
+    });
+    void areas;
+    return { ...r, links };
+  });
+}
+
+type ByPath = (p: string) => Building | undefined;
+
+/**
+ * Toll houses and bridges: one bridge per gate that a frontend file calls, the lightest neighbours merged into one
+ * bridge when there are more than FIXTURE_MAX_BRIDGES; a gate nobody calls gets a pier. Bridges are spread along the
+ * bank in the order of their handler buildings and stand perpendicular to the river.
+ */
+function bridgesAndGates(api: City, web: City, river: River, byPath: ByPath): { gates: Gate[]; bridges: Bridge[] } {
+  const handlerZ = (id: string) => { const h = byPath(GATES.find((g) => g.id === id)!.handler)!; return h.z + h.d / 2; };
+  const calls = (id: string) => GATES.find((g) => g.id === id)!.endpoints.reduce((s, e) => s + e.callers.length, 0);
+  const called = GATES.filter((g) => calls(g.id) > 0).sort((a, b) => handlerZ(a.id) - handlerZ(b.id));
+  let groups = called.map((g) => [g.id]);
+  while (groups.length > FIXTURE_MAX_BRIDGES) {
+    let best = 0;
+    for (let i = 1; i < groups.length - 1; i++) {
+      const w = (k: number) => groups[k].reduce((s, id) => s + calls(id), 0) + groups[k + 1].reduce((s, id) => s + calls(id), 0);
+      if (w(i) < w(best)) best = i;
+    }
+    groups = [...groups.slice(0, best), [...groups[best], ...groups[best + 1]], ...groups.slice(best + 2)];
+  }
+  const piers = GATES.filter((g) => calls(g.id) === 0).map((g) => [g.id]);
+  const all = [...groups.map((ids) => ({ ids, pier: false })), ...piers.map((ids) => ({ ids, pier: true }))];
+  const lo = Math.max(api.rect.z, web.rect.z), hi = Math.min(api.rect.z + api.rect.d, web.rect.z + web.rect.d);
+  const span = hi - lo;
+  const zs = spreadAlong(all.map((b) => ({ id: b.ids.join('+'), z: b.ids.reduce((s, id) => s + handlerZ(id), 0) / b.ids.length })), lo + span * 0.12, hi - span * 0.12, 21);
+  const gates: Gate[] = [], bridges: Bridge[] = [];
+  const r2 = (v: number) => Math.round(v * 100) / 100;
+  for (const b of all) {
+    const z = zs.get(b.ids.join('+'))!, { t, n } = riverFrame(river, z);
+    const c: XZ = [riverX(river, z), z], half = river.width / 2 + 4;
+    const w: XZ = [r2(c[0] - n[0] * half), r2(c[1] - n[1] * half)];
+    const far: XZ = b.pier ? [r2(w[0] + n[0] * 15), r2(w[1] + n[1] * 15)] : [r2(c[0] + n[0] * half), r2(c[1] + n[1] * half)];
+    const id = 'br-' + b.ids.map((x) => x.replace(/^g-/, '')).join('-');
+    const specs = b.ids.map((gid) => GATES.find((g) => g.id === gid)!);
+    specs.forEach((gs, i) => {
+      const off = (i - (specs.length - 1) / 2) * 7.5;
+      gates.push({
+        id: gs.id, cityId: api.id, name: gs.name, x: r2(w[0] - n[0] * 6.5 + t[0] * off), z: r2(w[1] - n[1] * 6.5 + t[1] * off),
+        angle: Math.round(Math.atan2(n[1], n[0]) * 1e4) / 1e4, width: 5, bridgeId: id, buildingId: byPath(gs.handler)!.id,
+        endpoints: gs.endpoints.map((e, k) => ({
+          id: `${gs.id}-e${k}`, method: e.method, path: e.path, function: e.fn, line: 24 + k * 19,
+          request: e.req ? 's-' + e.req : null, response: e.res ? 's-' + e.res : null, callers: e.callers.map((x) => byPath(x)!.id),
+        })),
+      });
+    });
+    bridges.push({ id, name: specs.map((g) => g.name).join(' · '), gateIds: b.ids, fromCityId: api.id, toCityId: b.pier ? null : web.id,
+      points: [w, far], width: 4.5, routes: 0, segmentId: null });
+  }
+  return { gates, bridges };
+}
+
+/** Calls ride the network: caller's door, over its island's avenues and the bridge, through the toll house, to the handler's door. */
 function buildRoutes(gates: Gate[], graph: Graph, apiId: string, byPath: ByPath): Route[] {
   const routes: Route[] = [];
-  GATES.forEach((gs, gi) => {
-    const gate = gates[gi];
+  GATES.forEach((gs) => {
+    const gate = gates.find((g) => g.id === gs.id)!;
     const to = byPath(gs.handler)!;
     const gn = graph.find('gate', gate.id)!, hn = graph.find('door', to.id)!;
     const inside = graph.path(gn, hn, { seg: (x) => x.cityId === apiId })!;

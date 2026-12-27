@@ -3,9 +3,10 @@
 // A label is clickable: it selects its estate.
 import type { Stage } from '../scene/stage';
 import type { World } from '../types';
-import { WALL_H } from '../scene/cities';
+import { GATE_H as WALL_H } from '../scene/levels';
 import { areaLabelWanted, areaLevel, labelDepth } from '../logic/areas';
 import { plotTop } from '../scene/areas';
+import { RESOURCE_INFO } from '../logic/resources';
 
 interface Label {
   el: HTMLElement; x: number; y: number; z: number; prio: number; depth: number; areaId: string | null;
@@ -17,6 +18,7 @@ export class LabelOverlay {
   el: HTMLDivElement;
   private labels: Label[] = [];
   onPick: (areaId: string) => void = () => {};
+  onPickResource: (id: string) => void = () => {};
   /** area whose label is shown as selected */
   selected: string | null = null;
 
@@ -35,6 +37,17 @@ export class LabelOverlay {
       el.textContent = c.name;
       this.el.append(el);
       this.labels.push({ el, x: c.rect.x + c.rect.w / 2, y: WALL_H + 9, z: c.rect.z, prio: 9, depth: -1, areaId: null });
+    }
+    for (const r of world.resources ?? []) {
+      const el = document.createElement('button');
+      el.type = 'button';
+      el.className = 'lbl res kind-' + r.kind;
+      el.textContent = r.name;
+      el.title = `${RESOURCE_INFO[r.kind].place}: ${r.name} · kliknij, żeby zaznaczyć`;
+      el.addEventListener('click', (e) => { e.stopPropagation(); this.onPickResource(r.id); });
+      this.el.append(el);
+      // shown like a district name (depth 0): from far, as long as the yard is not a speck
+      this.labels.push({ el, x: r.x + r.w / 2, y: 9.5, z: r.z + r.d / 2, prio: 7.5, depth: 0, areaId: null, rect: { x: r.x - 10, z: r.z - 10, w: r.w + 20, d: r.d + 20 } });
     }
     for (const a of world.areas) {
       const depth = labelDepth(a);

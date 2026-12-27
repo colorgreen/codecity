@@ -1,10 +1,11 @@
 // Lookups over a World: ids to objects, routes per gate, endpoint and building, the area tree, shapes and roads.
-import type { Area, Building, City, Endpoint, Gate, Road, Route, Shape, World } from '../types';
+import type { Area, Bridge, Building, City, Endpoint, Gate, Road, Route, Shape, World } from '../types';
 import { AreaTree } from './areas';
 
 export class WorldIndex {
   bIndex = new Map<string, number>();
   gates = new Map<string, Gate>();
+  bridges = new Map<string, Bridge>();
   endpoints = new Map<string, { gate: Gate; ep: Endpoint }>();
   shapes = new Map<string, Shape>();
   cities = new Map<string, City>();
@@ -25,6 +26,7 @@ export class WorldIndex {
       list.push(g);
       this.gateByBuilding.set(g.buildingId, list);
     }
+    for (const b of world.terrain?.bridges ?? []) this.bridges.set(b.id, b);
     for (const s of world.shapes) this.shapes.set(s.id, s);
     for (const c of world.cities) this.cities.set(c.id, c);
     for (const r of world.roads) this.roads.set(r.id, r);
@@ -52,6 +54,10 @@ export class WorldIndex {
     return i === undefined ? undefined : this.world.routes[i];
   }
   routesOfGate(id: string): number[] { return this.byGate.get(id) ?? []; }
+  /** Routes over a bridge: the routes of every gate it carries. */
+  routesOfBridge(id: string): number[] { return (this.bridges.get(id)?.gateIds ?? []).flatMap((g) => this.routesOfGate(g)); }
+  /** The bridge (or pier) in front of a gate. */
+  bridgeOfGate(g: Gate): Bridge | undefined { return (g.bridgeId ? this.bridges.get(g.bridgeId) : undefined) ?? [...this.bridges.values()].find((b) => b.gateIds.includes(g.id)); }
   routesOfEndpoint(id: string): number[] { return this.byEndpoint.get(id) ?? []; }
   routesOfBuilding(id: string): number[] { return this.byBuilding.get(id) ?? []; }
   /** Routes leaving or reaching any building of an estate's subtree. */

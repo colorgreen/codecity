@@ -1,5 +1,5 @@
 // Fixture data source: same contract, same turn rules, decisions kept in localStorage.
-import type { Action, Building, BuildingDetail, Chronicle, FlowRule, Plan, PrSort, ExportInfo, FunctionInfo, Insights, IssueDraft, Phase, PropInfo, ProjectSummary, PrSummary, SourceExcerpt, Street, StreetQuery, Turn, World } from '../types';
+import type { Action, Building, BuildingDetail, Chronicle, FlowRule, Plan, PrSort, ExportInfo, FunctionInfo, Insights, IssueDraft, MoveResult, Phase, PropInfo, ProjectSummary, PrSummary, SourceExcerpt, Street, StreetQuery, Turn, World } from '../types';
 import { PROPS } from './fixtureCatalog';
 import { ApiError, type DataSource } from './source';
 import { buildFixtureWorld } from './fixtureWorld';
@@ -8,6 +8,7 @@ import { fixtureStreets } from './fixtureStreets';
 import { FIXTURE_PRS, fixtureTurn } from './fixtureTurn';
 import { decide, reset, RuleError, setPhase, summarize } from '../logic/turnRules';
 import { rng, hashStr } from '../logic/rng';
+import { moveCheck } from '../logic/move';
 import { buildFixtureInsights, fixtureDraft } from './fixtureInsights';
 import { fixtureChronicle, fixturePlan, type StopRating } from './fixtureOwner';
 
@@ -35,7 +36,31 @@ export class FixtureSource implements DataSource {
     }
     this.kv = store ?? memoryKV();
   }
-  private get worldData(): World { return (this.w ??= this.custom ? this.custom.world() : buildFixtureWorld()); }
+  private get worldData(): World { return (this.w ??= this.custom ? this.custom.world() : buildFixtureWorld({ moves: this.moves })); }
+  private get moves(): Record<string, { x: number; z: number }> { return this.readKV<Record<string, { x: number; z: number }>>('codecity:fixture:moves', {}); }
+
+  /** The move endpoint, emulated: the same distance rules as the client's check, then the island is laid out again. */
+  async moveArea(key: string, areaId: string, x: number, z: number): Promise<MoveResult> {
+    this.check(key);
+    if (this.custom) throw new ApiError('bad_request', 'Tego widoku nie da się przestawiać.', 400);
+    const w = this.worldData, a = w.areas.find((v) => v.id === areaId);
+    if (!a) throw new ApiError('not_found', 'Nie ma takiego osiedla.', 404);
+    if (!Number.isFinite(x) || !Number.isFinite(z)) throw new ApiError('bad_request', 'Złe współrzędne.', 400);
+    const check = moveCheck(w, areaId, x, z);
+    if (!check.ok) throw new ApiError(check.code, check.reason, 409);
+    const before = this.moves, previous = { x: a.rect.x, z: a.rect.z };
+    this.kv.setItem('codecity:fixture:moves', JSON.stringify({ ...before, [areaId]: { x, z } }));
+    this.w = null; this.graph = null; this.ins = null;
+    try {
+      const moved = this.worldData.areas.find((v) => v.id === areaId)!;
+      return { area: structuredClone(moved), previous };
+    } catch (e) {
+      // the island could not be planned around this spot: put everything back
+      this.kv.setItem('codecity:fixture:moves', JSON.stringify(before));
+      this.w = null;
+      throw new ApiError('outside', 'Tu nie da się poprowadzić dróg: ' + (e as Error).message, 409);
+    }
+  }
   private check(key: string) { if (key !== (this.custom?.key ?? 'kramik')) throw new ApiError('not_found', 'Nie ma takiego projektu.', 404); }
 
   async projects(): Promise<ProjectSummary[]> {
@@ -102,7 +127,7 @@ export class FixtureSource implements DataSource {
   }
 
   private load(prId: string): Turn {
-    const base = fixtureTurn(prId);
+    const base = fixtureTurn(prId, this.custom ? null : this.worldData);
     if (!base) throw new ApiError('not_found', 'Nie ma takiego pull requesta.', 404);
     const raw = this.kv.getItem('codecity:fixture:' + prId);
     if (raw) {

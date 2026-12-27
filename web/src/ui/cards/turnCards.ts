@@ -1,22 +1,44 @@
 // Cards of the turn: the current build step, the list of findings (with "Poza mapą") and bubble groups.
 import type { App } from '../../app/app';
-import type { TurnEvent } from '../../types';
+import type { Change, TurnEvent } from '../../types';
 import { h, plural } from '../dom';
 import { link, section } from '../panel';
 import { icon } from '../icons';
-import { changeRow, shapeBlock } from './common';
+import { changeLegend, changeRow, shapeBlock } from './common';
 import { agentBlock } from './agent';
 import { splitEvents } from '../../logic/turnRules';
 
 const LAYER: Record<string, string> = { data: 'dane', logic: 'logika', api: 'API', ui: 'interfejs', tests: 'testy', other: 'inne' };
 const DEC: Record<string, string> = { fix: 'ekipa', defer: 'remont', accept: 'przyjęte' };
 
+/** The whole PR at once: the colour legend and every change on the map, step by step. */
+function wholeCard(app: App): void {
+  const t = app.turnCtl.turn!;
+  const placed = (c: Change) => !!(c.buildingId && app.idx!.building(c.buildingId)) || !!c.site;
+  const all = t.steps.flatMap((s) => s.changes);
+  const off = all.filter((c) => !placed(c));
+  app.panel.show(`Budowa · cały PR · ${t.steps.length} ${plural(t.steps.length, 'krok', 'kroki', 'kroków')}`, t.pr.title,
+    agentBlock(app, t),
+    t.review ? h('p', { class: 'muted small' }, 'Review: ' + t.review.summary) : null,
+    section('Kolory zmian w całym PR', changeLegend(all),
+      h('p', { class: 'muted small' }, 'Cały ślad PR naraz. Niebieski: zmieniony, zielony: nowy, czerwony: usunięty, żółty: przeniesiony. Pliki bez budynku stoją jako półprzezroczyste duchy; reszta miasta jest przygaszona. „Krok 1” prowadzi przez budowę po kolei.')),
+    ...t.steps.map((s, k) => {
+      const onMap = s.changes.filter(placed);
+      return section(`${k + 1}. ${s.title}`, onMap.length ? h('ul', { class: 'changes' }, ...onMap.map((c) => changeRow(app, c)))
+        : h('p', { class: 'muted small' }, s.changes.length ? 'tylko ładunki albo pliki bez miejsca na mapie' : 'brak zmian'),
+      h('p', null, link('Pokaż ten krok', () => app.turnCtl.setStep(k), s.title)));
+    }),
+    off.length ? section(`Zmiany bez miejsca na mapie (${off.length})`, h('ul', { class: 'changes' }, ...off.map((c) => changeRow(app, c)))) : null);
+}
+
 export function stepCard(app: App): void {
+  if (app.turnCtl.whole) { wholeCard(app); return; }
   const t = app.turnCtl.turn!, i = app.turnCtl.step, st = t.steps[i];
   if (!st) { app.panel.show('Budowa', 'Brak kroków budowy', h('p', { class: 'muted' }, 'Ten pull request nie ma zmian do pokazania.')); return; }
-  const onMap = st.changes.filter((c) => c.buildingId && app.idx!.building(c.buildingId));
-  const cargo = st.changes.filter((c) => !(c.buildingId && app.idx!.building(c.buildingId)) && c.shapeIds?.length);
-  const offMap = st.changes.filter((c) => !(c.buildingId && app.idx!.building(c.buildingId)) && !c.shapeIds?.length);
+  const placed = (c: Change) => !!(c.buildingId && app.idx!.building(c.buildingId)) || !!c.site;
+  const onMap = st.changes.filter(placed);
+  const cargo = st.changes.filter((c) => !placed(c) && c.shapeIds?.length);
+  const offMap = st.changes.filter((c) => !placed(c) && !c.shapeIds?.length);
   const shapes = [...new Set(st.changes.flatMap((c) => c.shapeIds ?? []))];
   app.panel.show(`Budowa · krok ${i + 1} z ${t.steps.length} · warstwa: ${LAYER[st.layer] ?? st.layer}`, st.title,
     i === 0 ? agentBlock(app, t) : null,
@@ -25,8 +47,11 @@ export function stepCard(app: App): void {
       h('p', { class: 'muted small' }, 'Kształty danych zmienione w tym kroku; drogi i ulice, które je wiozą, są podświetlone na mapie.'),
       cargo.length ? h('ul', { class: 'changes' }, ...cargo.map((c) => changeRow(app, c))) : null,
       ...shapes.map((sid) => shapeBlock(app, sid))) : null,
-    section('Zmiany na mapie (rusztowania)', onMap.length ? h('ul', { class: 'changes' }, ...onMap.map((c) => changeRow(app, c))) : h('p', { class: 'muted' }, shapes.length ? 'brak: ten krok zmienia tylko ładunki' : 'brak')),
+    section('Kolory zmian w całym PR', changeLegend(t.steps.flatMap((s) => s.changes)),
+      h('p', { class: 'muted small' }, 'Niebieski: zmieniony, zielony: nowy, czerwony: usunięty, żółty: przeniesiony. Pliki bez budynku stoją jako półprzezroczyste duchy; reszta miasta jest przygaszona.')),
+    section('Zmiany na mapie', onMap.length ? h('ul', { class: 'changes' }, ...onMap.map((c) => changeRow(app, c))) : h('p', { class: 'muted' }, shapes.length ? 'brak: ten krok zmienia tylko ładunki' : 'brak')),
     offMap.length ? section('Zmiany bez budynku', h('ul', { class: 'changes' }, ...offMap.map((c) => changeRow(app, c)))) : null,
+    h('p', null, link('Cały PR', () => app.turnCtl.showWhole(), 'Wszystkie zmiany PR naraz')),
     h('ol', { class: 'step-list' }, ...t.steps.map((s, k) => h('li', { class: k === i ? 'on' : k < i ? 'done' : '' },
       link(s.title, () => app.turnCtl.setStep(k), s.title)))));
 }
@@ -56,7 +81,7 @@ export function overviewCard(app: App): void {
       h('span', { class: 'muted' }, 'Kliknij dymek na mapie albo pozycję z listy.'))
     : t.phase === 'result'
       ? h('p', null, `Ekipy poprawiły ${s.fixed} ${plural(s.fixed, 'zgłoszenie', 'zgłoszenia', 'zgłoszeń')}: ich dymki zniknęły. Odłożone (${s.deferred}) i przyjęte (${s.accepted}) zostają.`)
-      : h('p', null, `Budowa odebrana: rusztowania zdjęte. Na budynkach zostały znaczniki: ${s.deferred} ${plural(s.deferred, 'remont', 'remonty', 'remontów')} i ${s.accepted} ${plural(s.accepted, 'przyjęte ryzyko', 'przyjęte ryzyka', 'przyjętych ryzyk')}.`);
+      : h('p', null, `Budowa odebrana: kolory zmian zdjęte. Na budynkach zostały znaczniki: ${s.deferred} ${plural(s.deferred, 'remont', 'remonty', 'remontów')} i ${s.accepted} ${plural(s.accepted, 'przyjęte ryzyko', 'przyjęte ryzyka', 'przyjętych ryzyk')}.`);
   const content: (Node | null)[] = [agentBlock(app, t), head];
   if (t.phase !== 'inspect') {
     const group = (a: string, label: string) => {

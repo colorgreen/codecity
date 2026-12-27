@@ -34,6 +34,7 @@ import { TourController } from './tour';
 import { ChronicleBar } from '../ui/chronicle';
 import { MatrixPanel } from '../ui/matrix';
 import { HelpOverlay } from '../ui/help';
+import { MoveController } from './move';
 import { SignOverlay } from '../ui/signs';
 import { layoutMode, type Layout } from '../logic/layout';
 
@@ -60,6 +61,7 @@ export class App {
   chronicle: ChronicleBar;
   matrix: MatrixPanel;
   help: HelpOverlay;
+  move: MoveController;
   signs: SignOverlay;
   attention: AttentionOverlay;
   where: WherePanel;
@@ -111,12 +113,14 @@ export class App {
     this.chronicle = new ChronicleBar(root, this);
     this.matrix = new MatrixPanel(root, this);
     this.help = new HelpOverlay(root, this);
+    this.move = new MoveController(root, this);
     root.querySelector('.corner-row')?.append(this.help.button);
     this.attention.onPick = (m) => this.select(m.sel);
     this.attention.onMore = (ms) => this.flyToMarkers(ms);
     this.attention.onHover = (m) => this.hoverMarker(m ? m.sel : null);
     this.panel.onClose = () => this.closePanel();
     this.labels.onPick = (id) => this.select({ t: 'a', id });
+    this.labels.onPickResource = (id) => this.select({ t: 'rs', id });
     this.bubbles.onPick = (b) => this.select({ t: b.ref.type === 'event' ? 'ev' : 'sm', id: b.ref.id });
     this.bubbles.onGroup = (items) => this.select({ t: 'grp', id: items[0].id, ids: items.map((i) => i.ref.type + ':' + i.ref.id) });
     this.stage.onView.push(() => {
@@ -132,6 +136,7 @@ export class App {
       dblclick: (x, y) => this.clickAt(x, y, true),
       home: () => this.preset('land'),
       escape: () => {
+        if (this.move.active) { this.move.cancel(); return; }
         if (closePopovers()) return;
         if (this.prefab.open) { this.prefab.exit(); return; }
         if (this.sel) { this.deselect(); return; }
@@ -309,6 +314,8 @@ export class App {
       case 'b': return !!idx.building(s.id);
       case 'a': return !!idx.area(s.id);
       case 'g': return idx.gates.has(s.id);
+      case 'br': return idx.bridges.has(s.id);
+      case 'rs': return this.world!.resources.some((r) => r.id === s.id);
       case 'ep': return idx.endpoints.has(s.id);
       case 'r': return !!idx.route(s.id);
       case 'st': return idx.roads.has(s.id);
@@ -352,12 +359,17 @@ export class App {
   }
 
   private clickAt(x: number, y: number, dbl: boolean): void {
+    // while an estate is being moved, a click or tap puts its ghost down
+    if (this.move.active) { this.move.click(x, y); return; }
     const p = this.stage.pick(x, y);
     if (!p) return;
     if (p.type === 'building') {
       if (dbl) { void this.prefab.enter(p.building.id); return; }
       this.select({ t: 'b', id: p.building.id }, false);
     } else if (p.type === 'gate') this.select({ t: 'g', id: p.gate.id }, dbl);
+    // a bridge stands for its gate; a merged bridge opens its own card listing the gates it carries
+    else if (p.type === 'resource') this.select({ t: 'rs', id: p.resource.id }, dbl);
+    else if (p.type === 'bridge') this.select(p.bridge.gateIds.length === 1 ? { t: 'g', id: p.bridge.gateIds[0] } : { t: 'br', id: p.bridge.id }, dbl);
     else if (p.type === 'route') this.select({ t: 'r', id: p.route.id }, dbl);
     else if (p.type === 'street') this.select({ t: 'st', id: p.item.roadIds[0] ?? p.item.id, ids: p.item.roadIds.length > 1 ? p.item.roadIds : undefined }, dbl);
     else if (p.type === 'flow') this.select({ t: 'fl', id: p.flow.id }, dbl);
@@ -384,6 +396,7 @@ export class App {
   private hoverPos: { x: number; y: number } | null = null;
   /** Hover highlight of the building, road or street under the mouse, throttled (raycasts are not free on big worlds). */
   private hoverAt(x: number, y: number): void {
+    if (this.move.active) { this.move.hover(x, y); return; }
     this.hoverPos = { x, y };
     if (this.hoverTimer) return;
     this.hoverTimer = window.setTimeout(() => {

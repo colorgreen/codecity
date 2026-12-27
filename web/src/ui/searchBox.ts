@@ -4,7 +4,7 @@ import { search, typeLabel, type SearchHit } from '../logic/search';
 import { h } from './dom';
 import type { SelType } from '../app/state';
 
-const SEL_OF: Record<SearchHit['type'], SelType> = { building: 'b', area: 'a', gate: 'g', endpoint: 'ep', shape: 'sh' };
+const SEL_OF: Record<SearchHit['type'], SelType> = { building: 'b', area: 'a', gate: 'g', endpoint: 'ep', shape: 'sh', resource: 'rs' };
 
 export class SearchBox {
   el: HTMLElement;

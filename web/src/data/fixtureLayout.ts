@@ -1,14 +1,22 @@
-// Fixture geography (the server's role in fixture mode): directories to nested areas and a dense nested packing.
-// Rules as in docs/contract.md: a directory forms an area when its subtree holds two or more buildings, chains of
+// Fixture geography (the server's role in fixture mode): directories to nested areas, an airy nested packing inside
+// every area, and a graph layout of the top-level areas of an island weighted by the flows between them, followed by
+// overlap removal that keeps the contract's minimum distances (docs/contract.md, "Areas and spacing").
+// Rules as in the contract: a directory forms an area when its subtree holds two or more buildings, chains of
 // single-child directories collapse into one area named by the joined path, a lone file sits in its parent's area.
 import type { Area, Rect } from '../types';
+import { rectGap } from '../logic/coast';
 
-export const LOT = 7;
-const PAD = 2.4;
-const GAP = 2.8;
+/** Lot pitch: the biggest footprint (5.5) plus the clear distance between neighbouring buildings (2.5). */
+export const LOT = 8;
+/** Clear distances of the contract (tuned by eye, never below these). */
+export const SPACING = { building: 2.5, border: 3, sibling: 7, top: 14, coast: 12, river: 30 };
+/** From an area's border to its first lots; the area's own lane runs in the middle of it. */
+export const PAD = 4;
+/** Between rows and items inside an area (a lane with verges). */
+const GAP = SPACING.sibling;
 
 interface Dir { name: string; path: string; files: string[]; kids: Map<string, Dir> }
-export interface AreaDraft extends Omit<Area, 'rect' | 'buildings'> { files: string[] }
+export interface AreaDraft extends Omit<Area, 'rect' | 'buildings' | 'moved'> { files: string[] }
 
 function count(d: Dir): number { let n = d.files.length; for (const k of d.kids.values()) n += count(k); return n; }
 
@@ -60,7 +68,7 @@ export function areasFromPaths(cityId: string, root: string, paths: string[]): {
 export type Placed = { kind: 'area'; id: string; rect: Rect } | { kind: 'lots'; files: string[]; rect: Rect };
 /** A row of a container: all items start at `top`; `bottom` is the bottom of the deepest one. */
 export interface Row { top: number; bottom: number; items: Placed[] }
-/** A city or an area with the rows of things inside it (the fixture plans its lanes from these). */
+/** An area with the rows of things inside it (the fixture plans its lanes from these). */
 export interface Container { id: string; rect: Rect; pad: number; rows: Row[] }
 
 interface Box { w: number; d: number; place(x: number, z: number): Placed }
@@ -97,28 +105,30 @@ function stack(rows: Box[][], gap: number): { w: number; d: number; place(x: num
   };
 }
 
-export interface LayoutInput { areas: AreaDraft[] }
-export interface LayoutOutput { rects: Map<string, Rect>; lots: Map<string, { x: number; z: number }>; city: Rect; containers: Container[] }
+export interface LayoutInput {
+  areas: AreaDraft[];
+  /** traffic between top-level areas (imports both ways): the graph layout pulls these together */
+  links: { a: string; b: string; weight: number }[];
+  /** a sideways pull per top-level area (x direction, -1..1): handlers lean to the river, callers to theirs */
+  lean?: Map<string, number>;
+  /** manual positions (minimum corners) of areas moved by hand */
+  moves?: Map<string, { x: number; z: number }>;
+}
+export interface LayoutOutput {
+  rects: Map<string, Rect>; lots: Map<string, { x: number; z: number }>;
+  /** bounding box of the built-up ground */
+  city: Rect; containers: Container[];
+}
 
-/** Free ground between the top-level areas of a city (avenues run there) and its margin inside the wall. */
-export const CITY_GAP = 7;
-export const CITY_MARGIN = 7;
-
-/**
- * Pack the areas of a city: each area holds strips of lots for its own buildings and its sub-areas, in rows with
- * lanes between them. Central districts form the middle row of the city. `origin` is the city's minimum corner.
- */
-export function layoutCity(input: LayoutInput, origin: [number, number], margin = CITY_MARGIN): LayoutOutput {
-  const rects = new Map<string, Rect>();
-  const lots = new Map<string, { x: number; z: number }>();
-  const containers: Container[] = [];
+/** Content box of an area: strips of lots for its own buildings and its sub-areas, in rows with lanes between them. */
+function areaBoxes(areas: AreaDraft[], rects: Map<string, Rect>, lots: Map<string, { x: number; z: number }>, containers: Container[]) {
   const kids = new Map<string | null, AreaDraft[]>();
-  for (const a of input.areas) kids.set(a.parentId, [...(kids.get(a.parentId) ?? []), a]);
+  for (const a of areas) kids.set(a.parentId, [...(kids.get(a.parentId) ?? []), a]);
   const boxOf = (a: AreaDraft): Box => {
     const items: Box[] = [];
     const files = a.files;
     if (files.length) {
-      const cols = Math.max(1, Math.ceil(Math.sqrt(files.length * 1.2)));
+      const cols = Math.max(1, Math.ceil(Math.sqrt(files.length * 1.6)));
       for (let i = 0; i < files.length; i += cols) {
         const strip = files.slice(i, i + cols);
         items.push({ w: strip.length * LOT, d: LOT, place: (x, z) => {
@@ -141,26 +151,117 @@ export function layoutCity(input: LayoutInput, origin: [number, number], margin 
       return { kind: 'area', id: a.id, rect };
     } };
   };
+  return { kids, boxOf };
+}
+
+/** Centre positions of the top-level areas: a deterministic force layout around the central quarter. */
+export function forceLayout(tops: { id: string; w: number; d: number; central: boolean }[], links: LayoutInput['links'], lean: Map<string, number> = new Map(), gap = SPACING.top): Map<string, { x: number; z: number }> {
+  const n = tops.length;
+  const pos = tops.map((t, i) => {
+    if (t.central) return { x: (i % 2 ? 1 : -1) * 4, z: 0 };
+    const k = tops.filter((x) => !x.central).indexOf(t), m = Math.max(1, tops.filter((x) => !x.central).length);
+    const ang = (k / m) * Math.PI * 2 + 0.6;
+    const r = 30 + Math.sqrt(tops.reduce((s, x) => s + x.w * x.d, 0)) * 0.45;
+    return { x: Math.cos(ang) * r * 1.2, z: Math.sin(ang) * r };
+  });
+  const index = new Map(tops.map((t, i) => [t.id, i]));
+  const sep = () => {
+    // overlap removal: rectangles grown by half the gap must not overlap; push along the axis of least overlap
+    let moved = false;
+    for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+      const a = tops[i], b = tops[j], p = pos[i], q = pos[j];
+      const ox = (a.w + b.w) / 2 + gap - Math.abs(p.x - q.x), oz = (a.d + b.d) / 2 + gap - Math.abs(p.z - q.z);
+      if (ox <= 0 || oz <= 0) continue;
+      moved = true;
+      const wi = a.central ? 0.25 : 1, wj = b.central ? 0.25 : 1, f = 1 / (wi + wj);
+      if (ox < oz) { const s = p.x <= q.x ? -1 : 1; p.x += s * ox * wi * f + s * 0.01; q.x -= s * ox * wj * f + s * 0.01; }
+      else { const s = p.z <= q.z ? -1 : 1; p.z += s * oz * wi * f + s * 0.01; q.z -= s * oz * wj * f + s * 0.01; }
+    }
+    return moved;
+  };
+  for (let it = 0; it < 260; it++) {
+    const cool = 1 - it / 260;
+    // links pull areas that exchange a lot towards each other
+    for (const l of links) {
+      const i = index.get(l.a), j = index.get(l.b);
+      if (i === undefined || j === undefined) continue;
+      const p = pos[i], q = pos[j], dx = q.x - p.x, dz = q.z - p.z;
+      const f = Math.min(0.08, 0.012 * Math.log2(1 + l.weight)) * cool;
+      p.x += dx * f; p.z += dz * f; q.x -= dx * f; q.z -= dz * f;
+    }
+    // gravity to the middle (strong for the central quarter) and the sideways lean
+    tops.forEach((t, i) => {
+      const g = (t.central ? 0.06 : 0.012) * cool;
+      pos[i].x -= pos[i].x * g; pos[i].z -= pos[i].z * g;
+      pos[i].x += (lean.get(t.id) ?? 0) * 1.4 * cool;
+    });
+    sep();
+  }
+  for (let k = 0; k < 400 && sep(); k++) { /* until every pair keeps the gap */ }
+  return new Map(tops.map((t, i) => [t.id, { x: Math.round(pos[i].x * 2) / 2, z: Math.round(pos[i].z * 2) / 2 }]));
+}
+
+/**
+ * Lay out one island's areas: the nested packing of every area, the top-level areas placed by the force layout
+ * (moved areas at their manual corners, translated with their subtree), at `origin` = the island's centre.
+ */
+export function layoutCity(input: LayoutInput, origin: [number, number]): LayoutOutput {
+  const rects = new Map<string, Rect>();
+  const lots = new Map<string, { x: number; z: number }>();
+  const containers: Container[] = [];
+  const { kids, boxOf } = areaBoxes(input.areas, rects, lots, containers);
   const tops = kids.get(null) ?? [];
   const boxes = new Map(tops.map((a) => [a.id, boxOf(a)]));
-  const size = (a: AreaDraft) => boxes.get(a.id)!.w * boxes.get(a.id)!.d;
-  const total = tops.reduce((s, a) => s + size(a), 0);
-  const target = Math.max(...tops.map((a) => boxes.get(a.id)!.w), Math.sqrt(total) * 1.35);
-  const central = tops.filter((a) => a.central), rest = tops.filter((a) => !a.central).sort((p, q) => size(q) - size(p));
-  let rows: Box[][];
-  if (!central.length) rows = shelfRows(tops.map((a) => boxes.get(a.id)!), target, CITY_GAP);
-  else {
-    // the central quarter is the middle row; the other districts are balanced by area above and below it
-    const sides: AreaDraft[][] = [[], []], load = [0, 0];
-    for (const a of rest) { const i = load[0] <= load[1] ? 0 : 1; sides[i].push(a); load[i] += size(a); }
-    const mid = central.map((a) => boxes.get(a.id)!);
-    const t = Math.max(target, ...mid.map((b) => b.w));
-    rows = [...shelfRows(sides[0].map((a) => boxes.get(a.id)!), t, CITY_GAP), ...shelfRows(mid, t, CITY_GAP), ...shelfRows(sides[1].map((a) => boxes.get(a.id)!), t, CITY_GAP)];
+  const centres = forceLayout(tops.map((a) => ({ id: a.id, w: boxes.get(a.id)!.w, d: boxes.get(a.id)!.d, central: a.central })), input.links, input.lean);
+  for (const a of tops) {
+    const b = boxes.get(a.id)!, c = centres.get(a.id)!;
+    b.place(Math.round((origin[0] + c.x - b.w / 2) * 2) / 2, Math.round((origin[1] + c.z - b.d / 2) * 2) / 2);
   }
-  const all = stack(rows, CITY_GAP);
-  const city = { x: origin[0], z: origin[1], w: all.w + margin * 2, d: all.d + margin * 2 };
-  const c: Container = { id: 'city', rect: city, pad: margin, rows: [] };
-  all.place(origin[0] + margin, origin[1] + margin, c.rows);
-  containers.push(c);
-  return { rects, lots, city, containers };
+  for (const [id, to] of input.moves ?? []) moveSubtree(id, to, input.areas, rects, lots, containers);
+  const all = tops.map((a) => rects.get(a.id)!);
+  const x0 = Math.min(...all.map((r) => r.x)), z0 = Math.min(...all.map((r) => r.z));
+  const x1 = Math.max(...all.map((r) => r.x + r.w)), z1 = Math.max(...all.map((r) => r.z + r.d));
+  return { rects, lots, city: { x: x0, z: z0, w: x1 - x0, d: z1 - z0 }, containers };
+}
+
+/** Translate an area with its sub-areas and lots to a new minimum corner; a nested one leaves its parent's row. */
+function moveSubtree(id: string, to: { x: number; z: number }, areas: AreaDraft[], rects: Map<string, Rect>, lots: Map<string, { x: number; z: number }>, containers: Container[]): void {
+  const r = rects.get(id);
+  if (!r) return;
+  const dx = to.x - r.x, dz = to.z - r.z;
+  if (!dx && !dz) return;
+  const sub = new Set([id]);
+  for (let grew = true; grew;) { grew = false; for (const a of areas) if (a.parentId && sub.has(a.parentId) && !sub.has(a.id)) { sub.add(a.id); grew = true; } }
+  const shift = (q: Rect) => { q.x += dx; q.z += dz; };
+  for (const a of sub) { const q = rects.get(a); if (q) shift(q); }
+  for (const a of areas) if (sub.has(a.id)) for (const f of a.files) { const l = lots.get(f); if (l) { l.x += dx; l.z += dz; } }
+  for (const c of containers) {
+    if (sub.has(c.id)) {
+      for (const row of c.rows) { row.top += dz; row.bottom += dz; for (const it of row.items) if (it.kind === 'lots') shift(it.rect); }
+      continue;
+    }
+    // the parent: its rows are formed again from where the items stand now
+    const item = c.rows.flatMap((row) => row.items).find((it) => it.kind === 'area' && it.id === id);
+    if (item) { item.rect = rects.get(id)!; c.rows = regroupRows(c.rows.flatMap((row) => row.items)); }
+  }
+}
+
+/** Rows from free-standing items: sorted by their top, a new row starts below the deepest item of the current one. */
+export function regroupRows(items: Placed[]): Row[] {
+  const list = [...items].sort((a, b) => a.rect.z - b.rect.z || a.rect.x - b.rect.x);
+  const rows: Row[] = [];
+  for (const it of list) {
+    const cur = rows[rows.length - 1];
+    if (cur && it.rect.z < cur.bottom) { cur.items.push(it); cur.bottom = Math.max(cur.bottom, it.rect.z + it.rect.d); cur.top = Math.min(cur.top, it.rect.z); }
+    else rows.push({ top: it.rect.z, bottom: it.rect.z + it.rect.d, items: [it] });
+  }
+  for (const r of rows) r.items.sort((a, b) => a.rect.x - b.rect.x);
+  return rows;
+}
+
+/** Smallest clear distance between top-level rectangles of one island (for tests). */
+export function minTopGap(rs: Rect[]): number {
+  let best = Infinity;
+  for (let i = 0; i < rs.length; i++) for (let j = i + 1; j < rs.length; j++) best = Math.min(best, rectGap(rs[i], rs[j]));
+  return best;
 }

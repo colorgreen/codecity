@@ -14,6 +14,9 @@ import { LEVEL_LABEL, SITE_STATUS } from '../logic/insights';
 import { levelBadge } from './where';
 import { icon } from './icons';
 import type { AttentionLevel, SiteStatus } from '../types';
+import { CHANGE_STYLE, SHOWN } from '../logic/changes';
+import { LINK_COL, RESOURCE_INFO } from '../logic/resources';
+import { changeDot } from './cards/common';
 
 export class Legend {
   el: HTMLElement;
@@ -75,20 +78,34 @@ export class Legend {
     this.body.replaceChildren(
       ...owner,
       h('h3', null, 'Budynki'),
-      h('p', { class: 'muted' }, 'Kształt budynku = rola pliku, wielkość = rozmiar pliku (wysokość niczego nie mierzy). Miasto = komponent, osiedle = katalog, brama w murze = grupa endpointów. Encje, schematy i typy nie są budynkami: jeżdżą wozami jako ładunek.'),
+      h('p', { class: 'muted' }, 'Kształt budynku = rola pliku, wielkość = rozmiar pliku (wysokość niczego nie mierzy). Wyspa z miastem = komponent, osiedle = katalog, budka celna przy moście = grupa endpointów. Encje, schematy i typy nie są budynkami: jeżdżą wozami jako ładunek.'),
       ...(colours ? [colours, h('p', { class: 'muted' }, 'Soczewka barwi całe budynki; kształty nadal pokazują rolę pliku.')] : []),
       kinds,
       h('h3', null, 'Osiedla'),
       h('ul', { class: 'lg-list' },
         sw(this.app.theme.plots[0], 'dzielnica (katalog główny)'), sw(this.app.theme.plots[1], 'osiedle (podkatalog)'),
         sw(this.app.theme.plots[2], 'mini-osiedle (głębiej)'), sw(this.app.theme.paved[0], 'centrum: wspólne budynki', 'paved'),
-        sw(this.app.theme.hedge, 'żywopłot: granica dzielnicy'), sw(this.app.theme.fence, 'płotek: granica osiedla')),
-      h('h3', null, 'Drogi'),
-      h('p', { class: 'muted' }, 'Jedna zaplanowana sieć dróg; wywołania, przepływy i ulice jeżdżą po niej. Szersza droga = więcej wywołań i importów. Z daleka widać tylko trakty i aleje; uliczki i dojazdy pojawiają się z bliska.'),
+        sw(this.app.theme.hedge, 'zielony brzeg: granica dzielnicy'), sw(this.app.theme.border, 'cienka linia: granica osiedla'),
+        sw(this.app.theme.lot, 'jasna działka pod budynkiem'), sw(this.app.theme.bush, 'krzewy i drzewa: zieleń między osiedlami')),
+      h('p', { class: 'muted' }, 'Osiedle możesz przestawić ręką: zaznacz je i wybierz „Przenieś”, potem kliknij (lub stuknij) nowe miejsce i „Postaw tutaj”. Zielony obrys: można, czerwony: za blisko innego osiedla, rzeki albo poza wyspą. Toast pozwala cofnąć.'),
+      h('h3', null, 'Kraina'),
       h('ul', { class: 'lg-list' },
-        sw(this.app.theme.net.highway, 'trakt: między miastami, poza murami', 'road-w'), sw(this.app.theme.net.avenue, 'aleja: w mieście, między dzielnicami i wzdłuż muru', 'road-w'),
+        sw(this.app.theme.ground, 'wyspa: jeden komponent (backend, frontend, infrastruktura) z plażą dookoła'),
+        sw(this.app.theme.river, 'rzeka: oddziela front (jeden brzeg) od backendu (drugi brzeg)'),
+        sw(this.app.theme.deck, 'most: kontrakt API, którym front woła backend; szerszy = więcej dróg; jeden most może nieść kilka bram'),
+        sw(this.app.theme.deck, 'pomost: API, którego nikt na mapie nie woła (kończy się nad wodą)'),
+        sw(this.app.theme.net.ferry, 'prom: przerywana linia na wodzie, import między wyspami bez mostu', 'road-w'),
+        sw(this.app.theme.toll, 'budka celna: brama, wejście API na brzegu backendu')),
+      h('h3', null, 'Zasoby'),
+      h('p', { class: 'muted' }, 'Skąd system bierze surowce: każdy zasób wynika z integracji widocznej w kodzie. Po zaznaczeniu zasobu (albo dzielnicy) widać tory do dzielnic, które go używają: szerokość = odczyty i zapisy, strzałki = kierunek. Czerwony tor: warstwa API/UI sięga do zasobu bezpośrednio, z pominięciem logiki.'),
+      h('ul', { class: 'lg-list' }, ...(Object.keys(RESOURCE_INFO) as (keyof typeof RESOURCE_INFO)[]).map((k) => h('li', null, h('b', null, RESOURCE_INFO[k].place), ': ' + RESOURCE_INFO[k].what)),
+        sw(LINK_COL.plain, 'tor zasobu', 'band'), sw(LINK_COL.bypass, 'tor na skróty (bypass)', 'band')),
+      h('h3', null, 'Drogi'),
+      h('p', { class: 'muted' }, 'Jedna zaplanowana sieć dróg z łukami; wywołania, przepływy i ulice jeżdżą po niej. Szersza droga = więcej wywołań i importów. Z daleka widać tylko aleje, mosty i prom; uliczki i dojazdy pojawiają się z bliska.'),
+      h('ul', { class: 'lg-list' },
+        sw(this.app.theme.net.avenue, 'aleja: przez wyspę, w zieleni między dzielnicami, od mostów', 'road-w'), sw(this.app.theme.deck, 'most i pomost: przez rzekę', 'road-w'),
         sw(this.app.theme.net.lane, 'uliczka: wewnątrz osiedla', 'road-w'), sw(this.app.theme.net.drive, 'dojazd: do drzwi budynku', 'road-w'),
-        sw(this.app.theme.wall, 'baszty przy furcie w murze: wyjazd z miasta'), sw(this.app.theme.roadSel, 'podświetlona droga: wywołania zaznaczonego obiektu', 'road-w')),
+        sw(this.app.theme.roadSel, 'podświetlona droga: wywołania zaznaczonego obiektu', 'road-w')),
       h('h3', null, 'Przepływy'),
       h('p', { class: 'muted' }, 'Pasmo ze strzałkami = wszystkie importy i wywołania z jednego osiedla (lub miasta) do drugiego, prawą stroną drogi w kierunku zależności. Szerokość rośnie z liczbą. Przełącznik „Przepływy” na górnym pasku.'),
       h('ul', { class: 'lg-list' },
@@ -105,8 +122,11 @@ export class Legend {
         sw(STREET_COL.cargo, 'ulica z wybranym ładunkiem', 'band'), sw(STREET_COL.flow, 'ulica tworząca wybrany przepływ', 'band'),
         sw(this.app.theme.plinth, 'cokół i chorągiew z liczbą osiedli: budynek współdzielony'),
         sw(COL.writer, 'pisze encję', 'ring'), sw(COL.reader, 'czyta encję', 'ring'), sw(COL.user, 'używa ładunku', 'ring'),
-        sw(COL.caller, 'woła wybrany endpoint', 'ring'), sw('#f0a02a', 'rusztowanie i dźwig: zmiana w PR'),
+        sw(COL.caller, 'woła wybrany endpoint', 'ring'), sw('#f0a02a', 'rusztowanie i dźwig: otwarty PR (poza turą)'),
         sw('#d9433a', 'dymek: poważne'), sw('#f0b429', 'dymek: ostrzeżenie'), sw('#6b8fb5', 'dymek: informacja')),
+      h('h3', null, 'Zmiany w PR (tura)'),
+      h('p', { class: 'muted' }, 'W turze zmienione pliki mają kolor i znaczek nad budynkiem; reszta miasta jest przygaszona. Pliki bez budynku stoją jako półprzezroczyste duchy na tymczasowej działce, przerywana żółta strzałka łączy dwa końce przeniesienia między osiedlami.'),
+      h('ul', { class: 'lg-list lg-changes' }, ...SHOWN.map((s) => h('li', null, changeDot(s), CHANGE_STYLE[s].label))),
       h('h3', null, 'Klawisze'),
       h('ul', { class: 'keys' },
         h('li', null, h('kbd', null, 'lewy'), ' obrót, ', h('kbd', null, 'prawy'), '/', h('kbd', null, 'Shift'), ' przesuwanie, ', h('kbd', null, 'kółko'), ' zoom do kursora'),
@@ -117,6 +137,6 @@ export class Legend {
         h('li', null, h('kbd', null, '1'), '…', h('kbd', null, '9'), ' osiedla z rankingu, ', h('kbd', null, 'G'), ' lista „Gdzie patrzeć”'),
         h('li', null, h('kbd', null, 'O'), ' obchód (', h('kbd', null, '→'), '/', h('kbd', null, 'Spacja'), ' dalej, ', h('kbd', null, '←'), ' wstecz, ', h('kbd', null, 'U'), ' przydatne, ', h('kbd', null, 'N'), ' szum), ',
           h('kbd', null, 'M'), ' macierz, ', h('kbd', null, 'K'), ' kronika, ', h('kbd', null, '?'), ' pomoc, ', h('kbd', null, 'L'), ' legenda'),
-        h('li', null, 'Tura: ', h('kbd', null, 'N'), '/', h('kbd', null, 'P'), ' następny/poprzedni, ', h('kbd', null, '1'), ' ekipa, ', h('kbd', null, '2'), ' remont, ', h('kbd', null, '3'), ' przyjmij, ', h('kbd', null, '0'), ' cofnij, ', h('kbd', null, 'Spacja'), ' auto')));
+        h('li', null, 'Tura: ', h('kbd', null, 'C'), ' cały PR, ', h('kbd', null, 'N'), '/', h('kbd', null, 'P'), ' następny/poprzedni, ', h('kbd', null, '1'), ' ekipa, ', h('kbd', null, '2'), ' remont, ', h('kbd', null, '3'), ' przyjmij, ', h('kbd', null, '0'), ' cofnij, ', h('kbd', null, 'Spacja'), ' auto')));
   }
 }

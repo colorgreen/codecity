@@ -2,6 +2,8 @@
 import type { App } from '../../app/app';
 import { buildingCard } from './building';
 import { gateCard } from './gate';
+import { bridgeCard } from './bridge';
+import { resourceCard } from './resource';
 import { waybillCard } from './waybill';
 import { shapeCard } from './shape';
 import { areaCard } from './area';
@@ -18,6 +20,8 @@ export function showCard(app: App): void {
   if (s) {
     const ok = s.t === 'b' ? buildingCard(app, s.id)
       : s.t === 'g' ? gateCard(app, s.id, null)
+      : s.t === 'br' ? bridgeCard(app, s.id)
+      : s.t === 'rs' ? resourceCard(app, s.id)
         : s.t === 'ep' ? gateCard(app, app.idx!.endpoints.get(s.id)?.gate.id ?? '', s.id)
           : s.t === 'r' ? waybillCard(app, s.id)
             : s.t === 'sh' ? shapeCard(app, s.id)

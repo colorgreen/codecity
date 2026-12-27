@@ -4,6 +4,8 @@ import { h } from '../dom';
 import { link } from '../panel';
 import type { Change, Shape, ShapeKind } from '../../types';
 import { LEVEL_NAME, areaLevel } from '../../logic/areas';
+import { CHANGE_STYLE, SHOWN, changeCounts, shownStatus } from '../../logic/changes';
+import { flyToBox } from '../../app/camera';
 
 export function bLink(app: App, id: string | null | undefined, label?: string): HTMLElement {
   const b = app.idx!.building(id);
@@ -57,12 +59,32 @@ export function shapeLinks(app: App, ids: string[], empty = 'brak ładunków'): 
   }));
 }
 
-const STATUS: Record<Change['status'], string> = { added: 'nowy', modified: 'zmieniony', deleted: 'usunięty', renamed: 'przeniesiony', unknown: 'zmiana' };
+/** A round badge in the change's colour with its icon (colour is never the only cue). */
+export function changeDot(status: Change['status']): HTMLElement {
+  const st = CHANGE_STYLE[shownStatus(status)];
+  return h('span', { class: 'ch-dot', style: `--ch:${st.css}`, title: st.label, 'aria-hidden': 'true' }, st.icon);
+}
+
+/** Counts of the four change colours, as a compact legend. */
+export function changeLegend(changes: Change[]): HTMLElement {
+  const n = changeCounts(changes);
+  return h('ul', { class: 'ch-legend', 'aria-label': 'Kolory zmian' }, ...SHOWN.map((s) => h('li', { class: n[s] ? '' : 'zero', title: `${CHANGE_STYLE[s].plural}: ${n[s]}` },
+    changeDot(s), h('span', { class: 'lg-l' }, `${CHANGE_STYLE[s].plural} `), h('b', null, String(n[s])))));
+}
 
 export function changeRow(app: App, c: Change): HTMLElement {
+  const b = c.buildingId ? app.idx!.building(c.buildingId) : undefined;
+  const where = b ?? c.site;
+  // clicking a change flies to its building, or to its ghost on the provisional lot
+  const go = () => {
+    if (b) { app.select({ t: 'b', id: b.id }); return; }
+    if (c.site) flyToBox(app, c.site.x - 10, c.site.z - 10, c.site.x + c.site.w + 10, c.site.z + c.site.d + 10, 45);
+  };
   return h('li', { class: 'change st-' + c.status },
-    h('span', { class: 'chip' }, STATUS[c.status]), ' ',
-    c.buildingId && app.idx!.building(c.buildingId) ? bLink(app, c.buildingId, c.path) : h('span', { class: 'mono' }, c.path),
+    changeDot(c.status), ' ', h('span', { class: 'chip' }, CHANGE_STYLE[shownStatus(c.status)].label), ' ',
+    where ? link(c.path, go, b ? b.path : 'Pokaż miejsce na mapie', 'path') : h('span', { class: 'mono' }, c.path),
+    c.from ? h('div', { class: 'muted small mono' }, 'z: ' + c.from) : null,
+    !b && c.site ? h('div', { class: 'muted small' }, c.status === 'deleted' ? 'duch budynku: stał tutaj' : 'duch budynku: tymczasowa działka') : null,
     ' ', c.additions !== null ? h('span', { class: 'add' }, '+' + c.additions) : null,
     ' ', c.deletions !== null ? h('span', { class: 'del' }, '−' + c.deletions) : null,
     c.shapeIds?.length ? h('div', { class: 'cargo-change' }, h('span', { class: 'muted small' }, 'ładunki: '), ...c.shapeIds.map((id) => {

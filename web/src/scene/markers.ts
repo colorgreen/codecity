@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import type { Building } from '../types';
 import { setTRS, unitBox, unitRing } from './geometries';
-import { TILE_H } from './cities';
+import { TILE_H } from './levels';
 import { modelScale, modelTop } from '../logic/kinds';
 
 const CAP = 400;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FLAG_WHY, FLOW_COL, bandTriangles, flowOffsets, flowTone, flowWidth, offsetPolyline } from '../src/logic/flows';
+import { FLAG_WHY, FLOW_COL, bandTriangles, chevronTriangles, flowOffsets, flowTone, flowWidth, offsetPolyline } from '../src/logic/flows';
 import type { FlowFlag } from '../src/types';
 
 type XZ = [number, number];
@@ -65,6 +65,27 @@ describe('flowOffsets', () => {
     expect(h[0]).toBeLessThan(l[0]); // shared piece: light stacked outside
     expect(l[1]).toBeCloseTo(h[1]); // own piece: back to slot 0
     expect(l[0] - h[0]).toBeGreaterThanOrEqual(0.5); // no overlap of 0.5 wide bands
+  });
+});
+
+describe('flows on curved roads', () => {
+  const f = (id: string, points: XZ[], weight = 1, width = 0.5) => ({ id, points, weight, width });
+  // a quarter circle sampled every few degrees, like a rounded avenue corner
+  const arc: XZ[] = Array.from({ length: 16 }, (_, i) => { const a = (i / 15) * Math.PI / 2; return [30 * Math.cos(a), 30 * Math.sin(a)] as XZ; });
+
+  it('flows sharing a diagonal or curved stretch take different slots', () => {
+    const diag = flowOffsets([f('a', [[0, 0], [20, 20]], 5), f('b', [[0, 0], [20, 20]], 1)]);
+    expect(diag.get('b')![0]).toBeGreaterThan(diag.get('a')![0]);
+    const o = flowOffsets([f('a', arc, 5), f('b', arc, 1), f('c', [...arc].reverse(), 1)]);
+    const a = o.get('a')!, b = o.get('b')!, c = o.get('c')!;
+    for (let i = 0; i < a.length; i++) expect(b[i] - a[i]).toBeGreaterThanOrEqual(0.5);
+    expect(c[0]).toBeCloseTo(a[0]); // the other direction keeps its own side, next to the centre line
+  });
+
+  it('chevrons sit along a curve made of short pieces', () => {
+    const t = chevronTriangles(arc, 0.5, 0.6, 7);
+    expect(t.length / 12).toBeGreaterThanOrEqual(4); // arc length ≈ 47 m
+    for (const [x, z] of t) expect(Math.abs(Math.hypot(x, z) - 30)).toBeLessThan(2);
   });
 });
 

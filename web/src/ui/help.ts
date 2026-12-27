@@ -1,4 +1,4 @@
-// First-run help: six lines on how to read the map and the six most useful keys. Shown once by itself, then on "?"
+// First-run help: nine lines on how to read the map and the six most useful keys. Shown once by itself, then on "?"
 // (key or the small button in the corner).
 import type { App } from '../app/app';
 import { h } from './dom';
@@ -7,12 +7,15 @@ import { icon } from './icons';
 const SEEN = 'codecity:help-seen';
 
 const LINES: [string, string][] = [
-  ['Miasto', 'to komponent, osiedla to katalogi, budynek to plik: kształt mówi o roli pliku, wielkość o jego rozmiarze.'],
+  ['Wyspa z miastem', 'to komponent, osiedla to katalogi, budynek to plik: kształt mówi o roli pliku, wielkość o jego rozmiarze.'],
+  ['Rzeka i mosty', 'dzielą front od backendu: most to kontrakt API (budka celna to brama), pomost to API, którego nikt nie woła, prom to import między wyspami.'],
   ['Kolor osiedla', 'to jego stan: czerwony ośmiokąt krytyczne, pomarańczowy trójkąt złe, kropka do obserwacji. Reszta jest spokojna.'],
   ['Pasma na drogach', 'to zależności między osiedlami: strzałki w kierunku importu, czerwone i bursztynowe to podejrzana architektura.'],
-  ['Złoty znak „?”', 'to decyzja, która czeka na Ciebie; rusztowania to otwarte PR-y, ich znaczek mówi, czy coś utknęło.'],
+  ['Złoty znak „?”', 'to decyzja, która czeka na Ciebie; rusztowania to otwarte PR-y. W turze PR-a: niebieski zmieniony, zielony nowy, czerwony usunięty, żółty przeniesiony; tura zaczyna od całego PR naraz („Cały PR”, klawisz C).'],
   ['Obchód', 'prowadzi Cię po kilku miejscach, które dziś potrzebują człowieka. Oceń każde: tak obchód uczy się, co jest szumem.'],
   ['Pieczęć i szlaban', 'na paśmie to Twoje decyzje planu: dopuszczony kierunek uspokaja się, zakazany zostaje czerwony, dopóki istnieje.'],
+  ['Kopalnia, kamieniołom, przystań', 'to zasoby: baza danych, pliki, system zewnętrzny. Zaznacz, żeby zobaczyć, kto z nich korzysta; czerwony tor to dostęp na skróty.'],
+  ['Przenieś', 'na karcie osiedla: przestaw je ręką w nowe miejsce na wyspie; zielony obrys znaczy, że można.'],
 ];
 const TOUCH: [string, string][] = [
   ['Jeden palec', 'przesuwa mapę'], ['Dwa palce', 'rozsunięcie przybliża, przesunięcie obraca i pochyla, skręt obraca'], ['Stuknięcie', 'wybiera budynek, osiedle albo znak'],

@@ -1,6 +1,8 @@
 // Buildings: one procedural model per kind (scene/models.ts), each kind one InstancedMesh, scaled uniformly to the
 // footprint. Per-instance colour and tint carry the lens colours, dimming, selection and hover; windmill sails and
-// chimney smoke are two more instanced meshes animated cheaply (off under prefers-reduced-motion).
+// chimney smoke are two more instanced meshes animated cheaply (off under prefers-reduced-motion). Seen from far away
+// (a building a few pixels wide) every kind swaps to a two-tone box sharing the same instances, colours and tints, and
+// the decoration hides: a big project's overview costs a fraction of the triangles.
 import * as THREE from 'three';
 import type { Building, BuildingKind } from '../types';
 import type { Theme } from './theme';
@@ -48,10 +50,38 @@ export function buildingMaterial(night: boolean): THREE.MeshLambertMaterial {
 
 interface Slot { mesh: THREE.InstancedMesh; i: number }
 
+/** Below this many pixels per metre buildings are drawn as boxes. */
+export const LOD_PPM = 0.8;
+
+/** A box over a model's bounds, its top in the colour of the model's roofs and its sides in the colour of its walls. */
+export function lodGeometry(model: THREE.BufferGeometry): THREE.BufferGeometry {
+  model.computeBoundingBox();
+  const bb = model.boundingBox!, size = new THREE.Vector3(), mid = new THREE.Vector3();
+  bb.getSize(size); bb.getCenter(mid);
+  const box = new THREE.BoxGeometry(size.x * 0.92, size.y * 0.8, size.z * 0.92).translate(mid.x, bb.min.y + size.y * 0.4, mid.z).toNonIndexed();
+  const col = model.getAttribute('color'), nor = model.getAttribute('normal');
+  const top = new THREE.Color(0, 0, 0), side = new THREE.Color(0, 0, 0);
+  let nt = 0, ns = 0;
+  if (col) for (let i = 0; i < col.count; i++) {
+    const up = nor ? nor.getY(i) > 0.5 : false;
+    if (up) { top.r += col.getX(i); top.g += col.getY(i); top.b += col.getZ(i); nt++; } else { side.r += col.getX(i); side.g += col.getY(i); side.b += col.getZ(i); ns++; }
+  }
+  if (nt) top.multiplyScalar(1 / nt); else top.setRGB(0.8, 0.78, 0.74);
+  if (ns) side.multiplyScalar(1 / ns); else side.copy(top);
+  const bn = box.getAttribute('normal'), colors = new Float32Array(bn.count * 3);
+  for (let i = 0; i < bn.count; i++) (bn.getY(i) > 0.5 ? top : side).toArray(colors, i * 3);
+  box.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  box.setAttribute('glow', new THREE.BufferAttribute(new Float32Array(bn.count), 1));
+  return box;
+}
+
 export class BuildingLayer {
   group = new THREE.Group();
   /** pickable meshes (one per kind present) */
   meshes: THREE.InstancedMesh[] = [];
+  /** the far-away boxes, one per kind, sharing the instances of `meshes` */
+  private lods: THREE.InstancedMesh[] = [];
+  private far = false;
   private owners = new Map<THREE.InstancedMesh, number[]>();
   private slots: Slot[] = [];
   private tints = new Map<THREE.InstancedMesh, THREE.InstancedBufferAttribute>();
@@ -95,6 +125,17 @@ export class BuildingLayer {
       this.tints.set(mesh, tint);
       this.meshes.push(mesh);
       this.group.add(mesh);
+      const lg = lodGeometry(geo);
+      lg.setAttribute('instanceTint', tint);
+      const lod = new THREE.InstancedMesh(lg, this.material, list.length);
+      lod.name = 'building-far-' + kind;
+      lod.instanceMatrix = mesh.instanceMatrix;
+      lod.instanceColor = mesh.instanceColor;
+      lod.boundingBox = mesh.boundingBox; lod.boundingSphere = mesh.boundingSphere;
+      lod.visible = false;
+      lod.raycast = () => {};
+      this.lods.push(lod);
+      this.group.add(lod);
     }
     this.buildDecor();
   }
@@ -128,7 +169,19 @@ export class BuildingLayer {
   }
 
   /** True when there is something to animate. */
-  get animated(): boolean { return !!(this.sails || this.smoke); }
+  get animated(): boolean { return !this.far && !!(this.sails || this.smoke); }
+
+  /** Swap to the boxes below LOD_PPM pixels per metre (and back); true when it changed. */
+  setDetail(ppm: number): boolean {
+    const far = ppm < LOD_PPM;
+    if (far === this.far) return false;
+    this.far = far;
+    for (const m of this.meshes) m.visible = !far;
+    for (const m of this.lods) m.visible = far;
+    if (this.sails) this.sails.visible = !far;
+    if (this.smoke) this.smoke.visible = !far;
+    return true;
+  }
 
   /** Advance decoration (sails, smoke) by dt seconds. */
   animate(dt: number): void {
@@ -175,14 +228,14 @@ export class BuildingLayer {
   /**
    * Colour the buildings. `colorOf` null keeps each model's own colours (the "Rodzaj" lens); otherwise the whole
    * building is tinted by the lens colour. With a focus set the rest is dimmed; `accent` overrides colours
-   * (selection, readers, writers).
+   * (selection, readers, writers); `strong` accents (the changes of a turn) take the colour almost fully, still shaded.
    */
-  paint(colorOf: ((b: Building) => number) | null, focus: Set<number> | null, accent: Map<number, number>, dim = 0.7): void {
+  paint(colorOf: ((b: Building) => number) | null, focus: Set<number> | null, accent: Map<number, number>, dim = 0.7, strong: Set<number> | null = null): void {
     const grey = new THREE.Color(this.theme.name === 'night' ? 0x3a3a3a : 0xbdbdbd);
     const c = new THREE.Color(), g = new THREE.Color();
     this.base = this.buildings.map((b, bi) => {
       let color = 0xffffff, tint = 0;
-      if (accent.has(bi)) { color = accent.get(bi)!; tint = 0.62; }
+      if (accent.has(bi)) { color = accent.get(bi)!; tint = strong?.has(bi) ? 0.94 : 0.62; }
       else if (colorOf) { color = colorOf(b); tint = 1; }
       if (focus && !focus.has(bi) && !accent.has(bi)) {
         if (tint === 0) { color = grey.getHex(); tint = dim; }
@@ -226,6 +279,7 @@ export class BuildingLayer {
 
   dispose(): void {
     for (const m of this.meshes) { m.geometry.dispose(); m.dispose(); }
+    for (const m of this.lods) m.geometry.dispose();
     this.material.dispose();
     for (const m of [this.sails, this.smoke]) if (m) { m.geometry.dispose(); (m.material as THREE.Material).dispose(); m.dispose(); }
   }

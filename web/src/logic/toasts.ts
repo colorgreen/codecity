@@ -11,9 +11,9 @@ export class ToastQueue {
   private seq = 0;
   constructor(private max = TOAST_MAX) {}
 
-  /** Add a message at time `now`; returns the item shown and the ids that had to go. */
-  push(msg: string, kind: 'info' | 'error', now: number): { item: ToastItem; removed: number[]; fresh: boolean } {
-    const until = now + TOAST_MS[kind];
+  /** Add a message at time `now` (shown `ms`, by default by its kind); returns the item shown and the ids that had to go. */
+  push(msg: string, kind: 'info' | 'error', now: number, ms = TOAST_MS[kind]): { item: ToastItem; removed: number[]; fresh: boolean } {
+    const until = now + ms;
     const same = this.items.find((t) => t.msg === msg && t.kind === kind);
     if (same) { same.until = until; return { item: same, removed: [], fresh: false }; }
     const item = { id: ++this.seq, msg, kind, until };

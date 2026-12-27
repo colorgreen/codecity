@@ -70,13 +70,16 @@ function placeToasts(host: HTMLElement): void {
  * Short message: bottom-centre above the docked bars on wide screens, under the top bar on phones (CSS), at most two
  * at once, each gone after a few seconds (errors stay a little longer). A tap dismisses it.
  */
-export function toast(msg: string, kind: 'info' | 'error' = 'info'): void {
+/** A message at the bottom (phones: the top); `action` adds a button (e.g. "Cofnij") and keeps the toast up longer. */
+export function toast(msg: string, kind: 'info' | 'error' = 'info', action?: { label: string; run: () => void }): void {
   let host = document.getElementById('toasts');
   if (!host) { host = h('div', { id: 'toasts', role: 'status', 'aria-live': 'polite' }); document.body.append(host); }
-  const { item, removed, fresh } = toasts.push(msg, kind, Date.now());
+  const { item, removed, fresh } = toasts.push(msg, kind, Date.now(), action ? 9000 : undefined);
   for (const id of removed) dropToast(id);
   if (fresh) {
-    const t = h('div', { class: 'toast ' + kind, onclick: () => { toasts.remove(item.id); dropToast(item.id); } }, msg);
+    const close = () => { toasts.remove(item.id); dropToast(item.id); };
+    const t = h('div', { class: 'toast ' + kind + (action ? ' with-action' : ''), onclick: close }, h('span', null, msg),
+      action ? h('button', { class: 'btn toast-act', type: 'button', onclick: (e: Event) => { e.stopPropagation(); close(); action.run(); } }, action.label) : null);
     toastEls.set(item.id, t);
     host.append(t);
   }

@@ -24,7 +24,10 @@ export function areaCard(app: App, id: string): boolean {
     chain.length > 1 ? h('p', { class: 'crumbs' }, ...chain.slice(0, -1).flatMap((c) => [aLink(app, c.id, c.name), ' › ']), h('b', null, a.name)) : null,
     h('p', { class: 'mono path-line' }, a.path || a.name),
     h('div', { class: 'chips' }, a.central ? chip('centrum miasta: wspólne budynki', 'central') : null,
-      chip(idx.cities.get(a.cityId)?.name ?? a.cityId)),
+      chip(idx.cities.get(a.cityId)?.name ?? a.cityId), a.moved ? chip('przestawione ręcznie') : null),
+    app.move.available ? h('p', { class: 'move-row' }, h('button', { class: 'btn', type: 'button', onclick: () => app.move.start(a.id),
+      title: 'Przestaw osiedle ręką w inne miejsce' }, 'Przenieś'),
+      h('span', { class: 'muted small' }, a.parentId ? ' w obrębie osiedla nadrzędnego' : ' na swojej wyspie, po swojej stronie rzeki')) : null,
     facts([['Budynki', num(all.length)], ['Linie (NLOC)', num(nloc)], ['Pod-osiedla', kids.length ? String(kids.length) : 'brak'],
       ['Współdzielone tutaj', String(all.filter((b) => b.shared).length)]]),
   ];

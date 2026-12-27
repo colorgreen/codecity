@@ -1,23 +1,25 @@
-// Gate card: the wickets (endpoints) with caller counts; a selected wicket lists its routes.
+// Gate card: the toll house of a group of endpoints, its bridge (or pier), the wickets (endpoints) with caller
+// counts; a selected wicket lists its routes.
 import type { App } from '../../app/app';
 import { h } from '../dom';
 import { facts, link, section } from '../panel';
 import { bLink, methodChip, shapeBlock } from './common';
-
-const SIDE: Record<string, string> = { N: 'północ', E: 'wschód', S: 'południe', W: 'zachód' };
 
 export function gateCard(app: App, gateId: string, endpointId: string | null): boolean {
   const idx = app.idx!, g = idx.gates.get(gateId);
   if (!g) return false;
   const city = idx.cities.get(g.cityId);
   const total = g.endpoints.reduce((a, e) => a + e.callers.length, 0);
+  const br = idx.bridgeOfGate(g);
+  const bridge = !br ? 'bez mostu' : !br.toCityId ? 'pomost: API, którego nikt na mapie nie woła'
+    : br.gateIds.length > 1 ? link(`${br.name} (wspólny most)`, () => app.select({ t: 'br', id: br.id }), 'Pokaż most') : `most na ${idx.cities.get(br.toCityId)?.name ?? 'drugi brzeg'}`;
   const wickets = h('ul', { class: 'wickets' }, ...g.endpoints.map((e) => h('li', { class: e.id === endpointId ? 'on' : '' },
     h('button', { class: 'wicket', type: 'button', 'aria-pressed': String(e.id === endpointId),
       onclick: () => app.select(e.id === endpointId ? { t: 'g', id: g.id } : { t: 'ep', id: e.id }, false) },
     methodChip(e.method), h('span', { class: 'mono w-path' }, e.path),
     h('span', { class: 'w-callers', title: 'liczba wywołań z frontu' }, e.callers.length ? `${e.callers.length} ${e.callers.length === 1 ? 'woła' : 'wołają'}` : 'nikt nie woła')))));
   const content: (Node | null)[] = [
-    facts([['Miasto', city?.name], ['Strona muru', SIDE[g.side]], ['Obsługa', bLink(app, g.buildingId)],
+    facts([['Miasto', city?.name], ['Most', bridge], ['Obsługa', bLink(app, g.buildingId)],
       ['Furtki', String(g.endpoints.length)], ['Wywołania', String(total)]]),
     section('Furtki (endpointy)', wickets),
   ];

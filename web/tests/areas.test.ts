@@ -4,7 +4,7 @@ import { areasFromPaths, layoutCity } from '../src/data/fixtureLayout';
 import type { Area } from '../src/types';
 
 const A = (id: string, parentId: string | null, depth: number, cityId = 'c'): Area =>
-  ({ id, cityId, parentId, name: id, path: id, depth, rect: { x: 0, z: 0, w: 10, d: 10 }, buildings: 0, central: false });
+  ({ id, cityId, parentId, name: id, path: id, depth, rect: { x: 0, z: 0, w: 10, d: 10 }, buildings: 0, central: false, moved: false });
 
 describe('area tree', () => {
   const areas = [A('d1', null, 0), A('e1', 'd1', 1), A('m1', 'e1', 2), A('e2', 'd1', 1), A('d2', null, 0), A('x', 'missing', 1)];
@@ -62,7 +62,7 @@ describe('fixture geography from paths', () => {
     for (const p of paths) expect(areaOf.has(p)).toBe(true);
   });
   it('packs children inside parents without overlap', () => {
-    const out = layoutCity({ areas }, [0, 0]);
+    const out = layoutCity({ areas, links: [] }, [0, 0]);
     for (const a of areas) {
       const r = out.rects.get(a.id)!;
       if (a.parentId) {
@@ -80,7 +80,7 @@ describe('fixture geography from paths', () => {
 
 describe('annex areas', () => {
   const a = (id: string, name: string, parentId: string | null, depth: number, path: string): Area => ({
-    id, cityId: 'c', parentId, name, path, depth, rect: { x: 0, z: 0, w: 1, d: 1 }, buildings: 1, central: false,
+    id, cityId: 'c', parentId, name, path, depth, rect: { x: 0, z: 0, w: 1, d: 1 }, buildings: 1, central: false, moved: false,
   });
   const list = [a('a1', 'lib', null, 0, 'src/lib'), a('a2', 'lib (aneks)', null, 0, 'src/lib'), a('a3', 'x', 'a1', 1, 'src/lib/x')];
   it('recognises an annex and labels it at estate level', () => {

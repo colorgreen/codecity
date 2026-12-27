@@ -5,7 +5,7 @@ import type { Building } from '../types';
 import type { Theme } from './theme';
 import { setTRS, unitBox } from './geometries';
 import { BADGE_COLS, badgeAtlas } from './textures';
-import { TILE_H } from './cities';
+import { TILE_H } from './levels';
 import { modelTop } from '../logic/kinds';
 import { isStrongShared, shareCount } from '../logic/shared';
 

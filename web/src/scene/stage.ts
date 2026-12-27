@@ -1,24 +1,32 @@
 // The 3D stage: renderer, scene, layers, render loop (on demand) and picking.
 import * as THREE from 'three';
-import type { Building, Flow, Gate, Route, World } from '../types';
+import type { Bridge, Building, Flow, Gate, Resource, Route, World } from '../types';
 import type { Theme } from './theme';
 import { BuildingLayer } from './buildings';
-import { CityLayer, TILE_H } from './cities';
-import { NetworkLayer } from './network';
+import { GateLayer } from './gates';
+import { BridgeLayer } from './bridges';
+import { TILE_H } from './levels';
+import { NetworkLayer, widthOf } from './network';
 import { FlowLayer } from './flows';
-import { NetIndex, pixelsPerMetre, type XZ } from '../logic/network';
+import { NetIndex, pixelsPerMetre } from '../logic/network';
+import { dedupePts } from '../logic/polyline';
 import { CartLayer } from './carts';
 import { AreaLayer } from './areas';
 import { StreetLayer, type StreetItem } from './streets';
 import { SharedLayer } from './shared';
 import { ScaffoldLayer } from './scaffold';
+import { ChangeLayer } from './changes';
+import { GhostLayer } from './ghost';
+import { ResourceLayer } from './resources';
 import { MarkerLayer } from './markers';
-import { buildTerrain } from './terrain';
+import { TerrainLayer } from './terrain';
 import { CameraRig } from '../camera/rig';
 
 export type Pick =
   | { type: 'building'; building: Building; point: THREE.Vector3 }
   | { type: 'gate'; gate: Gate; point: THREE.Vector3 }
+  | { type: 'bridge'; bridge: Bridge; point: THREE.Vector3 }
+  | { type: 'resource'; resource: Resource; point: THREE.Vector3 }
   | { type: 'route'; route: Route; point: THREE.Vector3; via: 'cart' }
   | { type: 'street'; item: StreetItem; point: THREE.Vector3 }
   | { type: 'flow'; flow: Flow; point: THREE.Vector3 }
@@ -37,12 +45,18 @@ export class Stage {
   camera = new THREE.PerspectiveCamera(45, 1, 0.5, 5000);
   rig: CameraRig;
   buildings!: BuildingLayer;
-  cities!: CityLayer;
+  gates!: GateLayer;
+  bridges!: BridgeLayer;
+  terrain!: TerrainLayer;
   network!: NetworkLayer;
   flows!: FlowLayer;
   netIdx!: NetIndex;
   carts!: CartLayer;
   scaffold!: ScaffoldLayer;
+  changes!: ChangeLayer;
+  resources!: ResourceLayer;
+  /** the estate being moved by hand (kept across reloads of the world) */
+  ghost = new GhostLayer();
   markers!: MarkerLayer;
   areas!: AreaLayer;
   streets!: StreetLayer;
@@ -76,7 +90,7 @@ export class Stage {
     this.hemi = new THREE.HemisphereLight(0xffffff, 0x888888, 1.5);
     this.sun = new THREE.DirectionalLight(0xffffff, 2);
     this.sun.position.set(-0.6, 1, 0.45);
-    this.scene.add(this.hemi, this.sun, this.worldGroup);
+    this.scene.add(this.hemi, this.sun, this.worldGroup, this.ghost.group);
     this.rig = new CameraRig(this.camera, { minX: 0, minZ: 0, maxX: 100, maxZ: 100 });
     new ResizeObserver(() => this.resize()).observe(host);
     this.resize();
@@ -107,16 +121,13 @@ export class Stage {
     this.sun.color.setHex(theme.sunColor);
     this.sun.intensity = theme.sun;
     this.netIdx = new NetIndex(world.network);
-    const hasNet = !this.netIdx.empty;
     const segs = world.network.segments.filter((x) => this.netIdx.segs.has(x.id));
-    const line = (x: (typeof segs)[number]) => this.netIdx.ends(x).map((n) => [n.x, n.z] as XZ);
-    const segLines = segs.map(line);
-    // an older server sends routes without a network: their polylines still open the walls and estate borders
-    const legacy = hasNet ? [] : world.routes.map((r) => r.points);
-    this.worldGroup.add(buildTerrain(world, theme, [...segs.filter((x) => x.level === 'highway').map(line), ...legacy]));
-    const exits = world.network.nodes.filter((n) => n.kind === 'exit').map((n) => ({ points: [[n.x, n.z]] as XZ[] }));
-    this.cities = new CityLayer(world.cities, world.gates, theme, [...exits, ...legacy.map((points) => ({ points }))]);
-    this.areas = new AreaLayer(world.areas, theme, [...segLines, ...legacy], !hasNet);
+    // an older server sends routes without a network: the greenery keeps off their polylines too
+    const lines = this.netIdx.empty ? world.routes.map((r) => ({ points: r.points, width: 3 })) : segs.map((x) => ({ points: dedupePts(this.netIdx.pts(x)), width: widthOf(x) }));
+    this.terrain = new TerrainLayer(world, theme, lines);
+    this.gates = new GateLayer(world.gates, theme);
+    this.bridges = new BridgeLayer(world.terrain.bridges, world.terrain.islands, theme);
+    this.areas = new AreaLayer(world.areas, world.buildings, theme);
     this.shared = new SharedLayer(world.buildings, theme);
     this.streets = new StreetLayer(theme);
     this.routeList = world.routes;
@@ -129,8 +140,10 @@ export class Stage {
     this.carts = new CartLayer();
     this.scaffold = new ScaffoldLayer(world.buildings, this.reducedMotion);
     this.markers = new MarkerLayer(world.buildings);
-    this.worldGroup.add(this.cities.group, this.areas.group, this.shared.group, this.buildings.group, this.network.group, this.flows.group,
-      this.streets.group, this.carts.group, this.scaffold.group, this.markers.group);
+    this.changes = new ChangeLayer(world.buildings);
+    this.resources = new ResourceLayer(world.resources, world.terrain.islands);
+    this.worldGroup.add(this.terrain.group, this.bridges.group, this.gates.group, this.areas.group, this.shared.group, this.buildings.group, this.network.group, this.flows.group,
+      this.streets.group, this.carts.group, this.scaffold.group, this.markers.group, this.changes.group, this.resources.group);
     this.updateDetail();
     this.rig.setBounds(world.bounds);
     this.wake();
@@ -138,7 +151,7 @@ export class Stage {
 
   private unload(): void {
     if (!this.buildings) return;
-    for (const l of [this.buildings, this.cities, this.areas, this.shared, this.streets, this.network, this.flows, this.carts, this.scaffold, this.markers]) l.dispose();
+    for (const l of [this.buildings, this.terrain, this.bridges, this.gates, this.areas, this.shared, this.streets, this.network, this.flows, this.carts, this.scaffold, this.markers, this.changes, this.resources]) l.dispose();
     this.worldGroup.traverse((o) => {
       const m = o as THREE.Mesh;
       if (m.isMesh) { m.geometry?.dispose(); }
@@ -164,10 +177,11 @@ export class Stage {
     const moving = this.rig.moving;
     this.rig.update(dt);
     // decoration moves with every rendered frame, and on its own only at ~6 fps so idling stays cheap
-    if (this.buildings?.animated && !this.reducedMotion() && !document.hidden) {
+    if (this.buildings && (this.buildings.animated || this.terrain.animated) && !this.reducedMotion() && !document.hidden) {
       const due = now - this.decorAt > 160;
       if (this.dirty || busy || moving || due) {
-        this.buildings.animate(Math.min(0.2, (now - (this.decorAt || now)) / 1000));
+        if (this.buildings.animated) this.buildings.animate(Math.min(0.2, (now - (this.decorAt || now)) / 1000));
+        this.terrain.animate(now / 1000);
         this.decorAt = now;
         if (due) busy = true;
       }
@@ -190,9 +204,9 @@ export class Stage {
   private updateDetail(): boolean {
     if (!this.network) return false;
     const ppm = pixelsPerMetre(this.host.clientHeight || 800, this.rig.cur.r, this.camera.fov);
-    const a = this.network.setDetail(ppm), b = this.flows.setDetail(ppm);
-    const c = this.cities.updateBanners(this.camera, this.host.clientHeight || 800, this.bannerFocus);
-    return a || b || c;
+    const a = this.network.setDetail(ppm), b = this.flows.setDetail(ppm), d = this.buildings.setDetail(ppm);
+    const c = this.gates.updateBanners(this.camera, this.host.clientHeight || 800, this.bannerFocus);
+    return a || b || c || d;
   }
 
   private bannerFocus: ReadonlySet<string> = new Set();
@@ -201,7 +215,7 @@ export class Stage {
     const next = new Set(ids);
     if (next.size === this.bannerFocus.size && ids.every((id) => this.bannerFocus.has(id))) return;
     this.bannerFocus = next;
-    if (this.cities?.updateBanners(this.camera, this.host.clientHeight || 800, next)) this.wake();
+    if (this.gates?.updateBanners(this.camera, this.host.clientHeight || 800, next)) this.wake();
   }
 
   private rayAt(x: number, y: number): void {
@@ -210,20 +224,24 @@ export class Stage {
   }
 
   /**
-   * Pick the object under a canvas pixel. Gates win over carts, carts over buildings, buildings over streets,
+   * Pick the object under a canvas pixel. Gates win over carts, carts over buildings and bridges, those over streets,
    * streets over flows, flows over road segments and those over estate plots.
    */
   pick(x: number, y: number): Pick | null {
     this.rayAt(x, y);
     const street = this.streets.pickMesh;
-    const targets: THREE.Object3D[] = [...this.cities.pickables, ...this.carts.meshes, ...this.buildings.meshes, this.network.pick, this.flows.pick,
+    const targets: THREE.Object3D[] = [...this.gates.pickables, this.bridges.pick, ...this.resources.meshes, ...this.carts.meshes, ...this.buildings.meshes, this.network.pick, this.flows.pick,
       this.areas.plots, ...(street ? [street] : [])];
     const hits = this.ray.intersectObjects(targets, false);
     let best: Pick | null = null;
     let bestRank = 99;
     for (const hit of hits.slice(0, 24)) {
-      const gate = this.cities.gateOf(hit);
+      const gate = this.gates.gateOf(hit);
       if (gate && bestRank > 0) { best = { type: 'gate', gate, point: hit.point }; bestRank = 0; continue; }
+      const res = this.resources.resourceOf(hit);
+      if (res && bestRank > 2) { best = { type: 'resource', resource: res, point: hit.point }; bestRank = 2; continue; }
+      const bridge = this.bridges.bridgeOf(hit);
+      if (bridge && bestRank > 2) { best = { type: 'bridge', bridge, point: hit.point }; bestRank = 2; continue; }
       const cart = this.carts.ownerOf(hit);
       if (cart && bestRank > 1) {
         const route = cart.type === 'route' ? this.routeList.find((r) => r.id === cart.id) : undefined;

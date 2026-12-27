@@ -1,0 +1,204 @@
+// Changes of a turn on the map: a coloured pad under every changed building and a round icon floating above it
+// (✎ modified, ＋ added, − deleted, ↷ renamed), translucent ghost buildings on the server's provisional sites and a
+// dashed arrow between the two ends of a rename across areas, and a soft ground halo in the change colour that keeps
+// a minimum size on screen, so the footprint of a PR reads from the overview too. Five draw calls at most.
+import * as THREE from 'three';
+import type { Building } from '../types';
+import { CHANGE_STYLE, SHOWN, type ChangeArrow, type ChangeMark } from '../logic/changes';
+import { dashes, type XZ } from '../logic/polyline';
+import { modelTop } from '../logic/kinds';
+import { flatGeometry } from './flat';
+import { setTRS, unitBox } from './geometries';
+import { TILE_H } from './levels';
+
+const ICON = 3.2;
+
+export class ChangeLayer {
+  group = new THREE.Group();
+  private pads: THREE.InstancedMesh;
+  private ghosts: THREE.InstancedMesh;
+  private icons: THREE.InstancedMesh;
+  private halos: THREE.InstancedMesh;
+  private cells: THREE.InstancedBufferAttribute;
+  private arrows: THREE.Mesh | null = null;
+  private arrowMat = new THREE.MeshBasicMaterial({ color: CHANGE_STYLE.renamed.color, transparent: true, opacity: 0.95, depthWrite: false, side: THREE.DoubleSide });
+  private keep: { dispose(): void }[] = [];
+  private key = '';
+  /** positions of the icons (for tests and the camera: where a change stands) */
+  spots: { path: string; x: number; z: number }[] = [];
+
+  constructor(private buildings: Building[], private cap = 400) {
+    const box = this.k(unitBox());
+    this.pads = new THREE.InstancedMesh(box, this.k(new THREE.MeshLambertMaterial({ color: 0xffffff })), cap);
+    this.ghosts = new THREE.InstancedMesh(box, this.k(new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.55, depthWrite: false })), cap);
+    const quad = this.k(new THREE.PlaneGeometry(1, 1));
+    this.cells = new THREE.InstancedBufferAttribute(new Float32Array(cap), 1);
+    quad.setAttribute('cell', this.cells);
+    this.icons = new THREE.InstancedMesh(quad, this.k(iconMaterial()), cap);
+    this.halos = new THREE.InstancedMesh(this.k(new THREE.CircleGeometry(1, 28).rotateX(-Math.PI / 2)), this.k(haloMaterial()), cap);
+    for (const [m, name] of [[this.pads, 'change-pads'], [this.ghosts, 'change-ghosts'], [this.icons, 'change-icons'], [this.halos, 'change-halos']] as const) {
+      m.count = 0;
+      m.frustumCulled = false;
+      m.raycast = () => {};
+      m.name = name;
+      this.group.add(m);
+      this.k(m);
+    }
+    this.ghosts.renderOrder = 3;
+    this.halos.renderOrder = 2;
+    this.icons.renderOrder = 7;
+  }
+
+  private k<T extends { dispose(): void }>(x: T): T { this.keep.push(x); return x; }
+
+  /** Show these marks and arrows (empty lists clear the layer). */
+  set(marks: ChangeMark[], arrows: ChangeArrow[], byId: Map<string, number>): void {
+    const key = marks.map((m) => m.status + m.path).join('|') + '#' + arrows.length;
+    if (key === this.key) return;
+    this.key = key;
+    const c = new THREE.Color();
+    let pads = 0, ghosts = 0, icons = 0, halos = 0;
+    this.spots = [];
+    for (const m of marks.slice(0, Math.floor(this.cap / 2))) {
+      const style = CHANGE_STYLE[m.status], cell = SHOWN.indexOf(m.status);
+      const icon = (x: number, y: number, z: number) => {
+        setTRS(this.icons, icons, x, y, z, 1, 1, 1);
+        this.cells.setX(icons++, cell);
+        this.spots.push({ path: m.path, x, z });
+      };
+      const halo = (x: number, z: number, r: number) => {
+        setTRS(this.halos, halos, x, TILE_H + 0.03, z, r, 1, r);
+        this.halos.setColorAt(halos++, c.setHex(style.color));
+      };
+      const bi = m.buildingId ? byId.get(m.buildingId) : undefined;
+      if (bi !== undefined) {
+        const b0 = this.buildings[bi];
+        halo(b0.x + b0.w / 2, b0.z + b0.d / 2, Math.max(b0.w, b0.d) * 0.75 + 1.5);
+        const b = this.buildings[bi];
+        setTRS(this.pads, pads, b.x + b.w / 2, TILE_H - 0.06, b.z + b.d / 2, b.w + 2.2, 0.14, b.d + 2.2);
+        this.pads.setColorAt(pads++, c.setHex(style.color));
+        icon(b.x + b.w / 2, TILE_H + modelTop(b) + 2.6, b.z + b.d / 2);
+      }
+      if (m.ghost) {
+        const g = m.ghost, h = 1.6 + g.size * 1.3;
+        setTRS(this.ghosts, ghosts, g.x + g.w / 2, TILE_H, g.z + g.d / 2, g.w, h, g.d);
+        this.ghosts.setColorAt(ghosts++, c.setHex(style.color));
+        setTRS(this.pads, pads, g.x + g.w / 2, TILE_H - 0.06, g.z + g.d / 2, g.w + 2.2, 0.14, g.d + 2.2);
+        this.pads.setColorAt(pads++, c.setHex(style.color).lerp(new THREE.Color(0xffffff), 0.35));
+        if (bi === undefined) { icon(g.x + g.w / 2, TILE_H + h + 2.6, g.z + g.d / 2); halo(g.x + g.w / 2, g.z + g.d / 2, Math.max(g.w, g.d) * 0.75 + 1.5); }
+      }
+    }
+    this.pads.count = pads; this.ghosts.count = ghosts; this.icons.count = icons; this.halos.count = halos;
+    for (const m of [this.pads, this.ghosts, this.icons, this.halos]) {
+      m.instanceMatrix.needsUpdate = true;
+      if (m.instanceColor) m.instanceColor.needsUpdate = true;
+      m.visible = m.count > 0;
+    }
+    this.cells.needsUpdate = true;
+    if (this.arrows) { this.group.remove(this.arrows); this.arrows.geometry.dispose(); this.arrows = null; }
+    const tris: XZ[] = [];
+    for (const a of arrows) tris.push(...arrowTris(a.from, a.to));
+    if (tris.length) {
+      this.arrows = new THREE.Mesh(flatGeometry(tris, TILE_H + 0.7), this.arrowMat);
+      this.arrows.renderOrder = 6;
+      this.arrows.raycast = () => {};
+      this.group.add(this.arrows);
+    }
+  }
+
+  dispose(): void {
+    if (this.arrows) this.arrows.geometry.dispose();
+    this.arrowMat.dispose();
+    for (const d of this.keep) d.dispose();
+  }
+}
+
+/** A dashed shaft and a head, from `a` to `b` (stopping short of both ends). */
+export function arrowTris(a: XZ, b: XZ): XZ[] {
+  const dx = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dx, dz);
+  if (l < 6) return [];
+  const ux = dx / l, uz = dz / l, s: XZ = [a[0] + ux * 3, a[1] + uz * 3], e: XZ = [b[0] - ux * 4, b[1] - uz * 4];
+  const head: XZ = [e[0] - ux * 3.2, e[1] - uz * 3.2], nx = -uz * 1.8, nz = ux * 1.8;
+  return [...dashes([s, head], 2.2, 1.4, 0.7), [head[0] + nx, head[1] + nz], e, [head[0] - nx, head[1] - nz]];
+}
+
+/**
+ * Soft discs on the ground in the instance colour. Close up they stay at their own radius and nearly invisible (the
+ * pad and the tinted building carry the colour); further away they grow to keep about 2.2% of the camera distance and
+ * become opaque enough to read as a coloured spot from the overview.
+ */
+function haloMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+    vertexShader: `varying vec2 vP; varying float vA; varying vec3 vC;
+      void main() {
+        vec4 c = modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+        float base = length(instanceMatrix[0].xyz);
+        vec4 cv = viewMatrix * c;
+        float dist = length(cv.xyz);
+        float s = max(base, dist * 0.022);
+        vA = clamp((s / base - 1.2) * 0.6, 0.0, 0.72);
+        vP = position.xz;
+        vC = instanceColor;
+        gl_Position = projectionMatrix * viewMatrix * vec4(c.xyz + vec3(position.x * s, 0.0, position.z * s), 1.0);
+      }`,
+    fragmentShader: `varying vec2 vP; varying float vA; varying vec3 vC;
+      void main() {
+        float r = length(vP);
+        float a = vA * (1.0 - smoothstep(0.72, 1.0, r));
+        if (a < 0.01) discard;
+        gl_FragColor = vec4(vC, a);
+#include <colorspace_fragment>
+      }`,
+  });
+}
+
+/** Billboard icons from a 4-cell atlas, at least ~22 px on screen whatever the distance. */
+function iconMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true, depthTest: false, depthWrite: false,
+    uniforms: { map: { value: iconAtlas() }, size: { value: ICON } },
+    vertexShader: `attribute float cell; varying vec2 vUv; uniform float size;
+      void main() {
+        vec4 mv = modelViewMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+        float s = max(size, -mv.z * 0.026);
+        mv.xy += position.xy * s;
+        vUv = vec2((uv.x + cell) * 0.25, uv.y);
+        gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: `uniform sampler2D map; varying vec2 vUv;
+      void main() { vec4 c = texture2D(map, vUv); if (c.a < 0.05) discard; gl_FragColor = c;
+#include <colorspace_fragment>
+      }`,
+  });
+}
+
+/** Round badges in the four change colours with a white glyph drawn as paths (no font needed). */
+function iconAtlas(): THREE.Texture {
+  const S = 64, cv = document.createElement('canvas');
+  cv.width = S * 4; cv.height = S;
+  const x = cv.getContext('2d')!;
+  SHOWN.forEach((st, i) => {
+    const cx = i * S + S / 2, cy = S / 2;
+    x.fillStyle = '#ffffff';
+    x.beginPath(); x.arc(cx, cy, S / 2 - 1, 0, Math.PI * 2); x.fill();
+    x.fillStyle = CHANGE_STYLE[st].css;
+    x.beginPath(); x.arc(cx, cy, S / 2 - 5, 0, Math.PI * 2); x.fill();
+    x.strokeStyle = '#ffffff'; x.fillStyle = '#ffffff'; x.lineWidth = 7; x.lineCap = 'round'; x.lineJoin = 'round';
+    x.beginPath();
+    if (st === 'added') { x.moveTo(cx - 14, cy); x.lineTo(cx + 14, cy); x.moveTo(cx, cy - 14); x.lineTo(cx, cy + 14); x.stroke(); }
+    else if (st === 'deleted') { x.moveTo(cx - 14, cy); x.lineTo(cx + 14, cy); x.stroke(); }
+    else if (st === 'modified') {
+      // a pencil: shaft and tip
+      x.lineWidth = 8; x.moveTo(cx + 11, cy - 11); x.lineTo(cx - 6, cy + 6); x.stroke();
+      x.beginPath(); x.moveTo(cx - 9, cy + 3); x.lineTo(cx - 3, cy + 9); x.lineTo(cx - 14, cy + 14); x.closePath(); x.fill();
+    } else {
+      // a curved arrow
+      x.lineWidth = 6; x.arc(cx, cy + 6, 13, Math.PI * 1.1, Math.PI * 1.95); x.stroke();
+      x.beginPath(); x.moveTo(cx + 16, cy - 6); x.lineTo(cx + 12, cy + 7); x.lineTo(cx + 3, cy - 3); x.closePath(); x.fill();
+    }
+  });
+  const t = new THREE.CanvasTexture(cv);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}

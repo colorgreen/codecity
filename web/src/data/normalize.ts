@@ -1,8 +1,9 @@
 // Make whatever a server sends conform to the current contract, in place. A server that is mid-change may omit the
 // new optional parts (areas, shapes, cargo, shared, props...) or still send the old ones (districts, entities,
 // schemas, data-only building kinds): nothing missing may crash the client.
-import type { AgentSummary, Outcome, PrSummary, Area, Building, BuildingDetail, Change, Flow, FlowFlag, NetNode, Network, Rect, Road, Segment, SegmentLevel, Shape, ShapeField, Smell, Street, Turn, TurnEvent, World } from '../types';
-import { normalizeBuilding } from '../logic/kinds';
+import type { AgentSummary, Outcome, PrSummary, Area, Bridge, Building, BuildingDetail, BuildingKind, Change, ChangeSite, City, Flow, FlowFlag, Gate, Island, MoveResult, NetNode, Network, Rect, River, Road, Segment, SegmentLevel, Shape, ShapeField, Smell, Street, Terrain, Turn, TurnEvent, World, Resource, ResourceKind } from '../types';
+import { KINDS, normalizeBuilding } from '../logic/kinds';
+import { roundedRect } from '../logic/coast';
 
 type Loose = Record<string, unknown>;
 const arr = <T>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
@@ -20,25 +21,93 @@ export function points(v: unknown): [number, number][] {
   return out;
 }
 
-const LEVELS: SegmentLevel[] = ['highway', 'avenue', 'lane', 'drive'];
-const NODE_KINDS: NetNode['kind'][] = ['junction', 'gate', 'exit', 'entrance', 'door'];
+const LEVELS: SegmentLevel[] = ['bridge', 'ferry', 'avenue', 'lane', 'drive'];
+const NODE_KINDS: NetNode['kind'][] = ['junction', 'gate', 'bridgehead', 'entrance', 'door', 'resource'];
 const FLAGS: FlowFlag[] = ['mutual', 'cycle', 'cross-city', 'upward'];
+
+/** Level of a segment; an older server's `highway` (between walled cities) is an avenue now. */
+function levelOf(v: unknown): SegmentLevel {
+  if (v === 'highway') return 'avenue';
+  return LEVELS.includes(v as SegmentLevel) ? v as SegmentLevel : 'lane';
+}
+
+/**
+ * The polyline of a segment, from node a to node b: its own points (reversed when they were sent from b to a, the
+ * ends snapped onto the nodes), or the two nodes.
+ */
+export function segmentPoints(raw: unknown, a: NetNode, b: NetNode): [number, number][] {
+  let p = points(raw);
+  if (p.length < 2) return [[a.x, a.z], [b.x, b.z]];
+  const d = (q: [number, number], n: NetNode) => Math.hypot(q[0] - n.x, q[1] - n.z);
+  if (d(p[0], b) + d(p[p.length - 1], a) < d(p[0], a) + d(p[p.length - 1], b)) p = p.reverse();
+  p[0] = [a.x, a.z];
+  p[p.length - 1] = [b.x, b.z];
+  return p;
+}
 
 /** The road network; a world without one (older server) gets an empty network. Segments with unknown nodes are dropped. */
 export function normalizeNetwork(v: unknown): Network {
   const raw = (v ?? {}) as Loose;
   const nodes: NetNode[] = arr<Loose>(raw.nodes).filter((n) => typeof n?.x === 'number' && typeof n?.z === 'number').map((n) => ({
     id: str(n.id), x: n.x as number, z: n.z as number,
+    // an older server's exits (posterns in a wall) are plain junctions now
     kind: NODE_KINDS.includes(n.kind as NetNode['kind']) ? n.kind as NetNode['kind'] : 'junction',
     cityId: strOrNull(n.cityId), refId: strOrNull(n.refId),
   }));
-  const ids = new Set(nodes.map((n) => n.id));
-  const segments: Segment[] = arr<Loose>(raw.segments).map((s) => ({
-    id: str(s.id), a: str(s.a), b: str(s.b),
-    level: LEVELS.includes(s.level as SegmentLevel) ? s.level as SegmentLevel : 'lane',
-    cityId: strOrNull(s.cityId), routes: num(s.routes), imports: num(s.imports),
-  })).filter((s) => s.id && ids.has(s.a) && ids.has(s.b) && s.a !== s.b);
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const segments: Segment[] = arr<Loose>(raw.segments).filter((s) => byId.has(str(s.a)) && byId.has(str(s.b)) && s.a !== s.b && str(s.id)).map((s) => ({
+    id: str(s.id), a: str(s.a), b: str(s.b), level: levelOf(s.level),
+    cityId: strOrNull(s.cityId), points: segmentPoints(s.points, byId.get(str(s.a))!, byId.get(str(s.b))!),
+    routes: num(s.routes), imports: num(s.imports),
+  }));
   return { nodes, segments };
+}
+
+/** Gates: `angle` (radians, +X towards +Z, facing the bridge) and `bridgeId`; an older server's wall `side` gives the angle. */
+export function normalizeGate(g: Loose): Gate {
+  const side = g.side as string | undefined;
+  const fromSide = side === 'N' ? -Math.PI / 2 : side === 'S' ? Math.PI / 2 : side === 'W' ? Math.PI : 0;
+  return {
+    id: str(g.id), cityId: str(g.cityId), name: str(g.name, str(g.id)), x: num(g.x), z: num(g.z),
+    angle: num(g.angle, fromSide), width: num(g.width, 6), bridgeId: strOrNull(g.bridgeId), buildingId: str(g.buildingId),
+    endpoints: arr<Loose>(g.endpoints).map((e) => ({ ...(e as object), callers: arr((e as Loose).callers) })) as Gate['endpoints'],
+  };
+}
+
+/**
+ * Land, river and bridges. Without terrain (an older server) every city gets a rounded island around its rectangle
+ * so the map still reads as land in the sea; there is no river and no bridge then.
+ */
+export function normalizeTerrain(v: unknown, cities: City[]): Terrain {
+  const t = (v ?? {}) as Loose;
+  let islands: Island[] = arr<Loose>(t.islands).map((i, k) => ({ id: str(i.id, 'island-' + k), cityId: str(i.cityId), outline: points(i.outline) }))
+    .filter((i) => i.outline.length >= 3);
+  if (!islands.length) {
+    islands = cities.map((c) => {
+      const m = 14, r = c.rect;
+      return { id: 'island:' + c.id, cityId: c.id, outline: roundedRect({ x: r.x - m, z: r.z - m, w: r.w + 2 * m, d: r.d + 2 * m }, 22, 6) };
+    });
+  }
+  const rv = t.river as Loose | null | undefined;
+  const rp = rv ? points(rv.points) : [];
+  const river: River | null = rp.length >= 2 ? { points: rp, width: Math.max(4, num(rv!.width, 30)) } : null;
+  const bridges: Bridge[] = arr<Loose>(t.bridges).map((b, k) => ({
+    id: str(b.id, 'bridge-' + k), name: str(b.name), gateIds: arr<string>(b.gateIds).filter((x) => typeof x === 'string'),
+    fromCityId: str(b.fromCityId), toCityId: strOrNull(b.toCityId), points: points(b.points), width: Math.max(1.5, num(b.width, 4)),
+    routes: num(b.routes), segmentId: strOrNull(b.segmentId),
+  })).filter((b) => b.points.length >= 2);
+  return { islands, river, bridges };
+}
+
+/** Bounds that hold every island (an older server's bounds may only hold the cities). */
+function landBounds(b: unknown, islands: Island[]): World['bounds'] {
+  const raw = (b ?? {}) as Loose;
+  const out = { minX: num(raw.minX, Infinity), minZ: num(raw.minZ, Infinity), maxX: num(raw.maxX, -Infinity), maxZ: num(raw.maxZ, -Infinity) };
+  for (const i of islands) for (const [x, z] of i.outline) {
+    out.minX = Math.min(out.minX, x - 4); out.minZ = Math.min(out.minZ, z - 4); out.maxX = Math.max(out.maxX, x + 4); out.maxZ = Math.max(out.maxZ, z + 4);
+  }
+  if (!Number.isFinite(out.minX)) return { minX: 0, minZ: 0, maxX: 100, maxZ: 100 };
+  return out;
 }
 
 export function normalizeFlow(f: Loose, i: number): Flow {
@@ -102,20 +171,44 @@ function areasOf(w: Loose, buildings: Building[]): Area[] {
       id: str(a.id), cityId: str(a.cityId), parentId: typeof a.parentId === 'string' ? a.parentId : null,
       name: str(a.name, str(a.path, str(a.id))), path: str(a.path), depth: typeof a.depth === 'number' ? a.depth : 0,
       rect: (a.rect as Rect) ?? { x: 0, z: 0, w: 1, d: 1 }, buildings: typeof a.buildings === 'number' ? a.buildings : 0, central: !!a.central,
+      moved: !!a.moved,
     }));
   }
   const districts = arr<Loose>(w.districts);
   if (districts.length) {
     return districts.map((d) => ({
       id: str(d.id), cityId: str(d.cityId), parentId: null, name: str(d.name, str(d.id)), path: str(d.name), depth: 0,
-      rect: d.rect as Rect, buildings: buildings.filter((b) => (b as unknown as Loose).districtId === d.id).length, central: false,
+      rect: d.rect as Rect, buildings: buildings.filter((b) => (b as unknown as Loose).districtId === d.id).length, central: false, moved: false,
     }));
   }
   return cities.map((c) => ({
     id: 'city-area:' + c.id, cityId: c.id, parentId: null, name: c.name, path: '', depth: 0,
-    rect: { ...c.rect }, buildings: buildings.filter((b) => b.cityId === c.id).length, central: false,
+    rect: { ...c.rect }, buildings: buildings.filter((b) => b.cityId === c.id).length, central: false, moved: false,
   }));
 }
+
+const RESOURCE_KINDS: ResourceKind[] = ['database', 'files', 'cache', 'queue', 'mail', 'external', 'storage'];
+
+/** A resource with defaults; one without an id or a position is dropped (null). An unknown kind reads as `external`. */
+export function normalizeResource(r: Loose): Resource | null {
+  if (typeof r.id !== 'string' || typeof r.x !== 'number' || typeof r.z !== 'number') return null;
+  const kind = RESOURCE_KINDS.includes(r.kind as ResourceKind) ? r.kind as ResourceKind : 'external';
+  const readers = arr<string>(r.readers), writers = arr<string>(r.writers);
+  return {
+    id: r.id, cityId: str(r.cityId), kind, name: str(r.name) || RESOURCE_DEFAULT_NAME[kind], tech: typeof r.tech === 'string' ? r.tech : null,
+    x: r.x, z: r.z, w: Math.max(4, num(r.w, 12)), d: Math.max(4, num(r.d, 12)),
+    readers, writers, users: [...new Set([...arr<string>(r.users), ...readers, ...writers])], shapes: arr<string>(r.shapes),
+    evidence: arr<Loose>(r.evidence).slice(0, 40).map((e) => ({ buildingId: str(e.buildingId), line: typeof e.line === 'number' ? e.line : null, what: str(e.what) })),
+    links: arr<Loose>(r.links).map((l) => ({
+      areaId: str(l.areaId), buildings: num(l.buildings), reads: num(l.reads), writes: num(l.writes),
+      points: points(l.points), segments: arr<string>(l.segments), flags: arr<string>(l.flags).filter((f): f is 'bypass' => f === 'bypass'),
+    })),
+  };
+}
+
+const RESOURCE_DEFAULT_NAME: Record<ResourceKind, string> = {
+  database: 'Baza danych', files: 'Pliki', cache: 'Pamięć podręczna', queue: 'Kolejka', mail: 'Poczta', external: 'System zewnętrzny', storage: 'Pamięć przeglądarki',
+};
 
 export function normalizeWorld(input: World): World {
   const w = input as unknown as Loose;
@@ -154,13 +247,17 @@ export function normalizeWorld(input: World): World {
   const smells: Smell[] = arr<Smell>(w.smells).map((s) => ({ ...s, buildingIds: arr<string>(s.buildingIds), areaIds: arr<string>((s as unknown as Loose).areaIds),
     file: str(s.file), line: typeof s.line === 'number' ? s.line : null, function: typeof s.function === 'string' ? s.function : null,
     value: s.value ?? null, limit: s.limit ?? null }));
-  const gates = arr<World['gates'][number]>(w.gates);
-  for (const g of gates) g.endpoints = arr(g.endpoints).map((e) => ({ ...(e as object), callers: arr((e as Loose).callers) })) as typeof g.endpoints;
+  const gates = arr<Loose>(w.gates).map(normalizeGate);
+  const cities = arr<City>(w.cities);
+  const terrain = normalizeTerrain(w.terrain, cities);
+  // a gate without a bridge id finds its bridge by the bridge's gate list
+  for (const g of gates) if (!g.bridgeId) g.bridgeId = terrain.bridges.find((b) => b.gateIds.includes(g.id))?.id ?? null;
   const st = (w.stats ?? {}) as Partial<World['stats']>;
   const out: World = {
-    project: { key: '', name: '', ref: '', sha: '', scannedAt: '', ...(w.project as object) } as World['project'], bounds: w.bounds as World['bounds'],
-    cities: arr(w.cities), areas, buildings, gates, shapes, roads, routes, smells,
-    network: normalizeNetwork(w.network), flows: arr<Loose>(w.flows).map(normalizeFlow),
+    project: { key: '', name: '', ref: '', sha: '', scannedAt: '', ...(w.project as object) } as World['project'], bounds: landBounds(w.bounds, terrain.islands),
+    cities, areas, buildings, gates, shapes, roads, routes, smells,
+    network: normalizeNetwork(w.network), flows: arr<Loose>(w.flows).map(normalizeFlow), terrain,
+    resources: arr<Loose>(w.resources).map(normalizeResource).filter((r): r is Resource => !!r),
     stats: {
       files: st.files ?? buildings.length, nloc: st.nloc ?? 0, functions: st.functions ?? 0, endpoints: st.endpoints ?? 0,
       shapes: st.shapes ?? shapes.length, entities: st.entities ?? shapes.filter((s) => s.kind === 'entity').length,
@@ -185,9 +282,44 @@ export function normalizeDetail(input: BuildingDetail): BuildingDetail {
   return d;
 }
 
+const STATUSES: Change['status'][] = ['added', 'modified', 'deleted', 'renamed', 'unknown'];
+
+/** A provisional lot of a changed file; null when it is not a usable rectangle. */
+export function normalizeChangeSite(v: unknown): ChangeSite | null {
+  if (!v || typeof v !== 'object') return null;
+  const s = v as Loose;
+  const x = num(s.x, NaN), z = num(s.z, NaN);
+  if (!Number.isFinite(x) || !Number.isFinite(z)) return null;
+  const size = Math.min(4, Math.max(1, Math.round(num(s.size, 2)))) as ChangeSite['size'];
+  const edge = size + 1.5;
+  return {
+    x, z, w: Math.max(1, num(s.w, edge)), d: Math.max(1, num(s.d, edge)), areaId: str(s.areaId), cityId: str(s.cityId),
+    kind: KINDS.includes(s.kind as BuildingKind) ? s.kind as BuildingKind : 'other', size,
+  };
+}
+
+export function normalizeChange(c: Loose): Change {
+  return {
+    path: str(c.path), buildingId: strOrNull(c.buildingId), status: STATUSES.includes(c.status as Change['status']) ? c.status as Change['status'] : 'unknown',
+    additions: typeof c.additions === 'number' ? c.additions : null, deletions: typeof c.deletions === 'number' ? c.deletions : null,
+    from: strOrNull(c.from), site: normalizeChangeSite(c.site), shapeIds: arr<string>(c.shapeIds),
+  };
+}
+
+/** Answer of the move endpoint; tolerates a bare area or a missing `previous`. */
+export function normalizeMove(v: unknown, fallback: { x: number; z: number }): MoveResult {
+  const r = (v ?? {}) as Loose;
+  const a = (r.area ?? r) as Loose;
+  const prev = r.previous as Loose | undefined;
+  return {
+    area: a as unknown as Area,
+    previous: prev && typeof prev.x === 'number' && typeof prev.z === 'number' ? { x: prev.x, z: prev.z } : fallback,
+  };
+}
+
 export function normalizeTurn(t: Turn): Turn {
   t.steps = arr<Turn['steps'][number]>(t.steps);
-  for (const s of t.steps) s.changes = arr<Change>(s.changes).map((c) => ({ ...c, shapeIds: arr(c.shapeIds) }));
+  for (const s of t.steps) s.changes = arr<Loose>(s.changes).map(normalizeChange);
   t.events = arr<TurnEvent>(t.events).map((e) => ({ ...e, shapeIds: arr(e.shapeIds) }));
   t.decisions = t.decisions ?? {};
   t.agent = normalizeAgent((t as unknown as Loose).agent);

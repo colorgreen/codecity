@@ -5,7 +5,7 @@ import { toast } from '../ui/dom';
 import { canFinish, crewsLeft, needsDecision } from '../logic/turnRules';
 import { ApiError } from '../data/source';
 import { flyToBox, flyToSel } from './camera';
-import { changedBuildings } from './sceneSync';
+import { changeBox } from '../logic/changes';
 
 const AUTO_MS = 2600;
 
@@ -27,6 +27,8 @@ export function friendlyError(e: unknown, turn: Turn | null): string {
 export class TurnController {
   turn: Turn | null = null;
   step = 0;
+  /** the whole-PR view of the build phase: every change coloured, the camera framing all of them */
+  whole = false;
   busy = false;
   panelDismissed = false;
   private auto: number | null = null;
@@ -39,6 +41,7 @@ export class TurnController {
     this.stopAuto();
     this.turn = null;
     this.step = 0;
+    this.whole = false;
   }
 
   async open(prId: string, quiet = false): Promise<void> {
@@ -46,11 +49,12 @@ export class TurnController {
     this.stopAuto();
     this.turn = t;
     this.step = 0;
+    // a turn opens on the footprint of the whole PR; the steps then focus one by one
+    this.whole = true;
     this.panelDismissed = false;
     this.app.sel = null;
     this.app.sync();
-    if (t.phase === 'build') this.flyToStep();
-    else this.flyToSite();
+    this.flyToSite();
     if (!quiet) toast(`Tura: ${t.pr.number ? '#' + t.pr.number + ' ' : ''}${t.pr.title}`);
   }
 
@@ -64,28 +68,41 @@ export class TurnController {
   setStep(i: number): void {
     if (!this.turn) return;
     this.step = Math.max(0, Math.min(this.turn.steps.length - 1, i));
+    this.whole = false;
     this.panelDismissed = false;
     this.app.sel = null;
     this.app.sync();
     this.flyToStep();
   }
+  /** Back to the footprint of the whole PR (all changes coloured and framed). */
+  showWhole(): void {
+    if (!this.turn) return;
+    this.stopAuto();
+    this.whole = true;
+    this.panelDismissed = false;
+    this.app.sel = null;
+    this.app.sync();
+    this.flyToSite();
+  }
+
   next(): void {
     if (!this.turn) return;
     if (this.turn.phase === 'build') {
-      if (this.step < this.turn.steps.length - 1) this.setStep(this.step + 1);
+      if (this.whole) this.setStep(0);
+      else if (this.step < this.turn.steps.length - 1) this.setStep(this.step + 1);
       else this.stopAuto();
     } else this.cycleEvent(1);
   }
   prev(): void {
     if (!this.turn) return;
-    if (this.turn.phase === 'build') this.setStep(this.step - 1);
+    if (this.turn.phase === 'build') { if (this.step > 0) this.setStep(this.step - 1); else if (!this.whole) this.showWhole(); }
     else this.cycleEvent(-1);
   }
 
   toggleAuto(): void {
     if (this.auto !== null) { this.stopAuto(); this.app.turnbar.render(); return; }
     if (!this.turn) return;
-    if (this.step >= this.turn.steps.length - 1) this.setStep(0);
+    if (this.whole || this.step >= this.turn.steps.length - 1) this.setStep(0);
     this.auto = window.setInterval(() => {
       if (!this.turn || this.turn.phase !== 'build' || this.step >= this.turn.steps.length - 1) { this.stopAuto(); this.app.turnbar.render(); return; }
       this.setStep(this.step + 1);
@@ -153,30 +170,34 @@ export class TurnController {
     const ok = await this.call(() => this.app.source.reset(this.app.key, t.pr.id));
     if (!ok) return;
     this.step = 0;
+    this.whole = true;
     this.app.sel = null;
     this.panelDismissed = false;
     this.app.sync();
-    this.flyToStep();
+    this.flyToSite();
   }
 
   flyToStep(): void {
     const st = this.turn?.steps[this.step];
     if (!st) return;
-    const ids = st.changes.map((c) => c.buildingId).filter((x): x is string => !!x && !!this.app.idx?.building(x));
-    // a step that only changes data shapes: show the buildings using them (the roads carrying them are highlighted)
-    if (!ids.length) {
+    // the step's buildings and provisional sites (added files, the other end of a rename)
+    const box = changeBox(this.turn!, (id) => this.app.idx?.building(id), this.step);
+    if (!box) {
+      // a step that only changes data shapes: show the buildings using them (the roads carrying them are highlighted)
       const users = [...new Set(st.changes.flatMap((c) => c.shapeIds ?? []).flatMap((id) => this.app.idx?.shapes.get(id)?.users ?? []))];
       if (users.length) this.flyToIds(users);
       return;
     }
-    if (ids.length === 1) { flyToSel(this.app, { t: 'b', id: ids[0] }); return; }
-    this.flyToIds(ids);
+    const ids = st.changes.map((c) => c.buildingId).filter((x): x is string => !!x && !!this.app.idx?.building(x));
+    if (ids.length === 1 && !st.changes.some((c) => c.site)) { flyToSel(this.app, { t: 'b', id: ids[0] }); return; }
+    flyToBox(this.app, box[0], box[1], box[2], box[3], 75);
   }
 
+  /** Frame every change of the PR: changed buildings, provisional sites and the old ends of renames. */
   flyToSite(): void {
     if (!this.turn) return;
-    const ids = [...changedBuildings(this.turn)];
-    if (ids.length) this.flyToIds(ids);
+    const box = changeBox(this.turn, (id) => this.app.idx?.building(id));
+    if (box) flyToBox(this.app, box[0], box[1], box[2], box[3], 75);
   }
 
   private flyToIds(ids: string[]): void {
@@ -186,3 +207,4 @@ export class TurnController {
       Math.max(...bs.map((b) => b!.x + b!.w)), Math.max(...bs.map((b) => b!.z + b!.d)), 75);
   }
 }
+

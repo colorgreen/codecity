@@ -106,7 +106,7 @@ describe('markers', () => {
 
 describe('ranked estates and numbers', () => {
   const A = (id: string, depth: number, parentId: string | null, buildings: number): Area =>
-    ({ id, cityId: 'c', parentId, name: id, path: id, depth, rect: { x: 0, z: 0, w: 1, d: 1 }, buildings, central: false });
+    ({ id, cityId: 'c', parentId, name: id, path: id, depth, rect: { x: 0, z: 0, w: 1, d: 1 }, buildings, central: false, moved: false });
   it('drops a district covered 80% by its estates and keeps depth 0/1 with 3+ buildings', () => {
     const ids = rankedEstates([A('d1', 0, null, 10), A('e1', 1, 'd1', 5), A('e2', 1, 'd1', 3), A('m', 2, 'e1', 3),
       A('d2', 0, null, 10), A('e3', 1, 'd2', 3), A('tiny', 0, null, 2)]).map((a) => a.id);

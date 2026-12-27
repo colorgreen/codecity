@@ -2,13 +2,14 @@
 import type { World } from '../types';
 import { KIND_INFO, kindSearchText } from './kinds';
 import { LEVEL_NAME, areaLevel } from './areas';
+import { RESOURCE_INFO } from './resources';
 
-export type HitType = 'building' | 'area' | 'gate' | 'endpoint' | 'shape';
+export type HitType = 'building' | 'area' | 'gate' | 'endpoint' | 'shape' | 'resource';
 export interface SearchEntry { type: HitType; id: string; label: string; sub: string; text: string }
 export interface SearchHit extends SearchEntry { score: number }
 
 const TYPE_LABEL: Record<HitType, string> = {
-  building: 'budynek', area: 'osiedle', gate: 'brama', endpoint: 'furtka', shape: 'ładunek',
+  building: 'budynek', area: 'osiedle', gate: 'brama', endpoint: 'furtka', shape: 'ładunek', resource: 'zasób',
 };
 export function typeLabel(t: HitType): string { return TYPE_LABEL[t]; }
 
@@ -34,6 +35,10 @@ export function buildIndex(world: World): SearchEntry[] {
   const SHAPE: Record<string, string> = { entity: 'encja', schema: 'schemat', type: 'typ' };
   for (const s of world.shapes) {
     out.push({ type: 'shape', id: s.id, label: s.name, sub: `${SHAPE[s.kind] ?? 'ładunek'} · ${s.file}`, text: norm(`${s.name} ${SHAPE[s.kind] ?? ''} ladunek`) });
+  }
+  for (const r of world.resources ?? []) {
+    const place = RESOURCE_INFO[r.kind].place;
+    out.push({ type: 'resource', id: r.id, label: r.name, sub: `${place} · ${r.tech ?? r.kind}`, text: norm(`${r.name} ${place} ${r.kind} ${r.tech ?? ''} zasob`) });
   }
   for (const a of world.areas) {
     const lvl = LEVEL_NAME[areaLevel(a.depth)];

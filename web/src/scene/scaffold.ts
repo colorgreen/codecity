@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import type { Building } from '../types';
 import { setTRS, unitBox } from './geometries';
 import { scaffoldTexture } from './textures';
-import { TILE_H } from './cities';
+import { TILE_H } from './levels';
 import { modelScale, modelTop } from '../logic/kinds';
 import { ModelBuilder } from './models';
 

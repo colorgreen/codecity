@@ -1,7 +1,9 @@
 // Derive everything the 3D scene shows from the app state.
 import type { App } from './app';
 import { lensColor } from '../logic/lens';
-import { TILE_H, WALL_H } from '../scene/cities';
+import { TILE_H, GATE_H as WALL_H } from '../scene/levels';
+import { CHANGE_STYLE, changeMarks } from '../logic/changes';
+import { linksFor } from '../logic/resources';
 import type { BubbleData } from '../ui/bubbles';
 import type { Flow, Shape, Street, StreetQuery, Turn } from '../types';
 import { modelTop } from '../logic/kinds';
@@ -40,6 +42,7 @@ export function selectedRoutes(app: App): number[] {
   const idx = app.idx!, s = app.sel;
   if (!s) return [];
   if (s.t === 'g') return idx.routesOfGate(s.id);
+  if (s.t === 'br') return idx.routesOfBridge(s.id);
   if (s.t === 'ep') return idx.routesOfEndpoint(s.id);
   if (s.t === 'b') return idx.routesOfBuilding(s.id);
   if (s.t === 'r') { const i = idx.routeIndex.get(s.id); return i === undefined ? [] : [i]; }
@@ -103,6 +106,14 @@ export function flowStyle(app: App): { state: (f: Flow) => FlowState; selected: 
   return { state: () => 'normal', selected: null };
 }
 
+/** Marks of the turn's changes up to the current step (all of them in the whole-PR view and outside the build phase). */
+export function turnMarks(app: App): ReturnType<typeof changeMarks> {
+  const turn = app.turnCtl.turn, idx = app.idx!;
+  if (!turn) return { marks: [], arrows: [] };
+  const upto = turn.phase === 'build' && !app.turnCtl.whole ? app.turnCtl.step : Infinity;
+  return changeMarks(turn.steps.filter((s) => s.index <= upto).flatMap((s) => s.changes), (id) => idx.building(id));
+}
+
 export function changedBuildings(turn: Turn, upto = Infinity): Set<string> {
   const out = new Set<string>();
   for (const st of turn.steps) if (st.index <= upto) for (const c of st.changes) if (c.buildingId) out.add(c.buildingId);
@@ -114,7 +125,7 @@ export function focusShapes(app: App): string[] {
   const s = app.sel, turn = app.turnCtl.turn;
   if (s?.t === 'sh') return [s.id];
   if (s?.t === 'ev') return turn?.events.find((e) => e.id === s.id)?.shapeIds ?? [];
-  if (!s && turn?.phase === 'build') return turn.steps[app.turnCtl.step]?.changes.flatMap((c) => c.shapeIds ?? []) ?? [];
+  if (!s && turn?.phase === 'build' && !app.turnCtl.whole) return turn.steps[app.turnCtl.step]?.changes.flatMap((c) => c.shapeIds ?? []) ?? [];
   return [];
 }
 
@@ -129,7 +140,7 @@ export function syncScene(app: App): void {
   stage.markers.select(null);
   stage.areas.select(null);
   const gateSel = sel?.t === 'g' ? sel.id : sel?.t === 'ep' ? idx.endpoints.get(sel.id)?.gate.id : sel?.t === 'r' ? idx.endpoints.get(idx.route(sel.id)?.endpointId ?? '')?.gate.id : undefined;
-  stage.setBannerFocus(gateSel ? [gateSel] : []);
+  stage.setBannerFocus(gateSel ? [gateSel] : sel?.t === 'br' ? idx.bridges.get(sel.id)?.gateIds ?? [] : []);
   if (sel?.t === 'b' && bi(sel.id) !== undefined) {
     accent.set(bi(sel.id)!, COL.sel);
     stage.markers.select(bi(sel.id)!);
@@ -146,6 +157,8 @@ export function syncScene(app: App): void {
     const g = sel.t === 'g' ? idx.gates.get(sel.id) : idx.endpoints.get(sel.id)?.gate;
     if (g) stage.markers.select(null, { x: g.x, z: g.z, r: g.width + 6 });
     if (g) ring(g.buildingId, COL.sel);
+  } else if (sel?.t === 'br') {
+    for (const gid of idx.bridges.get(sel.id)?.gateIds ?? []) { const g = idx.gates.get(gid); if (g) ring(g.buildingId, COL.sel); }
   } else if (sel?.t === 'ev' || sel?.t === 'sm') {
     const id = sel.t === 'ev' ? turn?.events.find((e) => e.id === sel.id)?.buildingId : world.smells.find((s) => s.id === sel.id)?.buildingIds[0];
     const i = bi(id);
@@ -212,12 +225,25 @@ export function syncScene(app: App): void {
   stage.streets.select(sel?.t === 'st' ? items.find((i) => i.roadIds.includes(sel.id) && (!sel.ids || sel.ids.length === i.roadIds.length))?.id ?? null : null);
   stage.carts.setTraffic(traffic(app, focusRoutes, ambient, items));
   stage.carts.update(0);
-  // scaffolding
+  // a turn: changed buildings in the four change colours, ghosts on the provisional sites, the rest dimmed; outside a
+  // turn the open PRs stand as scaffolding
   const scaf: number[] = [];
+  const strong = new Set<number>();
   if (turn && turn.phase !== 'accepted') {
-    const upto = turn.phase === 'build' ? app.turnCtl.step : Infinity;
-    for (const id of changedBuildings(turn, upto)) { const i = bi(id); if (i !== undefined) scaf.push(i); }
-  } else if (!turn && app.insights.data) {
+    const { marks, arrows } = turnMarks(app);
+    stage.changes.set(marks, arrows, idx.bIndex);
+    const changed = new Set<number>();
+    for (const m of marks) {
+      const i = bi(m.buildingId);
+      if (i === undefined) continue;
+      changed.add(i);
+      if (!accent.has(i)) { accent.set(i, CHANGE_STYLE[m.status].color); strong.add(i); }
+    }
+    if (!focus && changed.size) focus = changed;
+  } else {
+    stage.changes.set([], [], idx.bIndex);
+  }
+  if (!turn && app.insights.data) {
     // the construction sites that stand right now (open PRs)
     for (const st of app.insights.data.sites) for (const id of st.buildingIds) { const i = bi(id); if (i !== undefined) scaf.push(i); }
   }
@@ -232,6 +258,14 @@ export function syncScene(app: App): void {
     }
   }
   stage.markers.pennants(pennants);
+  // resources: the links of a selected resource, or of the selected estate's district
+  const topArea = sel?.t === 'a' ? idx.tree.chain(sel.id)[0]?.id ?? null : null;
+  const rsel = sel?.t === 'rs' ? sel.id : null;
+  stage.resources.show(linksFor(world.resources, { resourceId: rsel, topAreaId: topArea }), rsel);
+  if (rsel) {
+    const r = world.resources.find((x) => x.id === rsel);
+    for (const id of r?.users ?? []) ring(id, r!.writers.includes(id) ? COL.writer : COL.reader);
+  }
   stage.markers.ring(rings);
   const ins = app.insights.data;
   // during the walk the rest of the map is only dimmed a little, so the subject reads at once without losing context
@@ -242,6 +276,10 @@ export function syncScene(app: App): void {
     // estates tinted by that week's outcome
     stage.buildings.paint(null, focus, accent, 0.6);
     stage.areas.tint((a) => chronicleGround(week.outcome.get(a.id)));
+  } else if (strong.size) {
+    // a turn: the four change colours are the reading; the lens colours step back so they do not compete
+    stage.buildings.paint(null, focus, accent, 0.8, strong);
+    stage.areas.tint(null);
   } else if (ins && isInsightLens(app.lens)) {
     const work = app.lens === 'agents' ? agentWorkValues(ins.areas) : null;
     const lens = app.lens;

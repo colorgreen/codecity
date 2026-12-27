@@ -5,7 +5,7 @@ import { AreaTree } from '../src/logic/areas';
 import type { Area, Building, Road, Route } from '../src/types';
 
 const A = (id: string, parentId: string | null, depth: number): Area =>
-  ({ id, cityId: 'c', parentId, name: id, path: id, depth, rect: { x: 0, z: 0, w: 1, d: 1 }, buildings: 0, central: false });
+  ({ id, cityId: 'c', parentId, name: id, path: id, depth, rect: { x: 0, z: 0, w: 1, d: 1 }, buildings: 0, central: false, moved: false });
 const tree = new AreaTree([A('f', null, 0), A('orders', 'f', 1), A('cart', 'f', 1), A('shared', null, 0), A('ui', 'shared', 1)]);
 const where: Record<string, string> = { list: 'orders', detail: 'orders', basket: 'cart', table: 'ui', api: 'shared' };
 const areaOf = (b: string) => where[b];

@@ -1,12 +1,18 @@
 // Invented pull requests and their turns for fixture mode.
-import type { Change, PrSummary, Step, Turn, TurnEvent } from '../types';
-import { idOf } from './fixtureWorld';
+import type { Change, ChangeSite, PrSummary, Rect, Step, Turn, TurnEvent, World } from '../types';
+import { idOf, kindOf, sizeClassOf } from './fixtureWorld';
+import { rectGap } from '../logic/coast';
 import { summarize } from '../logic/turnRules';
 
 const ch = (path: string, status: Change['status'], additions: number | null, deletions: number | null, building = true, shapeIds: string[] = []): Change =>
-  ({ path, buildingId: building ? idOf(path) : null, status, additions, deletions, shapeIds });
+  ({ path, buildingId: building ? idOf(path) : null, status, additions, deletions, shapeIds, from: null, site: null });
+
+/** The sample turn that shows every change colour (modified, added, deleted, renamed), ghosts and a rename arrow. */
+export const COLOURS_PR = 'pr-kolory';
 
 export const FIXTURE_PRS: PrSummary[] = [
+  { id: COLOURS_PR, number: 44, title: 'Przykład: kolory zmian', state: 'open', author: 'agent', updatedAt: '2026-12-27T08:30:00Z',
+    additions: 318, deletions: 142, files: 10, findings: 0, verdict: null, source: 'friday', outcome: 'clean', costUsd: 1.74, fixups: 0, observations: 0 },
   { id: 'pr-42', number: 42, title: 'Kody rabatowe w koszyku', state: 'open', author: 'ania.k', updatedAt: '2026-12-19T15:20:00Z',
     additions: 435, deletions: 23, files: 12, findings: 9, verdict: 'changes_requested', source: 'friday', outcome: 'rework', costUsd: 4.86, fixups: 1, observations: 2 },
   { id: 'pr-43', number: 43, title: 'Eksport raportu sprzedaży do CSV', state: 'open', author: 'agent', updatedAt: '2026-12-26T18:40:00Z',
@@ -141,15 +147,75 @@ const STEPS_43: Step[] = [
   { index: 2, title: 'Brama: pobieranie pliku', layer: 'api', changes: [ch('api/app/orders/router.py', 'modified', 15, 0)] },
 ];
 
-export function fixtureTurn(prId: string): Turn | null {
+/**
+ * A provisional free lot for a file without a building (the server's role): inside its area 3 m from the border and
+ * 2.5 m from buildings, sub-areas and other sites; when the area is full, in its parent (and so on up), and at last in
+ * the green just outside the top-level area.
+ */
+export function freeLot(w: Pick<World, 'areas' | 'buildings'>, areaId: string, path: string, nloc: number, taken: Rect[]): ChangeSite | null {
+  const a = w.areas.find((x) => x.id === areaId);
+  if (!a) return null;
+  const size = sizeClassOf(nloc), side = size + 1.5;
+  const lot = (r: Rect): ChangeSite => ({ ...r, areaId, cityId: a.cityId, kind: kindOf(path, a.cityId === 'c-web' ? 'frontend' : 'backend'), size });
+  const chain: typeof w.areas = [];
+  for (let x: typeof a | undefined = a; x; x = x.parentId ? w.areas.find((v) => v.id === x!.parentId) : undefined) chain.push(x);
+  for (const host of chain) {
+    const others = [...w.buildings, ...w.areas.filter((x) => x.parentId === host.id).map((x) => x.rect), ...taken];
+    const R = host.rect;
+    for (let z = R.z + 3; z + side <= R.z + R.d - 3; z += 1) for (let x = R.x + 3; x + side <= R.x + R.w - 3; x += 1) {
+      const r = { x, z, w: side, d: side };
+      if (others.every((o) => rectGap(r, o) >= 2.5)) return lot(r);
+    }
+  }
+  // everything is full: the green round the top-level area, clear of every other area
+  const top = chain[chain.length - 1], R = top.rect;
+  const blocks = [...w.buildings, ...w.areas.filter((x) => x.id !== top.id && !chain.includes(x)).map((x) => x.rect), ...taken];
+  for (let k = 0; k <= 40; k++) {
+    const t = k / 40;
+    for (const r of [{ x: R.x + t * (R.w - side), z: R.z - side - 4 }, { x: R.x + t * (R.w - side), z: R.z + R.d + 4 },
+      { x: R.x - side - 4, z: R.z + t * (R.d - side) }, { x: R.x + R.w + 4, z: R.z + t * (R.d - side) }].map((p) => ({ ...p, w: side, d: side }))) {
+      if (blocks.every((o) => rectGap(r, o) >= 3)) return lot(r);
+    }
+  }
+  return null;
+}
+
+/** Steps of the colours sample; sites need the world (free lots), so they are computed per call. */
+function coloursSteps(w: Pick<World, 'areas' | 'buildings'> | null): Step[] {
+  const taken: Rect[] = [];
+  const site = (path: string, areaId: string, nloc: number) => {
+    const s = w ? freeLot(w, areaId, path, nloc, taken) : null;
+    if (s) taken.push(s);
+    return s;
+  };
+  const ghost = (path: string, status: Change['status'], areaId: string, nloc: number, adds: number, dels: number): Change =>
+    ({ ...ch(path, status, adds, dels, false), site: site(path, areaId, nloc) });
+  const rename = (from: string, to: string, areaId: string | null): Change =>
+    ({ ...ch(to, 'renamed', 3, 3, false), buildingId: idOf(from), from, site: areaId ? site(to, areaId, 90) : null });
+  return [
+    { index: 0, title: 'Logika: kupony w zamówieniach', layer: 'logic', changes: [
+      ch('api/app/orders/service.py', 'modified', 42, 11), ch('api/app/cart/totals.py', 'modified', 12, 4),
+      ghost('api/app/orders/coupons.py', 'added', 'a-c-api-api-app-orders', 140, 140, 0),
+      ch('api/app/payments/ledger.py', 'deleted', 0, 61),
+      ghost('api/app/orders/legacy_export.py', 'deleted', 'a-c-api-api-app-orders-reports', 220, 0, 58)] },
+    { index: 1, title: 'Witryna: plakietka kuponu i porządki', layer: 'ui', changes: [
+      ch('web/src/features/cart/CartPage.tsx', 'modified', 18, 6),
+      ghost('web/src/features/orders/detail/CouponBadge.tsx', 'added', 'a-c-web-web-src-features-orders-detail', 60, 60, 0),
+      rename('web/src/shared/format.ts', 'web/src/shared/money.ts', null),
+      rename('web/src/features/cart/cartApi.ts', 'web/src/shared/api/cartApi.ts', 'a-c-web-web-src-shared-api'),
+      ch('web/src/features/account/OrderHistory.tsx', 'deleted', 0, 2)] },
+  ];
+}
+
+export function fixtureTurn(prId: string, world: Pick<World, 'areas' | 'buildings'> | null = null): Turn | null {
   const pr = FIXTURE_PRS.find((p) => p.id === prId);
   if (!pr) return null;
   const is42 = prId === 'pr-42';
   const old = PATHS[prId];
   const steps: Step[] = old ? [{ index: 0, title: 'Zmiany', layer: 'logic', changes: old.map((p) => ch(p, 'modified', 20, 6)) }]
-    : is42 ? STEPS_42 : prId === 'pr-43' ? STEPS_43 : STEPS_41;
+    : prId === COLOURS_PR ? coloursSteps(world) : is42 ? STEPS_42 : prId === 'pr-43' ? STEPS_43 : STEPS_41;
   const base: Turn = {
-    pr: { ...pr, headSha: is42 ? 'a42d15c0' : prId === 'pr-43' ? 'c43e1a7e' : 'b41f00te', baseRef: 'main' },
+    pr: { ...pr, headSha: is42 ? 'a42d15c0' : prId === 'pr-43' ? 'c43e1a7e' : prId === COLOURS_PR ? 'c0105e44' : 'b41f00te', baseRef: 'main' },
     review: is42 ? { id: 'rv-42', createdAt: '2026-12-19T16:00:00Z', verdict: 'changes_requested',
       summary: 'Dwa błędy do poprawy przed scaleniem, reszta drobna.', headSha: 'a42d15c0' } : null,
     steps,

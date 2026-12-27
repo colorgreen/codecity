@@ -1,6 +1,7 @@
 // Camera targets for selections and the preset views.
 import type { App } from './app';
 import type { Sel } from './state';
+import * as THREE from 'three';
 import { PITCH_MAX, type View } from '../camera/rig';
 import { freeArea, type Box } from '../logic/layout';
 import { modelScale, modelTop } from '../logic/kinds';
@@ -80,7 +81,55 @@ function viewForBox(app: App, minX: number, minZ: number, maxX: number, maxZ: nu
   const dy = (H / 2 - (f.y0 + f.y1) / 2) / H * (vh / Math.max(0.4, Math.cos(pitch)));
   tx += rx * dx - fx * dy;
   tz += rz * dx - fz * dy;
-  return { tx, tz, r, pitch, yaw };
+  const rMax = Math.max(rig.maxR, rig.home().r * 1.05);
+  return refineFit(app.stage.camera, { tx, tz, r, pitch, yaw }, [minX, minZ, maxX, maxZ], f, W, H, fit, Math.max(minR * (narrow ? 1.6 : 1), 7), rMax);
+}
+
+const scratch = new THREE.PerspectiveCamera();
+const ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+
+function place(cam: THREE.PerspectiveCamera, v: View): void {
+  cam.position.set(v.tx + v.r * Math.sin(v.pitch) * Math.sin(v.yaw), v.r * Math.cos(v.pitch), v.tz + v.r * Math.sin(v.pitch) * Math.cos(v.yaw));
+  cam.rotation.order = 'YXZ';
+  cam.rotation.set(-(Math.PI / 2 - v.pitch), v.yaw, 0);
+  cam.near = Math.max(0.5, v.r / 200);
+  cam.updateProjectionMatrix();
+  cam.updateMatrixWorld();
+}
+
+/**
+ * The estimate above ignores perspective (the near edge of a tilted box looks bigger than the far one): project the
+ * box with a scratch camera and correct distance and target a few times, so the whole box lands in the free part.
+ */
+function refineFit(cam: THREE.PerspectiveCamera, v: View, box: [number, number, number, number], f: Box, W: number, H: number, fit: number, rMin: number, rMax: number): View {
+  scratch.fov = cam.fov; scratch.aspect = W / H; scratch.far = cam.far;
+  const [x0, z0, x1, z1] = box, corners = [[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
+  const p = new THREE.Vector3(), ray = new THREE.Raycaster(), hit = new THREE.Vector3(), hit2 = new THREE.Vector3();
+  const toGround = (sx: number, sy: number, out: THREE.Vector3) => {
+    ray.setFromCamera(new THREE.Vector2((sx / W) * 2 - 1, -(sy / H) * 2 + 1), scratch);
+    return ray.ray.intersectPlane(ground, out);
+  };
+  const out = { ...v };
+  for (let k = 0; k < 6; k++) {
+    place(scratch, out);
+    let a0 = Infinity, b0 = Infinity, a1 = -Infinity, b1 = -Infinity, behind = false;
+    for (const [x, z] of corners) {
+      p.set(x, 0, z).project(scratch);
+      if (p.z > 1) behind = true;
+      const sx = (p.x + 1) / 2 * W, sy = (1 - p.y) / 2 * H;
+      a0 = Math.min(a0, sx); a1 = Math.max(a1, sx); b0 = Math.min(b0, sy); b1 = Math.max(b1, sy);
+    }
+    if (behind) { out.r = Math.min(rMax, out.r * 1.3); continue; }
+    const fw = f.x1 - f.x0, fh = f.y1 - f.y0;
+    const need = Math.max(((a1 - a0) * fit) / fw, ((b1 - b0) * fit) / fh);
+    // move the target so the projected box's middle sits in the middle of the free part
+    const c = toGround((a0 + a1) / 2, (b0 + b1) / 2, hit), m = toGround((f.x0 + f.x1) / 2, (f.y0 + f.y1) / 2, hit2);
+    if (c && m) { out.tx += c.x - m.x; out.tz += c.z - m.z; }
+    const r = Math.min(rMax, Math.max(rMin, out.r * need));
+    if (Math.abs(r - out.r) < out.r * 0.02 && (!c || !m || Math.hypot(c.x - m.x, c.z - m.z) < out.r * 0.01)) break;
+    out.r = r;
+  }
+  return out;
 }
 
 export function flyToBox(app: App, minX: number, minZ: number, maxX: number, maxZ: number, minR = 60, yawTo?: number): void {
@@ -107,6 +156,8 @@ export function anchorsOf(app: App, sel: Sel): { x: number; z: number }[] {
   switch (sel.t) {
     case 'b': return bpts([sel.id]);
     case 'g': { const g = idx.gates.get(sel.id); return g ? [{ x: g.x - 8, z: g.z - 8 }, { x: g.x + 8, z: g.z + 8 }] : []; }
+    case 'br': { const b = idx.bridges.get(sel.id); return b ? b.points.map(([x, z]) => ({ x, z })) : []; }
+    case 'rs': { const r = app.world!.resources.find((x) => x.id === sel.id); return r ? [{ x: r.x - 10, z: r.z - 10 }, { x: r.x + r.w + 10, z: r.z + r.d + 10 }] : []; }
     case 'ep': { const e = idx.endpoints.get(sel.id); return e ? [{ x: e.gate.x - 8, z: e.gate.z - 8 }, { x: e.gate.x + 8, z: e.gate.z + 8 }] : []; }
     case 'r': { const r = idx.route(sel.id); return r ? r.points.map(([x, z]) => ({ x, z })) : []; }
     case 'a': { const a = idx.area(sel.id); return a ? [{ x: a.rect.x, z: a.rect.z }, { x: a.rect.x + a.rect.w, z: a.rect.z + a.rect.d }] : []; }
@@ -144,12 +195,16 @@ export function anchorsOf(app: App, sel: Sel): { x: number; z: number }[] {
   }
 }
 
+/** Camera yaw that looks at a gate from its bridge side (the gate's angle points from the toll house to the bridge). */
+export function gateYaw(angle: number): number { return Math.atan2(Math.cos(angle), Math.sin(angle)); }
+
 export function flyToSel(app: App, sel: Sel): void {
   const box = boxOf(anchorsOf(app, sel));
   if (!box) return;
-  // look at a gate from outside the wall
-  const gate = sel.t === 'g' ? app.idx!.gates.get(sel.id) : sel.t === 'ep' ? app.idx!.endpoints.get(sel.id)?.gate : undefined;
-  const yaw = gate ? { N: Math.PI, S: 0, E: Math.PI / 2, W: -Math.PI / 2 }[gate.side] : undefined;
+  // look at a gate (or a bridge's first gate) from its bridge
+  const gate = sel.t === 'g' ? app.idx!.gates.get(sel.id) : sel.t === 'ep' ? app.idx!.endpoints.get(sel.id)?.gate
+    : sel.t === 'br' ? app.idx!.gates.get(app.idx!.bridges.get(sel.id)?.gateIds[0] ?? '') : undefined;
+  const yaw = gate ? gateYaw(gate.angle) : undefined;
     // buildings are at most a few metres tall now: a building fly-to only needs a close view that still shows its
   // neighbours; a tall landmark asks for a bit more distance
   const b = sel.t === 'b' ? app.idx!.building(sel.id) : null;

@@ -23,7 +23,7 @@ const flow = (id: string, from: string, to: string, over: Partial<Flow> = {}): F
   id, fromAreaId: from, toAreaId: to, fromCityId: 'c', toCityId: 'c', imports: 4, calls: 0, cargo: [], points: [], segments: [], flags: [], wiring: 0, ...over,
 });
 const area = (id: string, parentId: string | null, depth: number, buildings = 1): Area => ({
-  id, cityId: 'c', parentId, name: id, path: id, depth, rect: { x: 0, z: 0, w: 1, d: 1 }, buildings, central: false,
+  id, cityId: 'c', parentId, name: id, path: id, depth, rect: { x: 0, z: 0, w: 1, d: 1 }, buildings, central: false, moved: false,
 });
 
 describe('the walk (TourMachine)', () => {

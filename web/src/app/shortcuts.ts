@@ -32,6 +32,7 @@ export function installShortcuts(app: App): void {
     if (!turn) return;
     if (k === 'n' || k === ']') { app.turnCtl.next(); return; }
     if (k === 'p' || k === '[') { app.turnCtl.prev(); return; }
+    if (k === 'c') { app.turnCtl.showWhole(); return; }
     if (turn.phase === 'build' && k === ' ') { e.preventDefault(); app.turnCtl.toggleAuto(); return; }
     if (turn.phase === 'inspect' && app.sel?.t === 'ev') {
       if (ACTIONS[k]) { void app.turnCtl.decide(app.sel.id, ACTIONS[k]); return; }

@@ -3,6 +3,7 @@ import type { App } from '../app/app';
 import type { Phase } from '../types';
 import { h, num, plural, usd } from './dom';
 import { canFinish, crewsLeft, PHASES } from '../logic/turnRules';
+import { changeLegend } from './cards/common';
 
 const PHASE_LABEL: Record<Phase, string> = { build: 'Budowa', inspect: 'Inspekcja', result: 'Po rundzie', accepted: 'Odebrane' };
 const NOTE_KEY = 'codecity:local-note-seen';
@@ -27,17 +28,26 @@ export class TurnBar {
       h('button', { class: 'btn ' + cls, type: 'button', onclick: f, ...extra }, label);
     const row: (Node | null)[] = [];
     const s = t.summary;
+    const wholeBtn = () => btn('Cały PR', () => tc.showWhole(), t.phase === 'build' && tc.whole ? 'on' : '',
+      { title: 'Wszystkie zmiany PR naraz, w kolorach (C)', 'aria-pressed': String(t.phase === 'build' && tc.whole) });
     if (t.phase === 'build') {
-      const st = t.steps[tc.step];
-      const adds = st?.changes.reduce((a, c) => a + (c.additions ?? 0), 0) ?? 0;
-      const dels = st?.changes.reduce((a, c) => a + (c.deletions ?? 0), 0) ?? 0;
+      const all = t.steps.flatMap((x) => x.changes);
+      const st = tc.whole ? null : t.steps[tc.step];
+      const list = st ? st.changes : all;
+      const adds = list.reduce((a, c) => a + (c.additions ?? 0), 0);
+      const dels = list.reduce((a, c) => a + (c.deletions ?? 0), 0);
+      const lines = h('span', { class: 'muted' }, ` · ${list.length} ${plural(list.length, 'zmiana', 'zmiany', 'zmian')} `, h('span', { class: 'add' }, '+' + num(adds)), ' ', h('span', { class: 'del' }, '−' + num(dels)));
       row.push(
-        h('div', { class: 'caption' }, h('strong', null, `Krok ${tc.step + 1}/${t.steps.length}: `), st ? st.title : 'brak kroków',
-          st ? h('span', { class: 'muted' }, ` · ${st.changes.length} ${plural(st.changes.length, 'zmiana', 'zmiany', 'zmian')} `, h('span', { class: 'add' }, '+' + num(adds)), ' ', h('span', { class: 'del' }, '−' + num(dels))) : null),
+        h('div', { class: 'caption' },
+          tc.whole
+            ? [h('strong', null, 'Cały PR: '), `${t.steps.length} ${plural(t.steps.length, 'krok', 'kroki', 'kroków')}`, changeLegend(all), lines]
+            : [h('strong', null, `Krok ${tc.step + 1}/${t.steps.length}: `), st ? st.title : 'brak kroków',
+              changeLegend(t.steps.filter((x) => x.index <= tc.step).flatMap((x) => x.changes)), st ? lines : null]),
         h('div', { class: 'ctrls' },
-          btn('Wstecz', () => tc.prev(), '', { disabled: tc.step <= 0, title: 'Poprzedni krok (P)' }),
+          wholeBtn(),
+          btn('Wstecz', () => tc.prev(), '', { disabled: tc.whole, title: 'Poprzedni krok (P)' }),
           btn(tc.autoPlaying ? 'Pauza' : 'Auto', () => tc.toggleAuto(), '', { title: 'Odtwarzaj kroki (Spacja)', 'aria-pressed': String(tc.autoPlaying) }),
-          btn('Dalej', () => tc.next(), '', { disabled: tc.step >= t.steps.length - 1, title: 'Następny krok (N)' }),
+          btn(tc.whole ? 'Krok 1' : 'Dalej', () => tc.next(), '', { disabled: !tc.whole && tc.step >= t.steps.length - 1, title: 'Następny krok (N)' }),
           btn('Do inspekcji', () => void tc.toPhase('inspect'), 'primary', { disabled: tc.busy })));
     } else if (t.phase === 'inspect') {
       const left = crewsLeft(t);
@@ -49,17 +59,18 @@ export class TurnBar {
           t.budget.avgFixupUsd !== null ? h('span', { class: 'muted', title: 'Średni rzeczywisty koszt jednej rundy poprawek (z Friday)' }, ` · runda poprawek ≈ ${usd(t.budget.avgFixupUsd)}`) : null,
           h('span', null, ` · otwarte: ${s.open}`), h('span', { class: 'muted' }, ` · ekipa ${s.fixed} · remont ${s.deferred} · przyjęte ${s.accepted}`)),
         h('div', { class: 'ctrls' },
+          wholeBtn(),
           btn('Zgłoszenia', () => { this.app.sel = null; tc.panelDismissed = false; this.app.sync(); }, '', { title: 'Lista zgłoszeń' }),
           btn('Zakończ turę', () => void tc.toPhase('result'), 'primary', {
             disabled: !canFinish(t) || tc.busy, title: canFinish(t) ? 'Przejdź do wyników' : `Najpierw zdecyduj o ${s.open} ${plural(s.open, 'zgłoszeniu', 'zgłoszeniach', 'zgłoszeniach')}` })));
     } else if (t.phase === 'result') {
       row.push(
         h('div', { class: 'caption' }, `Naprawione: ${s.fixed} · odłożone: ${s.deferred} · przyjęte: ${s.accepted}`),
-        h('div', { class: 'ctrls' }, btn('Odbierz budowę', () => void tc.toPhase('accepted'), 'primary', { disabled: tc.busy })));
+        h('div', { class: 'ctrls' }, wholeBtn(), btn('Odbierz budowę', () => void tc.toPhase('accepted'), 'primary', { disabled: tc.busy })));
     } else {
       row.push(
         h('div', { class: 'caption' }, `Budowa odebrana. Remontów do zrobienia: ${s.deferred}, przyjętego ryzyka: ${s.accepted}.`),
-        h('div', { class: 'ctrls' }, btn('Zagraj jeszcze raz', () => void tc.reset(), 'primary', { disabled: tc.busy })));
+        h('div', { class: 'ctrls' }, wholeBtn(), btn('Zagraj jeszcze raz', () => void tc.reset(), 'primary', { disabled: tc.busy })));
     }
     const pr = t.pr;
     const title = h('div', { class: 'tb-title' }, h('span', { class: 'pr-num' }, pr.number ? '#' + pr.number : 'hipot.'), ' ', pr.title);

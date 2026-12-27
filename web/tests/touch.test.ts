@@ -33,6 +33,10 @@ describe('layout mode', () => {
     expect(freeArea(390, 844, [{ x0: 8, y0: 8, x1: 382, y1: 60 }, { x0: 0, y0: 500, x1: 390, y1: 844 }])).toEqual({ x0: 0, y0: 68, x1: 390, y1: 492 });
     // a side sheet on the right of a landscape phone
     expect(freeArea(844, 390, [{ x0: 480, y0: 60, x1: 844, y1: 390 }]).x1).toBe(472);
+    // a bar stacked under the top bar (the turn bar on a phone) docks too, and so does a sheet's chip row above it
+    const st = freeArea(390, 844, [{ x0: 6, y0: 64, x1: 384, y1: 214 }, { x0: 8, y0: 8, x1: 382, y1: 58 }, { x0: 0, y0: 768, x1: 390, y1: 844 }, { x0: 6, y0: 720, x1: 384, y1: 760 }]);
+    expect(st.y0).toBe(222);
+    expect(st.y1).toBe(712);
     // a small floating chip in the middle does not count
     expect(freeArea(800, 600, [{ x0: 300, y0: 280, x1: 400, y1: 320 }])).toEqual({ x0: 0, y0: 0, x1: 800, y1: 600 });
     // sheets covering nearly everything still leave 160×120

@@ -1,5 +1,6 @@
 // Selection bar at the bottom edge, like a city-builder's: picture, name, role, a few key facts and actions for the
 // selected building, estate, gate, road, street or shape. The side panel keeps the long details.
+import { RESOURCE_INFO } from '../logic/resources';
 import type { App } from '../app/app';
 import { h, num, plural } from './dom';
 import { icon } from './icons';
@@ -93,6 +94,7 @@ export class SelBar {
           actions: [
             ['Pokaż całe', () => flyToSel(app, s), 'primary'],
             ...(parent ? [['Wyżej: ' + parent.name, () => app.select({ t: 'a', id: parent.id })] as [string, () => void]] : []),
+            ...(app.move.available ? [['Przenieś', () => app.move.start(a.id)] as [string, () => void]] : []),
             ['Wspólne budynki', () => this.scrollPanel('Wspólne budynki')],
             ['Ładunki', () => this.scrollPanel('Ładunki')],
           ],
@@ -102,9 +104,24 @@ export class SelBar {
         const g = s.t === 'g' ? idx.gates.get(s.id) : idx.endpoints.get(s.id)?.gate;
         if (!g) return null;
         const calls = g.endpoints.reduce((n, e) => n + e.callers.length, 0);
-        return { thumb: this.icon('gate'), kicker: 'Brama w murze · grupa endpointów', name: g.name,
+        return { thumb: this.icon('gate'), kicker: 'Brama z budką celną · grupa endpointów', name: g.name,
           facts: [idx.cities.get(g.cityId)?.name ?? '', `${g.endpoints.length} ${plural(g.endpoints.length, 'furtka', 'furtki', 'furtek')}`, `${calls} wywołań`],
           actions: [['Furtki', () => this.scrollPanel('Furtki'), 'primary'], ['Obsługa', () => app.select({ t: 'b', id: g.buildingId })]] };
+      }
+      case 'rs': {
+        const r = app.world!.resources.find((x) => x.id === s.id);
+        if (!r) return null;
+        const bypass = r.links.filter((l) => l.flags.includes('bypass')).length;
+        return { thumb: this.icon('area'), kicker: `${RESOURCE_INFO[r.kind].place[0].toUpperCase() + RESOURCE_INFO[r.kind].place.slice(1)} · ${r.tech ?? r.kind}`, name: r.name,
+          facts: [`${r.readers.length} czyta`, `${r.writers.length} pisze`, bypass ? `${bypass} na skróty` : `${r.links.length} ${plural(r.links.length, 'dzielnica', 'dzielnice', 'dzielnic')}`],
+          actions: [['Pokaż', () => flyToSel(app, s), 'primary'], ['Kto używa', () => this.scrollPanel('Kto używa')]] };
+      }
+      case 'br': {
+        const b = idx.bridges.get(s.id);
+        if (!b) return null;
+        return { thumb: this.icon('gate'), kicker: b.toCityId ? 'Most · kontrakty API przez rzekę' : 'Pomost · API bez wołających', name: b.name,
+          facts: [`${b.gateIds.length} ${plural(b.gateIds.length, 'brama', 'bramy', 'bram')}`, `${b.routes} ${plural(b.routes, 'droga', 'drogi', 'dróg')}`],
+          actions: [['Pokaż most', () => flyToSel(app, s), 'primary'], ...b.gateIds.slice(0, 3).map((id) => [idx.gates.get(id)?.name ?? id, () => app.select({ t: 'g', id })] as [string, () => void])] };
       }
       case 'r': {
         const r = idx.route(s.id), e = r && idx.endpoints.get(r.endpointId);

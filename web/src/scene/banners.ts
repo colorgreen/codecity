@@ -1,9 +1,8 @@
-// Gate banners: every gate name on two faces of its lintel, merged into one mesh per texture atlas. A name only reads
+// Gate banners: every gate name on two faces of its toll house's lintel, merged into one mesh per texture atlas. A name only reads
 // when its banner is wide enough on screen; smaller (or far away) gates show a plain little pennant instead, and the
 // selected gate always shows its name. The switch rewrites the quads of the gates whose mode changed.
 import * as THREE from 'three';
 import type { Gate } from '../types';
-import { outward } from '../logic/walls';
 import { bannerShown } from '../logic/banners';
 import { ATLAS_COLS, ATLAS_ROWS, bannerAtlas } from './textures';
 
@@ -13,6 +12,9 @@ const BANNER_H = 2.4;
 const FLAG_W = 2.2, FLAG_H = 1.5;
 
 interface Chunk { mesh: THREE.Mesh; gates: Gate[]; rows: number; shown: boolean[] }
+
+/** Unit vector along the road through a gate, towards its bridge (the contract's angle: radians from +X towards +Z). */
+export function gateNormal(g: Pick<Gate, 'angle'>): [number, number] { return [Math.cos(g.angle), Math.sin(g.angle)]; }
 
 export function bannerWidth(g: Pick<Gate, 'width'>): number { return Math.max(g.width + 2, 7); }
 
@@ -48,7 +50,7 @@ export class BannerSet {
     const g = c.gates[i], y = this.y;
     const pos = c.mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
     const uv = c.mesh.geometry.getAttribute('uv') as THREE.BufferAttribute;
-    const [nx, nz] = outward(g.side);
+    const [nx, nz] = gateNormal(g);
     const ax = -nz, az = nx;
     const cell = banner ? i : c.gates.length;
     const u0 = (cell % ATLAS_COLS) / ATLAS_COLS, u1 = u0 + 1 / ATLAS_COLS;

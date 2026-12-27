@@ -1,18 +1,21 @@
-// The planned road network as data: lookups, road widths by level and load, ground quads with clean joints, and the
-// segments a route or a polyline rides. Pure, no three.js.
+// The planned road network as data: lookups, road widths by level and load, ground triangles along the (curved)
+// segments with round joints at the nodes, and the segments a route or a polyline rides. Pure, no three.js.
 import type { NetNode, Network, Route, Segment, SegmentLevel } from '../types';
+import { dedupePts, disc, ribbon, type XZ } from './polyline';
 
-export type XZ = [number, number];
+export type { XZ } from './polyline';
 
-export const LEVELS: SegmentLevel[] = ['highway', 'avenue', 'lane', 'drive'];
+export const LEVELS: SegmentLevel[] = ['bridge', 'ferry', 'avenue', 'lane', 'drive'];
 /** Rank of a level: lower is more important. */
-export const LEVEL_RANK: Record<SegmentLevel, number> = { highway: 0, avenue: 1, lane: 2, drive: 3 };
-/** Width of an unloaded segment and the widest it gets under load (metres). */
+export const LEVEL_RANK: Record<SegmentLevel, number> = { bridge: 0, ferry: 1, avenue: 1, lane: 2, drive: 3 };
+/** Width of an unloaded segment and the widest it gets under load (metres). A ferry is a dashed line on the water. */
 export const LEVEL_W: Record<SegmentLevel, [number, number]> = {
-  highway: [3.4, 5.2], avenue: [2.0, 3.2], lane: [1.05, 1.5], drive: [0.6, 0.75],
+  bridge: [3.2, 5.2], ferry: [0.55, 0.8], avenue: [2.2, 3.4], lane: [1.05, 1.5], drive: [0.6, 0.75],
 };
 /** Major levels stay visible from far away; minor ones fade in when the camera is close. */
-export const isMajor = (l: SegmentLevel): boolean => l === 'highway' || l === 'avenue';
+export const isMajor = (l: SegmentLevel): boolean => l === 'bridge' || l === 'ferry' || l === 'avenue';
+/** Levels drawn as land roads (bridges have their own deck, ferries their own dashes). */
+export const onLand = (l: SegmentLevel): boolean => l === 'avenue' || l === 'lane' || l === 'drive';
 
 /** Width of a segment: grows gently (logarithmically) with its load and is clamped to the level's maximum. */
 export function segmentWidth(level: SegmentLevel, load: number): number {
@@ -22,15 +25,19 @@ export function segmentWidth(level: SegmentLevel, load: number): number {
 
 export const segLoad = (s: Pick<Segment, 'routes' | 'imports'>): number => (s.routes || 0) + (s.imports || 0);
 
+const posKey = (x: number, z: number) => `${Math.round(x * 20) / 20},${Math.round(z * 20) / 20}`;
+
 export class NetIndex {
   nodes = new Map<string, NetNode>();
   segs = new Map<string, Segment>();
   byNode = new Map<string, Segment[]>();
-  /** segments bucketed by their fixed coordinate (axis-aligned lookups for polylines) */
+  /** node ids by rounded position (polylines sent without segment ids) */
+  private at = new Map<string, string>();
+  /** straight two-point segments bucketed by their fixed coordinate (axis-aligned lookups of an older server) */
   private lines = new Map<string, Segment[]>();
 
   constructor(public net: Network) {
-    for (const n of net.nodes) this.nodes.set(n.id, n);
+    for (const n of net.nodes) { this.nodes.set(n.id, n); this.at.set(posKey(n.x, n.z), n.id); }
     for (const s of net.segments) {
       if (!this.nodes.has(s.a) || !this.nodes.has(s.b)) continue;
       this.segs.set(s.id, s);
@@ -44,7 +51,18 @@ export class NetIndex {
 
   ends(s: Segment): [NetNode, NetNode] { return [this.nodes.get(s.a)!, this.nodes.get(s.b)!]; }
 
+  /** The polyline of a segment from node a to node b (the two nodes when it has no points of its own). */
+  pts(s: Segment): XZ[] {
+    if (s.points && s.points.length >= 2) return s.points;
+    const [a, b] = this.ends(s);
+    return [[a.x, a.z], [b.x, b.z]];
+  }
+
+  /** The polyline of a segment in travel direction, starting at node `from`. */
+  ptsFrom(s: Segment, from: string): XZ[] { return from === s.a ? this.pts(s) : [...this.pts(s)].reverse(); }
+
   private lineKey(s: Segment): string | null {
+    if (s.points && s.points.length > 2) return null;
     const [a, b] = this.ends(s);
     if (Math.abs(a.z - b.z) < 1e-6) return 'h:' + a.z.toFixed(2);
     if (Math.abs(a.x - b.x) < 1e-6) return 'v:' + a.x.toFixed(2);
@@ -68,10 +86,29 @@ export class NetIndex {
     return out.map((o) => o.s);
   }
 
-  /** Segment ids a polyline rides (for routes or flows sent without `segments`). */
+  /** The segment joining two nodes, if any. */
+  between(a: string, b: string): Segment | undefined {
+    return this.byNode.get(a)?.find((s) => (s.a === a && s.b === b) || (s.a === b && s.b === a));
+  }
+
+  /**
+   * Segment ids a polyline rides (for routes or flows sent without `segments`): the points that are nodes are walked
+   * in order and joined by the segment between them; a straight piece between two points of an older,
+   * axis-aligned network is matched to the segments lying on it.
+   */
   segmentsOf(points: XZ[]): string[] {
     const out: string[] = [];
-    for (let i = 1; i < points.length; i++) for (const s of this.along(points[i - 1], points[i])) if (out[out.length - 1] !== s.id) out.push(s.id);
+    const push = (id: string) => { if (out[out.length - 1] !== id) out.push(id); };
+    let last: string | null = null;
+    for (let i = 0; i < points.length; i++) {
+      const id = this.at.get(posKey(points[i][0], points[i][1]));
+      if (id) {
+        const s = last && last !== id ? this.between(last, id) : undefined;
+        if (s) push(s.id);
+        else if (last && i > 0) for (const x of this.along(points[i - 1], points[i])) push(x.id);
+        last = id;
+      } else if (i > 0) for (const x of this.along(points[i - 1], points[i])) push(x.id);
+    }
     return out;
   }
 
@@ -82,62 +119,25 @@ export class NetIndex {
   }
 }
 
-/** A flat quad on the ground: four corners in order, its level and the segment or node it draws. */
-export interface Quad { level: SegmentLevel; pts: [XZ, XZ, XZ, XZ]; seg?: string; node?: string }
-
 /**
- * Ground quads of a set of segments with clean joints. Every node where segments meet gets a pad as wide as the
- * widest crossing segments (x extent from the vertical ones, z extent from the horizontal ones); segments stop at
- * the pad's edge. So corners, tees and crossings have no gaps and no overlaps; a straight run through a node needs no pad.
- * `grow` widens everything (outlines, highlights).
+ * Ground triangles of a set of segments: a ribbon along each segment's points (mitred joins) and a round joint at
+ * every node where two or more of them meet, as wide as the widest road there, so corners, tees and crossings have
+ * no gaps. `grow` widens everything (outlines, highlights).
  */
-export function roadQuads(segments: Segment[], nodes: Map<string, NetNode>, widthOf: (s: Segment) => number, grow = 0): Quad[] {
-  const at = new Map<string, Segment[]>();
-  for (const s of segments) for (const id of [s.a, s.b]) { const l = at.get(id); if (l) l.push(s); else at.set(id, [s]); }
-  const w = new Map(segments.map((s) => [s.id, widthOf(s) + grow * 2]));
-  const isVert = (s: Segment) => { const a = nodes.get(s.a)!, b = nodes.get(s.b)!; return Math.abs(b.z - a.z) > Math.abs(b.x - a.x); };
-  const pads = new Map<string, { hx: number; hz: number; level: SegmentLevel }>();
-  for (const [id, list] of at) {
-    if (list.length < 2) continue;
-    let hx = 0, hz = 0, level: SegmentLevel = 'drive';
-    for (const s of list) {
-      if (isVert(s)) hx = Math.max(hx, w.get(s.id)! / 2); else hz = Math.max(hz, w.get(s.id)! / 2);
-      if (LEVEL_RANK[s.level] < LEVEL_RANK[level]) level = s.level;
-    }
-    if (hx > 0 && hz > 0) pads.set(id, { hx, hz, level });
-    else pads.set(id, { hx: 0, hz: 0, level }); // straight run: no pad, no trim
-  }
-  const out: Quad[] = [];
+export function roadTris(segments: Segment[], idx: Pick<NetIndex, 'pts' | 'nodes'>, widthOf: (s: Segment) => number, grow = 0): XZ[] {
+  const out: XZ[] = [];
+  const joint = new Map<string, { n: number; w: number }>();
   for (const s of segments) {
-    const a = nodes.get(s.a), b = nodes.get(s.b);
-    if (!a || !b) continue;
-    const len = Math.hypot(b.x - a.x, b.z - a.z);
-    if (len < 1e-6) continue;
-    const ux = (b.x - a.x) / len, uz = (b.z - a.z) / len;
-    const vert = isVert(s);
-    const trim = (id: string) => { const p = pads.get(id); return p ? (vert ? p.hz : p.hx) : 0; };
-    const ta = trim(s.a), tb = trim(s.b);
-    if (ta + tb >= len - 1e-6) continue; // covered by the pads
-    const hw = w.get(s.id)! / 2, nx = -uz * hw, nz = ux * hw;
-    const sx = a.x + ux * ta, sz = a.z + uz * ta, ex = b.x - ux * tb, ez = b.z - uz * tb;
-    out.push({ level: s.level, seg: s.id, pts: [[sx + nx, sz + nz], [ex + nx, ez + nz], [ex - nx, ez - nz], [sx - nx, sz - nz]] });
+    const w = widthOf(s) + grow * 2;
+    out.push(...ribbon(dedupePts(idx.pts(s)), w));
+    for (const id of [s.a, s.b]) { const j = joint.get(id) ?? { n: 0, w: 0 }; j.n++; j.w = Math.max(j.w, w); joint.set(id, j); }
   }
-  for (const [id, p] of pads) {
-    if (!p.hx || !p.hz) continue;
-    const n = nodes.get(id)!;
-    out.push({ level: p.level, node: id, pts: [[n.x - p.hx, n.z - p.hz], [n.x + p.hx, n.z - p.hz], [n.x + p.hx, n.z + p.hz], [n.x - p.hx, n.z + p.hz]] });
+  for (const [id, j] of joint) {
+    if (j.n < 2) continue;
+    const n = idx.nodes.get(id);
+    if (n) out.push(...disc(n.x, n.z, j.w / 2, j.w > 2.5 ? 16 : 10));
   }
   return out;
-}
-
-/** True when two axis-aligned quads overlap with positive area (joint checks). */
-export function quadsOverlap(p: Quad, q: Quad, eps = 1e-4): boolean {
-  const bb = (x: Quad) => {
-    const xs = x.pts.map((v) => v[0]), zs = x.pts.map((v) => v[1]);
-    return [Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs)];
-  };
-  const [a0, a1, a2, a3] = bb(p), [b0, b1, b2, b3] = bb(q);
-  return Math.min(a2, b2) - Math.max(a0, b0) > eps && Math.min(a3, b3) - Math.max(a1, b1) > eps;
 }
 
 /** Pixels per metre at the camera target: the measure for the level of detail. */

@@ -1,10 +1,10 @@
 // Fixture flows (the server's role in fixture mode): imports and calls aggregated between top-level areas (districts),
-// routed on avenues and highways, with the architecture flags; and `tangle` smells for estates that import each other.
+// routed on avenues, bridges and the ferry, with the architecture flags; and `tangle` smells for estates that import each other.
 import type { Area, Building, Flow, FlowFlag, Road, Route, Segment, Smell } from '../types';
 import type { Graph } from './fixtureNetwork';
 import { joinPaths } from './fixtureNetwork';
 
-const major = (s: Segment) => s.level === 'highway' || s.level === 'avenue';
+const major = (s: Segment) => s.level === 'avenue' || s.level === 'bridge' || s.level === 'ferry';
 
 interface Agg {
   from: string; to: string; fromCity: string; toCity: string; imports: number; calls: number;

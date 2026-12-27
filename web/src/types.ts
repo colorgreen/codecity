@@ -20,8 +20,10 @@ export interface Area {
   rect: Rect;
   /** number of buildings in the whole subtree */
   buildings: number;
-  /** part of the city's central quarter */
+  /** part of the island's central quarter */
   central: boolean;
+  /** placed by hand (move); false from an older server */
+  moved: boolean;
 }
 
 /** Role of a source file (docs/contract.md, table of BuildingKind). */
@@ -48,15 +50,18 @@ export interface Building {
   usedBy: string[];
 }
 
-export type Side = 'N' | 'E' | 'S' | 'W';
 export interface Endpoint {
   id: string; method: string; path: string; function: string; line: number;
   request: string | null; response: string | null;
   /** ids of the buildings (frontend files) that call this endpoint */
   callers: string[];
 }
+/** A toll house at the backend end of its bridge: `x, z` is the house, `angle` the direction it faces (towards the
+ * bridge), in radians from +X towards +Z; `width` is the opening for the road. */
 export interface Gate {
-  id: string; cityId: string; name: string; side: Side; x: number; z: number; width: number;
+  id: string; cityId: string; name: string; x: number; z: number; angle: number; width: number;
+  /** its bridge (or pier); null from an older server */
+  bridgeId: string | null;
   buildingId: string; endpoints: Endpoint[];
 }
 
@@ -85,22 +90,26 @@ export interface Route {
 }
 
 // Road network (docs/contract.md, "Road network"). `NetNode` is the contract's `Node` (renamed: DOM has a Node).
-export type NodeKind = 'junction' | 'gate' | 'exit' | 'entrance' | 'door';
+export type NodeKind = 'junction' | 'gate' | 'bridgehead' | 'entrance' | 'door' | 'resource';
 export interface NetNode {
   id: string; x: number; z: number; kind: NodeKind; cityId: string | null;
-  /** gateId (gate), areaId (entrance) or buildingId (door) */
+  /** gateId (gate), bridgeId (bridgehead: the far end of a bridge), areaId (entrance) or buildingId (door) */
   refId: string | null;
 }
-export type SegmentLevel = 'highway' | 'avenue' | 'lane' | 'drive';
+/** bridge: over the river (and piers); ferry: over water between islands (imports); avenue: on an island between the
+ * top-level areas; lane: inside an area; drive: the stub to one building's door */
+export type SegmentLevel = 'bridge' | 'ferry' | 'avenue' | 'lane' | 'drive';
 export interface Segment {
   id: string; a: string; b: string; level: SegmentLevel; cityId: string | null;
+  /** from node a to node b, smoothed; two points when straight (filled from the nodes for an older server) */
+  points: [number, number][];
   /** load: endpoint calls and imports routed over this segment */
   routes: number; imports: number;
 }
 export interface Network { nodes: NetNode[]; segments: Segment[] }
 
 export type FlowFlag = 'mutual' | 'cycle' | 'cross-city' | 'upward';
-/** All imports and calls between two areas (or two cities when the area ids are null), routed on avenues and highways. */
+/** All imports and calls between two areas (or two cities when the area ids are null), routed on avenues, bridges and ferries. */
 export interface Flow {
   id: string; fromAreaId: string | null; toAreaId: string | null; fromCityId: string; toCityId: string;
   imports: number; calls: number;
@@ -135,14 +144,50 @@ export interface Smell {
 export interface WorldStats {
   files: number; nloc: number; functions: number; endpoints: number; shapes: number; entities: number; routes: number; overCc: number;
 }
+/** One island per component: a closed, smooth coastline (counter-clockwise seen from above). */
+export interface Island { id: string; cityId: string; outline: [number, number][] }
+/** The river: a smooth centreline through the whole land, upstream first. */
+export interface River { points: [number, number][]; width: number }
+/** An API contract: a bridge from the backend island over the river (toCityId null: a pier nobody calls). */
+export interface Bridge {
+  id: string; name: string; gateIds: string[]; fromCityId: string; toCityId: string | null;
+  /** from the backend bridgehead to the far end */
+  points: [number, number][]; width: number; routes: number;
+  /** its network segment (null when the server sent none) */
+  segmentId: string | null;
+}
+export interface Terrain { islands: Island[]; river: River | null; bridges: Bridge[] }
+/** An external resource the code integrates with (docs/contract.md, "Resources"). */
+export type ResourceKind = 'database' | 'files' | 'cache' | 'queue' | 'mail' | 'external' | 'storage';
+export interface ResourceLink {
+  areaId: string; buildings: number; reads: number; writes: number;
+  points: [number, number][]; segments: string[];
+  /** `bypass`: a building of the API or UI layer uses the resource directly */
+  flags: 'bypass'[];
+}
+export interface Resource {
+  id: string; cityId: string; kind: ResourceKind; name: string; tech: string | null;
+  x: number; z: number; w: number; d: number;
+  readers: string[]; writers: string[]; users: string[];
+  shapes: string[];
+  evidence: { buildingId: string; line: number | null; what: string }[];
+  links: ResourceLink[];
+}
+
 export interface World {
   project: { key: string; name: string; ref: string; sha: string; scannedAt: string };
   bounds: { minX: number; minZ: number; maxX: number; maxZ: number };
   cities: City[]; areas: Area[]; buildings: Building[]; gates: Gate[];
   shapes: Shape[]; roads: Road[]; routes: Route[]; smells: Smell[];
   network: Network; flows: Flow[];
+  terrain: Terrain;
+  /** databases, file storage, outside systems...: where the raw materials come from (empty from an older server) */
+  resources: Resource[];
   stats: WorldStats;
 }
+
+/** Answer of `POST .../areas/{areaId}/move`. */
+export interface MoveResult { area: Area; previous: { x: number; z: number } }
 
 export interface RescanResult { sha: string; changed: boolean }
 
@@ -177,8 +222,14 @@ export type Phase = 'build' | 'inspect' | 'result' | 'accepted';
 export type Action = 'fix' | 'defer' | 'accept';
 export type StepLayer = 'data' | 'logic' | 'api' | 'ui' | 'tests' | 'other';
 export type ChangeStatus = 'added' | 'modified' | 'deleted' | 'renamed' | 'unknown';
+/** A provisional lot for a changed file with no building at the ref (never persisted). */
+export interface ChangeSite { x: number; z: number; w: number; d: number; areaId: string; cityId: string; kind: BuildingKind; size: SizeClass }
 export interface Change {
   path: string; buildingId: string | null; status: ChangeStatus; additions: number | null; deletions: number | null;
+  /** renamed: the old path */
+  from: string | null;
+  /** where a file with no building stands (for a rename: the other end, when it lies in another area) */
+  site: ChangeSite | null;
   /** shapes defined in the changed file (cargo changes) */
   shapeIds: string[];
 }
