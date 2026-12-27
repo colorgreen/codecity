@@ -13,8 +13,14 @@ export function installShortcuts(app: App): void {
     const k = e.key.toLowerCase();
     const turn = app.turnCtl.turn;
     if (k === '/') { e.preventDefault(); app.hud.focusSearch(); return; }
-    if (k === '?') { app.hud.toggleLegend(); return; }
-    if (document.querySelector('.modal-back')) return;
+    if (k === '?') { app.help.toggle(); return; }
+    if (document.querySelector('.modal-back') || app.help.shown) return;
+    if (k === 'l') { app.hud.toggleLegend(); return; }
+    if (!app.prefab.open && app.world) {
+      if (k === 'o' && app.insights.available) { app.tour.toggle(); return; }
+      if (k === 'm') { app.matrix.toggle(); return; }
+      if (k === 'k' && app.source.chronicle) { app.chronicle.toggle(); return; }
+    }
     // owner's view: g toggles "Gdzie patrzeć", 1..9 jump to the ranked estates (in a turn's inspect phase with an
     // event selected the digits stay the decision keys)
     const turnKeys = !!turn && turn.phase === 'inspect' && app.sel?.t === 'ev';

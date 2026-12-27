@@ -58,6 +58,7 @@ export class TurnController {
     this.clear();
     this.app.sel = null;
     this.app.sync();
+    this.app.tour.onTurnClosed();
   }
 
   setStep(i: number): void {

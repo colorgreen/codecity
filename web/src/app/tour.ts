@@ -1,0 +1,250 @@
+// The walk ("Obchód") in the app: flies to each stop's subject with its surroundings, dims the rest, switches on the
+// overlay the stop needs (flows and the offending streets for a flow, scaffolding for a site), docks the stop card,
+// runs the stop's actions and records the owner's judgement. A PR's turn or a free look pauses the walk; coming back
+// resumes it at the same stop.
+import type { Stop, StopAction } from '../types';
+import type { App } from './app';
+import type { Sel } from './state';
+import { TourMachine } from '../logic/tour';
+import { h, toast } from '../ui/dom';
+import { icon } from '../ui/icons';
+import { endCard, stopCard, type TourCallbacks } from '../ui/tourCard';
+import { anchorsOf, flyToBox, homeView } from './camera';
+
+export class TourController {
+  m = new TourMachine();
+  el: HTMLElement;
+  private chip: HTMLButtonElement;
+  /** the owner opened the stop's card in the side panel (decision) */
+  panelWanted = false;
+  private note = { value: '' };
+  private saved: { flows: boolean } | null = null;
+  private flownTo = '';
+
+  constructor(root: HTMLElement, private app: App) {
+    this.el = h('section', { class: 'tour-card', hidden: true, 'aria-label': 'Obchód', 'aria-live': 'polite' });
+    this.chip = h('button', { class: 'chip tour-chip', type: 'button', hidden: true, onclick: () => this.back2walk() },
+      h('span', { class: 'ico-wrap', html: icon('walk') }), 'Wróć do obchodu', h('kbd', null, 'O'));
+    root.append(this.el, this.chip);
+    // the walk's keys win over the camera's arrows while the card is up
+    window.addEventListener('keydown', (e) => this.key(e), true);
+  }
+
+  get active(): boolean { return this.m.active; }
+  get walking(): boolean { return this.m.walking || this.m.phase === 'end'; }
+  /** cards in the side panel stay closed while the stop card speaks, unless the owner asked for one */
+  get hidesCards(): boolean { return this.walking && !this.panelWanted; }
+  get stop(): Stop | null { return this.m.walking ? this.m.current : null; }
+
+  noteRule(flowId: string, verdict: 'allow' | 'forbid' | 'undo'): void { if (this.active) { this.m.noteRule(flowId, verdict); this.render(); } }
+  noteDraft(areaId: string): void { if (this.active) this.m.noteDraft(areaId); }
+
+  start(): void {
+    const ins = this.app.insights.data;
+    if (!ins || this.app.prefab.open) return;
+    if (this.app.turnCtl.turn) this.app.turnCtl.clear();
+    this.app.closeChronicle?.();
+    this.saved = { flows: this.app.layers.flows };
+    this.m.start(ins.tour);
+    this.enter();
+  }
+
+  /** Toggle from the button and the O key: start, or come back to a paused walk. */
+  toggle(): void {
+    if (this.m.paused) { this.back2walk(); return; }
+    if (this.active) { this.leave(); return; }
+    this.start();
+  }
+
+  leave(): void {
+    if (!this.active) return;
+    this.m.leave();
+    this.panelWanted = false;
+    if (this.saved) this.app.layers.flows = this.saved.flows;
+    this.saved = null;
+    this.app.flowStreets = null;
+    this.app.sel = null;
+    this.app.streetContext = null;
+    document.body.classList.remove('touring');
+    this.render();
+    this.app.sync();
+    this.app.stage.rig.flyTo(homeView(this.app), this.app.reduced);
+  }
+
+  /** A PR's turn was closed: a walk waiting for it goes on at the same stop. */
+  onTurnClosed(): void { if (this.m.phase === 'turn') this.back2walk(); }
+
+  /** Fresh insights during the walk: keep the stops, take the ratings. */
+  onInsights(): void { if (this.active && this.app.insights.data) this.m.syncRatings(this.app.insights.data.tour); }
+
+  private back2walk(): void {
+    if (this.m.phase === 'turn' && this.app.turnCtl.turn) { this.app.turnCtl.clear(); }
+    this.m.resume();
+    this.enter();
+  }
+
+  private enter(): void {
+    this.panelWanted = false;
+    this.note.value = '';
+    this.flownTo = '';
+    document.body.classList.toggle('touring', this.walking);
+    this.showStop();
+  }
+
+  /** Select the stop's subject (the scene highlights and dims from the selection), render the card, fly. */
+  private showStop(): void {
+    const app = this.app, s = this.stop;
+    if (s) {
+      const sel = this.subject(s);
+      app.flowStreets = null;
+      if (sel) {
+        app.select(sel, false);
+        if (sel.t === 'fl' && app.world!.flows.find((f) => f.id === sel.id)?.imports) app.showFlowStreets(sel.id);
+      } else { app.sel = null; app.sync(); }
+    } else if (this.m.phase === 'end') {
+      app.sel = null;
+      app.flowStreets = null;
+      app.sync();
+    }
+    this.render();
+    // fly once the card has its height (the free part of the screen depends on it)
+    requestAnimationFrame(() => this.fly());
+  }
+
+  /** The selection that stands for a stop's subject. */
+  subject(s: Stop): Sel | null {
+    const ins = this.app.insights, idx = this.app.idx!;
+    if (s.kind === 'flow' && s.flowId && this.app.world!.flows.some((f) => f.id === s.flowId)) return { t: 'fl', id: s.flowId };
+    if (s.kind === 'decision' && s.decisionId && ins.decisions.has(s.decisionId)) return { t: 'dec', id: s.decisionId };
+    if (s.prId && (s.kind === 'site' || s.kind === 'agent-trouble') && ins.sites.has(s.prId)) return { t: 'site', id: s.prId };
+    if (s.areaId && idx.area(s.areaId)) return { t: 'a', id: s.areaId };
+    if (s.buildingId && idx.building(s.buildingId)) return { t: 'b', id: s.buildingId };
+    return null;
+  }
+
+  /** Frame the subject with its surroundings. */
+  private fly(): void {
+    const app = this.app, s = this.stop;
+    if (!s) return;
+    const sel = this.subject(s);
+    if (!sel) return;
+    const key = s.id + '|' + this.m.index;
+    if (key === this.flownTo) return;
+    this.flownTo = key;
+    const pts = anchorsOf(app, sel);
+    if (!pts.length) return;
+    let x0 = Math.min(...pts.map((p) => p.x)), x1 = Math.max(...pts.map((p) => p.x));
+    let z0 = Math.min(...pts.map((p) => p.z)), z1 = Math.max(...pts.map((p) => p.z));
+    // the subject and its surroundings: a margin of about a third of its size
+    const pad = Math.max(12, Math.max(x1 - x0, z1 - z0) * (sel.t === 'fl' ? 0.15 : 0.35));
+    x0 -= pad; x1 += pad; z0 -= pad; z1 += pad;
+    flyToBox(app, x0, z0, x1, z1, sel.t === 'a' ? 55 : sel.t === 'b' ? 45 : 70);
+  }
+
+  render(): void {
+    const app = this.app, m = this.m;
+    const show = this.walking && !!app.world;
+    this.el.hidden = !show;
+    this.chip.hidden = !m.paused;
+    document.body.classList.toggle('touring', show);
+    if (!show) return;
+    const cb: TourCallbacks = {
+      action: (a, s) => void this.action(a, s),
+      judge: (j) => void this.judge(j),
+      back: () => { m.back(); this.enter(); },
+      goTo: (i) => { m.goTo(i); this.enter(); },
+      leave: () => this.leave(),
+      undoRule: (s) => { const f = app.world!.flows.find((x) => x.id === s.flowId); if (f) void app.plan.undo(f); },
+      note: this.note,
+    };
+    const focusIn = this.el.contains(document.activeElement) && (document.activeElement as HTMLElement).tagName === 'INPUT';
+    if (focusIn) return; // do not rebuild under the owner's typing
+    this.el.classList.toggle('end', m.phase === 'end');
+    this.el.replaceChildren(m.phase === 'end' ? endCard(app, m, () => this.leave(), () => this.enter()) : stopCard(app, m, cb));
+  }
+
+  private async judge(j: 'useful' | 'noise' | 'skip'): Promise<void> {
+    const s = this.m.judge(j);
+    if (!s) return;
+    this.enter();
+    if (j === 'skip' || !this.app.source.rateStop) return;
+    try {
+      const ins = await this.app.source.rateStop(this.app.key, s.id, j);
+      this.app.insights.replace(ins);
+      this.render();
+    } catch (e) {
+      toast('Nie udało się zapisać oceny: ' + ((e as Error).message ?? e), 'error');
+    }
+  }
+
+  private async action(a: StopAction, s: Stop): Promise<void> {
+    const app = this.app;
+    switch (a) {
+      case 'open-decision':
+        if (!s.decisionId || !app.insights.decisions.has(s.decisionId)) { toast('Ta decyzja jest już rozstrzygnięta.'); return; }
+        this.panelWanted = true;
+        app.select({ t: 'dec', id: s.decisionId }, false);
+        this.render();
+        return;
+      case 'open-turn': {
+        const pr = s.prId ?? (s.decisionId ? app.insights.decisions.get(s.decisionId)?.prId : null);
+        if (!pr) return;
+        this.m.pause('turn');
+        this.render();
+        document.body.classList.remove('touring');
+        app.sel = null;
+        try { await app.turnCtl.open(pr); } catch (e) {
+          toast('Nie udało się otworzyć tury: ' + ((e as Error).message ?? e), 'error');
+          this.back2walk();
+        }
+        return;
+      }
+      case 'order-refactor': {
+        const area = s.areaId ?? (s.flowId ? app.world!.flows.find((f) => f.id === s.flowId)?.fromAreaId : null);
+        if (area) app.orderRefactor(area);
+        return;
+      }
+      case 'allow-flow': case 'forbid-flow': {
+        const f = app.world!.flows.find((x) => x.id === s.flowId);
+        if (f) await app.plan.decide(f, a === 'allow-flow' ? 'allow' : 'forbid', this.note.value);
+        this.note.value = '';
+        this.render();
+        return;
+      }
+      case 'look':
+        this.m.pause('look');
+        document.body.classList.remove('touring');
+        this.render();
+        app.sync();
+        return;
+    }
+  }
+
+  private key(e: KeyboardEvent): void {
+    if (!this.active || e.ctrlKey || e.metaKey || e.altKey) return;
+    const t = e.target as HTMLElement | null;
+    const typing = !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
+    if (document.querySelector('.modal-back')) return;
+    const k = e.key.toLowerCase();
+    if (this.m.paused) {
+      if (k === 'o' && !typing) { e.preventDefault(); e.stopImmediatePropagation(); this.back2walk(); }
+      return;
+    }
+    if (typing) { if (k === 'escape') (t as HTMLElement).blur(); return; }
+    const stop = () => { e.preventDefault(); e.stopImmediatePropagation(); };
+    if (k === 'escape') {
+      if (this.panelWanted) { stop(); this.panelWanted = false; this.app.sync(); return; }
+      stop(); this.leave(); return;
+    }
+    if (this.m.phase === 'end') {
+      if (k === 'arrowleft') { stop(); this.m.back(); this.enter(); }
+      else if (k === 'enter' || k === 'o') { stop(); this.leave(); }
+      return;
+    }
+    if (k === 'arrowright' || k === ' ') { stop(); void this.judge('skip'); }
+    else if (k === 'arrowleft') { stop(); if (this.m.index > 0) { this.m.back(); this.enter(); } }
+    else if (k === 'u') { stop(); void this.judge('useful'); }
+    else if (k === 'n') { stop(); void this.judge('noise'); }
+    else if (k === 'o') { stop(); this.leave(); }
+  }
+}

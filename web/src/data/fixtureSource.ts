@@ -1,5 +1,5 @@
 // Fixture data source: same contract, same turn rules, decisions kept in localStorage.
-import type { Action, Building, BuildingDetail, ExportInfo, FunctionInfo, Insights, IssueDraft, Phase, PropInfo, ProjectSummary, PrSummary, SourceExcerpt, Street, StreetQuery, Turn, World } from '../types';
+import type { Action, Building, BuildingDetail, Chronicle, FlowRule, Plan, PrSort, ExportInfo, FunctionInfo, Insights, IssueDraft, Phase, PropInfo, ProjectSummary, PrSummary, SourceExcerpt, Street, StreetQuery, Turn, World } from '../types';
 import { PROPS } from './fixtureCatalog';
 import { ApiError, type DataSource } from './source';
 import { buildFixtureWorld } from './fixtureWorld';
@@ -9,6 +9,10 @@ import { FIXTURE_PRS, fixtureTurn } from './fixtureTurn';
 import { decide, reset, RuleError, setPhase, summarize } from '../logic/turnRules';
 import { rng, hashStr } from '../logic/rng';
 import { buildFixtureInsights, fixtureDraft } from './fixtureInsights';
+import { fixtureChronicle, fixturePlan, type StopRating } from './fixtureOwner';
+
+/** The fixture's clock: its framework data is invented around this moment. */
+const NOW = new Date('2026-12-27T09:00:00Z');
 
 export interface KV { getItem(k: string): string | null; setItem(k: string, v: string): void; removeItem(k: string): void }
 
@@ -89,9 +93,12 @@ export class FixtureSource implements DataSource {
     return { path, start, lines };
   }
 
-  async prs(key: string, withFindings: boolean): Promise<PrSummary[]> {
+  async prs(key: string, withFindings: boolean, sort: PrSort = 'new'): Promise<PrSummary[]> {
     this.check(key);
-    return FIXTURE_PRS.filter((p) => !withFindings || p.findings > 0).map((p) => ({ ...p }));
+    const list = FIXTURE_PRS.filter((p) => !withFindings || p.findings > 0).map((p) => ({ ...p }))
+      .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0));
+    const rank = { trouble: 0, rework: 1, clean: 2 } as const;
+    return sort === 'trouble' ? list.sort((a, b) => rank[a.outcome ?? 'clean'] - rank[b.outcome ?? 'clean']) : list;
   }
 
   private load(prId: string): Turn {
@@ -132,7 +139,41 @@ export class FixtureSource implements DataSource {
   async insights(key: string, _days: number): Promise<Insights | null> {
     this.check(key);
     if (this.custom) return null;
-    return structuredClone((this.ins ??= buildFixtureInsights(this.worldData)));
+    return structuredClone((this.ins ??= buildFixtureInsights(this.worldData, NOW, { rules: this.rules, ratings: this.ratings })));
+  }
+
+  private readKV<T>(k: string, d: T): T { try { const v = this.kv.getItem(k); return v ? (JSON.parse(v) as T) : d; } catch { return d; } }
+  private get rules(): FlowRule[] { return this.readKV<FlowRule[]>('codecity:fixture:rules', []); }
+  private get ratings(): Record<string, StopRating> { return this.readKV<Record<string, StopRating>>('codecity:fixture:ratings', {}); }
+
+  async rateStop(key: string, stopId: string, rating: 'useful' | 'noise' | null): Promise<Insights | null> {
+    this.check(key);
+    const r = this.ratings;
+    if (rating) r[stopId] = { rating, at: NOW.toISOString() }; else delete r[stopId];
+    this.kv.setItem('codecity:fixture:ratings', JSON.stringify(r));
+    this.ins = null;
+    return this.insights(key, 30);
+  }
+  async plan(key: string): Promise<Plan | null> { this.check(key); return fixturePlan(this.worldData, this.rules); }
+  async setRule(key: string, rule: { fromAreaId: string; toAreaId: string; verdict: 'allow' | 'forbid'; note: string }): Promise<Plan> {
+    this.check(key);
+    const rules = this.rules.filter((r) => !(r.fromAreaId === rule.fromAreaId && r.toAreaId === rule.toAreaId));
+    rules.push({ id: 'rule-' + hashStr(rule.fromAreaId + '>' + rule.toAreaId).toString(36), ...rule, note: rule.note.slice(0, 200), createdAt: new Date().toISOString() });
+    this.kv.setItem('codecity:fixture:rules', JSON.stringify(rules));
+    this.ins = null;
+    return fixturePlan(this.worldData, rules);
+  }
+  async deleteRule(key: string, id: string): Promise<Plan> {
+    this.check(key);
+    const rules = this.rules.filter((r) => r.id !== id);
+    this.kv.setItem('codecity:fixture:rules', JSON.stringify(rules));
+    this.ins = null;
+    return fixturePlan(this.worldData, rules);
+  }
+  async chronicle(key: string, weeks: number): Promise<Chronicle | null> {
+    this.check(key);
+    if (this.custom) return null;
+    return fixtureChronicle(this.worldData, weeks, NOW);
   }
   async refactorDraft(key: string, areaId: string): Promise<IssueDraft> {
     this.check(key);

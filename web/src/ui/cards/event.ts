@@ -7,7 +7,8 @@ import { icon } from '../icons';
 import { aLink, bLink, shapeBlock } from './common';
 import { flowsBetween } from '../../logic/flows';
 import { flowTitle } from './flow';
-import { crewsLeft } from '../../logic/turnRules';
+import { crewsLeft, isObservation } from '../../logic/turnRules';
+import { AGENT_KIND } from './agent';
 
 const KIND: Record<string, string> = { bug: 'błąd', smell: 'zapach kodu', architecture: 'architektura', tests: 'testy', security: 'bezpieczeństwo',
   docs: 'dokumentacja', other: 'inne', complexity: 'złożoność', size: 'rozmiar', cycle: 'cykl', layer: 'warstwy', coupling: 'sprzężenie', tangle: 'splot osiedli' };
@@ -67,6 +68,7 @@ export function eventCard(app: App, id: string): boolean {
   const order = app.turnCtl.ordered();
   const pos = order.indexOf(id);
   const d = t.decisions[e.id];
+  if (isObservation(e)) return observationCard(app, e);
   const nav = h('div', { class: 'row-btns' },
     h('button', { class: 'btn small', type: 'button', title: 'Poprzednie zgłoszenie (P)', onclick: () => app.turnCtl.cycleEvent(-1) }, '‹ Poprzednie'),
     h('span', { class: 'muted' }, `${pos + 1} z ${order.length}`),
@@ -86,6 +88,19 @@ export function eventCard(app: App, id: string): boolean {
     section('Miejsce', facts([['Plik', h('span', { class: 'mono' }, e.file + (e.line !== null ? ':' + e.line : ''))],
       ['Budynek', e.buildingId ? bLink(app, e.buildingId) : h('span', { class: 'muted' }, e.shapeIds?.length ? 'plik tylko z danymi: ładunek, nie budynek' : 'poza mapą')]]),
     excerpt(app, e.file, e.line)));
+  return true;
+}
+
+/** An observation of how the agent worked: what the records say, no decision buttons. */
+function observationCard(app: App, e: TurnEvent): boolean {
+  app.panel.show(`Jak pracował agent · ${AGENT_KIND[e.kind] ?? e.kind}`, e.title,
+    h('div', { class: 'chips' }, chip(SEV[e.severity], 'sev-' + e.severity), h('span', { class: 'chip obs-chip' }, 'obserwacja · bez decyzji')),
+    e.detail ? h('p', null, e.detail) : null,
+    e.evidence ? section('Zapisy', h('p', { class: 'evidence mono' }, e.evidence)) : null,
+    e.buildingId || e.file ? section('Miejsce', facts([['Plik', e.file ? h('span', { class: 'mono' }, e.file) : null],
+      ['Budynek', e.buildingId && app.idx!.building(e.buildingId) ? bLink(app, e.buildingId) : null]])) : null,
+    h('p', { class: 'note' }, h('span', { class: 'ico-wrap', html: icon('eye') }), 'To obserwacja z zapisów frameworku: nie wymaga decyzji i nie blokuje odbioru budowy.'),
+    h('div', { class: 'row-btns' }, h('button', { class: 'btn small', type: 'button', onclick: () => { app.sel = null; app.turnCtl.panelDismissed = false; app.sync(); } }, '‹ Wróć do tury')));
   return true;
 }
 

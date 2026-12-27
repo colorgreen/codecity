@@ -8,6 +8,7 @@ import { FLAG_LABEL, FLAG_WHY, FLOW_COL, FLOW_TONE_LABEL, flowTone } from '../..
 import { toCss } from '../../logic/lens';
 import { flowSide, routesOfFlowIdx, streetItems } from '../../app/sceneSync';
 import type { Flow } from '../../types';
+import { icon } from '../icons';
 
 const LIST = 30;
 
@@ -38,6 +39,8 @@ export function flowCard(app: App, id: string): boolean {
     facts([['Z', end(f.fromAreaId, f.fromCityId)], ['Do', end(f.toAreaId, f.toCityId)],
       ['Importy', num(f.imports)], ['Wywołania endpointów', num(f.calls)],
       ['Miasta', f.fromCityId === f.toCityId ? idx.cities.get(f.fromCityId)?.name : `${idx.cities.get(f.fromCityId)?.name ?? f.fromCityId} → ${idx.cities.get(f.toCityId)?.name ?? f.toCityId}`]]),
+    f.wiring > 0 ? h('p', { class: 'muted small' }, `w tym ${f.wiring} ${plural(f.wiring, 'import', 'importy', 'importów')} pliku startowego (okablowanie — nie liczą się jako splątanie)`) : null,
+    ruleBlock(app, f),
     f.flags.length
       ? section('Dlaczego to podejrzane', h('ul', { class: 'why' }, ...f.flags.map((x) => h('li', null, h('b', null, FLAG_LABEL[x] + ': '), FLAG_WHY[x]))))
       : h('p', { class: 'muted' }, 'Czysty przepływ: zależność biegnie w jedną stronę i nie łamie warstw.'),
@@ -69,6 +72,32 @@ export function flowCard(app: App, id: string): boolean {
   content.push(h('p', { class: 'muted small' }, 'Pasmo na mapie biegnie prawą stroną drogi w kierunku zależności (strzałki), szerokość rośnie z liczbą importów i wywołań.'));
   app.panel.show('Przepływ', flowTitle(app, f), ...content);
   return true;
+}
+
+/** The owner's decision about this direction: allow or forbid it (with a note), or undo the decision. */
+export function ruleBlock(app: App, f: Flow): HTMLElement | null {
+  if (!f.fromAreaId || !f.toAreaId || !app.plan.available) return null;
+  const rule = app.plan.rule(f);
+  const busy = app.plan.busy;
+  if (rule) {
+    const live = rule.verdict === 'forbid';
+    return h('div', { class: 'rule-box r-' + rule.verdict },
+      h('p', { class: 'rule-state' }, h('span', { class: 'ico-wrap', html: icon(live ? 'barrier' : 'seal') }),
+        h('b', null, live ? 'Zakazałeś tego kierunku' : 'Dopuściłeś ten kierunek'),
+        rule.createdAt ? h('span', { class: 'muted' }, ' · ' + new Date(rule.createdAt).toLocaleDateString('pl-PL', { day: 'numeric', month: 'short' })) : null),
+      rule.note ? h('p', { class: 'rule-note' }, '„' + rule.note + '”') : null,
+      h('p', { class: 'muted small' }, live ? `Dopóki ten przepływ istnieje (${f.imports} ${plural(f.imports, 'import', 'importy', 'importów')}), jest naruszeniem: liczy się podwójnie i wraca w obchodzie.`
+        : 'Ten kierunek nie liczy się już jako podejrzany w wynikach, rankingu i obchodzie.'),
+      h('div', { class: 'row-btns' }, h('button', { class: 'btn small', type: 'button', disabled: busy, onclick: () => void app.plan.undo(f) }, 'Cofnij decyzję')));
+  }
+  const note = h('input', { class: 'rule-in', type: 'text', maxlength: '200', placeholder: 'Notatka (opcjonalnie)', 'aria-label': 'Notatka do decyzji' }) as HTMLInputElement;
+  return h('div', { class: 'rule-box' + (f.flags.length ? ' ask' : '') },
+    h('p', { class: 'rule-q' }, h('b', null, f.flags.length ? 'Twoja decyzja o tym kierunku' : 'Plan zagospodarowania'),
+      h('span', { class: 'muted small' }, ' · raz, na stałe: pytanie nie wróci')),
+    note,
+    h('div', { class: 'row-btns' },
+      h('button', { class: 'btn small allow', type: 'button', disabled: busy, onclick: () => void app.plan.decide(f, 'allow', note.value) }, h('span', { class: 'ico-wrap', html: icon('seal') }), 'Dopuszczam'),
+      h('button', { class: 'btn small primary', type: 'button', disabled: busy, onclick: () => void app.plan.decide(f, 'forbid', note.value) }, h('span', { class: 'ico-wrap', html: icon('barrier') }), 'Zakazuję')));
 }
 
 function streetLabel(app: App, roadIds: string[]): string {

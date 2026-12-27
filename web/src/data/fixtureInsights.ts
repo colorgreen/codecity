@@ -1,9 +1,10 @@
 // Owner's view for the invented shop: insights computed locally the way the server does it (ranked estates,
 // percentile parts, levels under the attention budget), with invented framework data (PRs, fixups, cost, questions).
-import type { Area, AreaInsight, AreaRaw, Insights, IssueDraft, OwnerDecision, ScoreParts, Site, Smell, World } from '../types';
+import type { Area, AreaInsight, AreaRaw, Flow, FlowRule, Insights, IssueDraft, OwnerDecision, ScoreParts, Site, Smell, World } from '../types';
 import { assignLevels, LEVEL_LABEL, PART_KEYS, PART_WEIGHT as WEIGHTS, percentiles, rankedEstates, rankingOf, reworkOf, scoreOf } from '../logic/insights';
 import { idOf } from './fixtureWorld';
 import { FIXTURE_PRS } from './fixtureTurn';
+import { countedFlows, fixtureTour, type StopRating } from './fixtureOwner';
 
 /** Invented framework activity per estate path over the window (what Friday's database would say). */
 interface Activity { changedLines: number; findings: number; findingsOpen: number; prs: string[]; fixups: number; failedWork: number; revertedFiles: number; riskEvents: number; costUsd: number; ownerDecisions: number; autoDecisions: number }
@@ -33,7 +34,9 @@ function estateBuildings(world: World, estate: Area, ranked: Set<string>): strin
   return world.buildings.filter((b) => areas.has(b.areaId)).map((b) => b.id);
 }
 
-export function buildFixtureInsights(world: World, now = new Date('2026-12-27T09:00:00Z')): Insights {
+export function buildFixtureInsights(world: World, now = new Date('2026-12-27T09:00:00Z'), opts: { rules?: FlowRule[]; ratings?: Record<string, StopRating> } = {}): Insights {
+  const rules = opts.rules ?? [], ratings = opts.ratings ?? {};
+  const counted = countedFlows(world.flows, rules);
   const estates = rankedEstates(world.areas);
   const rankedIds = new Set(estates.map((a) => a.id));
   const rows = estates.map((e) => {
@@ -41,7 +44,8 @@ export function buildFixtureInsights(world: World, now = new Date('2026-12-27T09
     const bs = world.buildings.filter((b) => bids.has(b.id));
     const areaSet = new Set(world.areas.filter((a) => bs.some((b) => b.areaId === a.id)).map((a) => a.id)).add(e.id);
     const smells = world.smells.filter((s) => s.buildingIds.some((id) => bids.has(id)) || s.areaIds.some((id) => areaSet.has(id)));
-    const flows = world.flows.filter((f) => f.flags.length && ((f.fromAreaId && areaSet.has(f.fromAreaId)) || (f.toAreaId && areaSet.has(f.toAreaId))));
+    const touches = (f: Flow) => (f.fromAreaId && areaSet.has(f.fromAreaId)) || (f.toAreaId && areaSet.has(f.toAreaId));
+    const flows = counted.filter(touches);
     const act = ACTIVITY[e.path] ?? A(0, 0, [], 0, 0, { autoDecisions: 0 });
     const nloc = bs.reduce((s, b) => s + b.nloc, 0);
     const raw: AreaRaw = {
@@ -69,7 +73,7 @@ export function buildFixtureInsights(world: World, now = new Date('2026-12-27T09
   const levels = assignLevels(scored.map((s) => ({ id: s.e.id, score: s.score })));
   const areas: AreaInsight[] = scored.map((s) => ({
     areaId: s.e.id, score: s.score, level: levels.get(s.e.id) ?? 'ok', parts: s.parts, raw: s.raw,
-    reasons: reasonsOf(s.parts, s.raw, s.smells), smellIds: s.smells.map((x) => x.id), flowIds: s.flows.map((f) => f.id),
+    reasons: reasonsOf(s.parts, s.raw, s.smells), smellIds: s.smells.map((x) => x.id), flowIds: [...new Set(s.flows.map((f) => f.id))],
     prIds: s.act.prs.filter((id) => FIXTURE_PRS.some((p) => p.id === id)).sort((a, b) => (PR_NUM(b) ?? 0) - (PR_NUM(a) ?? 0)),
   })).sort((a, b) => b.score - a.score);
   const est = (path: string) => world.areas.find((a) => a.path === path)?.id;
@@ -109,11 +113,13 @@ export function buildFixtureInsights(world: World, now = new Date('2026-12-27T09
       'api/app/orders/service.py', 'api/app/orders/router.py'], { ciState: 'failure', files: 5, costUsd: 3.92, fixups: 3, decisionIds: ['dq-9'] }),
     site('pr-41', 'ready', ['web/src/shared/format.ts', 'web/src/layouts/Footer.tsx'], { ciState: 'success', files: 2, costUsd: 0.38 }),
   ];
+  const tour = fixtureTour(world, { decisions, sites, areas, days: 30 }, rules, ratings, now);
+  const all = Object.values(ratings);
   return {
     generatedAt: now.toISOString(), days: 30, hasFriday: true, sha: world.project.sha,
-    areas, ranking: rankingOf(areas), sites, decisions, tour: [],
+    areas, ranking: rankingOf(areas), sites, decisions, tour,
     totals: { costUsd: 61.4, prs: 14, fixups: 21, failedWork: 4, ownerDecisions: 7, autoDecisions: 38, medianDecisionHours: 5.5 },
-    tourStats: { rated: 0, useful: 0 },
+    tourStats: { rated: all.length, useful: all.filter((r) => r.rating === 'useful').length },
   };
 }
 

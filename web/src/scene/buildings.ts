@@ -177,7 +177,7 @@ export class BuildingLayer {
    * building is tinted by the lens colour. With a focus set the rest is dimmed; `accent` overrides colours
    * (selection, readers, writers).
    */
-  paint(colorOf: ((b: Building) => number) | null, focus: Set<number> | null, accent: Map<number, number>): void {
+  paint(colorOf: ((b: Building) => number) | null, focus: Set<number> | null, accent: Map<number, number>, dim = 0.7): void {
     const grey = new THREE.Color(this.theme.name === 'night' ? 0x3a3a3a : 0xbdbdbd);
     const c = new THREE.Color(), g = new THREE.Color();
     this.base = this.buildings.map((b, bi) => {
@@ -185,8 +185,8 @@ export class BuildingLayer {
       if (accent.has(bi)) { color = accent.get(bi)!; tint = 0.62; }
       else if (colorOf) { color = colorOf(b); tint = 1; }
       if (focus && !focus.has(bi) && !accent.has(bi)) {
-        if (tint === 0) { color = grey.getHex(); tint = 0.7; }
-        else color = c.setHex(color).lerp(g.copy(grey), 0.7).getHex();
+        if (tint === 0) { color = grey.getHex(); tint = dim; }
+        else color = c.setHex(color).lerp(g.copy(grey), dim).getHex();
       }
       return { color, tint };
     });

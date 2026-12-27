@@ -4,7 +4,7 @@ import type { Stage } from '../scene/stage';
 import type { WorldIndex } from '../logic/worldIndex';
 import { icon } from './icons';
 
-export type BubbleState = 'open' | 'fix' | 'defer' | 'accept' | 'refuted' | 'smell';
+export type BubbleState = 'open' | 'fix' | 'defer' | 'accept' | 'refuted' | 'smell' | 'agent';
 export interface BubbleData extends BubbleItem {
   ref: { type: 'event' | 'smell'; id: string };
   kind: string;
@@ -23,6 +23,7 @@ const titleWidth = (t: string) => 44 + Math.min(t.length, 30) * 6.6;
 const STATE_ICON: Partial<Record<BubbleState, string>> = { fix: 'fix', defer: 'defer', accept: 'accept' };
 const STATE_LABEL: Record<BubbleState, string> = {
   open: 'bez decyzji', fix: 'ekipa wysłana', defer: 'odłożone jako remont', accept: 'przyjęte', refuted: 'obalone', smell: 'zapach kodu',
+  agent: 'obserwacja pracy agenta, bez decyzji',
 };
 
 export class BubbleOverlay {

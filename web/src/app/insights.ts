@@ -55,6 +55,7 @@ export class InsightsController {
 
   clear(): void {
     this.seq++;
+    this.app.plan?.clear();
     this.set(null);
     this.loaded = false;
     this.prs = null;
@@ -78,7 +79,7 @@ export class InsightsController {
     this.loading = true;
     this.refresher.mark();
     try {
-      const d = await src.insights(key, INSIGHT_DAYS);
+      const [d] = await Promise.all([src.insights(key, INSIGHT_DAYS), this.app.plan.load()]);
       if (seq !== this.seq) return;
       this.loaded = true;
       this.failedOnce = false;
@@ -93,6 +94,9 @@ export class InsightsController {
     }
     this.app.onInsights();
   }
+
+  /** Replace the data with an answer the server sent (e.g. after a rating). */
+  replace(d: Insights | null): void { if (d) { this.set(d); this.app.onInsights(); } }
 
   private set(d: Insights | null): void {
     this.data = d;

@@ -1,5 +1,5 @@
 // Rules of the turn, mirrored from the contract. Used by fixture mode; the server enforces the same.
-import type { Action, Phase, Turn, TurnSummary } from '../types';
+import type { Action, Phase, Turn, TurnEvent, TurnSummary } from '../types';
 
 export const PHASES: Phase[] = ['build', 'inspect', 'result', 'accepted'];
 
@@ -7,9 +7,19 @@ export class RuleError extends Error {
   constructor(public code: string, message: string) { super(message); }
 }
 
-/** Events that need a decision before the turn can end (everything not refuted). */
+/** Agent observations (how the agent worked): they need no decision and never block acceptance. */
+export const isObservation = (e: Pick<TurnEvent, 'source'>): boolean => e.source === 'agent';
+
+/** Events that need a decision before the turn can end (everything not refuted, observations excluded). */
 export function needsDecision(turn: Pick<Turn, 'events'>): string[] {
-  return turn.events.filter((e) => e.verdict !== 'refuted').map((e) => e.id);
+  return turn.events.filter((e) => !isObservation(e) && e.verdict !== 'refuted').map((e) => e.id);
+}
+
+/** The turn's events split into findings to decide on and observations of the agent's work (worst first). */
+export function splitEvents<E extends Pick<TurnEvent, 'source' | 'severity'>>(events: E[]): { findings: E[]; observations: E[] } {
+  const rank = { bad: 0, warn: 1, info: 2 } as const;
+  const observations = events.filter(isObservation).sort((a, b) => rank[a.severity] - rank[b.severity]);
+  return { findings: events.filter((e) => !isObservation(e)), observations };
 }
 
 export function summarize(turn: Pick<Turn, 'events' | 'decisions'>): TurnSummary {
@@ -33,7 +43,9 @@ function withSummary(t: Turn): Turn {
 }
 
 export function decide(turn: Turn, eventId: string, action: Action | null): Turn {
-  if (!turn.events.some((e) => e.id === eventId)) throw new RuleError('not_found', 'Nie ma takiego zdarzenia.');
+  const ev = turn.events.find((e) => e.id === eventId);
+  if (!ev) throw new RuleError('not_found', 'Nie ma takiego zdarzenia.');
+  if (isObservation(ev)) throw new RuleError('observation', 'To obserwacja pracy agenta: nie wymaga decyzji.');
   if (turn.phase === 'result' || turn.phase === 'accepted') {
     throw new RuleError('phase', 'Tura jest zakończona: decyzji nie można już zmienić.');
   }

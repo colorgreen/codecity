@@ -8,7 +8,7 @@ const major = (s: Segment) => s.level === 'highway' || s.level === 'avenue';
 
 interface Agg {
   from: string; to: string; fromCity: string; toCity: string; imports: number; calls: number;
-  cargo: Map<string, number>; gates: Map<string, number>; upward: boolean;
+  cargo: Map<string, number>; gates: Map<string, number>; upward: boolean; wiring: number;
 }
 
 export function buildFlows(w: { areas: Area[]; buildings: Building[]; roads: Road[]; routes: Route[]; graph: Graph; byId: Map<string, Building> }): Flow[] {
@@ -20,7 +20,7 @@ export function buildFlows(w: { areas: Area[]; buildings: Building[]; roads: Roa
     if (f.id === t.id) return null;
     const k = f.id + '>' + t.id;
     let g = aggs.get(k);
-    if (!g) aggs.set(k, (g = { from: f.id, to: t.id, fromCity: f.cityId, toCity: t.cityId, imports: 0, calls: 0, cargo: new Map(), gates: new Map(), upward: false }));
+    if (!g) aggs.set(k, (g = { from: f.id, to: t.id, fromCity: f.cityId, toCity: t.cityId, imports: 0, calls: 0, cargo: new Map(), gates: new Map(), upward: false, wiring: 0 }));
     return g;
   };
   const addCargo = (g: Agg, ids: (string | null)[]) => { for (const s of ids) if (s) g.cargo.set(s, (g.cargo.get(s) ?? 0) + 1); };
@@ -36,6 +36,7 @@ export function buildFlows(w: { areas: Area[]; buildings: Building[]; roads: Roa
     const g = agg(a, b);
     if (!g) continue;
     g.imports++;
+    if (a.kind === 'entry') g.wiring++;
     addCargo(g, r.cargo);
     // a lower layer importing a higher one: shared code importing a feature, or logic importing an API handler
     if ((top(a.areaId).central && !top(b.areaId).central) || (b.kind === 'controller' && a.kind !== 'entry' && a.kind !== 'controller')) g.upward = true;
@@ -77,7 +78,7 @@ export function buildFlows(w: { areas: Area[]; buildings: Building[]; roads: Roa
     out.push({
       id: `f:${g.from}>${g.to}`, fromAreaId: g.from, toAreaId: g.to, fromCityId: g.fromCity, toCityId: g.toCity,
       imports: g.imports, calls: g.calls, cargo: [...g.cargo].sort((x, y) => y[1] - x[1] || (x[0] < y[0] ? -1 : 1)).slice(0, 12).map(([id]) => id),
-      points: path.points, segments: path.segs, flags,
+      points: path.points, segments: path.segs, flags, wiring: g.wiring,
     });
   }
   return out.sort((x, y) => (x.id < y.id ? -1 : 1));

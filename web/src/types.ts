@@ -110,6 +110,8 @@ export interface Flow {
   flags: FlowFlag[];
   /** the opposite direction, when it exists (newer servers) */
   reverse?: { flowId: string; imports: number } | null;
+  /** imports that come from the application's entry file (composition root); not counted for flags (0 when absent) */
+  wiring: number;
 }
 
 /** Imports routed on the network and bundled (imports between the same pair of estates share one street). */
@@ -163,7 +165,13 @@ export interface PrSummary {
   id: string; number: number | null; title: string; state: string; author: string; updatedAt: string;
   additions: number; deletions: number; files: number; findings: number;
   verdict: string | null; source: 'friday' | 'scenario';
+  /** how the agents fared (null without framework data or for scenarios) */
+  outcome?: Outcome | null; costUsd?: number | null; fixups?: number | null;
+  /** agent observations in the turn */
+  observations?: number;
 }
+export type Outcome = 'clean' | 'rework' | 'trouble';
+export type PrSort = 'new' | 'trouble';
 
 export type Phase = 'build' | 'inspect' | 'result' | 'accepted';
 export type Action = 'fix' | 'defer' | 'accept';
@@ -178,12 +186,19 @@ export interface Step { index: number; title: string; layer: StepLayer; changes:
 export type EventKind = 'bug' | 'smell' | 'architecture' | 'tests' | 'security' | 'docs' | 'other';
 export type Severity = 'bad' | 'warn' | 'info';
 export interface TurnEvent {
-  id: string; source: 'review' | 'codemap' | 'smell' | 'scenario'; kind: EventKind; severity: Severity;
+  /** `agent` = an observation of how the agent worked: no decision, never blocks acceptance */
+  id: string; source: 'review' | 'codemap' | 'smell' | 'scenario' | 'agent'; kind: EventKind | AgentKind; severity: Severity;
   title: string; detail: string; fix: string; file: string; line: number | null;
   buildingId: string | null; cityId: string | null;
   /** shapes defined in `file`, if any */
   shapeIds: string[];
   verdict: 'confirmed' | 'refuted' | 'unclear' | null; evidence: string | null;
+}
+export type AgentKind = 'given-back' | 'tests-touched' | 'rework' | 'scattered' | 'lookalike' | 'costly' | 'flagged-flow';
+/** What the framework's records say about how the change was made. */
+export interface AgentSummary {
+  outcome: Outcome; costUsd: number; fixups: number; failedWork: number; givenBack: number;
+  estates: number; medianEstates: number; observations: number;
 }
 export interface TurnSummary { fixed: number; deferred: number; accepted: number; open: number; crewsUsed: number }
 export interface Turn {
@@ -195,6 +210,8 @@ export interface Turn {
   decisions: Record<string, Action>;
   phase: Phase;
   summary: TurnSummary;
+  /** null for scenarios and without framework data */
+  agent: AgentSummary | null;
 }
 
 // Owner's view (docs/contract.md, "Owner's view: attention, decisions, agents"). Not part of the world: it changes
@@ -257,3 +274,24 @@ export interface Insights {
 }
 /** One refactor order for a whole estate, built from a template; the owner copies it, nothing is sent. */
 export interface IssueDraft { title: string; body: string; type: string; components: string[]; areaId: string; files: string[] }
+
+/** The owner's standing decision about a flow between two areas (the land-use plan). */
+export interface FlowRule { id: string; fromAreaId: string; toAreaId: string; verdict: 'allow' | 'forbid'; note: string; createdAt: string }
+export interface Plan {
+  rules: FlowRule[];
+  /** existing flows the owner forbade: the violations */
+  forbidden: string[];
+  /** flagged flows without a rule */
+  undecided: string[];
+}
+export interface ChronicleArea { areaId: string; files: number; prs: number; outcome: Outcome }
+export interface ChronicleTop { prId: string; number: number | null; title: string; costUsd: number; fixups: number; outcome: Outcome }
+export interface ChronicleWeek {
+  start: string; prs: number; costUsd: number; fixups: number; failedWork: number;
+  areas: ChronicleArea[];
+  /** touched that week, at most 150 */
+  buildingIds: string[];
+  /** at most 5, costliest first */
+  top: ChronicleTop[];
+}
+export interface Chronicle { weeks: ChronicleWeek[] }

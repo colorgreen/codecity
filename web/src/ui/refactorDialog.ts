@@ -23,7 +23,8 @@ export function mdToHtml(md: string): string {
   return out.join('');
 }
 
-export async function openRefactorDialog(app: App, areaId: string): Promise<void> {
+/** `onCopied` runs when the title or the body was copied (the walk counts the order as given). */
+export async function openRefactorDialog(app: App, areaId: string, onCopied?: () => void): Promise<void> {
   document.querySelector('.modal-back')?.remove();
   const area = app.idx?.area(areaId);
   const status = h('p', { class: 'rf-status', role: 'status', 'aria-live': 'polite' });
@@ -76,6 +77,7 @@ export async function openRefactorDialog(app: App, areaId: string): Promise<void
       status.className = 'rf-status err';
     } else {
       status.textContent = `Skopiowano ${what}. Nic nie zostało wysłane.`;
+      onCopied?.();
       status.className = 'rf-status ok';
     }
   };

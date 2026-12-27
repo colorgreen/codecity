@@ -24,7 +24,7 @@ export class SelBar {
   }
 
   render(): void {
-    const bar = this.app.prefab.open ? null : this.content();
+    const bar = this.app.prefab.open || this.app.tour.walking || this.app.chronicle.open ? null : this.content();
     this.el.hidden = !bar;
     document.body.classList.toggle('has-selbar', !!bar);
     if (!bar) return;

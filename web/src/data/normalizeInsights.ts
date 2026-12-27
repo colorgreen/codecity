@@ -1,7 +1,7 @@
 // Makes whatever the server sends for /insights conform to the contract's Insights: missing lists become empty,
 // numbers default to 0, unknown levels and statuses fall back to quiet values, the ranking keeps only known
 // critical/bad estates. A body that is not an object yields null (the feature stays hidden).
-import type { AreaInsight, AreaRaw, AttentionLevel, DecisionOption, Insights, IssueDraft, OwnerDecision, ScoreParts, Site, SiteStatus, Stop } from '../types';
+import type { AreaInsight, AreaRaw, AttentionLevel, Chronicle, ChronicleWeek, DecisionOption, FlowRule, Insights, IssueDraft, Outcome, OwnerDecision, Plan, ScoreParts, Site, SiteStatus, Stop } from '../types';
 import { PART_KEYS } from '../logic/insights';
 
 type Obj = Record<string, unknown>;
@@ -93,4 +93,31 @@ export function normalizeDraft(v: unknown, areaId: string): IssueDraft | null {
     title: str(v.title), body: str(v.body), type: str(v.type, 'improvement'), components: arr(v.components).map((x) => str(x)).filter(Boolean),
     areaId: str(v.areaId, areaId), files: arr(v.files).map((x) => str(x)).filter(Boolean),
   };
+}
+
+const OUTCOMES: Outcome[] = ['clean', 'rework', 'trouble'];
+const outcome = (v: unknown): Outcome => (OUTCOMES.includes(v as Outcome) ? (v as Outcome) : 'clean');
+
+/** `GET .../plan`: rules with both area ids and a known verdict; lists of flow ids. */
+export function normalizePlan(v: unknown): Plan {
+  const o = isObj(v) ? v : {};
+  const rules: FlowRule[] = arr(o.rules).filter(isObj).map((r) => ({
+    id: str(r.id), fromAreaId: str(r.fromAreaId), toAreaId: str(r.toAreaId),
+    verdict: r.verdict === 'forbid' ? 'forbid' as const : 'allow' as const, note: str(r.note), createdAt: str(r.createdAt),
+  })).filter((r) => r.id && r.fromAreaId && r.toAreaId);
+  return { rules, forbidden: [...new Set(ids(o.forbidden))], undecided: [...new Set(ids(o.undecided))] };
+}
+
+/** `GET .../chronicle`: weeks oldest first, counts default to 0. */
+export function normalizeChronicle(v: unknown): Chronicle {
+  const o = isObj(v) ? v : {};
+  const weeks: ChronicleWeek[] = arr(o.weeks).filter(isObj).map((w) => ({
+    start: str(w.start), prs: n(w.prs), costUsd: n(w.costUsd), fixups: n(w.fixups), failedWork: n(w.failedWork),
+    areas: arr(w.areas).filter(isObj).map((a) => ({ areaId: str(a.areaId), files: n(a.files), prs: n(a.prs), outcome: outcome(a.outcome) })).filter((a) => a.areaId),
+    buildingIds: ids(w.buildingIds).slice(0, 150),
+    top: arr(w.top).filter(isObj).map((t) => ({ prId: str(t.prId), number: nOrNull(t.number), title: str(t.title), costUsd: n(t.costUsd), fixups: n(t.fixups), outcome: outcome(t.outcome) }))
+      .filter((t) => t.prId).slice(0, 5),
+  })).filter((w) => w.start);
+  weeks.sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : 0));
+  return { weeks };
 }

@@ -1,0 +1,56 @@
+// First-run help: six lines on how to read the map and the six most useful keys. Shown once by itself, then on "?"
+// (key or the small button in the corner).
+import type { App } from '../app/app';
+import { h } from './dom';
+import { icon } from './icons';
+
+const SEEN = 'codecity:help-seen';
+
+const LINES: [string, string][] = [
+  ['Miasto', 'to komponent, osiedla to katalogi, budynek to plik: kształt mówi o roli pliku, wielkość o jego rozmiarze.'],
+  ['Kolor osiedla', 'to jego stan: czerwony ośmiokąt krytyczne, pomarańczowy trójkąt złe, kropka do obserwacji. Reszta jest spokojna.'],
+  ['Pasma na drogach', 'to zależności między osiedlami: strzałki w kierunku importu, czerwone i bursztynowe to podejrzana architektura.'],
+  ['Złoty znak „?”', 'to decyzja, która czeka na Ciebie; rusztowania to otwarte PR-y, ich znaczek mówi, czy coś utknęło.'],
+  ['Obchód', 'prowadzi Cię po kilku miejscach, które dziś potrzebują człowieka. Oceń każde: tak obchód uczy się, co jest szumem.'],
+  ['Pieczęć i szlaban', 'na paśmie to Twoje decyzje planu: dopuszczony kierunek uspokaja się, zakazany zostaje czerwony, dopóki istnieje.'],
+];
+const KEYS: [string, string][] = [
+  ['O', 'obchód'], ['G', 'lista „Gdzie patrzeć”'], ['M', 'macierz zależności'], ['K', 'kronika tygodni'], ['1–9', 'osiedla z rankingu'], ['/', 'szukaj'],
+];
+
+export class HelpOverlay {
+  el: HTMLElement;
+  button: HTMLButtonElement;
+
+  constructor(root: HTMLElement, app: App) {
+    this.button = h('button', { class: 'btn view help-btn', type: 'button', title: 'Jak czytać mapę (?)', 'aria-label': 'Pomoc: jak czytać mapę', onclick: () => this.toggle() }, '?');
+    this.el = h('div', { class: 'help-back', hidden: true, onclick: (e: Event) => { if (e.target === this.el) this.hide(); } },
+      h('div', { class: 'help', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'help-h' },
+        h('div', { class: 'm-head' }, h('h2', { id: 'help-h' }, 'Jak czytać Code City'),
+          h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Zamknij', title: 'Zamknij (Esc)', html: icon('close'), onclick: () => this.hide() })),
+        h('ol', { class: 'help-lines' }, ...LINES.map(([b, t]) => h('li', null, h('b', null, b + ' '), t))),
+        h('h3', null, 'Najważniejsze klawisze'),
+        h('ul', { class: 'help-keys' }, ...KEYS.map(([k, t]) => h('li', null, h('kbd', null, k), ' ', t))),
+        h('div', { class: 'help-foot' },
+          h('button', { class: 'link', type: 'button', onclick: () => { this.hide(); app.hud.toggleLegend(); } }, 'Pełna legenda i wszystkie klawisze (L)'),
+          h('button', { class: 'btn primary', type: 'button', onclick: () => this.hide() }, 'Rozumiem'))));
+    root.append(this.el);
+    document.addEventListener('keydown', (e) => { if (!this.el.hidden && e.key === 'Escape') { e.stopImmediatePropagation(); this.hide(); } }, true);
+  }
+
+  get shown(): boolean { return !this.el.hidden; }
+
+  /** Once per browser, the first time a map is on screen. */
+  firstRun(): void {
+    let seen = true;
+    try { seen = localStorage.getItem(SEEN) === '1'; } catch { /* private mode */ }
+    if (!seen) this.show();
+  }
+
+  toggle(): void { if (this.el.hidden) this.show(); else this.hide(); }
+  show(): void { this.el.hidden = false; this.el.querySelector<HTMLElement>('.btn.primary')?.focus(); }
+  hide(): void {
+    this.el.hidden = true;
+    try { localStorage.setItem(SEEN, '1'); } catch { /* private mode */ }
+  }
+}

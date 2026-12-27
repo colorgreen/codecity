@@ -1,7 +1,7 @@
 // Data source: the real HTTP API or the built-in fixture. Both speak the contract shapes.
-import { normalizeDetail, normalizeStreets, normalizeTurn, normalizeWorld } from './normalize';
-import { normalizeDraft, normalizeInsights } from './normalizeInsights';
-import type { Action, BuildingDetail, Insights, IssueDraft, Phase, ProjectSummary, PrSummary, RescanResult, SourceExcerpt, Street, StreetQuery, Turn, World } from '../types';
+import { normalizeDetail, normalizePr, normalizeStreets, normalizeTurn, normalizeWorld } from './normalize';
+import { normalizeChronicle, normalizeDraft, normalizeInsights, normalizePlan } from './normalizeInsights';
+import type { Action, BuildingDetail, Chronicle, Insights, IssueDraft, Phase, Plan, ProjectSummary, PrSort, PrSummary, RescanResult, SourceExcerpt, Street, StreetQuery, Turn, World } from '../types';
 
 export class ApiError extends Error {
   constructor(public code: string, message: string, public status = 0) { super(message); }
@@ -17,7 +17,8 @@ export interface DataSource {
   /** fixture sources cannot rescan */
   rescan?(key: string): Promise<RescanResult>;
   source(key: string, path: string, line: number, context?: number): Promise<SourceExcerpt>;
-  prs(key: string, withFindings: boolean): Promise<PrSummary[]>;
+  /** newest first, or with `sort = 'trouble'` trouble first, then rework */
+  prs(key: string, withFindings: boolean, sort?: PrSort): Promise<PrSummary[]>;
   turn(key: string, prId: string): Promise<Turn>;
   decide(key: string, prId: string, eventId: string, action: Action | null): Promise<Turn>;
   phase(key: string, prId: string, phase: Phase): Promise<Turn>;
@@ -26,6 +27,14 @@ export interface DataSource {
   insights?(key: string, days: number): Promise<Insights | null>;
   /** one refactor order for a ranked estate (a draft to copy; nothing is sent) */
   refactorDraft?(key: string, areaId: string): Promise<IssueDraft>;
+  /** feedback on a stop of the walk; answers the refreshed insights */
+  rateStop?(key: string, stopId: string, rating: 'useful' | 'noise' | null): Promise<Insights | null>;
+  /** the land-use plan (flow rules); null when the server does not offer it */
+  plan?(key: string): Promise<Plan | null>;
+  setRule?(key: string, rule: { fromAreaId: string; toAreaId: string; verdict: 'allow' | 'forbid'; note: string }): Promise<Plan>;
+  deleteRule?(key: string, id: string): Promise<Plan>;
+  /** where the agents built, week by week; null when not offered */
+  chronicle?(key: string, weeks: number): Promise<Chronicle | null>;
 }
 
 /** Statuses that mean "this server has no such endpoint" rather than a failure worth reporting. */
@@ -74,8 +83,9 @@ export class HttpSource implements DataSource {
   source(key: string, path: string, line: number, context = 8) {
     return call<SourceExcerpt>('GET', `${this.p(key)}/source?path=${enc(path)}&line=${line}&context=${context}`);
   }
-  prs(key: string, withFindings: boolean) {
-    return call<PrSummary[]>('GET', `${this.p(key)}/prs?limit=200${withFindings ? '&withFindings=1' : ''}`);
+  async prs(key: string, withFindings: boolean, sort: PrSort = 'new') {
+    const list = await call<unknown>('GET', `${this.p(key)}/prs?limit=200${withFindings ? '&withFindings=1' : ''}${sort === 'trouble' ? '&sort=trouble' : ''}`);
+    return (Array.isArray(list) ? list : []).map((p) => normalizePr(p as Record<string, unknown>));
   }
   async turn(key: string, prId: string) { return normalizeTurn(await call<Turn>('GET', `${this.p(key)}/prs/${enc(prId)}/turn`)); }
   async decide(key: string, prId: string, eventId: string, action: Action | null) {
@@ -90,6 +100,19 @@ export class HttpSource implements DataSource {
       if (isMissingEndpoint(e)) return null;
       throw e;
     }
+  }
+  async rateStop(key: string, stopId: string, rating: 'useful' | 'noise' | null) {
+    return normalizeInsights(await call<unknown>('POST', `${this.p(key)}/tour/${enc(stopId)}/rating`, { rating }));
+  }
+  async plan(key: string): Promise<Plan | null> {
+    try { return normalizePlan(await call<unknown>('GET', `${this.p(key)}/plan`)); } catch (e) { if (isMissingEndpoint(e)) return null; throw e; }
+  }
+  async setRule(key: string, rule: { fromAreaId: string; toAreaId: string; verdict: 'allow' | 'forbid'; note: string }) {
+    return normalizePlan(await call<unknown>('PUT', `${this.p(key)}/plan/rules`, rule));
+  }
+  async deleteRule(key: string, id: string) { return normalizePlan(await call<unknown>('DELETE', `${this.p(key)}/plan/rules/${enc(id)}`)); }
+  async chronicle(key: string, weeks: number): Promise<Chronicle | null> {
+    try { return normalizeChronicle(await call<unknown>('GET', `${this.p(key)}/chronicle?weeks=${weeks}`)); } catch (e) { if (isMissingEndpoint(e)) return null; throw e; }
   }
   async refactorDraft(key: string, areaId: string): Promise<IssueDraft> {
     const d = normalizeDraft(await call<unknown>('GET', `${this.p(key)}/areas/${enc(areaId)}/refactor-draft`), areaId);

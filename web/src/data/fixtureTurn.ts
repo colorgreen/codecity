@@ -8,12 +8,33 @@ const ch = (path: string, status: Change['status'], additions: number | null, de
 
 export const FIXTURE_PRS: PrSummary[] = [
   { id: 'pr-42', number: 42, title: 'Kody rabatowe w koszyku', state: 'open', author: 'ania.k', updatedAt: '2026-12-19T15:20:00Z',
-    additions: 435, deletions: 23, files: 12, findings: 9, verdict: 'changes_requested', source: 'friday' },
+    additions: 435, deletions: 23, files: 12, findings: 9, verdict: 'changes_requested', source: 'friday', outcome: 'rework', costUsd: 4.86, fixups: 1, observations: 2 },
   { id: 'pr-43', number: 43, title: 'Eksport raportu sprzedaży do CSV', state: 'open', author: 'agent', updatedAt: '2026-12-26T18:40:00Z',
-    additions: 212, deletions: 61, files: 5, findings: 0, verdict: null, source: 'friday' },
+    additions: 212, deletions: 61, files: 5, findings: 0, verdict: null, source: 'friday', outcome: 'trouble', costUsd: 3.92, fixups: 3, observations: 3 },
   { id: 'pr-41', number: 41, title: 'Poprawka formatu ceny w stopce', state: 'open', author: 'tomek.w', updatedAt: '2026-12-18T09:05:00Z',
-    additions: 12, deletions: 4, files: 2, findings: 0, verdict: 'approved', source: 'friday' },
+    additions: 12, deletions: 4, files: 2, findings: 0, verdict: 'approved', source: 'friday', outcome: 'clean', costUsd: 0.38, fixups: 0, observations: 0 },
+  ...([
+    ['pr-40', 40, 'Filtry na liście zamówień', 'clean', 1.0, 0, 0, '2026-12-16T11:00:00Z'],
+    ['pr-39', 39, 'Walidacja adresu w kasie', 'trouble', 2.9, 2, 1, '2026-12-12T14:30:00Z'],
+    ['pr-38', 38, 'Zwroty płatności częściowe', 'rework', 3.4, 2, 1, '2026-12-09T10:10:00Z'],
+    ['pr-37', 37, 'Nowy komponent tabeli', 'clean', 1.2, 0, 0, '2026-12-05T09:00:00Z'],
+    ['pr-36', 36, 'Wygasanie koszyka po 7 dniach', 'rework', 2.2, 2, 0, '2026-12-02T16:45:00Z'],
+    ['pr-35', 35, 'Faktury PDF do zamówień', 'trouble', 5.6, 3, 2, '2026-11-26T12:00:00Z'],
+  ] as const).map(([id, number, title, outcome, costUsd, fixups, observations, updatedAt]): PrSummary => ({
+    id, number, title, state: 'merged', author: 'agent', updatedAt, additions: 40 + number * 3, deletions: number, files: 3 + (number % 4), findings: number % 3,
+    verdict: 'take', source: 'friday', outcome, costUsd, fixups, observations,
+  })),
 ];
+
+/** Changed files of the older (merged) fixture PRs, one step each. */
+const PATHS: Record<string, string[]> = {
+  'pr-40': ['web/src/features/orders/list/OrderFilters.tsx', 'web/src/features/orders/list/useOrderFilters.ts', 'web/src/features/orders/list/OrdersPage.tsx'],
+  'pr-39': ['web/src/features/checkout/AddressForm.tsx', 'web/src/features/checkout/CheckoutPage.tsx', 'web/src/shared/format.ts'],
+  'pr-38': ['api/app/payments/refunds.py', 'api/app/payments/ledger.py', 'api/app/orders/service.py', 'api/app/orders/returns.py'],
+  'pr-37': ['web/src/shared/ui/table/DataTable.tsx', 'web/src/shared/ui/table/TableHeader.tsx', 'web/src/shared/ui/table/Pager.tsx'],
+  'pr-36': ['api/app/cart/expiry.py', 'api/app/cart/service.py', 'api/app/core/scheduler.py'],
+  'pr-35': ['api/app/orders/invoices.py', 'api/app/orders/service.py', 'api/app/orders/router.py', 'api/app/core/config.py'],
+};
 
 const STEPS_42: Step[] = [
   { index: 0, title: 'Fundamenty: encja kodu rabatowego', layer: 'data', changes: [
@@ -61,6 +82,52 @@ const EVENTS_42: TurnEvent[] = [
     detail: 'Podwójne kliknięcie wysyła dwa zapytania.', fix: 'Ustaw disabled na czas zapytania.' }),
 ];
 
+const obs = (e: Partial<TurnEvent> & Pick<TurnEvent, 'id' | 'kind' | 'severity' | 'title' | 'detail' | 'file'>): TurnEvent =>
+  ev({ source: 'agent', fix: '', verdict: null, ...e });
+
+/** How the agents worked on the fixture PRs (observations: no decision). */
+const OBSERVATIONS: Record<string, TurnEvent[]> = {
+  'pr-42': [
+    obs({ id: 'ob-42-1', kind: 'lookalike', severity: 'warn', title: 'Nowy plik discounts.py przypomina istniejący', file: 'api/app/cart/discounts.py',
+      detail: 'Agent dodał api/app/cart/discounts.py, a w osiedlu payments stoi już serwis o podobnej roli (refunds.py liczy rabaty przy zwrotach). Dwa miejsca liczenia rabatu.',
+      evidence: 'api/app/cart/discounts.py, api/app/payments/refunds.py' }),
+    obs({ id: 'ob-42-2', kind: 'costly', severity: 'info', title: 'Drogi PR: 1,1 centa na zmienioną linię', file: '', buildingId: null, cityId: null,
+      detail: 'Koszt 4,86 USD przy 458 zmienionych liniach to 90. percentyl projektu z ostatnich 90 dni.', evidence: 'model_runs: 6 przebiegów' }),
+  ],
+  'pr-43': [
+    obs({ id: 'ob-43-1', kind: 'given-back', severity: 'bad', title: 'Agent oddał 1 plik, którego nie wolno było zmieniać', file: 'api/app/core/config.py',
+      detail: 'Agent zmienił api/app/core/config.py spoza swojego zakresu (dopisał ścieżkę eksportu) i musiał go oddać.', evidence: 'api/app/core/config.py' }),
+    obs({ id: 'ob-43-2', kind: 'rework', severity: 'warn', title: 'Agenci poprawiali ten PR 3 razy', file: '', buildingId: null, cityId: null,
+      detail: '3 poprawki i 1 nieudane zadanie (próg: 3 poprawki albo 2 nieudane zadania). CI nadal czerwone.', evidence: 'fixups: 3, failed work: 1' }),
+    obs({ id: 'ob-43-3', kind: 'flagged-flow', severity: 'warn', title: 'Zmiana bierze udział w podejrzanym przepływie orders → payments', file: 'api/app/orders/service.py',
+      detail: 'orders/service.py importuje payments, a payments importuje orders: przepływ wzajemny i cykl. Ten PR dokłada kolejny import.', evidence: 'orders → payments: 1 import, payments → orders: 1 import' }),
+  ],
+  'pr-39': [
+    obs({ id: 'ob-39-1', kind: 'tests-touched', severity: 'warn', title: 'Agent osłabił test walidacji adresu', file: 'web/src/features/checkout/AddressForm.tsx',
+      detail: 'Zapis ryzyka: test kodu pocztowego dostał .skip zamiast poprawki.', evidence: 'risk: test skipped' }),
+  ],
+  'pr-38': [obs({ id: 'ob-38-1', kind: 'scattered', severity: 'warn', title: 'Zmiana rozlana na 4 osiedla', file: '', buildingId: null, cityId: null,
+    detail: 'Zmiana dotknęła 4 osiedli; 90% PR-ów projektu dotyka najwyżej 2.', evidence: 'payments, orders, core, cart' })],
+  'pr-35': [
+    obs({ id: 'ob-35-1', kind: 'given-back', severity: 'bad', title: 'Agent oddał 2 pliki, których nie wolno było zmieniać', file: 'api/app/core/config.py',
+      detail: 'Zmienione spoza zakresu: api/app/core/config.py, ops/compose.yml.', evidence: 'api/app/core/config.py, ops/compose.yml' }),
+    obs({ id: 'ob-35-2', kind: 'rework', severity: 'warn', title: 'Agenci poprawiali ten PR 3 razy', file: '', buildingId: null, cityId: null,
+      detail: '3 poprawki i 0 nieudanych zadań.', evidence: 'fixups: 3' }),
+  ],
+};
+
+const AGENT: Record<string, Turn['agent']> = {
+  'pr-42': { outcome: 'rework', costUsd: 4.86, fixups: 1, failedWork: 1, givenBack: 0, estates: 3, medianEstates: 2, observations: 2 },
+  'pr-43': { outcome: 'trouble', costUsd: 3.92, fixups: 3, failedWork: 1, givenBack: 1, estates: 2, medianEstates: 2, observations: 3 },
+  'pr-41': { outcome: 'clean', costUsd: 0.38, fixups: 0, failedWork: 0, givenBack: 0, estates: 2, medianEstates: 2, observations: 0 },
+  'pr-40': { outcome: 'clean', costUsd: 1.0, fixups: 0, failedWork: 0, givenBack: 0, estates: 1, medianEstates: 2, observations: 0 },
+  'pr-39': { outcome: 'trouble', costUsd: 2.9, fixups: 2, failedWork: 0, givenBack: 0, estates: 2, medianEstates: 2, observations: 1 },
+  'pr-38': { outcome: 'rework', costUsd: 3.4, fixups: 2, failedWork: 0, givenBack: 0, estates: 4, medianEstates: 2, observations: 1 },
+  'pr-37': { outcome: 'clean', costUsd: 1.2, fixups: 0, failedWork: 0, givenBack: 0, estates: 1, medianEstates: 2, observations: 0 },
+  'pr-36': { outcome: 'rework', costUsd: 2.2, fixups: 2, failedWork: 0, givenBack: 0, estates: 2, medianEstates: 2, observations: 0 },
+  'pr-35': { outcome: 'trouble', costUsd: 5.6, fixups: 3, failedWork: 0, givenBack: 2, estates: 2, medianEstates: 2, observations: 2 },
+};
+
 const STEPS_41: Step[] = [
   { index: 0, title: 'Format ceny', layer: 'ui', changes: [ch('web/src/shared/format.ts', 'modified', 8, 3)] },
   { index: 1, title: 'Stopka', layer: 'ui', changes: [ch('web/src/layouts/Footer.tsx', 'modified', 4, 1)] },
@@ -78,14 +145,18 @@ export function fixtureTurn(prId: string): Turn | null {
   const pr = FIXTURE_PRS.find((p) => p.id === prId);
   if (!pr) return null;
   const is42 = prId === 'pr-42';
+  const old = PATHS[prId];
+  const steps: Step[] = old ? [{ index: 0, title: 'Zmiany', layer: 'logic', changes: old.map((p) => ch(p, 'modified', 20, 6)) }]
+    : is42 ? STEPS_42 : prId === 'pr-43' ? STEPS_43 : STEPS_41;
   const base: Turn = {
     pr: { ...pr, headSha: is42 ? 'a42d15c0' : prId === 'pr-43' ? 'c43e1a7e' : 'b41f00te', baseRef: 'main' },
     review: is42 ? { id: 'rv-42', createdAt: '2026-12-19T16:00:00Z', verdict: 'changes_requested',
       summary: 'Dwa błędy do poprawy przed scaleniem, reszta drobna.', headSha: 'a42d15c0' } : null,
-    steps: is42 ? STEPS_42 : prId === 'pr-43' ? STEPS_43 : STEPS_41,
-    events: is42 ? EVENTS_42 : [],
+    steps,
+    events: [...(is42 ? EVENTS_42 : []), ...(OBSERVATIONS[prId] ?? [])],
     budget: { crews: 3, avgFixupUsd: is42 ? 0.42 : null },
     decisions: {}, phase: 'build', summary: { fixed: 0, deferred: 0, accepted: 0, open: 0, crewsUsed: 0 },
+    agent: AGENT[prId] ?? null,
   };
-  return { ...base, summary: summarize(base) };
+  return { ...base, pr: { ...base.pr, observations: (OBSERVATIONS[prId] ?? []).length }, summary: summarize(base) };
 }

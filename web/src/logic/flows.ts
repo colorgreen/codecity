@@ -239,3 +239,26 @@ export function streetsOfFlow(streets: Street[], flow: Flow, tree: AreaTree, roa
     return s.roadIds.some((id) => { const r = roadEnds(id); return !!r && side(flow.fromAreaId, flow.fromCityId, r.from) && side(flow.toAreaId, flow.toCityId, r.to); });
   });
 }
+
+/** How a band looks: colour family, width factor, opacity, whether it is drawn at all. */
+export interface FlowLook { tone: FlowTone | 'forbidden' | 'allowed'; widthK: number; alpha: number; hidden: boolean }
+/** Below this traffic (imports + calls) a clean flow is not drawn at overview zoom. */
+export const FLOW_MIN_FAR = 3;
+export const FLOW_FORBIDDEN_COL = 0xb3121a;
+export const FLOW_ALLOWED_COL = 0x7f9a86;
+
+/**
+ * Level of detail of a flow band. At overview zoom (`far`) clean flows (and flows the owner allowed) become thin and
+ * translucent so they do not bury the buildings, and the smallest of them are hidden; flagged and forbidden flows keep
+ * full strength. A flow the selection is about (`on`) always regains its width.
+ */
+export function flowLook(f: Pick<Flow, 'flags' | 'imports' | 'calls'>, o: { far: boolean; state: 'normal' | 'on' | 'dim'; rule?: 'allowed' | 'forbidden' | 'undecided' | 'none' }): FlowLook {
+  const rule = o.rule ?? 'none';
+  const tone: FlowLook['tone'] = rule === 'forbidden' ? 'forbidden' : rule === 'allowed' && f.flags.length ? 'allowed' : flowTone(f.flags);
+  const calm = tone === 'clean' || tone === 'allowed';
+  if (o.state === 'on') return { tone, widthK: tone === 'forbidden' ? 1.25 : 1, alpha: 1, hidden: false };
+  const dim = o.state === 'dim';
+  if (!calm) return { tone, widthK: tone === 'forbidden' ? 1.25 : 1, alpha: dim ? 0.3 : tone === 'forbidden' ? 1 : 0.9, hidden: false };
+  if (!o.far) return { tone, widthK: 1, alpha: dim ? 0.22 : 0.85, hidden: false };
+  return { tone, widthK: 0.38, alpha: dim ? 0.14 : 0.42, hidden: flowWeight(f) < FLOW_MIN_FAR };
+}

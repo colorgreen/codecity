@@ -5,15 +5,18 @@
 import * as THREE from 'three';
 import type { Flow } from '../types';
 import type { Theme } from './theme';
-import { FLOW_COL, bandTriangles, chevronTriangles, flowOffsets, flowTone, flowWeight, flowWidth } from '../logic/flows';
+import { FLOW_ALLOWED_COL, FLOW_COL, FLOW_FORBIDDEN_COL, bandTriangles, chevronTriangles, flowLook, flowOffsets, flowWeight, flowWidth, type FlowLook } from '../logic/flows';
+import type { RuleState } from '../logic/plan';
 import type { XZ } from '../logic/network';
 import { flatGeometry, polygonOffset, pushColor } from './flat';
 import { ROAD_Y } from './network';
 
 export const FLOW_Y = ROAD_Y + 0.08;
 export type FlowState = 'normal' | 'on' | 'dim';
+/** From this band scale on (zoomed far out) clean flows calm down (thin, translucent, the smallest hidden). */
+export const FAR_SCALE = 2.5;
 
-interface Item { flow: Flow; offset: number[]; width: number; band: [number, number]; chev: [number, number] }
+interface Item { flow: Flow; offset: number[]; width: number; look: FlowLook; band: [number, number]; chev: [number, number] }
 
 export class FlowLayer {
   group = new THREE.Group();
@@ -31,7 +34,8 @@ export class FlowLayer {
   private keep: { dispose(): void }[] = [];
 
   private scale = 0;
-  private styleArgs: [boolean, (f: Flow) => FlowState, string | null] = [true, () => 'normal', null];
+  private styleArgs: [boolean, (f: Flow) => FlowState, string | null, (f: Flow) => RuleState] = [true, () => 'normal', null, () => 'none'];
+  private geoKey = '';
 
   constructor(private flows: Flow[], private theme: Theme) {
     this.outlineMat = this.k(new THREE.MeshBasicMaterial({ color: 0xffd21f, transparent: true, opacity: 0.95, depthWrite: false, side: THREE.DoubleSide, ...polygonOffset(-5) }));
@@ -63,18 +67,32 @@ export class FlowLayer {
     return true;
   }
 
+  get far(): boolean { return this.scale >= FAR_SCALE; }
+
+  private looksFor(state: (f: Flow) => FlowState, selected: string | null, rule: (f: Flow) => RuleState): Map<string, FlowLook> {
+    const far = this.far;
+    return new Map(this.flows.filter((f) => f.points.length >= 2).map((f) => [f.id, flowLook(f, { far, state: f.id === selected ? 'on' : state(f), rule: rule(f) })]));
+  }
+
   private build(scale: number): void {
     this.scale = scale;
+    this.geoKey = '';
+    this.style(...this.styleArgs);
+  }
+
+  /** Geometry for the looks (band widths and which flows are drawn at all). */
+  private geometry(looks: Map<string, FlowLook>): void {
+    const scale = this.scale;
     this.items = [];
     this.owner = [];
-    const usable = this.flows.filter((f) => f.points.length >= 2);
-    const widths = new Map(usable.map((f) => [f.id, flowWidth(flowWeight(f)) * scale]));
+    const usable = this.flows.filter((f) => f.points.length >= 2 && !looks.get(f.id)?.hidden);
+    const widths = new Map(usable.map((f) => [f.id, flowWidth(flowWeight(f)) * scale * (looks.get(f.id)?.widthK ?? 1)]));
     const offsets = flowOffsets(usable.map((f) => ({ id: f.id, points: f.points, width: widths.get(f.id)!, weight: flowWeight(f) })));
     const band: XZ[] = [], chev: XZ[] = [], pick: XZ[] = [];
     usable.forEach((f, i) => {
       const width = widths.get(f.id)!, offset = offsets.get(f.id) ?? [0];
       const b = bandTriangles(f.points, offset, width), c = chevronTriangles(f.points, offset, width, 7 * scale);
-      this.items.push({ flow: f, offset, width, band: [band.length, b.length], chev: [chev.length, c.length] });
+      this.items.push({ flow: f, offset, width, look: looks.get(f.id)!, band: [band.length, b.length], chev: [chev.length, c.length] });
       band.push(...b);
       chev.push(...c);
       const p = bandTriangles(f.points, offset, width + 1.4 * scale);
@@ -88,7 +106,6 @@ export class FlowLayer {
     this.sig = '';
     const hover = this.hoverId;
     this.hoverId = null;
-    this.style(...this.styleArgs);
     this.setHover(hover);
   }
 
@@ -97,10 +114,13 @@ export class FlowLayer {
   get count(): number { return this.items.length; }
 
   /** Colours and visibility: `state` per flow (normal, highlighted, dimmed) and the selected flow (outlined). */
-  style(visible: boolean, state: (f: Flow) => FlowState, selected: string | null): void {
-    this.styleArgs = [visible, state, selected];
+  style(visible: boolean, state: (f: Flow) => FlowState, selected: string | null, rule: (f: Flow) => RuleState = () => 'none'): void {
+    this.styleArgs = [visible, state, selected, rule];
+    const looks = this.looksFor(state, selected, rule);
+    const geoKey = [...looks.values()].map((l) => (l.hidden ? 'h' : l.widthK.toFixed(2))).join(',');
+    if (geoKey !== this.geoKey) { this.geoKey = geoKey; this.geometry(looks); }
     const states = this.items.map((it) => state(it.flow));
-    const sig = `${visible}|${selected}|${states.join('')}`;
+    const sig = `${visible}|${selected}|${states.join('')}|${this.items.map((it) => it.look.tone + it.look.alpha).join(',')}`;
     if (sig === this.sig) return;
     this.sig = sig;
     this.group.visible = visible && this.items.length > 0;
@@ -108,11 +128,13 @@ export class FlowLayer {
     const grey = this.theme.name === 'night' ? 0x6c7280 : 0x9a9a94;
     this.items.forEach((it, i) => {
       const st = it.flow.id === selected ? 'on' : states[i];
-      const base = FLOW_COL[flowTone(it.flow.flags)];
-      const col = st === 'dim' ? mix(base, grey, 0.55) : base;
-      const a = st === 'dim' ? 0.22 : st === 'on' ? 1 : 0.9;
+      const tone = it.look.tone;
+      const base = tone === 'forbidden' ? FLOW_FORBIDDEN_COL : tone === 'allowed' ? FLOW_ALLOWED_COL : FLOW_COL[tone];
+      const col = st === 'dim' ? mix(base, grey, tone === 'forbidden' ? 0.3 : 0.55) : base;
+      const a = it.look.alpha;
       pushColor(bandC, col, a, it.band[1]);
-      pushColor(chevC, mix(col, 0xffffff, 0.78), st === 'dim' ? 0.2 : 0.95, it.chev[1]);
+      // calm bands far away carry no chevrons (they would be noise)
+      pushColor(chevC, mix(col, 0xffffff, 0.78), it.look.widthK < 0.6 ? 0 : st === 'dim' ? 0.2 : 0.95, it.chev[1]);
     });
     (this.band.geometry.getAttribute('color') as THREE.BufferAttribute).copyArray(bandC).needsUpdate = true;
     (this.chev.geometry.getAttribute('color') as THREE.BufferAttribute).copyArray(chevC).needsUpdate = true;

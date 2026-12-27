@@ -13,6 +13,7 @@ import { isStrongShared } from '../logic/shared';
 import { flowsBetween, flowsOfArea, onSide, routesOfFlow, streetsOfFlow } from '../logic/flows';
 import type { XZ } from '../logic/network';
 import type { Marker } from '../ui/attention';
+import { midpoint, type Sign } from '../ui/signs';
 import { agentWorkValues, clusterPoint, levelMarker, SITE_STATUS } from '../logic/insights';
 import { insightBuildingColor, insightGroundColor, isInsightLens } from '../logic/lens';
 
@@ -96,6 +97,7 @@ export function flowStyle(app: App): { state: (f: Flow) => FlowState; selected: 
     if (sm?.areaIds.length) return { state: set(flowsBetween(world.flows, sm.areaIds)), selected: null };
   }
   if (s && s.t !== 'grp') return { state: () => 'dim', selected: null };
+  if (app.chronicle.open) return { state: () => 'dim', selected: null };
   if (app.turnCtl.turn) return { state: () => 'dim', selected: null };
   return { state: () => 'normal', selected: null };
 }
@@ -160,6 +162,16 @@ export function syncScene(app: App): void {
     if (!focus.size) focus = null;
     if (aids[0]) stage.areas.select(aids[0]);
   }
+  // the walk at a flow: both estates of the flow stay in colour
+  const tourStop = app.tour.stop;
+  if (tourStop && sel?.t === 'fl') {
+    const f = world.flows.find((x) => x.id === sel.id);
+    const ids = [f?.fromAreaId, f?.toAreaId].filter((x): x is string => !!x).flatMap((a) => idx.tree.buildingsIn(a));
+    focus = new Set(ids.map((id) => bi(id)).filter((i): i is number => i !== undefined));
+  }
+  // the chronicle: the buildings touched in the selected week stay in colour
+  const week = app.chronicle.view();
+  if (week) focus = new Set([...week.buildings].map((id) => bi(id)).filter((i): i is number => i !== undefined));
   // routes, traffic and callers
   const cargo = focusShapes(app);
   const cargoTraffic = shapeTraffic(world, cargo);
@@ -186,9 +198,9 @@ export function syncScene(app: App): void {
     if (ids.length) segIds.push(...ids); else legacy.push(world.routes[ri].points);
   }
   stage.network.highlight(segIds, legacy);
-  // flows
+  // flows (a flow stop of the walk shows them even when the layer is off), coloured by the owner's plan
   const fs = flowStyle(app);
-  stage.flows.style(app.layers.flows, fs.state, fs.selected);
+  stage.flows.style(app.layers.flows || tourStop?.kind === 'flow', fs.state, fs.selected, (f) => app.plan.state(f.id));
   // streets for the selection context, fetched from the server (a selected street keeps its context)
   app.requestStreets();
   const items = streetItems(app, app.streetContext, app.streetLoader.value ?? []);
@@ -219,19 +231,78 @@ export function syncScene(app: App): void {
   stage.markers.pennants(pennants);
   stage.markers.ring(rings);
   const ins = app.insights.data;
-  if (ins && isInsightLens(app.lens)) {
+  // during the walk the rest of the map is only dimmed a little, so the subject reads at once without losing context
+  const dim = tourStop ? 0.45 : 0.7;
+  const subject = tourStop ? subjectAreas(app) : null;
+  const calm = (a: { id: string }) => (subject && !subject.some((s) => idx.tree.contains(s, a.id) || idx.tree.contains(a.id, s)) ? { color: 0xa8a49a, mix: 0.3 } : null);
+  if (week) {
+    // estates tinted by that week's outcome
+    stage.buildings.paint(null, focus, accent, 0.6);
+    stage.areas.tint((a) => { const o = week.outcome.get(a.id); return o ? { color: o === 'trouble' ? 0xd2453a : o === 'rework' ? 0xe6a52a : 0x8fb592, mix: o === 'clean' ? 0.4 : 0.55 } : { color: 0xa8a49a, mix: 0.35 }; });
+  } else if (ins && isInsightLens(app.lens)) {
     const work = app.lens === 'agents' ? agentWorkValues(ins.areas) : null;
     const lens = app.lens;
     const estateOf = (areaId: string) => app.insights.estateOfArea(areaId);
-    stage.buildings.paint((b) => insightBuildingColor(lens, estateOf(b.areaId), work), focus, accent);
-    stage.areas.tint((a) => insightGroundColor(lens, estateOf(a.id), work));
+    stage.buildings.paint((b) => insightBuildingColor(lens, estateOf(b.areaId), work), focus, accent, dim);
+    stage.areas.tint((a) => calm(a) ?? insightGroundColor(lens, estateOf(a.id), work));
   } else {
-    stage.buildings.paint(app.lens === 'kind' || isInsightLens(app.lens) ? null : (b) => lensColor(b, app.lens), focus, accent);
-    stage.areas.tint(null);
+    stage.buildings.paint(app.lens === 'kind' || isInsightLens(app.lens) ? null : (b) => lensColor(b, app.lens), focus, accent, dim);
+    stage.areas.tint(subject ? calm : null);
   }
+  app.signs.set(signItems(app));
   app.bubbles.set(bubbleItems(app));
   app.attention.selected = sel && (sel.t === 'a' || sel.t === 'dec' || sel.t === 'site') ? sel.id : null;
   app.attention.set(attentionItems(app));
+}
+
+/** Areas the current stop of the walk is about (they keep their colour; the rest of the ground is calmed). */
+function subjectAreas(app: App): string[] | null {
+  const s = app.sel, w = app.world!;
+  if (!s) return null;
+  if (s.t === 'a') return [s.id];
+  if (s.t === 'fl') { const f = w.flows.find((x) => x.id === s.id); return [f?.fromAreaId, f?.toAreaId].filter((x): x is string => !!x); }
+  if (s.t === 'dec') { const d = app.insights.decisions.get(s.id); return d ? [...d.areaIds, ...d.buildingIds.map((b) => app.idx!.areaOf(b) ?? '')].filter(Boolean) : null; }
+  if (s.t === 'site') { const st = app.insights.sites.get(s.id); return st ? [...st.areaIds] : null; }
+  if (s.t === 'b') { const a = app.idx!.areaOf(s.id); return a ? [a] : null; }
+  return null;
+}
+
+/**
+ * Map signs: the owner's rules on flows (a seal at the middle of an allowed flagged flow, a barrier across a forbidden
+ * one that still exists) and the chronicle's marks (repeat work, trouble). Observations of the agent's work stand on
+ * their buildings as violet bubbles.
+ */
+export function signItems(app: App): Sign[] {
+  const idx = app.idx!, world = app.world!, out: Sign[] = [];
+  const turn = app.turnCtl.turn;
+  if ((app.layers.flows || app.tour.stop?.kind === 'flow') && !turn) {
+    for (const f of world.flows) {
+      const st = app.plan.state(f.id);
+      if (st !== 'forbidden' && !(st === 'allowed' && f.flags.length)) continue;
+      const m = midpoint(f.points);
+      if (!m) continue;
+      const rule = app.plan.rule(f);
+      const name = `${idx.area(f.fromAreaId)?.name ?? '?'} → ${idx.area(f.toAreaId)?.name ?? '?'}`;
+      out.push(st === 'forbidden'
+        ? { id: 'fr:' + f.id, x: m.x, y: TILE_H + 0.4, z: m.z, kind: 'barrier', icon: 'barrier', along: [m.dx, m.dz],
+          title: `Zakazany przepływ ${name}${rule?.note ? ': ' + rule.note : ''} · wciąż ${f.imports} importów`, onPick: () => app.select({ t: 'fl', id: f.id }) }
+        : { id: 'fr:' + f.id, x: m.x, y: TILE_H + 0.4, z: m.z, kind: 'seal', icon: 'seal',
+          title: `Dopuszczony przepływ ${name}${rule?.note ? ': ' + rule.note : ''}`, onPick: () => app.select({ t: 'fl', id: f.id }) });
+    }
+  }
+  const week = app.chronicle.view();
+  if (week) {
+    for (const [areaId, o] of week.outcome) {
+      const a = idx.area(areaId);
+      if (!a) continue;
+      const rep = week.repeat.has(areaId);
+      if (o !== 'trouble' && !rep) continue;
+      out.push({ id: 'ch:' + areaId, x: a.rect.x + a.rect.w / 2, y: TILE_H + 2, z: a.rect.z + a.rect.d / 2, kind: rep ? 'repeat' + (o === 'trouble' ? ' trouble' : '') : 'trouble',
+        icon: rep ? 'repeat' : 'cross', text: rep ? 'znowu' : undefined,
+        title: `${a.name}: ${o === 'trouble' ? 'kłopoty w tym tygodniu' : o === 'rework' ? 'poprawki' : 'czysto'}${rep ? ' · budowane też tydzień wcześniej' : ''}`, onPick: () => app.select({ t: 'a', id: areaId }) });
+    }
+  }
+  return out;
 }
 
 function shapeFocus(s: Shape, ring: (id: string, c: number) => void, bi: (id: string) => number | undefined): Set<number> {
@@ -288,7 +359,10 @@ export function bubbleItems(app: App): BubbleData[] {
       if (!selEstate) return false;
       return s.buildingIds.some((b) => idx.tree.contains(selEstate, idx.areaOf(b))) || s.areaIds.some((x) => idx.tree.contains(selEstate, x));
     };
+    // on the walk only the stop's own smells stand: the walk is about one subject, not every flaw close by
+    const walking = app.tour.walking;
     for (const s of world.smells) {
+      if (walking && !related(s)) continue;
       const onArea = !s.buildingIds.length && s.areaIds.length > 0;
       const a = s.buildingIds[0] ? at(s.buildingIds[0]) : onArea ? atArea(s.areaIds[0]) : null;
       if (!a) continue;
@@ -312,15 +386,17 @@ export function bubbleItems(app: App): BubbleData[] {
     }
     if (!a) continue;
     const d = turn.decisions[e.id];
-    if (d === 'fix' && (turn.phase === 'result' || turn.phase === 'accepted')) continue;
-    if (turn.phase === 'accepted' && !d) continue;
+    const agent = e.source === 'agent';
+    if (!agent && d === 'fix' && (turn.phase === 'result' || turn.phase === 'accepted')) continue;
+    if (!agent && turn.phase === 'accepted' && !d) continue;
     const gate = e.buildingId ? idx.gateForLine(e.buildingId, e.line) : undefined;
     const pos = gate ? { x: gate.x, y: WALL_H + 7, z: gate.z } : a;
     out.push({
       id: 'ev:' + e.id, anchorKey: gate ? 'g:' + gate.id : 'b:' + (e.buildingId ?? 'e:' + e.id), ...a, ...pos,
-      severity: e.severity, ref: { type: 'event', id: e.id }, kind: e.kind, title: e.title,
-      state: d ?? (e.verdict === 'refuted' ? 'refuted' : 'open'), compact: turn.phase === 'accepted',
-      quiet: !!d || e.verdict === 'refuted',
+      severity: e.severity, ref: { type: 'event', id: e.id }, kind: agent ? 'agent' : e.kind, title: e.title,
+      // observations of the agent's work: a quiet violet marker, never an open finding
+      state: agent ? 'agent' : d ?? (e.verdict === 'refuted' ? 'refuted' : 'open'), compact: turn.phase === 'accepted',
+      quiet: agent || !!d || e.verdict === 'refuted',
     });
   }
   return out;

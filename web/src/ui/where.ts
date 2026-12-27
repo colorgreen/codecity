@@ -7,7 +7,10 @@ import type { Sel } from '../app/state';
 import type { AttentionLevel, Insights } from '../types';
 import { h, plural } from './dom';
 import { icon } from './icons';
-import { ageLabel, dec1, LEVEL_LABEL, SITE_STATUS } from '../logic/insights';
+import { ageLabel, dec1, LEVEL_LABEL, panelCaps, SITE_STATUS } from '../logic/insights';
+import { planSummary } from '../logic/plan';
+import { FLAG_LABEL, flowTone } from '../logic/flows';
+import { flowTitle } from './cards/flow';
 import { INSIGHT_LENSES, LEVEL_COLORS, MARKER_COLORS, RAMPS, ramp, toCss } from '../logic/lens';
 
 const KEY = 'codecity:where:collapsed';
@@ -23,8 +26,9 @@ export function levelBadge(level: AttentionLevel, rank: number | null): HTMLElem
   return h('span', { class: 'lvl-badge lvl-' + level, 'aria-hidden': 'true', html: svg });
 }
 
+/** Money as the owner reads it: "935 USD", "12 USD", "4,86 USD". */
 export function usdShort(v: number): string {
-  return '$' + (v >= 100 ? Math.round(v).toString() : v.toFixed(v >= 10 ? 0 : 2).replace('.', ','));
+  return (v >= 10 ? Math.round(v).toString() : v.toFixed(2).replace('.', ',')) + ' USD';
 }
 
 export class WherePanel {
@@ -33,6 +37,7 @@ export class WherePanel {
   private body: HTMLElement;
   private foot: HTMLElement;
   private loose: HTMLElement;
+  private tourBtn: HTMLButtonElement;
   collapsed: boolean;
   private sig = '';
   /** sections showing every row instead of the first few */
@@ -43,9 +48,10 @@ export class WherePanel {
     try { c = localStorage.getItem(KEY) === '1'; } catch { /* private mode */ }
     this.collapsed = c;
     this.head = h('button', { class: 'wh-head', type: 'button', 'aria-controls': 'where-body', onclick: () => this.toggle() });
+    this.tourBtn = h('button', { class: 'btn primary wh-tour', type: 'button', onclick: () => this.app.tour.toggle() });
     this.body = h('div', { class: 'wh-body', id: 'where-body' });
     this.foot = h('div', { class: 'wh-foot-bar' });
-    this.el = h('aside', { class: 'where', hidden: true, 'aria-label': 'Gdzie patrzeć' }, this.head, this.body, this.foot);
+    this.el = h('aside', { class: 'where', hidden: true, 'aria-label': 'Gdzie patrzeć' }, this.head, h('div', { class: 'wh-tour-row' }, this.tourBtn), this.body, this.foot);
     this.loose = h('div', { class: 'wh-loose', hidden: true, 'aria-label': 'Decyzje bez miejsca na mapie' });
     root.append(this.el, this.loose);
   }
@@ -63,7 +69,14 @@ export class WherePanel {
     document.body.classList.toggle('has-where', show);
     if (!show || !ins) { this.loose.hidden = true; return; }
     const sel = app.sel ? `${app.sel.t}:${app.sel.id}` : '';
-    const sig = `${ins.generatedAt}|${ins.sha}|${app.lens}|${this.collapsed}|${sel}|${app.key}|${!!app.turnCtl.turn}`;
+    const n = ins.tour.length;
+    this.tourBtn.replaceChildren(h('span', { class: 'ico-wrap', html: icon('walk') }),
+      app.tour.m.paused ? 'Wróć do obchodu' : n ? `Obchód · ${n} ${plural(n, 'przystanek', 'przystanki', 'przystanków')}` : 'Obchód · dziś spokojnie',
+      h('kbd', null, 'O'));
+    this.tourBtn.classList.toggle('quiet', !n && !app.tour.m.paused);
+    this.tourBtn.title = n ? 'Przejdź po miejscach, które dziś potrzebują Twojego oka (O)' : 'Nic dziś nie wymaga obchodu (O)';
+    const plan = app.plan.data;
+    const sig = `${ins.generatedAt}|${ins.sha}|${app.lens}|${this.collapsed}|${sel}|${app.key}|${!!app.turnCtl.turn}|${plan ? plan.rules.map((r) => r.id + r.verdict).join(',') + plan.undecided.length : '-'}|${window.innerHeight < 820}`;
     if (!force && sig === this.sig) return;
     this.sig = sig;
     this.el.classList.toggle('collapsed', this.collapsed);
@@ -76,7 +89,11 @@ export class WherePanel {
     this.head.title = this.collapsed ? 'Rozwiń listę (G)' : 'Zwiń listę (G)';
     this.body.hidden = this.collapsed;
     this.foot.hidden = this.collapsed;
-    if (!this.collapsed) { this.body.replaceChildren(...this.content(ins)); this.foot.replaceChildren(this.lensBox(ins)); }
+    if (!this.collapsed) {
+      this.body.replaceChildren(...this.content(ins, false)); this.foot.replaceChildren(this.lensBox(ins));
+      // Tall enough by the rule of thumb but the content still does not fit: fall back to compact rows.
+      if (!this.el.classList.contains('compact') && this.body.scrollHeight > this.body.clientHeight + 2) this.body.replaceChildren(...this.content(ins, true));
+    }
     this.renderLoose(ins);
   }
 
@@ -102,8 +119,6 @@ export class WherePanel {
 
   /** The first `n` rows, and a quiet "show all" button when there are more. */
   private capped(key: string, rows: HTMLElement[], n: number, list: 'ul' | 'ol' = 'ul'): Node[] {
-    // a short window shows fewer rows per section so all three section heads stay in view
-    if (window.innerHeight < 820) n = Math.max(1, Math.ceil(n / 2));
     const all = this.open.has(key) || rows.length <= n;
     const more = all ? null : h('button', { class: 'link wh-more', type: 'button', onclick: () => { this.open.add(key); this.render(true); } },
       `Pokaż wszystkie (${rows.length})`);
@@ -112,8 +127,10 @@ export class WherePanel {
     return out;
   }
 
-  private content(ins: Insights): Node[] {
+  private content(ins: Insights, squeeze: boolean): Node[] {
     const app = this.app, idx = app.idx!;
+    const caps = squeeze ? panelCaps(0) : panelCaps(window.innerHeight);
+    this.el.classList.toggle('compact', caps.compact);
     const t = ins.totals;
     const totals = ins.hasFriday
       ? h('p', { class: 'wh-totals' },
@@ -125,9 +142,9 @@ export class WherePanel {
     const decSec = h('section', { class: 'wh-sec' }, h('h3', null, 'Czeka na Ciebie', decs.length ? h('span', { class: 'wh-n' }, String(decs.length)) : null),
       ...(decs.length ? this.capped('dec', decs.map((d) => this.row({ t: 'dec', id: d.id }, 'dec',
         h('span', { class: 'wh-ico dec', html: icon('ask') }),
-        h('span', { class: 'wh-main' }, h('span', { class: 'wh-name clamp2' }, d.question || d.summary || d.kind),
+        h('span', { class: 'wh-main' }, h('span', { class: 'wh-name' + (caps.compact ? '' : ' clamp2'), title: d.question }, d.question || d.summary || d.kind),
           h('span', { class: 'wh-meta' }, [d.prNumber !== null ? `PR #${d.prNumber}` : (d.areaIds.length || d.buildingIds.length || d.cityIds.length ? '' : 'bez miejsca na mapie'), d.kind].filter(Boolean).join(' · '))),
-        h('span', { class: 'wh-side' }, h('span', { class: 'wh-age', title: 'czeka od' }, ageLabel(d.ageHours))))), 2)
+        h('span', { class: 'wh-side' }, h('span', { class: 'wh-age', title: 'czeka od' }, ageLabel(d.ageHours))))), caps.dec)
         : [h('p', { class: 'wh-empty' }, 'Nic nie czeka. Agenci nie mają do Ciebie pytań.')]));
     const ranked = ins.ranking.map((id) => app.insights.byArea.get(id)).filter((a): a is NonNullable<typeof a> => !!a);
     const watch = ins.areas.filter((a) => a.level === 'watch').length;
@@ -139,10 +156,10 @@ export class WherePanel {
           levelBadge(a.level, i + 1),
           h('span', { class: 'wh-main' },
             h('span', { class: 'wh-name' }, ar?.name ?? a.areaId, h('span', { class: 'wh-path' }, ' ' + (ar?.path ?? ''))),
-            a.reasons[0] ? h('span', { class: 'wh-meta', title: a.reasons.join(' ') }, a.reasons[0]) : null),
+            a.reasons[0] && !caps.compact ? h('span', { class: 'wh-meta', title: a.reasons.join(' ') }, a.reasons[0]) : null),
           h('span', { class: 'wh-side' }, h('span', { class: 'wh-score', title: 'wynik 0–100' }, String(a.score)),
             null));
-      }), 5, 'ol') : [h('p', { class: 'wh-empty' }, 'Żadne osiedle nie wymaga teraz uwagi.')]),
+      }), caps.rank, 'ol') : [h('p', { class: 'wh-empty' }, 'Żadne osiedle nie wymaga teraz uwagi.')]),
       watch ? h('p', { class: 'wh-foot' }, `${watch} ${plural(watch, 'osiedle', 'osiedla', 'osiedli')} do obserwacji: mała kropka na mapie.`) : null);
     const siteSec = h('section', { class: 'wh-sec' }, h('h3', null, 'Place budowy', ins.sites.length ? h('span', { class: 'wh-n' }, String(ins.sites.length)) : null),
       ...(ins.sites.length ? this.capped('site', ins.sites.map((st) => {
@@ -150,9 +167,33 @@ export class WherePanel {
         return this.row({ t: 'site', id: st.prId }, 'site st-' + st.status,
           h('span', { class: 'wh-ico site', style: `--st:${info.color}`, html: icon(info.icon) }),
           h('span', { class: 'wh-main' }, h('span', { class: 'wh-name' }, st.number !== null ? h('span', { class: 'pr-num' }, `#${st.number} `) : null, st.title),
-            h('span', { class: 'wh-meta' }, info.label + (st.draft ? ' · szkic' : ''))));
-      }), 4) : [h('p', { class: 'wh-empty' }, 'Żaden PR nie jest teraz otwarty.')]));
-    return [totals, decSec, rankSec, siteSec];
+            caps.compact ? null : h('span', { class: 'wh-meta' }, info.label + (st.draft ? ' · szkic' : ''))),
+          caps.compact ? h('span', { class: 'wh-side' }, h('span', { class: 'wh-age' }, info.label)) : null);
+      }), caps.site) : [h('p', { class: 'wh-empty' }, 'Żaden PR nie jest teraz otwarty.')]));
+    return [totals, decSec, rankSec, siteSec, this.planSection(caps.plan)].filter((x): x is HTMLElement => !!x);
+  }
+
+  /** The land-use plan: what the owner allowed, forbade (and still stands), and the flagged flows still to decide. */
+  private planSection(cap: number): HTMLElement | null {
+    const app = this.app, plan = app.plan.data;
+    if (!plan || !app.world) return null;
+    const sum = planSummary(app.world.flows, plan);
+    const rows = sum.undecided.map((f) => {
+      const tone = flowTone(f.flags);
+      return this.row({ t: 'fl', id: f.id }, 'flow',
+        h('span', { class: 'wh-ico flow t-' + tone, html: icon('flow') }),
+        h('span', { class: 'wh-main' }, h('span', { class: 'wh-name', title: flowTitle(app, f) }, flowTitle(app, f)),
+          h('span', { class: 'wh-meta' }, f.flags.map((x) => FLAG_LABEL[x]).join(', '))),
+        h('span', { class: 'wh-side' }, h('span', { class: 'wh-score', title: 'importy' }, String(f.imports))));
+    });
+    return h('section', { class: 'wh-sec' },
+      h('h3', null, 'Plan', sum.undecided.length ? h('span', { class: 'wh-n' }, String(sum.undecided.length)) : null,
+        h('span', { class: 'wh-keys', title: 'Macierz zależności (M)' }, h('button', { class: 'link', type: 'button', onclick: () => app.matrix.toggle() }, 'macierz'), h('kbd', null, 'M'))),
+      h('p', { class: 'wh-plan' },
+        h('span', { class: 'pl-allow', title: 'przepływy, które dopuściłeś' }, h('span', { class: 'ico-wrap', html: icon('seal') }), `dopuszczone ${sum.allowed}`),
+        h('span', { class: 'pl-forbid' + (sum.forbiddenLive ? ' live' : ''), title: 'zakazane przez Ciebie, a wciąż istnieją' }, h('span', { class: 'ico-wrap', html: icon('barrier') }), `zakazane i wciąż są ${sum.forbiddenLive}`),
+        h('span', { class: 'pl-open', title: 'podejrzane przepływy bez Twojej decyzji' }, `do decyzji ${sum.undecided.length}`)),
+      ...(rows.length ? this.capped('plan', rows, cap) : [h('p', { class: 'wh-empty' }, 'Każdy podejrzany przepływ ma już Twoją decyzję.')]));
   }
 
   /** The owner's lenses as two buttons, with the key of the active one. */

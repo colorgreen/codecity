@@ -8,15 +8,18 @@ import { modelScale, modelTop } from '../logic/kinds';
 function freeRect(app: App, W: number, H: number): { x0: number; y0: number; x1: number; y1: number } {
   const narrow = W <= 760;
   const turn = app.turnCtl.turn;
-  const fullPanel = app.sel !== null || (!!turn && !app.turnCtl.panelDismissed && !narrow);
+  const touring = app.tour.walking;
+  const fullPanel = touring ? app.tour.panelWanted : app.sel !== null || (!!turn && !app.turnCtl.panelDismissed && !narrow);
   const bottomOf = (sel: string) => { const el = document.querySelector<HTMLElement>(sel); return el && !el.hidden ? el.getBoundingClientRect().bottom : 0; };
   let y0 = Math.max(bottomOf('.topbar'), 60) + 8, y1 = H - 10, x1 = W;
-  // the selection bar shows for every selection; its height is known once it has been laid out
-  const bar = document.querySelector<HTMLElement>('.selbar');
-  const barH = app.sel ? Math.max(bar && !bar.hidden ? bar.offsetHeight : 0, narrow ? 120 : 96) : 0;
-  // the owner's "Gdzie patrzeć" panel covers the left edge on wide screens
+  // the selection bar shows for every selection (the walk's card and the chronicle take its place); its height is
+  // known once it has been laid out
+  const bar = document.querySelector<HTMLElement>(touring ? '.tour-card' : app.chronicle.open ? '.chronicle' : '.selbar');
+  const barH = touring || app.chronicle.open ? (bar && !bar.hidden ? bar.offsetHeight + 8 : 0) : app.sel ? Math.max(bar && !bar.hidden ? bar.offsetHeight : 0, narrow ? 120 : 96) : 0;
+  // the owner's "Gdzie patrzeć" panel covers the left edge on wide screens (hidden during the walk)
   const where = document.querySelector<HTMLElement>('.where');
-  const x0 = !narrow && where && !where.hidden ? where.getBoundingClientRect().right + 8 : 0;
+  const wr = where && !where.hidden ? where.getBoundingClientRect() : null;
+  const x0 = !narrow && wr && wr.width > 0 ? wr.right + 8 : 0;
   if (narrow) {
     if (turn) y0 = Math.max(y0, bottomOf('.turnbar') + 8 || y0 + 110);
     y1 = app.sel ? H - 64 - barH - 8 : fullPanel ? H * 0.48 : H - 72;

@@ -22,7 +22,7 @@ export class Legend {
   private lastLens = '';
 
   constructor(private app: App) {
-    this.button = h('button', { class: 'btn view legend-btn', type: 'button', 'aria-expanded': 'false', title: 'Legenda i skróty (?)', onclick: () => this.toggle() }, 'Legenda');
+    this.button = h('button', { class: 'btn view legend-btn', type: 'button', 'aria-expanded': 'false', title: 'Legenda i skróty (L)', onclick: () => this.toggle() }, 'Legenda');
     this.body = h('div', { class: 'lg-body' });
     this.el = h('div', { class: 'legend', hidden: true, role: 'dialog', 'aria-label': 'Legenda' }, this.body);
   }
@@ -94,7 +94,10 @@ export class Legend {
       h('ul', { class: 'lg-list' },
         sw(FLOW_COL.clean, 'czysty przepływ', 'band'),
         sw(FLOW_COL.warn, 'podejrzany: importy w obie strony albo w górę warstw', 'band'),
-        sw(FLOW_COL.bad, 'zła architektura: cykl osiedli albo import między miastami z pominięciem API', 'band')),
+        sw(FLOW_COL.bad, 'zła architektura: cykl osiedli albo import między miastami z pominięciem API', 'band'),
+        h('li', null, h('span', { class: 'sign sg-seal static' }, h('span', { class: 'sg-ico', html: icon('seal') })), 'pieczęć: kierunek dopuszczony przez Ciebie (pasmo spokojne)'),
+        h('li', null, h('span', { class: 'sign sg-barrier static' }, h('span', { class: 'sg-ico', html: icon('barrier') })), 'szlaban: kierunek zakazany, który wciąż istnieje')),
+      h('p', { class: 'muted' }, 'Z daleka czyste przepływy są cienkie i półprzezroczyste, najmniejsze znikają; podejrzane i zakazane zostają w pełnej sile. Przybliż albo zaznacz osiedle, żeby zobaczyć wszystkie.'),
       h('h3', null, 'Ładunki i ulice'),
       h('ul', { class: 'lg-list' },
         sw('#d9b45a', 'spichlerz na wozie: encja'), sw('#8fa85e', 'skrzynie na wozie: schemat (DTO)'), sw('#7a2e45', 'biblioteczka na wozie: typ'),
@@ -112,6 +115,8 @@ export class Legend {
         h('li', null, 'Podwójne kliknięcie budynku: wejście do środka (prefabrykat); kierunki kamery: przycisk „Sterowanie”'),
         h('li', null, 'Dotyk: jeden palec obrót, dwa palce przesuwanie i szczypanie'),
         h('li', null, h('kbd', null, '1'), '…', h('kbd', null, '9'), ' osiedla z rankingu, ', h('kbd', null, 'G'), ' lista „Gdzie patrzeć”'),
+        h('li', null, h('kbd', null, 'O'), ' obchód (', h('kbd', null, '→'), '/', h('kbd', null, 'Spacja'), ' dalej, ', h('kbd', null, '←'), ' wstecz, ', h('kbd', null, 'U'), ' przydatne, ', h('kbd', null, 'N'), ' szum), ',
+          h('kbd', null, 'M'), ' macierz, ', h('kbd', null, 'K'), ' kronika, ', h('kbd', null, '?'), ' pomoc, ', h('kbd', null, 'L'), ' legenda'),
         h('li', null, 'Tura: ', h('kbd', null, 'N'), '/', h('kbd', null, 'P'), ' następny/poprzedni, ', h('kbd', null, '1'), ' ekipa, ', h('kbd', null, '2'), ' remont, ', h('kbd', null, '3'), ' przyjmij, ', h('kbd', null, '0'), ' cofnij, ', h('kbd', null, 'Spacja'), ' auto')));
   }
 }

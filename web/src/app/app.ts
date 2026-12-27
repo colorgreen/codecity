@@ -29,6 +29,12 @@ import { AttentionOverlay, type Marker } from '../ui/attention';
 import { WherePanel } from '../ui/where';
 import { isInsightLens } from '../logic/lens';
 import { openRefactorDialog } from '../ui/refactorDialog';
+import { PlanController } from './plan';
+import { TourController } from './tour';
+import { ChronicleBar } from '../ui/chronicle';
+import { MatrixPanel } from '../ui/matrix';
+import { HelpOverlay } from '../ui/help';
+import { SignOverlay } from '../ui/signs';
 
 export class App {
   stage: Stage;
@@ -48,6 +54,12 @@ export class App {
   /** the owner picked a lens himself: insights arriving do not switch it to "Krytyczność" any more */
   lensChosen = false;
   insights: InsightsController;
+  plan: PlanController;
+  tour: TourController;
+  chronicle: ChronicleBar;
+  matrix: MatrixPanel;
+  help: HelpOverlay;
+  signs: SignOverlay;
   attention: AttentionOverlay;
   where: WherePanel;
   sel: Sel | null = null;
@@ -78,7 +90,9 @@ export class App {
     this.stage = new Stage(sceneHost, () => this.reduced);
     this.labels = new LabelOverlay(sceneHost, this.stage);
     this.bubbles = new BubbleOverlay(sceneHost, this.stage, () => this.idx);
+    this.signs = new SignOverlay(sceneHost, this.stage);
     this.attention = new AttentionOverlay(sceneHost, this.stage);
+    this.plan = new PlanController(this);
     this.insights = new InsightsController(this);
     this.panel = new Panel(root);
     this.hud = new Hud(root, this);
@@ -87,6 +101,11 @@ export class App {
     this.selbar = new SelBar(root, this);
     this.prefab = new PrefabController(root, this);
     this.where = new WherePanel(root, this);
+    this.tour = new TourController(root, this);
+    this.chronicle = new ChronicleBar(root, this);
+    this.matrix = new MatrixPanel(root, this);
+    this.help = new HelpOverlay(root, this);
+    root.querySelector('.corner-row')?.append(this.help.button);
     this.attention.onPick = (m) => this.select(m.sel);
     this.attention.onMore = (ms) => this.flyToMarkers(ms);
     this.attention.onHover = (m) => this.hoverMarker(m ? m.sel : null);
@@ -97,6 +116,7 @@ export class App {
     this.stage.onView.push(() => {
       this.bubbles.update();
       this.attention.update();
+      this.signs.update();
       this.labels.update([...this.bubbles.rects, ...this.attention.rects]);
       this.hud.updateCompass();
     });
@@ -105,7 +125,14 @@ export class App {
       click: (x, y) => this.clickAt(x, y, false),
       dblclick: (x, y) => this.clickAt(x, y, true),
       home: () => this.preset('land'),
-      escape: () => { if (closePopovers()) return; if (this.prefab.open) { this.prefab.exit(); return; } if (this.sel) this.deselect(); else this.closePanel(); },
+      escape: () => {
+        if (closePopovers()) return;
+        if (this.prefab.open) { this.prefab.exit(); return; }
+        if (this.sel) { this.deselect(); return; }
+        if (this.matrix.open && !this.matrix.min) { this.matrix.close(); return; }
+        if (this.chronicle.open) { this.chronicle.close(); return; }
+        this.closePanel();
+      },
       manual: () => { if (this.follow !== null) { this.follow = null; this.hud.render(); } },
       wake: () => this.stage.wake(),
       hover: (x, y) => this.hoverAt(x, y),
@@ -128,6 +155,9 @@ export class App {
 
   async loadProject(key: string, sel: Sel | null = null, pr: string | null = null, inside: string | null = null): Promise<void> {
     if (this.prefab.open) this.prefab.exit();
+    this.tour.leave();
+    this.chronicle.reset();
+    this.matrix.close();
     this.hud.setLoading('Wczytuję mapę…');
     this.key = key;
     this.turnCtl.clear();
@@ -148,9 +178,15 @@ export class App {
     this.hud.render();
     if (pr) await this.turnCtl.open(pr, true).catch((e) => toast(String(e.message ?? e), 'error'));
     if (sel) this.select(sel, true);
+    // a deep link to a decision or a site has no place until the insights arrive: fly then
+    this.pendingFly = sel && (sel.t === 'dec' || sel.t === 'site') ? sel : null;
     this.sync();
     if (inside && this.idx.building(inside)) void this.prefab.enter(inside, true);
+    this.help.firstRun();
   }
+  private pendingFly: Sel | null = null;
+
+  closeChronicle(): void { this.chronicle.close(); }
 
   rebuildScene(): void {
     if (!this.world) return;
@@ -169,6 +205,9 @@ export class App {
     this.labels.update([...this.bubbles.rects, ...this.attention.rects]);
     showCard(this);
     this.where.render();
+    this.tour.render();
+    this.chronicle.render();
+    this.matrix.render();
     this.hud.render();
     this.turnbar.render();
     this.selbar.render();
@@ -350,8 +389,14 @@ export class App {
     if (has && !this.lensChosen && this.lens === 'kind') this.lens = 'critical';
     if (!has && isInsightLens(this.lens)) this.lens = 'kind';
     // a selected decision or site that is gone (answered, merged) closes its card
-    if (this.sel && (this.sel.t === 'dec' || this.sel.t === 'site') && !this.exists(this.sel)) this.sel = null;
+    if (this.sel && (this.sel.t === 'dec' || this.sel.t === 'site') && !this.exists(this.sel) && !this.tour.active) this.sel = null;
+    this.tour.onInsights();
     this.sync();
+    const pending = this.pendingFly;
+    if (pending && has) {
+      this.pendingFly = null;
+      if (this.sel?.t === pending.t && this.sel.id === pending.id && this.exists(pending)) { flyToSel(this, pending); return; }
+    }
     // the panel appeared on the left: frame the land again into the free part of the screen
     if (first && !this.sel && !this.turnCtl.turn) this.stage.rig.flyTo(homeView(this), true);
   }
@@ -386,7 +431,7 @@ export class App {
   /** Jump to the n-th ranked estate (keys 1..9 and the panel). */
   jumpToRank(areaId: string): void { this.select({ t: 'a', id: areaId }); }
 
-  orderRefactor(areaId: string): void { void openRefactorDialog(this, areaId); }
+  orderRefactor(areaId: string): void { void openRefactorDialog(this, areaId, () => this.tour.noteDraft(areaId)); }
 
   preset(id: keyof typeof PRESETS): void {
     this.follow = null;

@@ -1,7 +1,7 @@
 // Make whatever a server sends conform to the current contract, in place. A server that is mid-change may omit the
 // new optional parts (areas, shapes, cargo, shared, props...) or still send the old ones (districts, entities,
 // schemas, data-only building kinds): nothing missing may crash the client.
-import type { Area, Building, BuildingDetail, Change, Flow, FlowFlag, NetNode, Network, Rect, Road, Segment, SegmentLevel, Shape, ShapeField, Smell, Street, Turn, TurnEvent, World } from '../types';
+import type { AgentSummary, Outcome, PrSummary, Area, Building, BuildingDetail, Change, Flow, FlowFlag, NetNode, Network, Rect, Road, Segment, SegmentLevel, Shape, ShapeField, Smell, Street, Turn, TurnEvent, World } from '../types';
 import { normalizeBuilding } from '../logic/kinds';
 
 type Loose = Record<string, unknown>;
@@ -49,6 +49,7 @@ export function normalizeFlow(f: Loose, i: number): Flow {
     flags: arr<string>(f.flags).filter((x): x is FlowFlag => FLAGS.includes(x as FlowFlag)),
     reverse: f.reverse && typeof f.reverse === 'object' && strOrNull((f.reverse as Loose).flowId)
       ? { flowId: str((f.reverse as Loose).flowId), imports: num((f.reverse as Loose).imports) } : null,
+    wiring: Math.max(0, num(f.wiring)),
   };
 }
 
@@ -189,5 +190,25 @@ export function normalizeTurn(t: Turn): Turn {
   for (const s of t.steps) s.changes = arr<Change>(s.changes).map((c) => ({ ...c, shapeIds: arr(c.shapeIds) }));
   t.events = arr<TurnEvent>(t.events).map((e) => ({ ...e, shapeIds: arr(e.shapeIds) }));
   t.decisions = t.decisions ?? {};
+  t.agent = normalizeAgent((t as unknown as Loose).agent);
+  if (t.pr) t.pr = normalizePr(t.pr as unknown as Loose) as Turn['pr'];
   return t;
+}
+
+const OUTCOMES: Outcome[] = ['clean', 'rework', 'trouble'];
+export const outcomeOf = (v: unknown): Outcome | null => (OUTCOMES.includes(v as Outcome) ? (v as Outcome) : null);
+const numOrNull = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+
+export function normalizeAgent(v: unknown): AgentSummary | null {
+  if (!v || typeof v !== 'object') return null;
+  const a = v as Loose;
+  return {
+    outcome: outcomeOf(a.outcome) ?? 'clean', costUsd: num(a.costUsd), fixups: num(a.fixups), failedWork: num(a.failedWork),
+    givenBack: num(a.givenBack), estates: num(a.estates), medianEstates: num(a.medianEstates), observations: num(a.observations),
+  };
+}
+
+/** PR summaries: the agent fields are optional (older servers, scenarios). */
+export function normalizePr(p: Loose): PrSummary {
+  return { ...(p as unknown as PrSummary), outcome: outcomeOf(p.outcome), costUsd: numOrNull(p.costUsd), fixups: numOrNull(p.fixups), observations: num(p.observations) };
 }
