@@ -73,3 +73,38 @@ export function changeBox(turn: Turn, building: (id: string) => Pick<Building, '
   }
   return x0 <= x1 ? [x0, z0, x1, z1] : null;
 }
+
+/** The changes of one estate, for the far view: one badge with the counts in the four colours instead of many markers. */
+export interface ChangeCluster {
+  areaId: string;
+  /** paths of the marks it stands for */
+  paths: string[];
+  counts: Record<ShownStatus, number>;
+  /** where the badge stands: the middle of the changed buildings and sites */
+  x: number; z: number;
+  /** where each of its markers stands (their distance on screen decides whether they would merge) */
+  points: [number, number][];
+  /** the estate's rectangle (its size on screen decides between the badge and the markers) */
+  rect: { x: number; z: number; w: number; d: number };
+}
+
+/**
+ * Group the marks of a turn by estate (the area at depth 0 or 1 holding the building or site). `areaOf` gives a
+ * mark's area, `estate` the estate of an area. Estates with a single change get no cluster (its marker stays).
+ */
+export function changeClusters(marks: ChangeMark[], where: (m: ChangeMark) => { areaId: string; x: number; z: number } | null,
+  estate: (areaId: string) => { id: string; rect: ChangeCluster['rect'] } | null): ChangeCluster[] {
+  const by = new Map<string, ChangeCluster & { sx: number; sz: number }>();
+  for (const m of marks) {
+    const p = where(m);
+    const e = p ? estate(p.areaId) : null;
+    if (!p || !e) continue;
+    let c = by.get(e.id);
+    if (!c) { c = { areaId: e.id, paths: [], counts: { modified: 0, added: 0, deleted: 0, renamed: 0 }, x: 0, z: 0, points: [], sx: 0, sz: 0, rect: e.rect }; by.set(e.id, c); }
+    c.paths.push(m.path);
+    c.points.push([p.x, p.z]);
+    c.counts[m.status]++;
+    c.sx += p.x; c.sz += p.z;
+  }
+  return [...by.values()].filter((c) => c.paths.length >= 2).map(({ sx, sz, ...c }) => ({ ...c, x: sx / c.paths.length, z: sz / c.paths.length }));
+}

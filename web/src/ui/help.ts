@@ -4,11 +4,12 @@
 import type { App } from '../app/app';
 import { h } from './dom';
 import { icon } from './icons';
+import { RUCH_NOTE } from '../logic/mode';
 
 const SEEN = 'codecity:help-seen';
 
 const LINES: [string, string][] = [
-  ['Plan i Ruch', 'to dwie mapy tych samych dróg (przełącznik na górze, klawisz T): plan pokazuje, kto od kogo zależy, ruch pokazuje, którędy jadą dane.'],
+  ['Plan i Ruch', 'to dwie mapy tych samych dróg (przełącznik na górze, klawisz T): plan pokazuje, kto od kogo zależy, ruch pokazuje, którędy jadą dane. ' + RUCH_NOTE],
   ['Wyspa to komponent,', 'osiedle to katalog, budynek to plik: kształt mówi o roli pliku, wielkość o rozmiarze. Rzeka dzieli front od backendu, most to API.'],
   ['Znak nad osiedlem', 'to jego stan: czerwony ośmiokąt krytyczne, pomarańczowy trójkąt złe. Złoty „?” to decyzja, która czeka na Ciebie.'],
   ['Kliknij cokolwiek:', 'karta mówi, co to jest, czy coś jest nie tak i co możesz zrobić. Szczegóły czekają pod „Więcej”.'],

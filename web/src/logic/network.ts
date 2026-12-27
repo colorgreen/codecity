@@ -140,6 +140,27 @@ export function roadTris(segments: Segment[], idx: Pick<NetIndex, 'pts' | 'nodes
   return out;
 }
 
+/** Steps of the far-view road scale (so geometry is rebuilt only when a step is crossed). */
+export const ROAD_SCALES = [1, 1.25, 1.6, 2, 2.5, 3] as const;
+/**
+ * From far away roads are drawn wider, as on a map, so the network (and the bands, which never get wider than the road
+ * under them) stays readable: the widest avenue keeps about 10 px while it can, at most three times its width. Avenues
+ * run in the 14 m of green between estates, so even then they stay off the buildings; lanes are faded out at that zoom.
+ */
+export function roadScale(ppm: number): number {
+  const want = 10 / (Math.max(0.05, ppm) * LEVEL_W.avenue[1]);
+  return ROAD_SCALES.find((x) => x >= want * 0.95) ?? ROAD_SCALES[ROAD_SCALES.length - 1];
+}
+
+/**
+ * Width of a road as drawn at a road scale: bridges are their own deck (`deck` from the terrain), every other level
+ * its width by load times the scale.
+ */
+export function drawnWidth(s: Pick<Segment, 'level' | 'routes' | 'imports'>, scale: number, deck?: number): number {
+  if (s.level === 'bridge') return deck ?? segmentWidth('bridge', segLoad(s));
+  return segmentWidth(s.level, segLoad(s)) * scale;
+}
+
 /** Pixels per metre at the camera target: the measure for the level of detail. */
 export function pixelsPerMetre(viewportH: number, distance: number, fovDeg = 45): number {
   return viewportH / (2 * Math.max(1, distance) * Math.tan((fovDeg * Math.PI) / 360));

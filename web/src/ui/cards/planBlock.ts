@@ -9,7 +9,7 @@ import { icon } from '../icons';
 import { link } from '../panel';
 import { group } from './brief';
 import { changeDot, methodChip } from './common';
-import { dependencySentence, endpointWhich, isWarning, planCounts, planShown, planState, resourceSentence } from '../../logic/planChanges';
+import { dependencySentence, endpointWhich, isForbidden, isWarning, planCounts, planShown, planState, resourceSentence, warningOrder } from '../../logic/planChanges';
 
 const EP_STATUS = { added: 'nowa', removed: 'usunięta', modified: 'zmieniona' } as const;
 const BASIS_NOTE: Record<string, string> = { scenario: 'Plan porównany na scenariuszu (dane przykładowe).' };
@@ -42,13 +42,15 @@ export function planBlock(app: App, t: Turn): { head: HTMLElement | null; more: 
   const name = (id: string) => idx.area(id)?.name ?? id;
   const focus = app.turnCtl.planFocus;
   const fly = (key: string) => () => app.turnCtl.focusPlan(focus === key ? null : key);
-  const warnDeps = p.dependencies.map((d, i) => ({ d, i })).filter(({ d }) => isWarning(d));
+  // broken rules of the owner first, then the worst flag; a warning opens the dependency's card (with the decision)
+  const warnDeps = warningOrder(p).map((i) => ({ d: p.dependencies[i], i }));
+  const open = (i: number) => () => app.turnCtl.openDependency(i);
   const warnRes = p.resources.map((r, i) => ({ r, i })).filter(({ r }) => r.status === 'added' && r.flags.includes('bypass'));
   // the step that holds the cargo changes, for the endpoints whose schemas change
   const cargoStep = t.steps.findIndex((s) => s.changes.some((c) => c.shapeIds?.length));
-  const depRow = (d: PlanDependency, i: number) => h('li', { class: `plan-row${focus === 'd' + i ? ' on' : ''}${isWarning(d) ? ' warn' : ''}` },
+  const depRow = (d: PlanDependency, i: number) => h('li', { class: `plan-row${focus === 'd' + i ? ' on' : ''}${isWarning(d) ? ' warn' : ''}${isForbidden(d) ? ' forbidden' : ''}` },
     changeDot(planShown(d.status)), ' ',
-    d.points.length >= 2 ? link(dependencySentence(d, name), fly('d' + i), 'Pokaż na mapie') : h('span', null, dependencySentence(d, name)),
+    link(dependencySentence(d, name), open(i), 'Karta zależności: decyzja i miejsce na mapie'),
     d.status !== 'removed' && d.importsAfter ? h('span', { class: 'muted small' }, ` · ${d.importsAfter} ${d.importsAfter === 1 ? 'import' : 'importów'}`) : null,
     d.examples.length && focus === 'd' + i ? h('div', { class: 'muted small mono plan-ex' }, ...d.examples.slice(0, 2).map((e) => h('div', null, `${e.from} → ${e.to}`))) : null);
   const epRow = (e: PlanEndpoint) => {
@@ -62,14 +64,14 @@ export function planBlock(app: App, t: Turn): { head: HTMLElement | null; more: 
   const resRow = (r: PlanResource, i: number) => h('li', { class: `plan-row${focus === 'r' + i ? ' on' : ''}${r.flags.includes('bypass') && r.status === 'added' ? ' warn' : ''}` },
     changeDot(planShown(r.status)), ' ', r.points.length >= 2 ? link(resourceSentence(r, name(r.areaId)), fly('r' + i), 'Pokaż na mapie')
       : h('span', null, resourceSentence(r, name(r.areaId))));
-  const warnings = [...warnDeps.map(({ d, i }) => ({ text: dependencySentence(d, name), key: 'd' + i })),
-    ...warnRes.map(({ r, i }) => ({ text: resourceSentence(r, name(r.areaId)), key: 'r' + i }))];
+  const warnings = [...warnDeps.map(({ d, i }) => ({ text: dependencySentence(d, name), go: open(i), forbidden: isForbidden(d), title: 'Karta zależności: decyzja i miejsce na mapie' })),
+    ...warnRes.map(({ r, i }) => ({ text: resourceSentence(r, name(r.areaId)), go: fly('r' + i), forbidden: false, title: 'Pokaż na mapie' }))];
   const n = planCounts(p);
   const total = n.added + n.removed + n.modified;
   const head = h('div', { class: 'plan-head' },
     warnings.length ? null : h('p', { class: 'muted small' }, `Plan: ${total} ${total === 1 ? 'zmiana' : 'zmian'}, bez ostrzeżeń.`),
-    ...warnings.slice(0, 3).map((w) => h('button', { class: 'warn-row plan-warn', type: 'button', onclick: fly(w.key), title: 'Pokaż na mapie' },
-      h('span', { class: 'ico-wrap', html: icon('alert') }), ' ', w.text)),
+    ...warnings.slice(0, 3).map((w) => h('button', { class: 'warn-row plan-warn' + (w.forbidden ? ' forbidden' : ''), type: 'button', onclick: w.go, title: w.title },
+      h('span', { class: 'ico-wrap', html: icon(w.forbidden ? 'barrier' : 'alert') }), ' ', w.text)),
     warnings.length > 3 ? h('p', { class: 'muted small' }, `i ${warnings.length - 3} ${warnings.length - 3 === 1 ? 'ostrzeżenie' : 'ostrzeżeń'} więcej w „Więcej”`) : null);
   const more = group('Zmiany planu',
     p.dependencies.length ? h('h4', null, `Zależności (${p.dependencies.length})`) : null,
@@ -79,5 +81,7 @@ export function planBlock(app: App, t: Turn): { head: HTMLElement | null; more: 
     p.resources.length ? h('h4', null, `Zasoby (${p.resources.length})`) : null,
     p.resources.length ? h('ul', { class: 'changes' }, ...p.resources.map(resRow)) : null,
     h('p', { class: 'muted small' }, 'Przykładowe pliki pokazują się po kliknięciu zależności.', BASIS_NOTE[p.basis] ? ' ' + BASIS_NOTE[p.basis] : ''));
+  // the map's "+N ostrzeżeń" sign opens "Więcej" here
+  more?.classList.add('plan-more');
   return { head, more };
 }

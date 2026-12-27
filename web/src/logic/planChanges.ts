@@ -2,7 +2,7 @@
 // at the gates and uses of resources, in the same colours as the building changes (green new, red removed, blue
 // changed) with the same icons. A flagged new dependency gets a warning and a plain Polish sentence: this is where
 // agent mistakes show. Pure, no three.js.
-import type { PlanChanges, PlanDependency, PlanEndpoint, PlanFlag, PlanResource, PlanStatus } from '../types';
+import type { FlowRule, PlanChanges, PlanDependency, PlanEndpoint, PlanFlag, PlanResource, PlanStatus } from '../types';
 import { CHANGE_STYLE, type ShownStatus } from './changes';
 import type { XZ } from './polyline';
 
@@ -15,7 +15,7 @@ export const PLAN_FLAG_TEXT: Record<PlanFlag, string> = {
   cycle: 'zamyka cykl',
   upward: 'kierunek pod prąd warstw',
   'cross-city': 'łączy dwie wyspy',
-  forbidden: 'kierunek zakazany w planie',
+  forbidden: 'łamie Twoją regułę: zakazane w planie',
 };
 /** The worst flags first. */
 const FLAG_ORDER: PlanFlag[] = ['forbidden', 'cycle', 'mutual', 'upward', 'cross-city'];
@@ -25,6 +25,55 @@ export const worstFlags = (flags: PlanFlag[]): PlanFlag[] => FLAG_ORDER.filter((
 
 /** A dependency the PR adds (or strengthens) that causes trouble: it must be impossible to miss. */
 export const isWarning = (d: PlanDependency): boolean => d.status !== 'removed' && d.flags.length > 0;
+/** The strongest warning: the PR breaks a rule the owner set himself. */
+export const isForbidden = (d: Pick<PlanDependency, 'status' | 'flags'>): boolean => d.status !== 'removed' && d.flags.includes('forbidden');
+
+/** Does a dependency gain imports with the PR (only those carry flags, see the contract)? */
+export const gainsImports = (d: Pick<PlanDependency, 'status' | 'importsBefore' | 'importsAfter'>): boolean =>
+  d.status === 'added' || (d.status === 'modified' && d.importsAfter > d.importsBefore);
+
+/**
+ * The plan changes under the owner's current rules: a dependency that gains imports in a direction he forbade is
+ * flagged `forbidden`, and loses that flag once the rule is gone. The server computes the same when the turn is read,
+ * but a decision taken while the turn is open must show at once, without waiting for the turn to be read again.
+ * `rules` null (the plan is not known) leaves the server's flags as they are.
+ */
+export function withRules(p: PlanChanges | null, rules: FlowRule[] | null | undefined): PlanChanges | null {
+  if (!p || !rules) return p;
+  const forbid = new Set(rules.filter((r) => r.verdict === 'forbid').map((r) => r.fromAreaId + '>' + r.toAreaId));
+  let changed = false;
+  const dependencies = p.dependencies.map((d) => {
+    const want = gainsImports(d) && forbid.has(d.fromAreaId + '>' + d.toAreaId), has = d.flags.includes('forbidden');
+    if (want === has) return d;
+    changed = true;
+    return { ...d, flags: want ? (['forbidden', ...d.flags] as PlanFlag[]) : d.flags.filter((f) => f !== 'forbidden') };
+  });
+  return changed ? { ...p, dependencies } : p;
+}
+
+/** Warnings of a plan in the order they are shown: broken rules first, then by the worst flag. */
+export function warningOrder(p: PlanChanges): number[] {
+  const rank = (d: PlanDependency) => Math.min(...d.flags.map((f) => FLAG_ORDER.indexOf(f)).filter((x) => x >= 0), 99);
+  return p.dependencies.map((d, i) => ({ d, i })).filter(({ d }) => isWarning(d)).sort((a, b) => rank(a.d) - rank(b.d) || a.i - b.i).map(({ i }) => i);
+}
+
+/** Warning keys of a plan, worst first: flagged dependencies (`d<i>`, by `warningOrder`), then resource uses that bypass the logic (`r<i>`). */
+export function warningKeys(p: PlanChanges): string[] {
+  return [...warningOrder(p).map((i) => 'd' + i),
+    ...p.resources.map((r, i) => ({ r, i })).filter(({ r }) => r.status === 'added' && r.flags.includes('bypass')).map(({ i }) => 'r' + i)];
+}
+
+/** Map pills: desktop shows 3, a phone 2 */
+export const WARN_PILLS = 3, WARN_PILLS_SMALL = 2;
+
+/** The warnings that get a pill with text on the map (the worst `max`), and how many more there are (one "+N ostrzeżeń" pill). */
+export function warningPills(p: PlanChanges, max: number): { shown: Set<string>; rest: number } {
+  const keys = warningKeys(p);
+  return { shown: new Set(keys.slice(0, max)), rest: Math.max(0, keys.length - max) };
+}
+
+export const moreWarningsText = (n: number): string =>
+  `+${n} ${n === 1 ? 'ostrzeżenie' : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? 'ostrzeżenia' : 'ostrzeżeń'}`;
 
 /** "PR dodaje import z services do api: zamyka cykl, kierunek zakazany w planie" */
 export function dependencySentence(d: PlanDependency, name: (areaId: string) => string): string {
@@ -74,13 +123,13 @@ export function planCounts(p: PlanChanges | null): Record<'added' | 'removed' | 
 }
 
 /** A line of the plan on the map: a dependency or a resource use along its points. */
-export interface PlanLine { key: string; status: PlanStatus; warn: boolean; points: XZ[]; kind: 'dependency' | 'resource' }
+export interface PlanLine { key: string; status: PlanStatus; warn: boolean; points: XZ[]; segments: string[]; kind: 'dependency' | 'resource'; forbidden?: boolean }
 
 export function planLines(p: PlanChanges | null): PlanLine[] {
   if (!p || p.basis === 'unavailable') return [];
   const out: PlanLine[] = [];
-  p.dependencies.forEach((d, i) => { if (d.points.length >= 2) out.push({ key: `d${i}`, status: d.status, warn: isWarning(d), points: d.points, kind: 'dependency' }); });
-  p.resources.forEach((r, i) => { if (r.points.length >= 2) out.push({ key: `r${i}`, status: r.status, warn: r.status === 'added' && r.flags.includes('bypass'), points: r.points, kind: 'resource' }); });
+  p.dependencies.forEach((d, i) => { if (d.points.length >= 2) out.push({ key: `d${i}`, status: d.status, warn: isWarning(d), forbidden: isForbidden(d), points: d.points, segments: d.segments ?? [], kind: 'dependency' }); });
+  p.resources.forEach((r, i) => { if (r.points.length >= 2) out.push({ key: `r${i}`, status: r.status, warn: r.status === 'added' && r.flags.includes('bypass'), points: r.points, segments: r.segments ?? [], kind: 'resource' }); });
   return out;
 }
 

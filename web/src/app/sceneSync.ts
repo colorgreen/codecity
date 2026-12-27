@@ -2,24 +2,24 @@
 import type { App } from './app';
 import { lensColor } from '../logic/lens';
 import { TILE_H, GATE_H as WALL_H } from '../scene/levels';
-import { CHANGE_STYLE, changeMarks } from '../logic/changes';
+import { CHANGE_STYLE, changeClusters, changeMarks } from '../logic/changes';
 import { linksFor } from '../logic/resources';
 import type { BubbleData } from '../ui/bubbles';
 import type { Flow, PlanChanges, Shape, Street, StreetQuery, Turn } from '../types';
 import { modelTop } from '../logic/kinds';
 import { shapeTraffic } from '../logic/cargo';
 import type { StreetItem } from '../scene/streets';
-import type { FlowState } from '../scene/flows';
+import { insideRect, type FlowState } from '../scene/flows';
 import { isStrongShared } from '../logic/shared';
 import { flowsBetween, flowsOfArea, onSide, routesOfFlow, streetsOfFlow } from '../logic/flows';
 import type { XZ } from '../logic/network';
 import type { Marker } from '../ui/attention';
-import { midpoint, type Sign } from '../ui/signs';
+import { midpoint, pointAt, type Sign, type SignGroup } from '../ui/signs';
 import { chronicleGround } from '../logic/chronicle';
 import { agentWorkValues, clusterPoint, decisionGroupLabel, groupByPlace, levelMarker, SITE_STATUS } from '../logic/insights';
 import { insightBuildingColor, insightGroundColor, isInsightLens } from '../logic/lens';
 import { lineageTint, selectedLineage, trafficLanes, trafficStyle } from './ruch';
-import { dependencySentence, endpointSentence, isWarning, PLAN_FLAG_TEXT, planLines, planShown, resourceSentence, worstFlags } from '../logic/planChanges';
+import { dependencySentence, endpointSentence, isForbidden, isWarning, moreWarningsText, PLAN_FLAG_TEXT, planLines, planShown, resourceSentence, WARN_PILLS, WARN_PILLS_SMALL, warningPills, worstFlags } from '../logic/planChanges';
 
 export const COL = {
   sel: 0xffd21f, writer: 0xff7a1a, reader: 0x2f8fff, caller: 0x22c3c3, user: 0xc77dd6, shared: 0xd9822a,
@@ -86,7 +86,7 @@ export function streetItems(app: App, ctx: { t: string; id: string } | null, str
     if (ctx.t === 'b') kind = s.fromBuildingId === ctx.id || s.roadIds.some((r) => idx.roads.get(r)?.from === ctx.id) ? 'out' : 'in';
     else if (inside) kind = inside.has(s.fromAreaId ?? '') || s.roadIds.some((r) => inside.has(idx.areaOf(idx.roads.get(r)?.from ?? '') ?? '')) ? 'out' : 'in';
     else if (ctx.t === 'fl') kind = 'flow';
-    return { id: s.id, kind, points: s.points, roadIds: s.roadIds, count: s.count, cargo: s.cargo };
+    return { id: s.id, kind, points: s.points, segments: s.segments ?? [], roadIds: s.roadIds, count: s.count, cargo: s.cargo };
   });
 }
 
@@ -196,7 +196,8 @@ export function syncScene(app: App): void {
   const routes = [...new Set([...selectedRoutes(app), ...app.extraRoutes, ...cargoRoutes])];
   for (const ri of routes) ring(world.routes[ri].fromBuildingId, COL.caller);
   let focusRoutes = routes;
-  if (turn && !routes.length) {
+  // a step of a turn: the routes of its changed buildings are lit (the whole-PR view keeps to the four change colours)
+  if (turn && !routes.length && !(app.turnCtl.whole && turn.phase === 'build')) {
     const changed = changedBuildings(turn);
     focusRoutes = world.routes.map((r, i) => (changed.has(r.fromBuildingId) || changed.has(r.toBuildingId) ? i : -1)).filter((i) => i >= 0);
   }
@@ -204,16 +205,27 @@ export function syncScene(app: App): void {
   app.focusRoutes = focusRoutes;
   // highlighted roads: the network segments of the focus routes (an older server: the route polylines)
   const net = stage.netIdx, segIds: string[] = [], legacy: XZ[][] = [];
+  // inside a selected estate its lanes are not painted: buildings and doors stay visible (thin street lines show the use)
+  const selRect = sel?.t === 'a' ? idx.area(sel.id)?.rect ?? null : null;
   for (const ri of focusRoutes) {
     const ids = net.routeSegments(world.routes[ri]);
-    if (ids.length) segIds.push(...ids); else legacy.push(world.routes[ri].points);
+    if (ids.length) segIds.push(...ids.filter((id) => { const sg = net.segs.get(id); return !sg || !insideRect(sg, net.pts(sg), selRect); }));
+    else legacy.push(world.routes[ri].points);
   }
-  stage.network.highlight(segIds, legacy);
   // two maps of the same roads: the plan (dependencies as conduits, nothing moves) and Ruch (traffic lines and carts)
   const ruch = app.shown === 'ruch';
+  // in Ruch the traffic bands carry the selection themselves (an orange road would read as a write)
+  stage.network.highlight(ruch ? [] : segIds, ruch ? [] : legacy);
   // flows (a flow stop of the walk shows them even when the layer is off), coloured by the owner's plan
   const fs = flowStyle(app);
-  stage.flows.style(!ruch && (app.layers.flows || tourStop?.kind === 'flow'), fs.state, fs.selected, (f) => app.plan.state(f.id));
+  // resources: the uses of a selected resource, or of the selected estate's district, ride the same conduits (in Ruch
+  // the reads and writes are traffic lines, so the plan's uses step aside)
+  const topArea = sel?.t === 'a' ? idx.tree.chain(sel.id)[0]?.id ?? null : null;
+  const rsel = sel?.t === 'rs' ? sel.id : null;
+  const links = ruch ? [] : linksFor(world.resources, { resourceId: rsel, topAreaId: topArea });
+  // inside the selected estate the lanes get only thin lines: its buildings and doors stay visible
+  const inside = sel?.t === 'a' ? idx.area(sel.id)?.rect ?? null : null;
+  stage.flows.style(!ruch && (app.layers.flows || tourStop?.kind === 'flow'), fs.state, fs.selected, (f) => app.plan.state(f.id), links, inside);
   const ts = trafficStyle(app);
   stage.traffic.style(ruch, ts.state, ts.selected);
   // the changes of a PR in the plan
@@ -221,11 +233,11 @@ export function syncScene(app: App): void {
   // streets (shared shapes of data, a part of the plan) for the selection context, fetched from the server
   if (!ruch) app.requestStreets();
   const items = ruch ? [] : streetItems(app, app.streetContext, app.streetLoader.value ?? []);
-  stage.streets.set(items);
+  stage.streets.set(items, inside);
   if (sel?.t === 'fl') for (const it of items) for (const rid of it.roadIds) { const r = idx.roads.get(rid); if (r) { ring(r.from, COL.caller); ring(r.to, COL.sel); } }
   stage.streets.select(sel?.t === 'st' ? items.find((i) => i.roadIds.includes(sel.id) && (!sel.ids || sel.ids.length === i.roadIds.length))?.id ?? null : null);
   // carts drive only in Ruch: on the plan nothing moves
-  stage.carts.setTraffic(ruch ? trafficLanes(app, ts.focus, (id) => stage.traffic.offsetOf(id)) : []);
+  stage.carts.setTraffic(ruch ? trafficLanes(app, ts.focus, (id) => stage.traffic.laneOf(id)) : []);
   stage.carts.update(0);
   // a turn: changed buildings in the four change colours, ghosts on the provisional sites, the rest dimmed; outside a
   // turn the open PRs stand as scaffolding
@@ -234,6 +246,12 @@ export function syncScene(app: App): void {
   if (turn && turn.phase !== 'accepted') {
     const { marks, arrows } = turnMarks(app);
     stage.changes.set(marks, arrows, idx.bIndex);
+    // far away, the changes of one estate stand as one badge with the counts (ui/changeClusters.ts)
+    app.clusters.set(changeClusters(marks, (m) => {
+      const b = m.buildingId ? idx.building(m.buildingId) : undefined;
+      if (b) return { areaId: b.areaId, x: b.x + b.w / 2, z: b.z + b.d / 2 };
+      return m.ghost ? { areaId: m.ghost.areaId, x: m.ghost.x + m.ghost.w / 2, z: m.ghost.z + m.ghost.d / 2 } : null;
+    }, (areaId) => { const ch = idx.tree.chain(areaId); const e = ch[Math.min(1, ch.length - 1)]; return e ? { id: e.id, rect: e.rect } : null; }));
     const changed = new Set<number>();
     for (const m of marks) {
       const i = bi(m.buildingId);
@@ -244,6 +262,7 @@ export function syncScene(app: App): void {
     if (!focus && changed.size) focus = changed;
   } else {
     stage.changes.set([], [], idx.bIndex);
+    app.clusters.set([]);
   }
   if (!turn && app.insights.data) {
     // the construction sites that stand right now (open PRs)
@@ -260,11 +279,8 @@ export function syncScene(app: App): void {
     }
   }
   stage.markers.pennants(pennants);
-  // resources: the links of a selected resource, or of the selected estate's district
-  const topArea = sel?.t === 'a' ? idx.tree.chain(sel.id)[0]?.id ?? null : null;
-  const rsel = sel?.t === 'rs' ? sel.id : null;
-  // (in Ruch the reads and writes are traffic lines; the plan's links step aside)
-  stage.resources.show(ruch ? [] : linksFor(world.resources, { resourceId: rsel, topAreaId: topArea }), rsel);
+  // the selected resource's yard (its uses are drawn with the conduits above)
+  stage.resources.show([], rsel);
   if (rsel) {
     const r = world.resources.find((x) => x.id === rsel);
     for (const id of r?.users ?? []) ring(id, r!.writers.includes(id) ? COL.writer : COL.reader);
@@ -298,7 +314,8 @@ export function syncScene(app: App): void {
     stage.buildings.paint(app.lens === 'kind' || isInsightLens(app.lens) ? null : (b) => lensColor(b, app.lens), focus, accent, dim);
     stage.areas.tint(subject ? calm : null);
   }
-  app.signs.set(signItems(app));
+  const signs = signItems(app);
+  app.signs.set(signs.items, signs.groups);
   app.bubbles.set(bubbleItems(app));
   app.attention.selected = sel && (sel.t === 'a' || sel.t === 'dec' || sel.t === 'site') ? sel.id : null;
   app.attention.set(attentionItems(app));
@@ -321,8 +338,8 @@ function subjectAreas(app: App): string[] | null {
  * one that still exists) and the chronicle's marks (repeat work, trouble). Observations of the agent's work stand on
  * their buildings as violet bubbles.
  */
-export function signItems(app: App): Sign[] {
-  const idx = app.idx!, world = app.world!, out: Sign[] = [];
+export function signItems(app: App): { items: Sign[]; groups: SignGroup[] } {
+  const idx = app.idx!, world = app.world!, out: Sign[] = [], groups: SignGroup[] = [];
   const turn = app.turnCtl.turn;
   if ((app.layers.flows || app.tour.stop?.kind === 'flow') && !turn && app.shown === 'plan') {
     for (const f of world.flows) {
@@ -339,7 +356,20 @@ export function signItems(app: App): Sign[] {
           title: `Dopuszczona zależność ${name}${rule?.note ? ': ' + rule.note : ''}`, onPick: () => app.select({ t: 'fl', id: f.id }) });
     }
   }
-  if (turn && turn.phase !== 'accepted') out.push(...planSigns(app));
+  if (turn && turn.phase !== 'accepted') { const pl = planSigns(app); out.push(...pl.items); groups.push(...pl.groups); }
+  // Ruch, a bridge selected: at its bridgeheads the way requests and responses go, in their band colours
+  if (app.shown === 'ruch' && app.sel?.t === 'br') {
+    const br = idx.bridges.get(app.sel.id), traffic = app.stage.traffic;
+    if (br?.segmentId && traffic) {
+      for (const kind of ['request', 'response'] as const) {
+        const e = traffic.entry(br.segmentId, kind);
+        if (!e) continue;
+        out.push({ id: 'tt:' + kind, x: e.at[0], y: TILE_H + 0.8, z: e.at[1], kind: 'trtag tr-' + kind, icon: '', priority: 1,
+          text: kind === 'request' ? 'żądania' : 'odpowiedzi', arrow: e.dir, arrowFirst: kind === 'response',
+          title: kind === 'request' ? 'Żądania jadą w stronę strzałki (do osiedla, które je obsługuje)' : 'Odpowiedzi wracają w stronę strzałki (do osiedla, które zapytało)' });
+      }
+    }
+  }
   const week = app.chronicle.view();
   if (week) {
     for (const [areaId, o] of week.outcome) {
@@ -355,51 +385,96 @@ export function signItems(app: App): Sign[] {
         title: `${a.name}: ${o === 'trouble' ? 'kłopoty w tym tygodniu' : o === 'rework' ? 'poprawki' : 'czysto'}${tally}${rep ? ' · budowane też tydzień wcześniej' : ''}`, onPick: () => app.select({ t: 'a', id: areaId }) });
     }
   }
-  return out;
+  return { items: out, groups };
 }
 
 const GLYPH = { added: '+', deleted: '−', modified: '✎', renamed: '↷' } as const;
 
 /**
  * Signs of a PR's plan changes: an icon in the change colour at the middle of every new, removed or changed
- * dependency and resource use, a red warning sign with the reason on a flagged one, and a sign at the gate of every
- * new, changed or removed endpoint. A pick flies to the line (or opens the gate).
+ * dependency and resource use, and a sign at the gate of every new, changed or removed endpoint. Only the worst
+ * warnings (3, on a phone 2) carry their reason as a red pill, beside the estates they name; the others are a small red
+ * mark, and one "+N ostrzeżeń" pill opens the PR card's warnings. The endpoints of one bridge collapse into one badge
+ * at far zoom, resource uses close together too. A pick flies to the line (or opens the gate).
  */
-export function planSigns(app: App): Sign[] {
+export function planSigns(app: App): { items: Sign[]; groups: SignGroup[] } {
   const p: PlanChanges | null | undefined = app.turnCtl.turn?.plan;
-  if (!p || p.basis === 'unavailable') return [];
-  const idx = app.idx!, out: Sign[] = [];
+  if (!p || p.basis === 'unavailable') return { items: [], groups: [] };
+  const idx = app.idx!, out: Sign[] = [], groups: SignGroup[] = [];
   const name = (id: string) => idx.area(id)?.name ?? id;
   const focus = app.turnCtl.planFocus;
+  // the warning pills keep off the estates (their buildings are the subject) where there is room beside them
+  const estates = app.world!.areas.filter((a) => a.depth === 1 || (a.depth === 0 && !app.world!.areas.some((c) => c.parentId === a.id))).map((a) => a.rect);
+  const pills = warningPills(p, app.compact ? WARN_PILLS_SMALL : WARN_PILLS);
+  let last: Sign | null = null;
   p.dependencies.forEach((d, i) => {
     const m = midpoint(d.points);
     if (!m) return;
-    const warn = isWarning(d), st = planShown(d.status), key = `d${i}`;
+    const warn = isWarning(d), forbidden = isForbidden(d), st = planShown(d.status), key = `d${i}`;
+    const pill = warn && (pills.shown.has(key) || focus === key);
     const flags = worstFlags(d.flags).map((f) => PLAN_FLAG_TEXT[f]);
-    out.push({ id: 'pd:' + i, x: m.x, y: TILE_H + 0.6, z: m.z, kind: `plan pl-${st}${warn ? ' warn' : ''}${focus === key ? ' focus' : ''}`, icon: warn ? 'alert' : 'flow',
-      text: warn ? `${name(d.fromAreaId)} → ${name(d.toAreaId)}: ${flags[0] ?? ''}` : GLYPH[st],
-      title: dependencySentence(d, name), onPick: () => app.turnCtl.focusPlan(key) });
+    const s: Sign = { id: 'pd:' + i, x: m.x, y: TILE_H + 0.6, z: m.z,
+      kind: `plan pl-${st}${pill ? ' warn' : warn ? ' warn-mini' : ''}${forbidden ? ' forbidden' : ''}${focus === key ? ' focus' : ''}`,
+      icon: forbidden ? 'barrier' : warn ? 'alert' : 'flow', priority: pill ? (forbidden ? 3 : 2) : 0,
+      text: pill ? `${name(d.fromAreaId)} → ${name(d.toAreaId)}: ${flags[0] ?? ''}` : warn ? undefined : GLYPH[st],
+      clear: pill ? estates : undefined,
+      title: dependencySentence(d, name), onPick: () => app.turnCtl.openDependency(i) };
+    if (pill) last = s;
+    out.push(s);
   });
   p.resources.forEach((r, i) => {
     const m = midpoint(r.points), rs = app.world!.resources.find((x) => x.id === r.resourceId);
     const at = m ?? (rs ? { x: rs.x + rs.w / 2, z: rs.z + rs.d / 2 } : null);
     if (!at) return;
     const warn = r.status === 'added' && r.flags.includes('bypass'), st = planShown(r.status), key = `r${i}`;
-    out.push({ id: 'pr:' + i, x: at.x, y: TILE_H + 0.6, z: at.z, kind: `plan pl-${st}${warn ? ' warn' : ''}${focus === key ? ' focus' : ''}`, icon: warn ? 'alert' : 'entity',
-      text: warn ? `${r.name}: na skróty` : GLYPH[st], title: resourceSentence(r, name(r.areaId)),
-      onPick: m ? () => app.turnCtl.focusPlan(key) : rs ? () => app.select({ t: 'rs', id: rs.id }) : null });
+    const pill = warn && (pills.shown.has(key) || focus === key);
+    const s: Sign = { id: 'pr:' + i, x: at.x, y: TILE_H + 0.6, z: at.z,
+      kind: `plan pl-${st}${pill ? ' warn' : warn ? ' warn-mini' : ''}${focus === key ? ' focus' : ''}`, icon: warn ? 'alert' : 'entity', priority: pill ? 2 : 0,
+      text: pill ? `${r.name}: na skróty` : warn ? undefined : GLYPH[st], title: resourceSentence(r, name(r.areaId)),
+      clear: pill ? estates : undefined,
+      // resource uses close together on screen collapse into one badge
+      group: warn ? undefined : 'res', status: st,
+      onPick: m ? () => app.turnCtl.focusPlan(key) : rs ? () => app.select({ t: 'rs', id: rs.id }) : null };
+    if (pill) last = s;
+    out.push(s);
   });
+  groups.push({ id: 'res', icon: 'entity', label: 'Użycia zasobów', rect: null });
+  if (pills.rest) {
+    const l = last as Sign | null;
+    const n = pills.rest;
+    // stands with the last warning pill (it steps aside below it)
+    out.push({ id: 'pw:more', x: l?.x ?? 0, y: l?.y ?? TILE_H, z: l?.z ?? 0, kind: 'plan warn-more', icon: 'alert', priority: 1.5, text: moreWarningsText(n),
+      clear: l?.clear, title: `${moreWarningsText(n)} planu: wszystkie w karcie PR`, onPick: () => app.turnCtl.showWarnings() });
+  }
+  // endpoints: one group per bridge (or gate); spread along the bridge when they have no gate of their own
+  const atBridge = new Map<string, number>(), perBridge = new Map<string, number>();
+  const bridgeOf = (e: PlanChanges['endpoints'][number]) => e.bridgeId ?? (e.gateId ? idx.gates.get(e.gateId)?.bridgeId ?? null : null);
+  for (const e of p.endpoints) if (!e.gateId && e.bridgeId) perBridge.set(e.bridgeId, (perBridge.get(e.bridgeId) ?? 0) + 1);
+  const grouped = new Set<string>();
   p.endpoints.forEach((e, i) => {
     const g = e.gateId ? idx.gates.get(e.gateId) : undefined;
     const br = !g && e.bridgeId ? idx.bridges.get(e.bridgeId) : undefined;
     const b = !g && !br && e.buildingId ? idx.building(e.buildingId) : undefined;
-    const at = g ? { x: g.x, z: g.z } : br ? midpoint(br.points) : b ? { x: b.x + b.w / 2, z: b.z + b.d / 2 } : null;
+    let at: { x: number; z: number } | null = null;
+    if (g) at = { x: g.x, z: g.z };
+    else if (br) { const k = atBridge.get(br.id) ?? 0; atBridge.set(br.id, k + 1); at = pointAt(br.points, (k + 1) / ((perBridge.get(br.id) ?? 1) + 1)); }
+    else if (b) at = { x: b.x + b.w / 2, z: b.z + b.d / 2 };
     if (!at) return;
     const st = planShown(e.status);
+    const gid = bridgeOf(e) ?? e.gateId;
+    if (gid && !grouped.has(gid)) {
+      grouped.add(gid);
+      const bridge = idx.bridges.get(gid);
+      const pts = bridge ? bridge.points : g ? [[g.x, g.z] as [number, number]] : [];
+      const xs = pts.map((q) => q[0]), zs = pts.map((q) => q[1]), pad = bridge ? bridge.width : 6;
+      groups.push({ id: 'ep:' + gid, icon: 'gate', label: bridge ? `Furtki na moście ${bridge.name}` : `Furtki w bramie ${g?.name ?? ''}`,
+        rect: pts.length ? { x: Math.min(...xs) - pad, z: Math.min(...zs) - pad, w: Math.max(...xs) - Math.min(...xs) + 2 * pad, d: Math.max(...zs) - Math.min(...zs) + 2 * pad } : null });
+    }
     out.push({ id: 'pe:' + i, x: at.x, y: TILE_H + 3.2, z: at.z, kind: `plan ep pl-${st}`, icon: 'gate', text: `${GLYPH[st]} ${e.method}`,
+      group: gid ? 'ep:' + gid : undefined, status: st,
       title: endpointSentence(e), onPick: g ? () => app.select({ t: 'g', id: g.id }) : null });
   });
-  return out;
+  return { items: out, groups };
 }
 
 function shapeFocus(s: Shape, ring: (id: string, c: number) => void, bi: (id: string) => number | undefined): Set<number> {

@@ -37,6 +37,8 @@ export interface DataSource {
   chronicle?(key: string, weeks: number): Promise<Chronicle | null>;
   /** move an estate by hand to a new minimum corner; the world must be fetched again afterwards */
   moveArea?(key: string, areaId: string, x: number, z: number): Promise<MoveResult>;
+  /** give the area back to the planner (forget its manual position); the world must be fetched again afterwards */
+  resetMove?(key: string, areaId: string): Promise<MoveResult>;
 }
 
 /** Statuses that mean "this server has no such endpoint" rather than a failure worth reporting. */
@@ -74,6 +76,9 @@ export class HttpSource implements DataSource {
   /** Worlds and buildings are normalised: an older server's kinds are mapped, a missing size is derived from w. */
   async moveArea(key: string, areaId: string, x: number, z: number) {
     return normalizeMove(await call('POST', `${this.p(key)}/areas/${enc(areaId)}/move`, { x, z }), { x: NaN, z: NaN });
+  }
+  async resetMove(key: string, areaId: string) {
+    return normalizeMove(await call('DELETE', `${this.p(key)}/areas/${enc(areaId)}/move`), { x: NaN, z: NaN });
   }
   async world(key: string) { return normalizeWorld(await call<World>('GET', `${this.p(key)}/world`)); }
   async building(key: string, id: string) { return normalizeDetail(await call<BuildingDetail>('GET', `${this.p(key)}/building?id=${enc(id)}`)); }

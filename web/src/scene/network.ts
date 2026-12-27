@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import type { Segment, World } from '../types';
 import type { Theme } from './theme';
-import { NetIndex, minorOpacity, roadTris, segLoad, segmentWidth, type XZ } from '../logic/network';
+import { NetIndex, minorOpacity, roadScale, roadTris, segLoad, segmentWidth, type XZ } from '../logic/network';
 import { dashes, dedupePts, ribbon } from '../logic/polyline';
 import { flatGeometry, polygonOffset, pushColor } from './flat';
 import { WATER_Y } from './levels';
@@ -23,6 +23,9 @@ export class NetworkLayer {
   pick: THREE.Mesh;
   private minor: THREE.Mesh;
   private minorMat: THREE.MeshLambertMaterial;
+  private majorMat: THREE.MeshLambertMaterial;
+  private kerbMat: THREE.MeshLambertMaterial;
+  private ferryMat: THREE.MeshBasicMaterial;
   private owner: string[] = [];
   private sel: THREE.Mesh | null = null;
   private hover: THREE.Mesh | null = null;
@@ -32,41 +35,20 @@ export class NetworkLayer {
   private keep: { dispose(): void }[] = [];
   private detail = -1;
 
-  constructor(world: World, public idx: NetIndex, theme: Theme) {
-    const segs = world.network.segments.filter((s) => idx.segs.has(s.id));
-    const mesh = (tris: XZ[], y: number, mat: THREE.Material, color: number | ((i: number) => number)) => {
-      const rgba: number[] = [];
-      for (let i = 0; i < tris.length; i++) pushColor(rgba, typeof color === 'number' ? color : color(i), 1, 1);
-      const m = new THREE.Mesh(this.k(flatGeometry(tris, y, rgba)), mat);
-      m.raycast = () => {};
-      return m;
-    };
-    const lambert = (o: THREE.MeshLambertMaterialParameters) => this.k(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, ...o }));
-    const avenues = segs.filter((s) => s.level === 'avenue');
-    const minorS = segs.filter((s) => s.level === 'lane' || s.level === 'drive');
-    const major = mesh(roadTris(avenues, idx, widthOf), ROAD_Y, lambert(polygonOffset(-2)), theme.net.avenue);
-    major.name = 'roads-major';
-    const kerb = mesh(roadTris(avenues, idx, widthOf, KERB), ROAD_Y - 0.03, lambert(polygonOffset(-1)), theme.net.kerb);
-    kerb.name = 'roads-kerb';
-    this.minorMat = lambert({ ...polygonOffset(-2), transparent: true, depthWrite: false });
-    // lanes and drives in one mesh, each with its own colour
-    const minorTris: XZ[] = [], minorCol: number[] = [];
-    for (const s of minorS) {
-      const t = roadTris([s], idx, widthOf);
-      minorTris.push(...t);
-      for (let i = 0; i < t.length; i++) minorCol.push(theme.net[s.level]);
-    }
-    const joints = roadTris(minorS, idx, widthOf).slice(minorTris.length);
-    minorTris.push(...joints);
-    for (let i = 0; i < joints.length; i++) minorCol.push(theme.net.lane);
-    this.minor = mesh(minorTris, ROAD_Y, this.minorMat, (i) => minorCol[i]);
-    this.minor.name = 'roads-minor';
-    this.minor.renderOrder = 1;
-    const ferryTris: XZ[] = [];
-    for (const s of segs.filter((x) => x.level === 'ferry')) ferryTris.push(...dashes(dedupePts(idx.pts(s)), 3, 2.4, widthOf(s)));
-    const ferry = mesh(ferryTris, WATER_Y + 0.08, this.k(new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.85, depthWrite: false })), theme.net.ferry);
-    ferry.name = 'roads-ferry';
-    this.group.add(kerb, major, this.minor, ferry);
+  private segs: Segment[];
+  private drawn: THREE.Object3D[] = [];
+  private drawnKeep: { dispose(): void }[] = [];
+  /** the far-view road scale the meshes were built at (see roadScale) */
+  scale = 0;
+
+  constructor(world: World, public idx: NetIndex, private theme: Theme) {
+    const segs = this.segs = world.network.segments.filter((s) => idx.segs.has(s.id));
+    this.minorMat = this.k(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, ...polygonOffset(-2), transparent: true, depthWrite: false }));
+    this.majorMat = this.k(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, ...polygonOffset(-2) }));
+    this.kerbMat = this.k(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, ...polygonOffset(-1) }));
+    this.ferryMat = this.k(new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.85, depthWrite: false }));
+    this.minor = new THREE.Mesh(new THREE.BufferGeometry(), this.minorMat);
+    this.build(1);
     // picking: every segment as a wide ribbon (bridges are picked as bridges, see scene/bridges.ts)
     const pickTris: XZ[] = [];
     for (const s of segs) {
@@ -85,10 +67,62 @@ export class NetworkLayer {
 
   private k<T extends { dispose(): void }>(x: T): T { this.keep.push(x); return x; }
 
+  /** The road meshes at a far-view scale (widths times `scale`). */
+  private build(scale: number): void {
+    this.scale = scale;
+    for (const o of this.drawn) this.group.remove(o);
+    for (const d of this.drawnKeep) d.dispose();
+    this.drawn = [];
+    this.drawnKeep = [];
+    const theme = this.theme, idx = this.idx, segs = this.segs;
+    const w = (s: Segment) => widthOf(s) * scale;
+    const mesh = (tris: XZ[], y: number, mat: THREE.Material, color: number | ((i: number) => number)) => {
+      const rgba: number[] = [];
+      for (let i = 0; i < tris.length; i++) pushColor(rgba, typeof color === 'number' ? color : color(i), 1, 1);
+      const g = flatGeometry(tris, y, rgba);
+      this.drawnKeep.push(g);
+      const m = new THREE.Mesh(g, mat);
+      m.raycast = () => {};
+      return m;
+    };
+    const avenues = segs.filter((s) => s.level === 'avenue');
+    const minorS = segs.filter((s) => s.level === 'lane' || s.level === 'drive');
+    const major = mesh(roadTris(avenues, idx, w), ROAD_Y, this.majorMat, theme.net.avenue);
+    major.name = 'roads-major';
+    const kerb = mesh(roadTris(avenues, idx, w, KERB), ROAD_Y - 0.03, this.kerbMat, theme.net.kerb);
+    kerb.name = 'roads-kerb';
+    // lanes and drives in one mesh, each with its own colour
+    const minorTris: XZ[] = [], minorCol: number[] = [];
+    for (const s of minorS) {
+      const t = roadTris([s], idx, w);
+      minorTris.push(...t);
+      for (let i = 0; i < t.length; i++) minorCol.push(theme.net[s.level]);
+    }
+    const joints = roadTris(minorS, idx, w).slice(minorTris.length);
+    minorTris.push(...joints);
+    for (let i = 0; i < joints.length; i++) minorCol.push(theme.net.lane);
+    const rgba: number[] = [];
+    for (let i = 0; i < minorTris.length; i++) pushColor(rgba, minorCol[i], 1, 1);
+    this.minor.geometry.dispose();
+    this.minor.geometry = flatGeometry(minorTris, ROAD_Y, rgba);
+    this.minor.raycast = () => {};
+    this.minor.name = 'roads-minor';
+    this.minor.renderOrder = 1;
+    const ferryTris: XZ[] = [];
+    for (const s of segs.filter((x) => x.level === 'ferry')) ferryTris.push(...dashes(dedupePts(idx.pts(s)), 3, 2.4, w(s)));
+    const ferry = mesh(ferryTris, WATER_Y + 0.08, this.ferryMat, theme.net.ferry);
+    ferry.name = 'roads-ferry';
+    this.drawn = [kerb, major, ferry];
+    this.group.add(kerb, major, this.minor, ferry);
+  }
+
   /** Level of detail by pixels per metre: lanes and drives fade in when close. Returns true when something changed. */
   setDetail(ppm: number): boolean {
+    const scale = roadScale(ppm);
+    const rebuilt = scale !== this.scale;
+    if (rebuilt) this.build(scale);
     const o = Math.round(minorOpacity(ppm) * 20) / 20;
-    if (o === this.detail) return false;
+    if (o === this.detail) return rebuilt;
     this.detail = o;
     this.minor.visible = o > 0;
     this.minorMat.opacity = o;
@@ -105,7 +139,7 @@ export class NetworkLayer {
 
   private overlay(ids: Iterable<string>, lines: XZ[][], mat: THREE.Material, grow: number, y: number, order: number): THREE.Mesh | null {
     const segs = [...new Set(ids)].map((id) => this.idx.segs.get(id)).filter((s): s is Segment => !!s);
-    const tris = roadTris(segs, this.idx, widthOf, grow);
+    const tris = roadTris(segs, this.idx, (s) => widthOf(s) * (s.level === 'bridge' ? 1 : this.scale || 1), grow);
     for (const l of lines) tris.push(...ribbon(dedupePts(l), 2.1));
     if (!tris.length) return null;
     const m = new THREE.Mesh(flatGeometry(tris, y), mat);
@@ -133,6 +167,8 @@ export class NetworkLayer {
   dispose(): void {
     this.setHover(null);
     this.highlight([]);
+    for (const d of this.drawnKeep) d.dispose();
+    this.minor.geometry.dispose();
     for (const d of this.keep) d.dispose();
   }
 }

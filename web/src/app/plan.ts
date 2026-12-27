@@ -24,7 +24,7 @@ export class PlanController {
     const seq = ++this.seq;
     try {
       const p = await src.plan(key);
-      if (seq === this.seq) this.set(p);
+      if (seq === this.seq) { this.set(p); void this.app.turnCtl.rulesChanged(false); }
     } catch (e) {
       if (seq === this.seq && isMissingEndpoint(e)) this.set(null);
     }
@@ -58,6 +58,8 @@ export class PlanController {
     try {
       this.set(await call());
       ok();
+      // an open PR shows the decision at once (a direction just forbidden breaks the owner's rule there)
+      void this.app.turnCtl.rulesChanged(true);
       // scores, the ranking and the tour change with the plan
       await this.app.insights.load();
       return true;

@@ -129,7 +129,7 @@ export class Legend {
       h('h3', null, 'Ruch: dane w drodze'),
       h('p', { class: 'muted' }, 'Linie ruchu jadą w stronę danych. Zapytanie wyjeżdża z osiedla, które woła API, przez most do osiedla, które je obsługuje; odpowiedź wraca tą samą drogą drugim pasem. Zapis to dostawa do zasobu, odczyt to urobek, który z niego wyjeżdża. Szerokość = liczba miejsc w kodzie.'),
       h('ul', { class: 'lg-list' }, ...TRAFFIC_KINDS.map((k) => sw(TRAFFIC_STYLE[k].color, `${TRAFFIC_STYLE[k].label}: ${TRAFFIC_STYLE[k].what}`, 'band'))),
-      h('p', { class: 'muted' }, 'Wozy mają kolor linii (zapytanie niebieskie, odpowiedź fioletowa), więc tam i z powrotem widać od razu. Ładunek na wozie: spichlerz = encja, skrzynie = schemat (DTO), biblioteczka = typ; pusty wóz nie wiezie rozpoznanych danych. Zaznacz encję (z urobku kopalni, z wyszukiwarki albo z ładunku), żeby zobaczyć jej rodowód: kto ją zapisuje, gdzie leży i kto ją czyta.'),
+      h('p', { class: 'muted' }, 'Wozy mają kolor linii (zapytanie niebieskie, odpowiedź malinowa), więc tam i z powrotem widać od razu. Ładunek na wozie: spichlerz = encja, skrzynie = schemat (DTO), biblioteczka = typ; pusty wóz nie wiezie rozpoznanych danych. Zaznacz encję (z urobku kopalni, z wyszukiwarki albo z ładunku), żeby zobaczyć jej rodowód: kto ją zapisuje, gdzie leży i kto ją czyta.'),
       h('h3', null, 'Zasoby'),
       h('p', { class: 'muted' }, 'Skąd system bierze surowce: każdy zasób wynika z integracji widocznej w kodzie.'),
       h('ul', { class: 'lg-list' }, ...(Object.keys(RESOURCE_INFO) as (keyof typeof RESOURCE_INFO)[]).map((k) => h('li', null, h('b', null, RESOURCE_INFO[k].place), ': ' + RESOURCE_INFO[k].what))),

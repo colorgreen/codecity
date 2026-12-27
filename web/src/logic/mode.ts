@@ -33,4 +33,6 @@ export function shownMode(chosen: MapMode, inTurn: boolean): MapMode {
 export const otherMode = (m: MapMode): MapMode => (m === 'plan' ? 'ruch' : 'plan');
 
 /** The honesty note of the traffic mode: derived from the code, not measured. */
+/** The one line shown on the map in Ruch (dismissable); the full text is in the help. */
+export const RUCH_NOTE_SHORT = 'Możliwy ruch odczytany z kodu, nie pomiar';
 export const RUCH_NOTE = 'Trasy odczytane z kodu: to możliwy ruch, nie pomiar. Liczby to miejsca w kodzie, nie obciążenie; pomiar przyjdzie z telemetrią (OTLP).';

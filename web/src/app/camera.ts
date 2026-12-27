@@ -178,6 +178,7 @@ export function anchorsOf(app: App, sel: Sel): { x: number; z: number }[] {
     }
     case 'fl': { const f = app.world!.flows.find((x) => x.id === sel.id); return f ? f.points.map(([x, z]) => ({ x, z })) : []; }
     case 'tr': { const t = app.world!.traffic.find((x) => x.id === sel.id); return t ? t.points.map(([x, z]) => ({ x, z })) : []; }
+    case 'pd': { const d = app.turnCtl.turn?.plan?.dependencies[Number(sel.id)]; return d ? d.points.map(([x, z]) => ({ x, z })) : []; }
     case 'ev': {
       const e = app.turnCtl.turn?.events.find((x) => x.id === sel.id);
       if (!e) return [];

@@ -5,7 +5,7 @@ import type { Traffic, TrafficKind, TrafficMeasured } from '../types';
 
 export const TRAFFIC_STYLE: Record<TrafficKind, { color: number; css: string; label: string; plural: string; what: string }> = {
   request: { color: 0x3b78d8, css: '#3b78d8', label: 'zapytanie', plural: 'zapytania', what: 'zapytania z osiedla, które wywołuje API, przez most do osiedla, które je obsługuje' },
-  response: { color: 0x8a5cc8, css: '#8a5cc8', label: 'odpowiedź', plural: 'odpowiedzi', what: 'odpowiedzi wracające tą samą drogą do osiedla, które zapytało' },
+  response: { color: 0xc0418f, css: '#c0418f', label: 'odpowiedź', plural: 'odpowiedzi', what: 'odpowiedzi wracające tą samą drogą do osiedla, które zapytało' },
   write: { color: 0xd9822b, css: '#d9822b', label: 'zapis', plural: 'zapisy', what: 'dostawy do zasobu: osiedle zapisuje dane (np. do bazy)' },
   read: { color: 0x2a9d8f, css: '#2a9d8f', label: 'odczyt', plural: 'odczyty', what: 'urobek wyjeżdżający z zasobu: osiedle czyta dane (np. z bazy)' },
 };
@@ -14,6 +14,14 @@ export const TRAFFIC_KINDS: TrafficKind[] = ['request', 'response', 'write', 're
 /** Band width by the number of places in the code (logarithmic, clamped): a hint of how often, never volume. */
 export function trafficWidth(count: number): number {
   return Math.max(0.4, Math.min(1.8, 0.4 + 0.25 * Math.log2(1 + Math.max(0, count))));
+}
+
+/**
+ * Width a traffic band wants for the summed number of places in the code on a segment (logarithmic; the road-width cap
+ * in logic/bands.ts has the last word): a hint of how often, never volume.
+ */
+export function trafficBandWidth(count: number): number {
+  return 0.3 + 0.3 * Math.log2(1 + Math.max(0, count));
 }
 
 /** Carts on a line: one to three, by the number of places in the code. */
@@ -67,6 +75,17 @@ export function measuredRows(m: TrafficMeasured | null): [string, string][] | nu
   if (m.errorRate !== null) rows.push(['Błędy', `${(m.errorRate * 100).toLocaleString('pl-PL', { maximumFractionDigits: 1 })}%`]);
   return rows.length ? rows : null;
 }
+
+/**
+ * What a line without cargo is: legitimate, not missing data (a request without a body, a response without a described
+ * shape, a write or read whose entities the code does not name). Short form for chips, long for the card.
+ */
+export const EMPTY_CARGO: Record<TrafficKind, { short: string; long: string }> = {
+  request: { short: 'żądanie bez treści', long: 'Żądanie bez treści: wywołanie nie wysyła opisanego ciała (np. GET albo sam adres z parametrami)' },
+  response: { short: 'odpowiedź bez opisanego kształtu', long: 'Odpowiedź bez opisanego kształtu: kod nie deklaruje, co wraca (brak schematu odpowiedzi)' },
+  write: { short: 'zapis bez nazwanych encji', long: 'Zapis bez nazwanych encji: kod pisze do zasobu, ale nie widać, jakim kształtem danych' },
+  read: { short: 'odczyt bez nazwanych encji', long: 'Odczyt bez nazwanych encji: kod czyta z zasobu, ale nie widać, jakim kształtem danych' },
+};
 
 /** "3 miejsca w kodzie": the honest reading of a derived count. */
 export const placesText = (n: number): string => `${n} ${pl(n, 'miejsce', 'miejsca', 'miejsc')} w kodzie`;

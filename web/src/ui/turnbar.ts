@@ -1,10 +1,20 @@
 // Turn bar: phase stepper and the controls of the current phase.
 import type { App } from '../app/app';
 import type { Phase } from '../types';
-import { h, num, plural, usd } from './dom';
+import { h, plural, usd } from './dom';
 import { canFinish, crewsLeft, PHASES } from '../logic/turnRules';
-import { changeLegend } from './cards/common';
-import { planLegend } from './cards/planBlock';
+import { changeDot } from './cards/common';
+import { icon } from './icons';
+import { planCounts } from '../logic/planChanges';
+import { CHANGE_STYLE, SHOWN, changeCounts } from '../logic/changes';
+import type { Change } from '../types';
+
+/** The four change colours as dots with their counts only (zero counts left out). */
+function compactCounts(changes: Change[]): HTMLElement {
+  const n = changeCounts(changes);
+  return h('ul', { class: 'ch-legend tb-ch', 'aria-label': 'Zmiany w kolorach' }, ...SHOWN.filter((s) => n[s]).map((s) =>
+    h('li', { title: `${CHANGE_STYLE[s].plural}: ${n[s]}` }, changeDot(s), h('b', null, String(n[s])))));
+}
 
 const PHASE_LABEL: Record<Phase, string> = { build: 'Budowa', inspect: 'Inspekcja', result: 'Po rundzie', accepted: 'Odebrane' };
 const NOTE_KEY = 'codecity:local-note-seen';
@@ -32,18 +42,15 @@ export class TurnBar {
     const wholeBtn = () => btn('Cały PR', () => tc.showWhole(), t.phase === 'build' && tc.whole ? 'on' : '',
       { title: 'Wszystkie zmiany PR naraz, w kolorach (C)', 'aria-pressed': String(t.phase === 'build' && tc.whole) });
     if (t.phase === 'build') {
-      const all = t.steps.flatMap((x) => x.changes);
+      // one line: the counts in the four colours (and the plan's warnings) + the step buttons; the rest is in the card
       const st = tc.whole ? null : t.steps[tc.step];
-      const list = st ? st.changes : all;
-      const adds = list.reduce((a, c) => a + (c.additions ?? 0), 0);
-      const dels = list.reduce((a, c) => a + (c.deletions ?? 0), 0);
-      const lines = h('span', { class: 'muted' }, ` · ${list.length} ${plural(list.length, 'zmiana', 'zmiany', 'zmian')} `, h('span', { class: 'add' }, '+' + num(adds)), ' ', h('span', { class: 'del' }, '−' + num(dels)));
+      const upto = tc.whole ? t.steps.flatMap((x) => x.changes) : t.steps.filter((x) => x.index <= tc.step).flatMap((x) => x.changes);
+      const warn = planCounts(t.plan).warnings;
       row.push(
-        h('div', { class: 'caption' },
-          tc.whole
-            ? [h('strong', null, 'Cały PR: '), `${t.steps.length} ${plural(t.steps.length, 'krok', 'kroki', 'kroków')}`, changeLegend(all), lines, planLegend(t.plan)]
-            : [h('strong', null, `Krok ${tc.step + 1}/${t.steps.length}: `), st ? st.title : 'brak kroków',
-              changeLegend(t.steps.filter((x) => x.index <= tc.step).flatMap((x) => x.changes)), st ? lines : null, planLegend(t.plan)]),
+        h('div', { class: 'caption tb-counts' },
+          st ? h('strong', { title: st.title }, `Krok ${tc.step + 1}/${t.steps.length}`) : null,
+          compactCounts(upto),
+          warn ? h('span', { class: 'tb-warn', title: `Ostrzeżenia planu: ${warn} (lista w karcie)` }, h('span', { class: 'ico-wrap', html: icon('alert') }), String(warn)) : null),
         h('div', { class: 'ctrls' },
           wholeBtn(),
           btn('Wstecz', () => tc.prev(), '', { disabled: tc.whole, title: 'Poprzedni krok (P)' }),
@@ -75,11 +82,19 @@ export class TurnBar {
     }
     const pr = t.pr;
     const title = h('div', { class: 'tb-title' }, h('span', { class: 'pr-num' }, pr.number ? '#' + pr.number : 'hipot.'), ' ', pr.title);
+    // the build phase is one line: the PR's name and the phases are in the card above it
+    const phaseTag = h('span', { class: 'tb-phase', title: PHASES.map((p) => PHASE_LABEL[p]).join(' › ') }, `${cur + 1}/${PHASES.length} ${PHASE_LABEL[t.phase]}`);
     let note: HTMLElement | null = null;
     if (!localStorage.getItem(NOTE_KEY)) {
       note = h('p', { class: 'local-note' }, 'Decyzje zapisują się tylko tutaj, nie trafiają do Friday. ',
         h('button', { class: 'link', type: 'button', onclick: () => { localStorage.setItem(NOTE_KEY, '1'); this.render(); } }, 'Rozumiem'));
     }
+    if (t.phase === 'build') {
+      this.el.classList.add('slim');
+      this.el.replaceChildren(h('div', { class: 'tb-row' }, h('span', { class: 'pr-num' }, pr.number ? '#' + pr.number : 'hipot.'), phaseTag, ...row), note ?? '');
+      return;
+    }
+    this.el.classList.remove('slim');
     this.el.replaceChildren(h('div', { class: 'tb-top' }, title, stepper), h('div', { class: 'tb-row' }, ...row), note ?? '');
   }
 }

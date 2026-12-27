@@ -1,6 +1,6 @@
 // The 3D stage: renderer, scene, layers, render loop (on demand) and picking.
 import * as THREE from 'three';
-import type { Bridge, Building, Flow, Gate, Resource, Route, Traffic, World } from '../types';
+import type { Bridge, Building, Flow, Gate, Resource, Route, Segment, Traffic, World } from '../types';
 import type { Theme } from './theme';
 import { BuildingLayer } from './buildings';
 import { GateLayer } from './gates';
@@ -10,7 +10,7 @@ import { NetworkLayer, widthOf } from './network';
 import { FlowLayer } from './flows';
 import { TrafficLayer } from './traffic';
 import { PlanChangeLayer } from './planChanges';
-import { NetIndex, pixelsPerMetre } from '../logic/network';
+import { NetIndex, drawnWidth, pixelsPerMetre } from '../logic/network';
 import { dedupePts } from '../logic/polyline';
 import { CartLayer } from './carts';
 import { AreaLayer } from './areas';
@@ -67,6 +67,8 @@ export class Stage {
   streets!: StreetLayer;
   shared!: SharedLayer;
   private routeList: Route[] = [];
+  /** width of a road as drawn at a road scale (bands are capped by it) */
+  roadWidth: (s: Segment, scale: number) => number = () => 0;
   private worldGroup = new THREE.Group();
   private ray = new THREE.Raycaster();
   private dirty = true;
@@ -79,6 +81,8 @@ export class Stage {
   /** per-frame hooks: before render (dt) and after a camera change */
   onTick: ((dt: number) => boolean)[] = [];
   onView: (() => void)[] = [];
+  /** the traffic lanes moved (a new road scale): carts must follow */
+  onLanes: (() => void)[] = [];
   private lastViewKey = '';
   frames = 0;
 
@@ -134,7 +138,6 @@ export class Stage {
     this.bridges = new BridgeLayer(world.terrain.bridges, world.terrain.islands, theme);
     this.areas = new AreaLayer(world.areas, world.buildings, theme);
     this.shared = new SharedLayer(world.buildings, theme);
-    this.streets = new StreetLayer(theme);
     this.routeList = world.routes;
     this.trafficList = world.traffic ?? [];
     this.buildings = new BuildingLayer(world.buildings, theme);
@@ -142,9 +145,13 @@ export class Stage {
     this.buildings.group.position.y = TILE_H;
     this.buildingList = world.buildings;
     this.network = new NetworkLayer(world, this.netIdx, theme);
-    this.flows = new FlowLayer(world.flows, theme);
-    this.traffic = new TrafficLayer(world.traffic ?? [], theme);
-    this.planChanges = new PlanChangeLayer();
+    this.streets = new StreetLayer(theme, this.netIdx, (sg, scale) => this.roadWidth(sg, scale));
+    // bands never get wider than the road as drawn (a bridge: its deck)
+    const deck = new Map(world.terrain.bridges.filter((b) => b.segmentId).map((b) => [b.segmentId!, b.width]));
+    this.roadWidth = (sg, scale) => drawnWidth(sg, scale, deck.get(sg.id));
+    this.flows = new FlowLayer(world.flows, theme, this.netIdx, this.roadWidth);
+    this.traffic = new TrafficLayer(world.traffic ?? [], theme, this.netIdx, this.roadWidth);
+    this.planChanges = new PlanChangeLayer(this.netIdx, this.roadWidth);
     this.carts = new CartLayer();
     this.scaffold = new ScaffoldLayer(world.buildings, this.reducedMotion);
     this.markers = new MarkerLayer(world.buildings);
@@ -213,8 +220,10 @@ export class Stage {
     if (!this.network) return false;
     const ppm = pixelsPerMetre(this.host.clientHeight || 800, this.rig.cur.r, this.camera.fov);
     const a = this.network.setDetail(ppm), b = this.flows.setDetail(ppm), d = this.buildings.setDetail(ppm), e = this.traffic.setDetail(ppm), f = this.planChanges.setDetail(ppm);
+    const g = this.streets.setDetail(ppm), h = this.carts.setDetail(ppm);
+    if (e) this.onLanes.forEach((fn) => fn());
     const c = this.gates.updateBanners(this.camera, this.host.clientHeight || 800, this.bannerFocus);
-    return a || b || c || d || e || f;
+    return a || b || c || d || e || f || g || h;
   }
 
   private bannerFocus: ReadonlySet<string> = new Set();

@@ -1,7 +1,7 @@
 // Selection bar at the bottom edge, like a city-builder's: picture, name, role, a few key facts and actions for the
 // selected building, estate, gate, road, street or shape. The side panel keeps the long details.
 import { RESOURCE_INFO } from '../logic/resources';
-import { TRAFFIC_STYLE, lineageCaption, lineageOf, placesText } from '../logic/traffic';
+import { EMPTY_CARGO, TRAFFIC_STYLE, lineageCaption, lineageOf, placesText } from '../logic/traffic';
 import { lineName } from './cards/traffic';
 import type { App } from '../app/app';
 import { h, plural } from './dom';
@@ -169,8 +169,8 @@ export class SelBar {
         if (!t) return null;
         const cargo = t.cargo.map((c) => idx.shapes.get(c)?.name ?? c);
         return { thumb: this.icon('road'), kicker: `Ruch · ${TRAFFIC_STYLE[t.kind].label}`, name: lineName(app, t),
-          facts: [placesText(t.count), cargo.length ? 'ładunek: ' + cargo.slice(0, 3).join(', ') : 'bez ładunku'],
-          actions: [['Ładunek', () => this.scrollPanel('Ładunek'), 'primary'], ['Jedź za wozem', () => app.startFollow(t.id)], ['Cała linia', () => flyToSel(app, s)]] };
+          facts: [placesText(t.count), cargo.length ? 'ładunek: ' + cargo.slice(0, 3).join(', ') : EMPTY_CARGO[t.kind].short],
+          actions: [['Jedź za wozem', () => app.startFollow(t.id), 'primary'], ['Cała linia', () => flyToSel(app, s)]] };
       }
       case 'sh': {
         const sh = idx.shapes.get(s.id);

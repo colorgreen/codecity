@@ -6,7 +6,7 @@ import { canFinish, crewsLeft, needsDecision } from '../logic/turnRules';
 import { ApiError } from '../data/source';
 import { flyToBox, flyToSel } from './camera';
 import { changeBox } from '../logic/changes';
-import { planBox, planLines, unionBox } from '../logic/planChanges';
+import { planBox, planLines, unionBox, withRules } from '../logic/planChanges';
 
 const AUTO_MS = 2600;
 
@@ -34,6 +34,8 @@ export class TurnController {
   panelDismissed = false;
   /** the line of the plan picked from the card or a sign (it stays bright, the others step back) */
   planFocus: string | null = null;
+  /** the plan changes as the server sent them (before the owner's rules are applied) */
+  private rawPlan: Turn['plan'] = null;
   private auto: number | null = null;
 
   constructor(private app: App) {}
@@ -48,10 +50,61 @@ export class TurnController {
     this.planFocus = null;
   }
 
+  /** Take a turn from the server: its plan changes are read under the owner's current rules (see `withRules`). */
+  private take(t: Turn): Turn {
+    this.rawPlan = t.plan;
+    t.plan = withRules(t.plan, this.app.plan.data?.rules);
+    this.turn = t;
+    return t;
+  }
+
+  /**
+   * The owner's rules changed (a decision on a dependency, or the plan was loaded): the open turn's flags follow at
+   * once, and with `refetch` the turn is read again so the server's own flags (and the agent's observations) agree.
+   */
+  async rulesChanged(refetch: boolean): Promise<void> {
+    const t = this.turn;
+    if (!t) return;
+    t.plan = withRules(this.rawPlan, this.app.plan.data?.rules);
+    if (!refetch) return;
+    try {
+      const fresh = await this.app.source.turn(this.app.key, t.pr.id);
+      if (this.turn?.pr.id !== t.pr.id) return;
+      // keep the place in the replay: only the data is new
+      this.take(fresh);
+    } catch { /* the local flags already show the decision */ }
+    this.app.sync();
+  }
+
+  /** Open a dependency of the plan (a warning in the card or on the map): its card with the owner's decision, the line bright on the map. */
+  openDependency(i: number): void {
+    const d = this.turn?.plan?.dependencies[i];
+    if (!d) return;
+    this.planFocus = 'd' + i;
+    this.app.select({ t: 'pd', id: String(i) }, false);
+    const line = planLines(this.turn!.plan).find((l) => l.key === 'd' + i);
+    const box = line ? planBox([line], false) : null;
+    if (box) flyToBox(this.app, box[0], box[1], box[2], box[3], 40);
+  }
+
+  /** All the plan's warnings (the "+N ostrzeżeń" sign of the map): the PR card, its "Więcej" open at the plan changes. */
+  showWarnings(): void {
+    this.planFocus = null;
+    this.panelDismissed = false;
+    this.app.deselect();
+    requestAnimationFrame(() => {
+      const el = this.app.panel.el;
+      el.classList.remove('min');
+      const d = el.querySelector<HTMLDetailsElement>('details.more');
+      if (d) d.open = true;
+      el.querySelector('.plan-more')?.scrollIntoView({ block: 'start' });
+    });
+  }
+
   async open(prId: string, quiet = false): Promise<void> {
     const t = await this.app.source.turn(this.app.key, prId);
     this.stopAuto();
-    this.turn = t;
+    this.take(t);
     this.step = 0;
     // a turn opens on the footprint of the whole PR; the steps then focus one by one
     this.whole = true;
@@ -135,7 +188,7 @@ export class TurnController {
     if (this.busy) return false;
     this.busy = true;
     try {
-      this.turn = await fn();
+      this.take(await fn());
       return true;
     } catch (e) {
       toast(friendlyError(e, this.turn), 'error');

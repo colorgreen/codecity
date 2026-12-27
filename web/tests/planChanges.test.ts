@@ -2,8 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { buildFixtureWorld } from '../src/data/fixtureWorld';
 import { COLOURS_PR, fixtureTurn } from '../src/data/fixtureTurn';
 import { normalizeTurn } from '../src/data/normalize';
+import { coloursPlan } from '../src/data/fixturePlan';
 import {
-  dependencySentence, endpointSentence, endpointWhich, isWarning, planBox, planColor, planCounts, planLines, planShown, planState, resourceSentence, unionBox,
+  dependencySentence, endpointSentence, endpointWhich, isForbidden, isWarning, planBox, warningOrder, withRules, planColor, planCounts, planLines, planShown, planState, resourceSentence, unionBox,
 } from '../src/logic/planChanges';
 import { CHANGE_STYLE } from '../src/logic/changes';
 import type { PlanChanges, PlanDependency, Turn } from '../src/types';
@@ -23,9 +24,9 @@ describe('plan changes: mapping and sentences', () => {
   });
   it('says in plain Polish what a flagged new dependency does', () => {
     expect(dependencySentence(dep('added', ['cycle']), name)).toBe('PR dodaje import z services do api: zamyka cykl');
-    expect(dependencySentence(dep('added', ['forbidden']), name)).toBe('PR dodaje import z services do api: kierunek zakazany w planie');
+    expect(dependencySentence(dep('added', ['forbidden']), name)).toBe('PR dodaje import z services do api: łamie Twoją regułę: zakazane w planie');
     // the worst flag first
-    expect(dependencySentence(dep('added', ['upward', 'cycle', 'forbidden']), name)).toBe('PR dodaje import z services do api: kierunek zakazany w planie, zamyka cykl, kierunek pod prąd warstw');
+    expect(dependencySentence(dep('added', ['upward', 'cycle', 'forbidden']), name)).toBe('PR dodaje import z services do api: łamie Twoją regułę: zakazane w planie, zamyka cykl, kierunek pod prąd warstw');
     expect(dependencySentence(dep('removed', ['cycle']), name)).toBe('PR usuwa zależność services → api');
     expect(dependencySentence(dep('modified'), name)).toBe('PR zmienia zależność services → api (importy: 2 → 3)');
     expect(isWarning(dep('added', ['cycle']))).toBe(true);
@@ -105,5 +106,35 @@ describe('fixture plan of the sample turn', () => {
     expect(n.dependencies[0].flags).toEqual(['cycle']);
     expect(n.endpoints[0].method).toBe('POST');
     expect(n.resources[0].status).toBe('added');
+  });
+});
+
+describe('plan changes under the owner rules', () => {
+  const world = buildFixtureWorld();
+  const plan = coloursPlan(world);
+  const rule = (from: string, to: string, verdict: 'allow' | 'forbid') => ({ id: 'r1', fromAreaId: from, toAreaId: to, verdict, note: '', createdAt: '' });
+
+  it('flags a dependency that gains imports in a forbidden direction as the strongest warning', () => {
+    const d = plan.dependencies.find((x) => x.status === 'added' && !x.flags.length)!;
+    const p = withRules(plan, [rule(d.fromAreaId, d.toAreaId, 'forbid')])!;
+    const after = p.dependencies[plan.dependencies.indexOf(d)];
+    expect(after.flags).toEqual(['forbidden']);
+    expect(isForbidden(after)).toBe(true);
+    expect(isWarning(after)).toBe(true);
+    // broken rules come first among the warnings, before the cycle that was flagged already
+    expect(warningOrder(p)[0]).toBe(plan.dependencies.indexOf(d));
+    expect(dependencySentence(after, name)).toMatch(/łamie Twoją regułę: zakazane w planie$/);
+  });
+
+  it('drops the flag when the rule is gone and leaves removed or shrinking dependencies alone', () => {
+    const d = plan.dependencies.find((x) => x.status === 'added' && !x.flags.length)!;
+    const forbidden = withRules(plan, [rule(d.fromAreaId, d.toAreaId, 'forbid')])!;
+    expect(withRules(forbidden, [])!.dependencies[plan.dependencies.indexOf(d)].flags).toEqual([]);
+    const removed = plan.dependencies.find((x) => x.status === 'removed')!;
+    expect(withRules(plan, [rule(removed.fromAreaId, removed.toAreaId, 'forbid')])!.dependencies.find((x) => x.status === 'removed')!.flags).toEqual([]);
+    // an allow rule never adds a flag, and an unknown plan keeps the server's flags
+    expect(withRules(plan, [rule(d.fromAreaId, d.toAreaId, 'allow')])).toBe(plan);
+    const served = { ...plan, dependencies: plan.dependencies.map((x) => (x === d ? { ...x, flags: ['forbidden' as const] } : x)) };
+    expect(withRules(served, null)).toBe(served);
   });
 });

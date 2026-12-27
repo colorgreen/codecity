@@ -97,3 +97,37 @@ export function moveErrorText(code: string, message?: string): string {
   if (code === 'bad_request') return 'Serwer nie przyjął tego miejsca.';
   return 'Nie udało się przenieść osiedla' + (message ? ': ' + message : '.');
 }
+
+/** The calls a move needs: posting a position and (a newer server) giving the area back to the planner. */
+export interface MoveApi {
+  moveArea?(key: string, areaId: string, x: number, z: number): Promise<unknown>;
+  resetMove?(key: string, areaId: string): Promise<unknown>;
+}
+
+/**
+ * How to undo a move: an area that was not moved by hand before goes back to the planner (DELETE, the move leaves no
+ * trace); one that already stood where the owner put it gets its previous coordinates back. A server without the
+ * reset endpoint falls back to posting the previous coordinates.
+ */
+export function undoStep(wasMoved: boolean, prev: { x: number; z: number }, api: MoveApi): { kind: 'reset' } | { kind: 'move'; x: number; z: number } {
+  return !wasMoved && api.resetMove ? { kind: 'reset' } : { kind: 'move', x: prev.x, z: prev.z };
+}
+
+/** Undo a move through the API (see `undoStep`). */
+export async function undoMove(api: MoveApi, key: string, areaId: string, wasMoved: boolean, prev: { x: number; z: number }): Promise<void> {
+  const step = undoStep(wasMoved, prev, api);
+  if (step.kind === 'reset') await api.resetMove!(key, areaId);
+  else if (api.moveArea) await api.moveArea(key, areaId, step.x, step.z);
+  else throw new Error('Ten serwer nie pozwala przestawiać osiedli.');
+}
+
+/** The server refused to give an area back to the planner: another estate has since been moved onto its planned place. */
+export const RESET_OVERLAP = 'Nie da się przywrócić: na miejscu z planu stoi teraz inne osiedle. Przenieś je najpierw.';
+
+const codeOf = (e: unknown): string => (e && typeof e === 'object' && typeof (e as { code?: unknown }).code === 'string' ? (e as { code: string }).code : '');
+
+/** Polish text of a failed undo or "Przywróć położenie z planu": a reset (DELETE) answered `overlap` leaves the area where it is. */
+export function undoErrorText(e: unknown, reset: boolean): string {
+  const code = codeOf(e), message = e instanceof Error ? e.message : undefined;
+  return reset && code === 'overlap' ? RESET_OVERLAP : moveErrorText(code, message);
+}

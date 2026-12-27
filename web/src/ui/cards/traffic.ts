@@ -7,7 +7,7 @@ import type { Traffic } from '../../types';
 import { h, plural } from '../dom';
 import { facts, link, section } from '../panel';
 import { aLink, shapeChip } from './common';
-import { TRAFFIC_KINDS, TRAFFIC_STYLE, lineageCaption, lineageOf, measuredRows, placesText, trafficOfResource } from '../../logic/traffic';
+import { EMPTY_CARGO, TRAFFIC_KINDS, TRAFFIC_STYLE, lineageCaption, lineageOf, measuredRows, placesText, trafficOfResource } from '../../logic/traffic';
 import { actions, allList, more, reasons, verdict } from './brief';
 
 /** A coloured chip of a traffic kind. */
@@ -48,7 +48,7 @@ export function trafficCard(app: App, id: string): boolean {
     reasons([
       h('span', { title: 'Tyle miejsc w kodzie wysyła ten ruch. To nie jest natężenie.' }, `W kodzie: ${placesText(t.count)}`),
       t.cargo.length ? h('span', null, `Wiezie ${t.cargo.length} ${plural(t.cargo.length, 'kształt', 'kształty', 'kształtów')}: `, ...t.cargo.slice(0, 3).flatMap((sid, i) => [i ? ', ' : '', cargo(sid)]), t.cargo.length > 3 ? ' …' : '')
-        : 'Bez rozpoznanego ładunku: wóz jedzie pusty',
+        : EMPTY_CARGO[t.kind].long,
     ]),
     measuredBlock(t),
     actions(h('button', { class: 'btn' + (following ? ' active' : ''), type: 'button', 'aria-pressed': String(following),

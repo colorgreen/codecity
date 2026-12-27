@@ -6,7 +6,7 @@ import { h } from '../ui/dom';
 import { toast } from '../ui/dom';
 import { flyToBox } from './camera';
 import { ApiError } from '../data/source';
-import { ghostShape, moveCheck, moveErrorText, type MoveCheck } from '../logic/move';
+import { ghostShape, moveCheck, moveErrorText, undoErrorText, undoMove, undoStep, type MoveCheck } from '../logic/move';
 import { WorldIndex } from '../logic/worldIndex';
 import { buildIndex } from '../logic/search';
 
@@ -95,13 +95,13 @@ export class MoveController {
     this.busy = true;
     this.render();
     try {
-      const key = app.key, id = a.id, name = a.name;
+      const key = app.key, id = a.id, name = a.name, wasMoved = !!a.moved;
       const res = await app.source.moveArea(key, id, this.x, this.z);
       const prev = Number.isFinite(res.previous.x) ? res.previous : { x: a.rect.x, z: a.rect.z };
       this.areaId = null;
       app.stage.ghost.hide();
       await this.reload();
-      toast(`Przeniesiono osiedle ${name}.`, 'info', { label: 'Cofnij', run: () => void this.undo(key, id, name, prev) });
+      toast(`Przeniesiono osiedle ${name}.`, 'info', { label: 'Cofnij', run: () => void this.undo(key, id, name, wasMoved, prev) });
     } catch (e) {
       toast(e instanceof ApiError ? moveErrorText(e.code, e.message) : moveErrorText('', (e as Error).message), 'error');
     } finally {
@@ -110,14 +110,34 @@ export class MoveController {
     }
   }
 
-  private async undo(key: string, id: string, name: string, prev: { x: number; z: number }): Promise<void> {
+  private async undo(key: string, id: string, name: string, wasMoved: boolean, prev: { x: number; z: number }): Promise<void> {
     if (!this.app.source.moveArea || key !== this.app.key) return;
     try {
-      await this.app.source.moveArea(key, id, prev.x, prev.z);
+      await undoMove(this.app.source, key, id, wasMoved, prev);
       await this.reload();
       toast(`Osiedle ${name} wróciło na miejsce.`);
     } catch (e) {
-      toast(e instanceof ApiError ? moveErrorText(e.code, e.message) : moveErrorText('', (e as Error).message), 'error');
+      // a refused reset (409 overlap) changes nothing: the area stays where it is
+      toast(undoErrorText(e, undoStep(wasMoved, prev, this.app.source).kind === 'reset'), 'error');
+    }
+  }
+
+  /** Whether the server can give an area back to the planner. */
+  get canReset(): boolean { return !!this.app.source.resetMove; }
+
+  /** "Przywróć położenie z planu": forget the manual position of an area (DELETE), reload and offer nothing to undo. */
+  async restore(areaId: string): Promise<void> {
+    const app = this.app, a = app.idx?.area(areaId);
+    if (!a || this.busy || !app.source.resetMove) return;
+    this.busy = true;
+    try {
+      await app.source.resetMove(app.key, areaId);
+      await this.reload();
+      toast(`Osiedle ${a.name} stoi znowu tam, gdzie je postawił plan.`);
+    } catch (e) {
+      toast(undoErrorText(e, true), 'error');
+    } finally {
+      this.busy = false;
     }
   }
 

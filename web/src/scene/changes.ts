@@ -24,6 +24,11 @@ export class ChangeLayer {
   private arrowMat = new THREE.MeshBasicMaterial({ color: CHANGE_STYLE.renamed.color, transparent: true, opacity: 0.95, depthWrite: false, side: THREE.DoubleSide });
   private keep: { dispose(): void }[] = [];
   private key = '';
+  private marks: ChangeMark[] = [];
+  private arrowList: ChangeArrow[] = [];
+  private byId = new Map<string, number>();
+  /** paths whose icon and halo step back for an estate's badge (far view) */
+  private hidden = new Set<string>();
   /** positions of the icons (for tests and the camera: where a change stands) */
   spots: { path: string; x: number; z: number }[] = [];
 
@@ -56,17 +61,34 @@ export class ChangeLayer {
     const key = marks.map((m) => m.status + m.path).join('|') + '#' + arrows.length;
     if (key === this.key) return;
     this.key = key;
+    this.marks = marks; this.arrowList = arrows; this.byId = byId;
+    this.build();
+  }
+
+  /** Paths whose icon and halo give way to a badge; true when that changed (the layer was rebuilt). */
+  setHidden(paths: Set<string>): boolean {
+    if (paths.size === this.hidden.size && [...paths].every((p) => this.hidden.has(p))) return false;
+    this.hidden = paths;
+    this.build();
+    return true;
+  }
+
+  private build(): void {
+    const marks = this.marks, arrows = this.arrowList, byId = this.byId;
     const c = new THREE.Color();
     let pads = 0, ghosts = 0, icons = 0, halos = 0;
     this.spots = [];
     for (const m of marks.slice(0, Math.floor(this.cap / 2))) {
       const style = CHANGE_STYLE[m.status], cell = SHOWN.indexOf(m.status);
+      const off = this.hidden.has(m.path);
       const icon = (x: number, y: number, z: number) => {
+        if (off) return;
         setTRS(this.icons, icons, x, y, z, 1, 1, 1);
         this.cells.setX(icons++, cell);
         this.spots.push({ path: m.path, x, z });
       };
       const halo = (x: number, z: number, r: number) => {
+        if (off) return;
         setTRS(this.halos, halos, x, TILE_H + 0.03, z, r, 1, r);
         this.halos.setColorAt(halos++, c.setHex(style.color));
       };

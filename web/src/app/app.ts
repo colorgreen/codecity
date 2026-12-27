@@ -36,6 +36,7 @@ import { MatrixPanel } from '../ui/matrix';
 import { HelpOverlay } from '../ui/help';
 import { MoveController } from './move';
 import { SignOverlay } from '../ui/signs';
+import { ClusterOverlay } from '../ui/changeClusters';
 import { layoutMode, type Layout } from '../logic/layout';
 import { MODE_INFO, shownMode, type MapMode } from '../logic/mode';
 
@@ -64,6 +65,8 @@ export class App {
   help: HelpOverlay;
   move: MoveController;
   signs: SignOverlay;
+  /** change badges of a turn for the far view (under the signs) */
+  clusters: ClusterOverlay;
   attention: AttentionOverlay;
   where: WherePanel;
   sel: Sel | null = null;
@@ -103,6 +106,7 @@ export class App {
     this.stage = new Stage(sceneHost, () => this.reduced, () => this.compact);
     this.labels = new LabelOverlay(sceneHost, this.stage);
     this.bubbles = new BubbleOverlay(sceneHost, this.stage, () => this.idx);
+    this.clusters = new ClusterOverlay(sceneHost, this.stage);
     this.signs = new SignOverlay(sceneHost, this.stage);
     this.attention = new AttentionOverlay(sceneHost, this.stage);
     this.plan = new PlanController(this);
@@ -132,10 +136,16 @@ export class App {
       this.bubbles.update();
       this.attention.update();
       this.signs.update();
-      this.labels.update([...this.bubbles.rects, ...this.attention.rects]);
+      // change badges keep clear of the warnings; the markers of a badge's estate step back
+      if (this.stage.changes?.setHidden(this.clusters.update(this.signs.rects))) this.stage.wake();
+      this.labels.update([...this.bubbles.rects, ...this.attention.rects, ...this.signs.rects]);
       this.hud.updateCompass();
     });
+    this.clusters.onPick = (c) => flyToBox(this, c.rect.x, c.rect.z, c.rect.x + c.rect.w, c.rect.z + c.rect.d, 40);
+    this.signs.onGroupPick = ([x0, z0, x1, z1]) => flyToBox(this, x0, z0, x1, z1, 20);
     this.stage.onTick.push(() => this.followTick());
+    // a new road scale moved the traffic lanes: the carts follow (on the next frame, outside the render)
+    this.stage.onLanes.push(() => { if (this.world && this.shown === 'ruch') requestAnimationFrame(() => this.sync()); });
     this.input = new CameraInput(this.stage.renderer.domElement, this.stage.rig, {
       click: (x, y) => this.clickAt(x, y, false),
       dblclick: (x, y) => this.clickAt(x, y, true),
@@ -234,7 +244,7 @@ export class App {
     if (!this.world || !this.idx) return;
     syncScene(this);
     this.labels.selected = this.sel?.t === 'a' ? this.sel.id : null;
-    this.labels.update([...this.bubbles.rects, ...this.attention.rects]);
+    this.labels.update([...this.bubbles.rects, ...this.attention.rects, ...this.signs.rects]);
     showCard(this);
     this.where.render();
     this.tour.render();
@@ -343,6 +353,7 @@ export class App {
       case 'sm': return this.world!.smells.some((x) => x.id === s.id);
       case 'dec': return this.insights.decisions.has(s.id);
       case 'site': return this.insights.sites.has(s.id);
+      case 'pd': return !!this.turnCtl.turn?.plan?.dependencies[Number(s.id)];
       default: return true;
     }
   }

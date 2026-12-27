@@ -1000,12 +1000,13 @@ body.compact.in-turn.panel-open:has(.panel.min) .mode-switch.floating { display:
   border-radius: 8px; padding: 4px 10px; box-shadow: var(--shadow); cursor: default; text-align: left; }
 .ruch-note[hidden] { display: none; }
 .ruch-note .rn-mark { flex: none; display: grid; place-items: center; width: 17px; height: 17px; border-radius: 50%; background: var(--info); color: #fff; font-weight: 700; font-size: 11px; font-style: italic; }
-.ruch-note .rn-short { display: none; }
+.ruch-note .rn-short { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ruch-note .rn-x { flex: none; border: 0; background: none; font: inherit; font-size: 16px; line-height: 1; color: var(--muted); cursor: pointer; padding: 0 2px; }
+.ruch-note .rn-x:hover { color: var(--ink); }
 body.in-turn .ruch-note { display: none; }
-body.compact .ruch-note { top: calc(var(--bar-top, 8px) + 60px); right: auto; left: 50%; transform: translateX(-50%); cursor: pointer; font-size: 12px; }
+body.compact .ruch-note { top: calc(var(--bar-top, 8px) + 60px); right: auto; left: 50%; transform: translateX(-50%); font-size: 12px; padding: 3px 8px; }
 body.panel-open:not(.compact) .ruch-note { right: calc(var(--panel-w) + 26px); }
-body.compact .ruch-note:not(.open) .rn-long { display: none; } body.compact .ruch-note:not(.open) .rn-short { display: inline; }
-body.compact.panel-open .ruch-note:not(.open) { opacity: 0.85; }
+body.compact.panel-open .ruch-note { opacity: 0.85; }
 
 /* a PR's plan changes: signs on the conduits and at the gates, the block in the turn cards */
 .sign.sg-plan { height: 22px; min-width: 22px; padding: 0 6px 0 4px; border-radius: 999px; justify-content: center; background: #6f665a; font-size: 12px; }
@@ -1071,3 +1072,50 @@ body:not(.compact) .more-menu .mm-compact { display: none; }
 /* long texts in a card start as three lines; a click opens them */
 .clamp3 { display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; cursor: pointer; }
 .clamp3.open { display: block; }
+/* a PR that breaks the owner's own rule: the strongest warning */
+button.plan-warn.forbidden { background: #9e1018; color: #fff; border-left: 6px solid #4a0508; font-weight: 600; }
+button.plan-warn.forbidden .ico { color: #fff; }
+.plan-row.forbidden { font-weight: 600; color: #9e1018; }
+.sign.sg-plan.warn.forbidden { background: #5c070c; border: 2px solid #fff; z-index: 3; }
+/* the build phase of a turn: one line of counts and the step buttons (the PR's name and phases are in the card) */
+.turnbar.slim .tb-row { margin-top: 0; flex-wrap: nowrap; gap: 8px; }
+.turnbar.slim .ctrls { flex: none; flex-wrap: nowrap; gap: 4px; }
+.turnbar.slim .ctrls .btn { padding-left: 9px; padding-right: 9px; }
+.turnbar.slim .pr-num { font-weight: 700; white-space: nowrap; }
+.turnbar .tb-phase { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.turnbar .tb-counts { display: flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0; white-space: nowrap; }
+.turnbar .tb-ch { margin: 0; gap: 2px 8px; flex-wrap: nowrap; }
+.turnbar .tb-warn { display: inline-flex; align-items: center; gap: 3px; color: var(--bad); font-weight: 700; }
+.turnbar .tb-warn .ico { width: 14px; height: 14px; }
+body.compact .turnbar.slim .tb-row { flex-wrap: wrap; }
+body.compact .turnbar.slim .tb-counts { flex-basis: auto; font-size: 12.5px; }
+body.compact .turnbar .tb-phase { display: none; }
+/* change badges of a turn (far view): one per estate, the counts in the four change colours */
+.clusters { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 3; }
+.cluster { position: absolute; left: 0; top: 0; translate: -50% -50%; pointer-events: auto; display: inline-flex; gap: 6px; align-items: center;
+  background: #fffdf7; border: 1.5px solid #3a342c; border-radius: 999px; padding: 2px 8px; font: 700 12.5px/1.4 system-ui, sans-serif; color: #2a2520;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3); cursor: pointer; white-space: nowrap; }
+.cluster[hidden] { display: none; }
+.cluster .cl-i { display: inline-flex; align-items: center; gap: 3px; }
+.cluster .cl-i i { width: 10px; height: 10px; border-radius: 50%; background: var(--ch); display: inline-block; box-shadow: 0 0 0 1.5px #fff; }
+/* plan signs beyond the worst few: a small red mark; one "+N ostrzeżeń" pill opens the PR card's warnings */
+.sign.sg-plan.warn-mini { background: #b3121a; border-color: #ffd7d2; min-width: 20px; height: 20px; padding: 0; }
+.sign.sg-plan.warn-mini.forbidden { background: #5c070c; }
+.sign.sg-plan.warn-more { background: #fffdf7; color: #8e1016; border: 1.5px solid #b3121a; height: 22px; padding: 0 8px 0 5px; font-weight: 700; z-index: 2; white-space: nowrap; }
+.sign.sg-plan.warn-more .sg-ico .ico { color: #b3121a; }
+/* a collapsed group of plan signs (the endpoints of one bridge, resource uses close together) */
+.sign.sg-grp { background: #fffdf7; color: #2a2520; border: 1.5px solid #3a342c; height: 24px; padding: 0 8px 0 5px; gap: 6px; border-radius: 6px;
+  font: 700 12.5px/1 system-ui, sans-serif; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3); white-space: nowrap; z-index: 1; }
+.sign.sg-grp[hidden] { display: none; }
+.sign.sg-grp .sg-ico .ico { width: 14px; height: 14px; color: #3a342c; }
+.sign.sg-grp .cl-i { display: inline-flex; align-items: center; gap: 3px; }
+.sign.sg-grp .cl-i i { width: 10px; height: 10px; border-radius: 50%; background: var(--ch); display: inline-block; box-shadow: 0 0 0 1.5px #fff; }
+/* leaders from a warning pill that stands beside its estate back to its place */
+.signs .sg-leaders { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.signs .sg-leaders line { stroke: #8e1016; stroke-width: 1.5; stroke-opacity: 0.85; }
+.signs .sg-leaders circle { fill: #b3121a; stroke: #fff; stroke-width: 1.5; }
+/* Ruch, a selected bridge: which way requests and responses go, at its bridgeheads, in their band colours */
+.sign.sg-trtag { height: 22px; padding: 0 8px; gap: 5px; border-radius: 999px; font: 700 12px/1 system-ui, sans-serif; color: #fff; white-space: nowrap;
+  box-shadow: 0 1px 5px rgba(0, 0, 0, 0.4); z-index: 2; }
+.sign.sg-trtag.tr-request { background: #3b78d8; } .sign.sg-trtag.tr-response { background: #c0418f; }
+.sign.sg-trtag .sg-arr { display: inline-block; font-size: 15px; line-height: 1; rotate: var(--arr, 0rad); }

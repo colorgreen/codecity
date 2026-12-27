@@ -1,14 +1,16 @@
 // Streets on demand: the imports of the selected building, estate or shape, routed on the network by the server and
-// bundled per pair of estates. Each street is a narrow directed band on its road (right-hand side of travel, with an
-// arrowhead), one mesh per colour, with a wide invisible band for picking, a hover state and the selected street.
-// Streets going the same way on a road lie on top of each other (one band that branches), so they never spread over
-// the lots beside a narrow lane; opposite directions keep to opposite sides.
+// bundled per pair of estates. They are summed per network segment, kind and direction (logic/bands.ts) into ONE
+// narrow band per segment and kind, on the right-hand side of travel, never wider than the road under it; inside the
+// selected estate only a thin line, so lanes, doors and buildings stay visible. Sparse direction marks along runs, a
+// wide invisible band for picking, a hover state and the selected street (lit at its own width).
 import * as THREE from 'three';
+import type { Rect, Segment } from '../types';
 import type { Theme } from './theme';
-import { bandTriangles } from '../logic/flows';
+import { bandRuns, bandTris, laneBands, runChevrons, type Band, type BandNet } from '../logic/bands';
+import { roadScale } from '../logic/network';
 import type { XZ } from '../logic/network';
 import { flatGeometry, polygonOffset } from './flat';
-import { FLOW_Y } from './flows';
+import { FLOW_Y, insideRect, THIN_FILL } from './flows';
 
 /** out: imports of the selection, in: imported by it, cargo: carries the selected shape, flow: makes up the selected flow */
 export type StreetKind = 'out' | 'in' | 'cargo' | 'flow';
@@ -17,6 +19,8 @@ export interface StreetItem {
   id: string;
   kind: StreetKind;
   points: XZ[];
+  /** network segments it rides, in travel order */
+  segments: string[];
   /** the import roads this street stands for */
   roadIds: string[];
   count: number;
@@ -24,11 +28,16 @@ export interface StreetItem {
 }
 
 const Y = FLOW_Y + 0.08;
-/** Street band width by the number of imports it bundles. */
-export const streetWidth = (count: number): number => Math.min(0.9, 0.42 + 0.16 * Math.log2(1 + Math.max(1, count)));
-/** Side offset of a street band: just right of the centre line. */
-export const streetOffset = (width: number): number => 0.18 + width / 2;
+const KINDS: StreetKind[] = ['flow', 'cargo', 'out', 'in'];
+/** Street band width by the number of imports it bundles (the road cap has the last word). */
+export const streetWidth = (count: number): number => Math.min(0.9, 0.3 + 0.16 * Math.log2(1 + Math.max(1, count)));
 export const STREET_COL = { flow: 0x8e5bd8, cargo: 0xc77dd6 };
+
+/** Bands of the streets: thin, and a thin line inside the selected estate (`inside`). */
+export function streetBands(items: StreetItem[], net: BandNet, roadWidth: (s: Segment) => number, scale: number, inside: Rect | null): Band[] {
+  return laneBands(items.map((i) => ({ id: i.id, kind: i.kind, weight: i.count, segments: i.segments, points: i.points })), net,
+    { order: KINDS, roadWidth, want: (w) => streetWidth(w) * scale, fill: (s) => (insideRect(s, net.pts(s), inside) ? THIN_FILL : 0.7) });
+}
 
 export class StreetLayer {
   group = new THREE.Group();
@@ -36,49 +45,81 @@ export class StreetLayer {
   private pick: THREE.Mesh | null = null;
   private owner: number[] = [];
   private meshes: THREE.Mesh[] = [];
-  private geo = new Map<string, { offset: number[]; width: number }>();
+  private bands: Band[] = [];
   private hover: THREE.Mesh | null = null;
   private hoverId: string | null = null;
   private sel: THREE.Mesh | null = null;
-  private mats: Record<StreetKind | 'hover' | 'sel' | 'pick', THREE.MeshBasicMaterial>;
+  private selId: string | null = null;
+  private mats: Record<StreetKind | 'hover' | 'sel' | 'pick' | 'marks', THREE.MeshBasicMaterial>;
+  /** inside the selected estate the lanes are context, the buildings the subject: a calm, desaturated tint */
+  private calm: Record<StreetKind, THREE.MeshBasicMaterial>;
   private sig = '';
+  private scale = 1;
+  private inside: Rect | null = null;
 
-  constructor(theme: Theme) {
+  constructor(theme: Theme, private net: BandNet, private roadWidth: (s: Segment, scale: number) => number) {
     const m = (color: number, f: number, opacity = 0.95) => new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, transparent: true, opacity, depthWrite: false, ...polygonOffset(f) });
     this.mats = {
       out: m(theme.street[0], -9), in: m(theme.street[1], -9), cargo: m(STREET_COL.cargo, -9), flow: m(STREET_COL.flow, -9),
-      hover: m(0xfff3c4, -11, 0.9), sel: m(0xffd21f, -10), pick: m(0, 0, 0),
+      hover: m(0xfff3c4, -11, 0.9), sel: m(0xffd21f, -10), pick: m(0, 0, 0), marks: m(0xffffff, -12, 0.9),
     };
+    const ground = theme.name === 'night' ? 0x5c6270 : 0x9c958a;
+    const c = (color: number) => m(calmTint(color, ground), -9, 0.75);
+    this.calm = { out: c(theme.street[0]), in: c(theme.street[1]), cargo: c(STREET_COL.cargo), flow: c(STREET_COL.flow) };
   }
 
-  set(items: StreetItem[]): void {
-    const sig = items.map((i) => i.id + i.kind).join('|');
+  get drawn(): readonly Band[] { return this.bands; }
+
+  /** Streets to show; `inside` is the selected estate (its lanes get thin lines). */
+  set(items: StreetItem[], inside: Rect | null = null): void {
+    const sig = items.map((i) => i.id + i.kind).join('|') + '#' + (inside ? `${inside.x},${inside.z}` : '');
     if (sig === this.sig) return;
     this.sig = sig;
+    this.inside = inside;
     this.clear();
     this.items = items;
-    if (!items.length) return;
-    for (const i of items) { const w = streetWidth(i.count); this.geo.set(i.id, { offset: [streetOffset(w)], width: w }); }
-    for (const kind of ['out', 'in', 'cargo', 'flow'] as StreetKind[]) {
-      const tris: XZ[] = [];
-      for (const i of items) if (i.kind === kind) { const g = this.geo.get(i.id)!; tris.push(...bandTriangles(i.points, g.offset, g.width)); }
-      if (!tris.length) continue;
-      const mesh = new THREE.Mesh(flatGeometry(tris, Y), this.mats[kind]);
-      mesh.renderOrder = 7;
-      mesh.raycast = () => {};
-      this.meshes.push(mesh);
-      this.group.add(mesh);
+    this.build();
+  }
+
+  setDetail(ppm: number): boolean {
+    const scale = roadScale(ppm);
+    if (scale === this.scale) return false;
+    this.scale = scale;
+    if (this.items.length) { const items = this.items, hover = this.hoverId, sel = this.selId; this.clear(); this.items = items; this.build(); this.setHover(hover); this.select(sel); }
+    return true;
+  }
+
+  private build(): void {
+    if (!this.items.length) return;
+    const s = this.scale;
+    this.bands = streetBands(this.items, this.net, (seg) => this.roadWidth(seg, s), s, this.inside);
+    const calm = new Set(this.bands.filter((b) => { const sg = this.net.segs.get(b.seg); return !!sg && insideRect(sg, this.net.pts(sg), this.inside); }).map((b) => b.key));
+    for (const kind of KINDS) {
+      const tris: XZ[] = [], quiet: XZ[] = [];
+      for (const b of this.bands) if (b.kind === kind) (calm.has(b.key) ? quiet : tris).push(...bandTris(b, this.net));
+      if (tris.length) this.add(new THREE.Mesh(flatGeometry(tris, Y), this.mats[kind]), 7);
+      if (quiet.length) this.add(new THREE.Mesh(flatGeometry(quiet, Y), this.calm[kind]), 7);
     }
+    const marks: XZ[] = [];
+    // no direction marks on the calm lanes inside the selected estate
+    for (const r of bandRuns(this.bands.filter((b) => !calm.has(b.key)), this.net)) if (r.width >= 0.25) marks.push(...runChevrons(r.line, r.width * 0.7, 26 * s, 8 * s));
+    if (marks.length) this.add(new THREE.Mesh(flatGeometry(marks, Y + 0.01), this.mats.marks), 8);
     const pick: XZ[] = [];
-    items.forEach((i, k) => {
-      const g = this.geo.get(i.id)!;
-      const t = bandTriangles(i.points, g.offset, g.width + 2);
+    this.bands.forEach((b, k) => {
+      const t = bandTris({ ...b, width: Math.max(b.width, 1.6 * s) }, this.net);
       pick.push(...t);
       for (let n = 0; n < t.length / 3; n++) this.owner.push(k);
     });
     this.pick = new THREE.Mesh(flatGeometry(pick, Y), this.mats.pick);
     this.pick.visible = false;
     this.group.add(this.pick);
+  }
+
+  private add(mesh: THREE.Mesh, order: number): void {
+    mesh.renderOrder = order;
+    mesh.raycast = () => {};
+    this.meshes.push(mesh);
+    this.group.add(mesh);
   }
 
   private clear(): void {
@@ -89,21 +130,25 @@ export class StreetLayer {
     if (this.pick) { this.group.remove(this.pick); this.pick.geometry.dispose(); this.pick = null; }
     this.items = [];
     this.owner = [];
-    this.geo.clear();
+    this.bands = [];
   }
 
   get pickMesh(): THREE.Mesh | null { return this.pick; }
 
+  /** The street under a click: of the streets a band carries, the one with the most imports. */
   itemOf(hit: THREE.Intersection): StreetItem | null {
     if (!this.pick || hit.object !== this.pick || hit.faceIndex == null) return null;
-    return this.items[this.owner[hit.faceIndex]] ?? null;
+    const b = this.bands[this.owner[hit.faceIndex]];
+    if (!b) return null;
+    return b.ids.map((id) => this.items.find((i) => i.id === id)).filter((i): i is StreetItem => !!i).sort((x, y) => y.count - x.count)[0] ?? null;
   }
 
-  private overlay(id: string | null, mat: THREE.MeshBasicMaterial, grow: number, y: number, order: number): THREE.Mesh | null {
-    const it = id ? this.items.find((i) => i.id === id) : null;
-    if (!it) return null;
-    const g = this.geo.get(it.id)!;
-    const m = new THREE.Mesh(flatGeometry(bandTriangles(it.points, g.offset, g.width + grow), y), mat);
+  private overlay(id: string | null, mat: THREE.MeshBasicMaterial, y: number, order: number): THREE.Mesh | null {
+    if (!id) return null;
+    const tris: XZ[] = [];
+    for (const b of this.bands) if (b.ids.includes(id)) tris.push(...bandTris(b, this.net));
+    if (!tris.length) return null;
+    const m = new THREE.Mesh(flatGeometry(tris, y), mat);
     m.renderOrder = order;
     m.raycast = () => {};
     this.group.add(m);
@@ -114,18 +159,25 @@ export class StreetLayer {
     if (id === this.hoverId) return false;
     this.hoverId = id;
     if (this.hover) { this.group.remove(this.hover); this.hover.geometry.dispose(); }
-    this.hover = this.overlay(id, this.mats.hover, 0.5, Y + 0.03, 9);
+    this.hover = this.overlay(id, this.mats.hover, Y + 0.03, 9);
     return true;
   }
 
-  /** The selected street, found by any of its roads. */
+  /** The selected street, lit at its own width. */
   select(id: string | null): void {
+    this.selId = id;
     if (this.sel) { this.group.remove(this.sel); this.sel.geometry.dispose(); }
-    this.sel = this.overlay(id, this.mats.sel, 0.7, Y - 0.02, 6);
+    this.sel = this.overlay(id, this.mats.sel, Y + 0.02, 8);
   }
 
   dispose(): void {
     this.clear();
-    for (const m of Object.values(this.mats)) m.dispose();
+    for (const m of [...Object.values(this.mats), ...Object.values(this.calm)]) m.dispose();
   }
+}
+
+/** A colour mostly turned to the ground's grey: the hue stays readable, the saturation goes. */
+export function calmTint(color: number, ground: number, t = 0.68): number {
+  const ch = (s: number) => Math.round(((color >> s) & 255) * (1 - t) + ((ground >> s) & 255) * t);
+  return (ch(16) << 16) | (ch(8) << 8) | ch(0);
 }

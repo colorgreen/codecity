@@ -2,14 +2,15 @@
 import { modeOf, setModeParam, type MapMode } from '../logic/mode';
 // b building, a area (estate), g gate, br bridge (or pier) carrying one or more gates, rs resource (mine, quarry, harbour...), ep endpoint, r route (road through a gate), st street (import roads; `ids`
 // holds every road of a bundled street), fl flow between estates, sh data shape, ev turn event, sm smell, grp bubble group,
-// dec owner decision (open question), site construction site (open PR, id = prId), tr traffic line (Ruch: data in motion).
-export type SelType = 'b' | 'a' | 'g' | 'br' | 'rs' | 'ep' | 'r' | 'st' | 'fl' | 'tr' | 'sh' | 'ev' | 'sm' | 'grp' | 'dec' | 'site';
+// dec owner decision (open question), site construction site (open PR, id = prId), tr traffic line (Ruch: data in motion),
+// pd a dependency of the open PR's plan (id = its index in `Turn.plan.dependencies`; not kept in the URL).
+export type SelType = 'b' | 'a' | 'g' | 'br' | 'rs' | 'ep' | 'r' | 'st' | 'fl' | 'tr' | 'sh' | 'ev' | 'sm' | 'grp' | 'dec' | 'site' | 'pd';
 export interface Sel { t: SelType; id: string; ids?: string[] }
 
 const URL_TYPES: SelType[] = ['b', 'a', 'g', 'br', 'rs', 'ep', 'r', 'st', 'fl', 'tr', 'sh', 'ev', 'sm', 'dec', 'site'];
 
 export function encodeSel(s: Sel | null): string | null {
-  if (!s || s.t === 'grp') return null;
+  if (!s || s.t === 'grp' || s.t === 'pd') return null;
   return `${s.t}:${s.id}`;
 }
 

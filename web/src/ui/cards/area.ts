@@ -13,7 +13,7 @@ import { flowsOfArea, flowTone, FLOW_COL } from '../../logic/flows';
 import { flowTitle } from './flow';
 import { shareCount, sharedUsedBy } from '../../logic/shared';
 import { estateInsight } from './insight';
-import { actions, allList, group, more, reasons, topList, verdict } from './brief';
+import { actions, allList, button, group, more, reasons, topList, verdict } from './brief';
 
 export function areaCard(app: App, id: string): boolean {
   const idx = app.idx!, tree = idx.tree, a = tree.area(id);
@@ -54,6 +54,8 @@ export function areaCard(app: App, id: string): boolean {
     more(
       h('p', { class: 'crumbs' }, ...chain.slice(0, -1).flatMap((c) => [aLink(app, c.id, c.name), ' › ']), h('b', null, a.name), h('span', { class: 'muted mono' }, '  ' + (a.path || ''))),
       h('div', { class: 'chips' }, a.central ? chip('centrum miasta: wspólne budynki', 'central') : null, chip(idx.cities.get(a.cityId)?.name ?? a.cityId), a.moved ? chip('przestawione ręcznie') : null),
+      a.moved && app.move.canReset ? actions(button('Przywróć położenie z planu', () => void app.move.restore(a.id),
+        { title: 'Zapomnij ręczne położenie: osiedle wraca tam, gdzie postawił je planista' })) : null,
       ...(ins?.more ?? []),
       fl.length ? group(`Zależności (${fl.length})`, topList('Zależności', fl, flowRow, { score: byFlags, which: 'najgorsze' }), allList('Zależności', fl, flowRow)) : null,
       group('Zawartość', facts([['Budynki', num(all.length)], ['Linie (NLOC)', num(nloc)], ['Pod-osiedla', kids.length ? String(kids.length) : null],

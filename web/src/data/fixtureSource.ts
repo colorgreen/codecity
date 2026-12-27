@@ -61,6 +61,18 @@ export class FixtureSource implements DataSource {
       throw new ApiError('outside', 'Tu nie da się poprowadzić dróg: ' + (e as Error).message, 409);
     }
   }
+  /** The reset endpoint, emulated: the manual position is forgotten and the island is laid out again. */
+  async resetMove(key: string, areaId: string): Promise<MoveResult> {
+    this.check(key);
+    if (this.custom) throw new ApiError('bad_request', 'Tego widoku nie da się przestawiać.', 400);
+    const a = this.worldData.areas.find((v) => v.id === areaId);
+    if (!a) throw new ApiError('not_found', 'Nie ma takiego osiedla.', 404);
+    const previous = { x: a.rect.x, z: a.rect.z };
+    const { [areaId]: _gone, ...rest } = this.moves;
+    this.kv.setItem('codecity:fixture:moves', JSON.stringify(rest));
+    this.w = null; this.graph = null; this.ins = null;
+    return { area: structuredClone(this.worldData.areas.find((v) => v.id === areaId)!), previous };
+  }
   private check(key: string) { if (key !== (this.custom?.key ?? 'kramik')) throw new ApiError('not_found', 'Nie ma takiego projektu.', 404); }
 
   async projects(): Promise<ProjectSummary[]> {

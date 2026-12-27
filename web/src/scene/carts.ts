@@ -39,6 +39,8 @@ export class CartLayer {
   private carts: Cart[] = [];
   private owners = new Map<THREE.InstancedMesh, number[]>();
   private sig = '';
+  /** carts grow from far away so they stay visible (about 9 px long), at most 3.2 times their size */
+  private size = 1;
 
   constructor() {
     const mk = (geo: THREE.BufferGeometry, mat: THREE.Material) => {
@@ -60,7 +62,7 @@ export class CartLayer {
 
   /** Replace the traffic (kept when unchanged so carts do not jump). */
   setTraffic(lanes: Traffic[]): void {
-    const sig = lanes.map((l) => `${l.owner.id}:${l.carts}:${l.out}:${l.back}:${l.tint ?? ''}:${l.side ?? ''}`).join('|');
+    const sig = lanes.map((l) => `${l.owner.id}:${l.carts}:${l.out}:${l.back}:${l.tint ?? ''}:${l.side ?? ''}:${l.points.length}:${l.points[0]?.[0].toFixed(2)}`).join('|');
     if (sig === this.sig) return;
     this.sig = sig;
     this.lanes = lanes;
@@ -76,6 +78,16 @@ export class CartLayer {
 
   get active(): boolean { return this.carts.length > 0; }
 
+  /** Minimum size on screen by zoom (pixels per metre); true when it changed. */
+  setDetail(ppm: number): boolean {
+    const want = Math.min(3.2, Math.max(1, 9 / (2.2 * Math.max(0.05, ppm))));
+    const size = Math.round(want * 4) / 4;
+    if (size === this.size) return false;
+    this.size = size;
+    if (this.carts.length) this.update(0);
+    return true;
+  }
+
   update(dt: number): void {
     let nb = 0;
     const n: Record<ShapeKind, number> = { entity: 0, schema: 0, type: 0 };
@@ -86,15 +98,15 @@ export class CartLayer {
       const lane = this.lanes[c.lane];
       c.s = (c.s + dt * c.speed) % (lane.oneWay ? 1 : 2);
       const p = lane.oneWay ? oneWay(this.paths[c.lane], c.s, lane.side ?? 0) : roundTrip(this.paths[c.lane], c.s, 0.5);
-      const y = ROAD_Y + 0.25;
-      setTRS(this.body, nb, p.x, y, p.z, 1.3, 0.55, 2.2, p.angle);
+      const k = this.size, y = ROAD_Y + 0.25;
+      setTRS(this.body, nb, p.x, y, p.z, 1.3 * k, 0.55 * k, 2.2 * k, p.angle);
       if (lane.tint !== undefined) tint.setHex(lane.tint); else tint.copy(BODY);
       this.body.setColorAt(nb, tint);
       bodyOwner[nb++] = c.lane;
       const load = p.returning ? lane.back : lane.out;
       if (load) {
         const m = this.loads[load];
-        setTRS(m, n[load], p.x, y + 0.55, p.z, 1.25, 1.25, 1.25, p.angle);
+        setTRS(m, n[load], p.x, y + 0.55 * k, p.z, 1.25 * k, 1.25 * k, 1.25 * k, p.angle);
         m.setColorAt(n[load], lane.tint !== undefined ? soft.copy(WHITE).lerp(tint, 0.55) : WHITE);
         this.owners.get(m)![n[load]++] = c.lane;
       }

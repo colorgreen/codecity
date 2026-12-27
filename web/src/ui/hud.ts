@@ -10,7 +10,10 @@ import { openPrPicker } from './prPicker';
 import { CameraSettings } from './cameraSettings';
 import { MoreMenu } from './moreMenu';
 import { ModeSwitch } from './modeSwitch';
-import { RUCH_NOTE } from '../logic/mode';
+import { RUCH_NOTE, RUCH_NOTE_SHORT } from '../logic/mode';
+
+const RUCH_NOTE_KEY = 'codecity:ruch-note-seen';
+const ruchNoteDismissed = (): boolean => { try { return localStorage.getItem(RUCH_NOTE_KEY) === '1'; } catch { return false; } };
 
 export class Hud {
   private projectSel: HTMLSelectElement;
@@ -51,9 +54,12 @@ export class Hud {
     this.search.onDone = () => this.setSearching(false);
     // the two maps: in the top bar on wide screens, at the bottom left on phones
     this.modes = [new ModeSwitch(app, 'in-bar'), new ModeSwitch(app, 'floating')];
-    this.ruchNote = h('button', { class: 'ruch-note', type: 'button', title: RUCH_NOTE, 'aria-label': RUCH_NOTE, onclick: () => this.ruchNote.classList.toggle('open') },
+    // one short line that can be dismissed for good (the full text stays in its tooltip and in the help)
+    this.ruchNote = h('div', { class: 'ruch-note', role: 'note', title: RUCH_NOTE },
       h('span', { class: 'rn-mark', 'aria-hidden': 'true' }, 'i'),
-      h('span', { class: 'rn-long' }, RUCH_NOTE), h('span', { class: 'rn-short' }, 'Możliwy ruch odczytany z kodu, nie pomiar'));
+      h('span', { class: 'rn-short' }, RUCH_NOTE_SHORT),
+      h('button', { class: 'rn-x', type: 'button', 'aria-label': 'Schowaj tę uwagę', title: 'Schowaj (pełny tekst jest w pomocy „?”)',
+        onclick: () => { try { localStorage.setItem(RUCH_NOTE_KEY, '1'); } catch { /* private mode */ } this.ruchNote.hidden = true; } }, '×'));
     this.more = new MoreMenu(app, () => ({ scan: this.scanInfo.textContent ?? '', notice: app.notice }));
     this.top = h('header', { class: 'topbar' },
       h('div', { class: 'brand' }, h('span', { class: 'logo', 'aria-hidden': 'true' }), h('span', null, 'Code City')),
@@ -118,7 +124,7 @@ export class Hud {
     // the dependency layer belongs to the plan
     this.flowsBtn.hidden = !app.world?.flows.length || app.shown !== 'plan';
     for (const m of this.modes) m.render();
-    this.ruchNote.hidden = !app.world || app.shown !== 'ruch';
+    this.ruchNote.hidden = !app.world || app.shown !== 'ruch' || ruchNoteDismissed();
     document.body.classList.toggle('mode-ruch', app.shown === 'ruch');
     // rescanning needs the real server
     const canRescan = !app.fixtureMode && !!app.source.rescan;
