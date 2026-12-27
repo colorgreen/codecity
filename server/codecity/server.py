@@ -44,6 +44,7 @@ class App:
         self.friday = FridayDB(conf.friday_db) if conf.friday_db else None
         self.turns = TurnService(conf, self.store, self.worlds, self.friday)
         self.owner = InsightsService(self.store, self.worlds, self.friday, self.turns.has_friday)
+        self.turns.owner = self.owner            # one cache for insights and the baselines of the turn
         self.routes = [
             ("GET", r"/api/health", self.health),
             ("GET", r"/api/projects", self.projects),
@@ -158,7 +159,10 @@ class App:
         project = self._project(key)
         limit = max(1, min(_int(req.q("limit"), 50), 1000))
         wf = (req.q("withFindings") or "").lower() in ("1", "true", "yes")
-        return self.turns.pr_summaries(project, limit, wf)
+        sort = req.q("sort")
+        if sort not in (None, "", "trouble", "recent"):
+            raise ApiError(400, "bad_query", "sort musi być jednym z: recent, trouble.")
+        return self.turns.pr_summaries(project, limit, wf, sort or None)
 
     def turn(self, req, key, pr):
         return self.turns.turn(self._project(key), pr)

@@ -309,6 +309,26 @@ class InsightsService:
         changed = self._changed_lines(project, sc.sha, days, now) if churn else {}
         return Ctx(built, sc, project, fd, rules, changed, now, days)
 
+    # -- how the agent worked ---------------------------------------------------------------------------------------
+    def agent_view(self, project):
+        """Baselines and observation rules of the project's PRs (agent.py), cached like the insights; None without a
+        framework database."""
+        if not self._has_friday(project):
+            return None
+        from .agent import BASELINE_DAYS, AgentView
+        built, sc, _ = self.worlds.get(project)
+        key = (project.key, "agent", sc.sha, self._version.get(project.key, 0))
+        now = self.clock()
+        hit = self._cache.get(key)
+        if hit and now - hit[0] < CACHE_SECS:
+            return hit[1]
+        cx = self._ctx(project, BASELINE_DAYS, churn=False)
+        view = AgentView(cx, _pr_info(cx)) if cx.fd else None
+        with self._lock:
+            if self._version.get(project.key, 0) == key[3]:
+                self._cache[key] = (now, view)
+        return view
+
     # -- insights -------------------------------------------------------------------------------------------------
     def insights(self, project, days: int = 30) -> dict:
         built, sc, _ = self.worlds.get(project)

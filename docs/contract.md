@@ -398,4 +398,5 @@ Each has a `title` and a `detail` in Polish with the numbers (and the other file
 `Turn.agent` summarises: `{outcome: "clean"|"rework"|"trouble", costUsd, fixups, failedWork, givenBack: int,
 estates: int, medianEstates: number, observations: int}`. `PrSummary` gains `outcome`, `costUsd`, `fixups` and
 `observations: int`, and `GET .../prs` accepts `sort=trouble` (trouble first, then rework, each newest first).
-Scenario turns have no agent observations.
+Scenario turns have no agent observations, and `Turn.agent` is `null` there and for every turn without a framework
+database (their `PrSummary` has `outcome`, `costUsd` and `fixups` null and `observations` 0).

@@ -5,11 +5,13 @@ import re
 import threading
 
 from . import scenarios
+from .insights import InsightsService
 from .gitrepo import Change, GitError, GitRepo
 from .world import BuiltWorld, is_test_path
 
 PHASES = ("build", "inspect", "result", "accepted")
 ACTIONS = ("fix", "defer", "accept")
+TROUBLE_RANK = {"trouble": 0, "rework": 1, "clean": 2}
 LAYERS = ("data", "logic", "api", "ui", "tests", "other")
 STEP_TITLES = {"data": "Fundamenty: dane i modele", "logic": "Mury: logika", "api": "Bramy: API",
                "ui": "Kramy: interfejs", "tests": "Inspekcja: testy", "other": "Reszta: konfiguracja i dokumenty"}
@@ -56,6 +58,7 @@ class TurnService:
         self.store = store
         self.worlds = worlds
         self.friday = friday_db
+        self.owner = InsightsService(store, worlds, friday_db, self.has_friday)   # the app shares its own (cache)
         self._changes: dict[tuple, list[Change]] = {}
         self._pr_commits: dict[tuple, dict[int, str]] = {}
         self._lock = threading.Lock()
@@ -64,17 +67,34 @@ class TurnService:
     def has_friday(self, project) -> bool:
         return bool(self.friday and project.friday_repo and self.friday.available())
 
-    def pr_summaries(self, project, limit: int = 50, with_findings: bool = False) -> list[dict]:
+    def pr_summaries(self, project, limit: int = 50, with_findings: bool = False, sort: str | None = None) -> list[dict]:
         out = []
+        raws: dict[str, dict] = {}
         if self.has_friday(project):
+            view = self.owner.agent_view(project)
             for pr in self.friday.prs(project.friday_repo):
-                out.append(_summary_friday(pr))
+                s = _summary_friday(pr)
+                if view:
+                    s.update(view.pr_fields(pr["number"], 0))
+                raws[s["id"]] = pr
+                out.append(s)
         for s in scenarios.load(self.conf.scenarios_dir, project.key):
             out.append(_summary_scenario(s))
         if with_findings:
             out = [p for p in out if p["findings"]]
         out.sort(key=lambda p: (p.get("updatedAt") or ""), reverse=True)
-        return out[:limit]
+        if sort == "trouble":       # stable: newest first inside each outcome
+            out.sort(key=lambda p: TROUBLE_RANK.get(p.get("outcome"), len(TROUBLE_RANK)))
+        out = out[:limit]
+        if raws:                    # observations only for the PRs that are returned (they need the diff)
+            view = self.owner.agent_view(project)
+            git = GitRepo(project.repo)
+            sha = self.worlds.get(project)[1].sha
+            for p in out:
+                raw = raws.get(p["id"])
+                if view and raw:
+                    p["observations"] = len(view.observations(raw["number"], self._friday_changes(project, git, sha, raw)))
+        return out
 
     def pr_count(self, project) -> int:
         n = len(scenarios.load(self.conf.scenarios_dir, project.key))
@@ -96,7 +116,9 @@ class TurnService:
             steps = self._scenario_steps(s, built, project)
             events = [self._scenario_event(e, built) for e in s["events"]]
             # a hypothetical PR has exactly the events its author wrote: no smell events are mixed in
+            agent = None
         else:
+            agent = None
             if not pr_id.isdigit() or not self.has_friday(project):
                 raise TurnError(404, "not_found", f"Nie ma PR-a {pr_id}.")
             raw = self.friday.pr(project.friday_repo, int(pr_id))
@@ -116,17 +138,24 @@ class TurnService:
                            if c["buildingId"] and c["status"] != "deleted"}
             changed_paths = {c["path"] for st in steps for c in st["changes"] if c["status"] != "deleted"}
             events += self._smell_events(built, changed_ids, set(), changed_paths=changed_paths)
+            view = self.owner.agent_view(project)
+            if view:
+                obs = view.observations(raw["number"], changes)
+                events += obs
+                agent = view.agent(raw["number"], obs)
+                pr.update(view.pr_fields(raw["number"], len(obs)))
         avg = self.friday.avg_fixup_cost(project.friday_repo) if self.has_friday(project) else None
         return self._with_state(project, pr_id, {"pr": pr, "review": review, "steps": steps, "events": events,
-                                                 "budget": {"crews": self.conf.crews, "avgFixupUsd": avg}})
+                                                 "budget": {"crews": self.conf.crews, "avgFixupUsd": avg},
+                                                 "agent": agent})
 
     def _with_state(self, project, pr_id, t: dict) -> dict:
-        ids = {e["id"] for e in t["events"]}
+        ids = {e["id"] for e in t["events"] if not _observation(e)}
         decisions = {k: v for k, v in self.store.decisions(project.key, pr_id).items() if k in ids}
         t["decisions"] = decisions
         t["phase"] = self.store.phase(project.key, pr_id)
         vals = list(decisions.values())
-        open_n = sum(1 for e in t["events"] if e["id"] not in decisions and e.get("verdict") != "refuted")
+        open_n = sum(1 for e in t["events"] if _needs_decision(e) and e["id"] not in decisions)
         t["summary"] = {"fixed": vals.count("fix"), "deferred": vals.count("defer"), "accepted": vals.count("accept"),
                         "open": open_n, "crewsUsed": vals.count("fix")}
         return t
@@ -138,8 +167,11 @@ class TurnService:
             raise TurnError(400, "bad_action", "action musi być jednym z: fix, defer, accept albo null.")
         with self._lock:
             t = self.turn(project, pr_id)
-            if event_id not in {e["id"] for e in t["events"]}:
+            found = next((e for e in t["events"] if e["id"] == event_id), None)
+            if found is None:
                 raise TurnError(404, "unknown_event", f"Nie ma zdarzenia {event_id} w tej turze.")
+            if _observation(found):
+                raise TurnError(400, "not_decidable", "Obserwacje o pracy agenta nie wymagają decyzji.")
             if t["phase"] not in ("build", "inspect"):
                 raise TurnError(409, "phase_locked", "Decyzje można zmieniać tylko w fazie budowy i inspekcji.")
             if action == "fix":
@@ -164,8 +196,7 @@ class TurnService:
                                 f"Z fazy {t['phase']} można przejść tylko do {PHASES[cur + 1] if cur + 1 < len(PHASES) else '-'}"
                                 " (cofnięcie: reset).")
             if phase == "result":
-                missing = [e["id"] for e in t["events"] if e.get("verdict") != "refuted" and
-                           e["id"] not in t["decisions"]]
+                missing = [e["id"] for e in t["events"] if _needs_decision(e) and e["id"] not in t["decisions"]]
                 if missing:
                     raise TurnError(409, "undecided", f"Brak decyzji dla {len(missing)} zdarzeń.")
             self.store.set_phase(project.key, pr_id, phase)
@@ -287,6 +318,15 @@ class TurnService:
         return out
 
 
+def _observation(e: dict) -> bool:
+    return e.get("source") == "agent"
+
+
+def _needs_decision(e: dict) -> bool:
+    """Observations about the agent's work never need a decision; refuted findings neither."""
+    return not _observation(e) and e.get("verdict") != "refuted"
+
+
 def layer_of(path: str, built: BuiltWorld, project) -> str:
     if is_test_path(path):
         return "tests"
@@ -332,7 +372,7 @@ def _summary_friday(pr: dict) -> dict:
     return {"id": str(pr["number"]), "number": pr["number"], "title": pr["title"], "state": pr["state"],
             "author": pr["author"], "updatedAt": pr["updatedAt"], "additions": pr["additions"],
             "deletions": pr["deletions"], "files": pr["files"], "findings": pr["findings"], "verdict": pr["verdict"],
-            "source": "friday"}
+            "outcome": None, "costUsd": None, "fixups": None, "observations": 0, "source": "friday"}
 
 
 def _summary_scenario(s: dict) -> dict:
@@ -345,4 +385,5 @@ def _summary_scenario(s: dict) -> dict:
     return {"id": p["id"], "number": p.get("number") if isinstance(p.get("number"), int) else None,
             "title": p.get("title") or p["id"], "state": p.get("state") or "OPEN", "author": p.get("author") or "",
             "updatedAt": p.get("updatedAt"), "additions": p.get("additions"), "deletions": p.get("deletions"),
-            "files": files, "findings": len(s["events"]), "verdict": p.get("verdict"), "source": "scenario"}
+            "files": files, "findings": len(s["events"]), "verdict": p.get("verdict"), "outcome": None, "costUsd": None, "fixups": None,
+            "observations": 0, "source": "scenario"}
