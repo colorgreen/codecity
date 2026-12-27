@@ -241,3 +241,129 @@ Rules of the turn (enforced by the server). At most `budget.crews` events may be
 `phase` moves `build → inspect → result → accepted`; moving to `result` requires a decision for every event whose
 verdict is not `refuted`. `reset` clears decisions and returns to `build`. Decisions can change only in `build` and `inspect`. Errors of the turn
 (409): `crew_limit`, `undecided`, `phase_locked`, `phase_order`; the client shows its own Polish text per code.
+
+## Owner's view: attention, decisions, agents
+
+Purpose. The owner supervises agents that write and review the code. He has little time and thinks visually. The map
+must lead him to the few places that need a human, show why, and let him decide in one click. Everything that a rule can
+decide stays with the agents and is shown only as ambient colour. These rules are binding for every feature below:
+
+- **Attention budget.** At most 5% of the estates are `critical` and at most 20% are `critical` or `bad`. The walk
+  (`tour`) has at most 5 stops plus one spot check. Every signal comes with a reason in one sentence and an action.
+- **Reasons, not a number.** A score is always shown with its parts (what raised it) and the raw values.
+- **Change history over static metrics.** Churn is relative (changed lines / lines of the estate), complexity is a
+  density (functions over the limit per 1000 lines), never a raw count that only measures size.
+- **Every decision is the last of its kind.** A decision the owner takes on the map is stored as a rule and stops the
+  same question from coming back (flow rules below).
+- **Colour is the one attention channel**, with a redundant shape or icon per level (colour-vision deficiency).
+- **Read-only on the framework.** All framework data (PRs, reviews, work, cost, decisions, risks) is read through
+  `friday.py` only, read-only. Nothing is sent to the framework: an order for a refactor is a draft the owner copies.
+
+Estates. An *estate* in this section is an area with at least 3 buildings in its subtree whose parent is the city or a
+top-level area (depth 0 or 1); a top-level area with estates below it is not ranked itself when its children cover at
+least 80% of its buildings. Every building belongs to at most one ranked estate.
+
+### Insights
+
+`GET /api/projects/{key}/insights?days=30` → `Insights`. Not part of the world: it changes with framework data, not
+with the commit. Cache at most 60 s. Without a framework database: `hasFriday: false`, framework parts empty or zero,
+scores from code only.
+
+```
+Insights {
+  generatedAt: iso, days: int, hasFriday: bool, sha,
+  areas:     [AreaInsight],            // one per ranked estate
+  ranking:   [areaId],                 // most critical first, levels critical and bad only, at most 12
+  sites:     [Site],                   // open PRs: construction sites that stand right now
+  decisions: [OwnerDecision],          // open questions waiting for the owner
+  tour:      [Stop],                   // the walk: at most 5 stops + 1 spot check, most important first
+  totals:    {costUsd, prs, fixups, failedWork, ownerDecisions, autoDecisions, medianDecisionHours: number|null},
+  tourStats: {rated: int, useful: int} // feedback so far (all time), for the hit rate
+}
+AreaInsight {
+  areaId, score: 0..100, level: "critical"|"bad"|"watch"|"ok",
+  parts: {churn, complexity, tangle, findings, rework, attention},   // each 0..1: percentile among ranked estates
+  raw: {nloc, buildings, changedLines, relChurn, overCc, bigFiles, tangles, flaggedFlows,
+        findingsConfirmed, findingsOpen, prs, fixups, failedWork, revertedFiles, riskEvents, costUsd,
+        ownerDecisions, autoDecisions},
+  reasons: [string],                   // at most 3 plain Polish sentences, strongest part first, with the numbers
+  smellIds: [id], flowIds: [id], prIds: [prId]     // prIds: PRs of the window that touched the estate, newest first, at most 20
+}
+Site {prId, number, title, status: "waiting-owner"|"ci-failing"|"conflict"|"fixing"|"in-review"|"ready"|"open",
+      ciState: string|null, draft: bool, updatedAt, areaIds: [id], buildingIds: [id],   // at most 40 buildings
+      newFiles: int, files: int, costUsd, fixups: int, decisionIds: [id]}
+OwnerDecision {id, kind, question, summary, options: [{key, label}], recommendation: string|null,
+      createdAt, ageHours, prNumber: int|null, prId: prId|null, areaIds: [id], buildingIds: [id]}
+Stop {id, kind: "decision"|"site"|"critical-area"|"flow"|"agent-trouble"|"spot-check",
+      title, reason,                   // one sentence each, Polish; reason says why now and what it costs
+      areaId: id|null, buildingId: id|null, flowId: id|null, prId: prId|null, decisionId: id|null,
+      actions: ["open-decision"|"open-turn"|"order-refactor"|"allow-flow"|"forbid-flow"|"look"],
+      rating: "useful"|"noise"|null}
+```
+
+Score. `score = 100 × (0.25 churn + 0.20 complexity + 0.15 tangle + 0.15 findings + 0.15 rework + 0.10 attention)`
+with each part a percentile among the ranked estates of the project (an estate with a raw value of zero gets 0 for that
+part). Raw values: `churn` = `relChurn` over `days`; `complexity` = `overCc` per 1000 lines plus `bigFiles` per 10
+buildings; `tangle` = tangle smells and flagged flows that touch the estate; `findings` = confirmed review findings
+(`bad` weighs 3, `warn` 1) located in the estate in the window, refuted ones excluded; `rework` = fixups done + 2 ×
+failed work + 2 × files the agent changed and had to give back + risk events about agent behaviour, of the PRs that
+touched the estate; `attention` = questions the owner had to answer himself about those PRs. A PR's cost and counts are
+split over the estates it touched in proportion to its files there. Levels by rank, capped by the attention budget:
+`critical` = top 5% of estates and score ≥ 60; `bad` = next, up to 20% in total, and score ≥ 45; `watch` = score ≥ 30;
+else `ok`. With fewer than 20 ranked estates at most one is `critical`.
+
+Site status, first match: an open owner question on the PR → `waiting-owner`; CI failed → `ci-failing`; not mergeable →
+`conflict`; fix or conflict work queued or running → `fixing`; last review missing or older than the head → `in-review`;
+last review verdict `take` and CI green → `ready`; else `open`.
+
+Tour. Order: open owner decisions (oldest first, at most 2), sites that are `ci-failing` or `conflict` for more than a
+day or have 3 or more fixups (`agent-trouble`, at most 1), flagged flows with no rule yet (`flow`, strongest first, at
+most 1), `critical` estates (at most 2), filled up with `bad` estates to 5 stops. Then one `spot-check`: an estate of
+level `ok` that changed in the window, chosen by a hash of the date so it is stable for a day; it guards against
+trusting green. A stop rated `noise` does not come back for 14 days. `Stop.id` is stable for the same subject.
+
+`POST /api/projects/{key}/tour/{stopId}/rating` body `{rating: "useful"|"noise"|null}` → `Insights`.
+
+### Flow rules (the land-use plan)
+
+A rule is the owner's standing decision about a flow between two areas. Stored in the app's own database.
+
+```
+FlowRule {id, fromAreaId, toAreaId, verdict: "allow"|"forbid", note: string, createdAt}
+```
+
+`GET /api/projects/{key}/plan` → `{rules: [FlowRule], forbidden: [flowId], undecided: [flowId]}` (`undecided` = flagged
+flows without a rule; `forbidden` = existing flows the owner forbade: these are the violations).
+`PUT /api/projects/{key}/plan/rules` body `{fromAreaId, toAreaId, verdict, note}` → the plan (one rule per ordered
+pair; the same pair again replaces it). `DELETE /api/projects/{key}/plan/rules/{id}` → the plan.
+An allowed flow no longer counts as flagged in scores, the ranking and the tour. A forbidden flow that exists counts
+double and yields a stop until it is gone.
+
+### Refactor order
+
+`GET /api/projects/{key}/areas/{areaId}/refactor-draft` → `IssueDraft`: one order for the whole estate instead of one
+issue per bubble. Built from a fixed template, no model. Nothing is sent anywhere.
+
+```
+IssueDraft {title, body: markdown, type: "improvement", components: [componentName], areaId, files: [path]}
+```
+
+Body, in Polish: goal in one sentence; why now (the estate's reasons with numbers); the list of problems, worst first,
+each with `path:line`, function and value against the limit (at most 15, the rest as a count); flagged or forbidden
+flows with the offending imports (at most 5 per flow); scope limits ("bez zmiany zachowania", "bez zmian poza
+osiedlem, chyba że wymaga tego usunięcie zależności"); acceptance criteria the agents can check (limits met, cycle gone,
+tests green). The fields match what the framework accepts for a new issue (`title`, `body`, `type`, `components`).
+
+### Chronicle
+
+`GET /api/projects/{key}/chronicle?weeks=12` → `Chronicle`: where the agents built, week by week.
+
+```
+Chronicle {weeks: [{start: date, prs: int, costUsd, fixups, failedWork,
+                    areas: [{areaId, files: int, prs: int, outcome: "clean"|"rework"|"trouble"}],
+                    buildingIds: [id],                       // touched that week, at most 150
+                    top: [{prId, number, title, costUsd, fixups, outcome}]}]}   // at most 5 per week, costliest first
+```
+
+`outcome` of a PR: `trouble` = failed work, a file given back, or a review that said hold; `rework` = 2 or more fixups;
+else `clean`. An area takes the worst outcome of its PRs that week.
