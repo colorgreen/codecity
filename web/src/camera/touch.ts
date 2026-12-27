@@ -1,9 +1,6 @@
 // Touch camera maths, the same as three's OrbitControls in the "Mieszkanie 3D" viewer (touches ONE = PAN,
-// TWO = DOLLY_ROTATE, screenSpacePanning off, damping on) plus its two-finger twist. Rig yaw = OrbitControls theta,
+// TWO = DOLLY_ROTATE, screenSpacePanning off) plus its two-finger twist, applied at once (no damping glide). Rig yaw = OrbitControls theta,
 // pitch = phi, r = radius. Pure so it can be tested against the real OrbitControls; not affected by the flip prefs.
-
-/** OrbitControls damping: 5% of the remaining delta per frame at 60 fps, as a rate per second for CameraRig. */
-export const GLIDE_RATE = -Math.log(1 - 0.05) * 60;
 
 export interface Pair { d: number; a: number; mx: number; my: number }
 

@@ -1,7 +1,7 @@
 // Mouse, touch and keyboard input for the camera rig.
 import * as THREE from 'three';
 import type { CameraRig } from './rig';
-import { GLIDE_RATE, pairOf, pinchFactor, touchOrbit, touchPan, twistDelta, type Pair } from './touch';
+import { pairOf, pinchFactor, touchOrbit, touchPan, twistDelta, type Pair } from './touch';
 import { browserStore, dragRotation, effectivePan, effectiveRotate, keyRotation, panStep, readFlips, resetFlips, writeFlip, type CameraFlips, type FlipAxis, type PanInvert, type RotateInvert } from './prefs';
 
 export interface InputHooks {
@@ -102,8 +102,8 @@ export class CameraInput {
     this.hooks.wake();
   };
 
-  // Touch, like OrbitControls in the flat viewer: deltas glide (goal only, GLIDE_RATE), pinch and twist are immediate.
-  // A glide in progress keeps going when a finger comes down, as there.
+  // Touch, like OrbitControls in the flat viewer, but without its damping: the map follows the fingers at once and
+  // stops when they lift (the owner asked for no glide).
   private onTouchDown = (e: PointerEvent) => {
     if (!this.enabled || e.pointerType !== 'touch' || this.touches.has(e.pointerId)) return;
     const t = e.target as Node | null; // always inside the map container: the listener sits on it
@@ -140,13 +140,13 @@ export class CameraInput {
     if (this.tmode === 'pan') {
       if (!this.down.moved && Math.hypot(p.x - this.down.x, p.y - this.down.y) > 5) { this.down.moved = true; this.captureOverlayTouches(); }
       if (!this.down.moved) return; // the anchor stays, so the first 5 px are not lost
-      this.rig.push(touchPan(p.x - this.tlast.x, p.y - this.tlast.y, this.rig.cur, this.rig.camera.fov, h), GLIDE_RATE);
+      this.rig.nudge(touchPan(p.x - this.tlast.x, p.y - this.tlast.y, this.rig.cur, this.rig.camera.fov, h));
       this.tlast = { ...p };
     } else if (this.tmode === 'pair') {
       const [a, b] = [...this.touches.values()];
       const n = pairOf(a, b), o = this.pair;
-      this.rig.nudge({ r: pinchFactor(o.d, n.d), yaw: twistDelta(o.a, n.a) }, true, GLIDE_RATE);
-      this.rig.push(touchOrbit(n.mx - o.mx, n.my - o.my, h), GLIDE_RATE);
+      const orbit = touchOrbit(n.mx - o.mx, n.my - o.my, h);
+      this.rig.nudge({ r: pinchFactor(o.d, n.d), yaw: twistDelta(o.a, n.a) + orbit.yaw, pitch: orbit.pitch });
       this.pair = n;
     } else return;
     this.hooks.manual();

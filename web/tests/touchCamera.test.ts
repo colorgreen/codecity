@@ -6,7 +6,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { describe, expect, it } from 'vitest';
 import { CameraInput, type InputHooks } from '../src/camera/input';
 import { CameraRig, type View } from '../src/camera/rig';
-import { GLIDE_RATE, pairOf, pinchFactor, touchOrbit, touchPan, twistDelta } from '../src/camera/touch';
+import { pairOf, pinchFactor, touchOrbit, touchPan, twistDelta } from '../src/camera/touch';
 
 const W = 400, H = 800, FOV = 45;
 type Fn = (e: unknown) => void;
@@ -205,14 +205,20 @@ describe('touch camera = Mieszkanie 3D viewer (oracle: real OrbitControls)', () 
     same(me.view(), ref.view());
   });
 
-  it('glides like the damping: 5% of what is left per frame, and keeps gliding after the finger lifts', () => {
+  it('does not glide: the camera is where the reference ends up as soon as the fingers move, and rests when they lift', () => {
     const ref = reference(start), me = ours(start);
-    // one step past the 5 px tap threshold; OrbitControls updates once inside the move, the rig once per frame
-    for (const s of [ref, me] as Sys[]) { s.down(1, 200, 400); s.move(1, 200, 440); s.up(1); }
-    for (const n of [0, 10, 30]) { ref.frames(n); me.frames(n); same(me.view(), ref.view(), 1e-4); }
-    expect(me.rig.moving).toBe(true);
+    for (const s of [ref, me] as Sys[]) { s.down(1, 200, 400); s.move(1, 200, 440); }
+    ref.frames(600);                       // the reference needs its damping to run out; ours is already there
+    expect(me.rig.moving).toBe(false);
+    same(me.view(), ref.view());
+    me.up(1); ref.up(1);
+    expect(me.rig.moving).toBe(false);
     expect(me.input.active).toBe(false);
-    expect(GLIDE_RATE).toBeCloseTo(3.0776, 3);
+    // two fingers: orbit, pinch and twist are immediate too
+    for (const s of [ref, me] as Sys[]) { s.down(1, 200, 400); s.down(2, 300, 400); s.move(1, 210, 430); s.move(2, 330, 410); }
+    ref.frames(600);
+    expect(me.rig.moving).toBe(false);
+    same(me.view(), ref.view());
   });
 });
 
