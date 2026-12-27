@@ -63,8 +63,9 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(st, 200)
         self.assertEqual(headers.get("Content-Encoding"), "gzip")
         for key in ("project", "bounds", "cities", "areas", "buildings", "gates", "shapes", "roads",
-                    "routes", "smells", "stats"):
+                    "routes", "smells", "network", "flows", "stats"):
             self.assertIn(key, w)
+        self.assertIn("-v4-", headers.get("ETag"))
         bid = w["buildings"][0]["id"]
         st, d, _ = self.call(f"/api/projects/demo/building?id={bid}")
         self.assertEqual(st, 200)
@@ -75,6 +76,31 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.call("/api/projects/none/world")[0], 404)
         st, err, _ = self.call("/api/nothing")
         self.assertEqual((st, err["error"]["code"]), (404, "not_found"))
+
+    def test_streets(self):
+        st, w, _ = self.call("/api/projects/demo/world")
+        by = {b["path"]: b for b in w["buildings"]}
+        bid = by["frontend/src/features/items/page.tsx"]["id"]
+        st, streets, _ = self.call(f"/api/projects/demo/streets?buildingId={bid}")
+        self.assertEqual(st, 200)
+        self.assertTrue(streets)
+        seg_ids = {s["id"] for s in w["network"]["segments"]}
+        for s in streets:
+            for key in ("id", "roadIds", "fromBuildingId", "toBuildingId", "fromAreaId", "toAreaId", "count",
+                        "cargo", "points", "segments"):
+                self.assertIn(key, s)
+            self.assertIn(bid, (s["fromBuildingId"], s["toBuildingId"]))
+            self.assertEqual(s["count"], len(s["roadIds"]))
+            self.assertTrue(set(s["segments"]) <= seg_ids)
+        aid = by["backend/app/services/a.py"]["areaId"]
+        st, streets, _ = self.call(f"/api/projects/demo/streets?areaId={aid}")
+        self.assertEqual(st, 200)
+        sid = next(x["id"] for x in w["shapes"] if x["name"] == "Item")
+        self.assertEqual(self.call(f"/api/projects/demo/streets?shapeId={sid}")[0], 200)
+        for q, code in (("", "bad_query"), ("buildingId=nope", "unknown_building"), ("areaId=nope", "unknown_area"),
+                        ("shapeId=nope", "unknown_shape"), (f"buildingId={bid}&areaId={aid}", "bad_query")):
+            st, err, _ = self.call(f"/api/projects/demo/streets?{q}")
+            self.assertEqual((st, err["error"]["code"]), (400, code), q)
 
     def test_source_refuses_sensitive_and_untracked(self):
         st, src, _ = self.call("/api/projects/demo/source?path=backend/app/api/items.py&line=10&context=2")

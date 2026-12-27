@@ -1,5 +1,5 @@
 """Stable geography: cities, nested areas following the directory tree, building lots and gates, persisted per
-project in the state DB (docs/contract.md, "Coordinates" and "Areas").
+project in the state DB (docs/contract.md, "Coordinates", "Areas" and "Road network").
 
 Areas. A directory forms an area when its subtree holds at least two buildings; chains of single-child directories
 collapse into one area named by the joined path; a lone file sits in its parent's area; files directly in the
@@ -7,13 +7,22 @@ component root form the root area. An area's rectangle contains its own lots and
 
 Packing. Lots are close to the footprint (footprint + LOT_GAP), each area keeps about 25% spare lots (at least one),
 own lots and child areas are packed greedily around the largest item, so the city grows outwards from its middle;
-top-level areas that are mostly shared (the central quarter) are packed first and end up in the middle.
+top-level areas that are mostly shared (the central quarter) are packed first and end up in the middle. The free
+ground left by the packing (LOT_GAP between buildings, PAD inside an area's border, LANE between sibling areas,
+TOP_LANE between districts, MARGIN inside the wall) is where the road network runs (`network.py`).
+
+Cities and gates (layout version 4). Cities stand side by side along X, in an order chosen for their traffic, with
+their N walls (z = 0) on one line; the highway corridor runs north of all of them (z = -HIGHWAY_GAP), so every gate
+and every city exit (postern) is in an N wall facing the corridor. The district holding most endpoint handlers of a
+city stands in the row nearest the N wall; gates are spread along the N wall in the order of their handler buildings
+(x), keeping POSTERN_ROOM free at both ends of the wall for the city's exit. A city is made wide enough for its gates.
 
 Stability. Everything is persisted when first created and never moves: a new file takes a never-used lot in its
 directory's area, then a lot left by a deleted file, then a new lot in free room of that area, then an annex; a new
 subdirectory (two or more new files) gets a block in free room of its nearest existing ancestor area, or an annex at
-the city's +Z edge. Cities stand side by side along X and only grow towards +Z, so the N, E and W walls (and gates)
-never move. A new LAYOUT_VERSION discards the persisted geography of a project once and rebuilds it.
+the city's +Z edge. Cities only grow towards +Z, so the N, E and W walls never move and N-wall gates never move; a
+new gate takes the middle of the free stretch between its neighbours in handler order. A new LAYOUT_VERSION discards
+the persisted geography of a project once and rebuilds it.
 """
 from __future__ import annotations
 
@@ -24,16 +33,19 @@ from dataclasses import dataclass, field
 
 from .store import Store
 
-LAYOUT_VERSION = 3
-LOT_GAP = 1.0        # lot edge = footprint + LOT_GAP (street between neighbouring buildings)
-PAD = 1.0            # inner padding of an area
-LANE = 2.0           # between sibling areas inside an area
-TOP_LANE = 3.0       # between top-level areas (districts)
-MARGIN = 6.0         # between the city wall and its areas (ring road, gate approaches)
-CITY_GAP = 40.0      # between cities (roads)
+LAYOUT_VERSION = 4
+LOT_GAP = 1.0        # lot edge = footprint + LOT_GAP (drive / lane between neighbouring buildings)
+PAD = 1.0            # inner padding of an area (its ring lane)
+LANE = 2.0           # between sibling areas inside an area (lanes)
+TOP_LANE = 4.0       # between top-level areas (districts): avenues
+MARGIN = 6.0         # between the city wall and its areas (ring avenue along the inside of the wall)
+CITY_GAP = 24.0      # between neighbouring cities (nothing runs there: the corridor is north of all cities)
+HIGHWAY_GAP = 10.0   # from the N walls to the highway trunk (gate spurs)
 SPARE = 0.25         # spare lots per area at creation (at least one)
 GATE_WIDTH = 6.0
-GATE_STEP = 7.5
+GATE_STEP = 7.5      # preferred distance between neighbouring gates
+GATE_MIN_STEP = 2.5  # the city is made wider when its gates would stand closer than this
+POSTERN_ROOM = 6.0   # free stretch at each end of the N wall for the city's exit
 CORE_PULL = 2.0      # weight that keeps the central quarter in the middle of its city while packing
 GREEDY_LIMIT = 40    # more items than this are shelf-packed (the greedy packer is cubic)
 ROOT_NAME = "(katalog główny)"
@@ -496,11 +508,16 @@ class Layout:
 
     # -- placement --------------------------------------------------------------------------------------------------
     def place(self, cities_files: list[tuple[str, str, list[tuple[str, int]]]],
-              central_tops: dict[str, set[str]] | None = None) -> LayoutResult:
-        """`cities_files`: [(city name, component path, [(repo path, nloc)])] in config order.
-        `central_tops`: per city, component-relative paths of the top-level areas that form its central quarter
-        (used only when the city is created)."""
+              central_tops: dict[str, set[str]] | None = None, gate_tops: dict[str, str] | None = None,
+              gate_counts: dict[str, int] | None = None) -> LayoutResult:
+        """`cities_files`: [(city name, component path, [(repo path, nloc)])] in the order new cities are placed
+        along X. `central_tops`: per city, component-relative paths of the top-level areas that form its central
+        quarter; `gate_tops`: per city, the component-relative path of the top-level area holding most endpoint
+        handlers (placed nearest the N wall); `gate_counts`: per city, its number of gates (the N wall is made long
+        enough). All three are used only when the city is created."""
         central_tops = central_tops or {}
+        gate_tops = gate_tops or {}
+        gate_counts = gate_counts or {}
         with self.store.tx() as conn:
             rebuilt = self._ensure_version(conn)
             st = _State(*self._load(conn))
@@ -513,7 +530,8 @@ class Layout:
                 seen.update(rel_of)
                 if city_name not in st.cities:
                     self._create_city(conn, st, city_name, list(fp), fp, repo_of,
-                                      central_tops.get(city_name, set()), now)
+                                      central_tops.get(city_name, set()), now, gate_tops.get(city_name),
+                                      gate_counts.get(city_name, 0))
                     continue
                 city = st.cities[city_name]
                 unplaced = []
@@ -581,28 +599,38 @@ class Layout:
             self._materialize(conn, st, city, cn, cb, ox + cx, oz + cz, a.id, cn.name, False, False, repo_of, now)
         return a
 
-    def _create_city(self, conn, st, name, rels, fp, repo_of, central_paths, now):
+    def _create_city(self, conn, st, name, rels, fp, repo_of, central_paths, now, gate_path=None, n_gates=0):
         tops = area_tree(rels)
         blocks = [(n, pack_node(n, fp)) for n in tops]
-        order = sorted(range(len(blocks)), key=lambda i: (blocks[i][0].path not in central_paths,
-                                                          -(blocks[i][1].w * blocks[i][1].d), i))
-        n_core = sum(1 for n, _ in blocks if n.path in central_paths)
+        gate_i = next((i for i, (n, _) in enumerate(blocks) if n.path == gate_path), None) if len(blocks) > 1 else None
+        rest = [i for i in range(len(blocks)) if i != gate_i]
+        order = sorted(rest, key=lambda i: (blocks[i][0].path not in central_paths, -(blocks[i][1].w * blocks[i][1].d), i))
+        n_core = sum(1 for i in rest if blocks[i][0].path in central_paths)
         sizes = [(blocks[i][1].w, blocks[i][1].d) for i in order]
-        if 0 < n_core < len(blocks):
+        if 0 < n_core < len(order):
             cpos, opos, W, D = _ring_pack(sizes[:n_core], sizes[n_core:], TOP_LANE)
             pos_sorted = cpos + opos
         else:
             pos_sorted, W, D = _pack(sizes, TOP_LANE)
+        if gate_i is not None:          # the district with the endpoint handlers: a row of its own at the N wall
+            gw, gd = blocks[gate_i][1].w, blocks[gate_i][1].d
+            full_w = max(W, gw)
+            pos_sorted = [((full_w - gw) / 2, 0.0)] + [((full_w - W) / 2 + px, gd + TOP_LANE + pz)
+                                                        for px, pz in pos_sorted]
+            order = [gate_i] + order
+            W, D = full_w, gd + TOP_LANE + D
+        inner_w = max(W, 2 * GATE_WIDTH, n_gates * GATE_MIN_STEP + 2 * POSTERN_ROOM)
+        shift = (inner_w - W) / 2
         x0 = max((c.rect.x2 for c in st.cities.values()), default=-CITY_GAP) + CITY_GAP
         z0 = 0.0
         d0 = D + 2 * MARGIN
-        city = City(name, Rect(x0, z0, max(W, 2 * GATE_WIDTH) + 2 * MARGIN, max(d0, 2 * MARGIN + GATE_WIDTH)),
+        city = City(name, Rect(x0, z0, inner_w + 2 * MARGIN, max(d0, 2 * MARGIN + GATE_WIDTH)),
                     max(d0, 2 * MARGIN + GATE_WIDTH), x0 + MARGIN, z0 + MARGIN + D + TOP_LANE, 0.0)
         st.cities[name] = city
         for k, i in enumerate(order):
             n, b = blocks[i]
             px, pz = pos_sorted[k]
-            self._materialize(conn, st, name, n, b, x0 + MARGIN + px, z0 + MARGIN + pz, None, n.name,
+            self._materialize(conn, st, name, n, b, x0 + MARGIN + shift + px, z0 + MARGIN + pz, None, n.name,
                               n.path in central_paths, False, repo_of, now)
         self._save_city(conn, city)
 
@@ -730,62 +758,61 @@ class Layout:
             self._new_block(conn, st, city, parent, node, host.name + ANNEX_SUFFIX, True, fp, repo_of, now)
 
     # -- gates ------------------------------------------------------------------------------------------------------
-    def gates(self, wanted: list[tuple[str, str, str]], cities: dict[str, City]) -> dict[str, dict]:
-        """`wanted`: [(gate id, city name, preferred side N|E|W)]. Existing gates keep their place."""
+    def gates(self, wanted: list[tuple[str, str, tuple]], cities: dict[str, City]) -> dict[str, dict]:
+        """`wanted`: [(gate id, city name, order key)] with the order key (handler building x, gate name). Every gate
+        stands in the N wall (facing the highway corridor). A city's first gates are spread over its N wall (between
+        the postern rooms at both ends) in key order, GATE_STEP apart when they fit (centred on their handlers),
+        closer otherwise; a gate added later takes the middle of the stretch between its neighbours in key order.
+        Existing gates keep their place."""
         out: dict[str, dict] = {}
         rows = self.store.q("SELECT id, city, side, slot, x, z, width FROM gates WHERE project=?", (self.project,))
-        taken: dict[tuple[str, str], set[int]] = {}
         for gid, city, side, slot, x, z, width in rows:
             out[gid] = {"side": side, "x": x, "z": z, "width": width, "city": city}
-            taken.setdefault((city, side), set()).add(slot)
-        new = [w for w in wanted if w[0] not in out and w[1] in cities]
+        key_of = {gid: key for gid, _c, key in wanted}
+        new: dict[str, list] = {}
+        for gid, city_name, key in wanted:
+            if gid not in out and city_name in cities:
+                new.setdefault(city_name, []).append((key, gid))
         if not new:
             return out
+        now = time.time()
         with self.store.tx() as conn:
-            for gid, city_name, pref in new:
-                city = cities[city_name]
-                sides = [pref] + [s for s in ("N", "E", "W") if s != pref]
-                chosen = None
-                for side in sides:
-                    slots = self._slots(city, side)
-                    free = [i for i in range(len(slots)) if i not in taken.get((city_name, side), set())]
-                    if free:
-                        chosen = (side, free[0], slots[free[0]])
-                        break
-                if chosen is None:   # every slot used: positions between the slots of the preferred side
-                    side = pref
-                    slots = self._slots(city, side, dense=True)
-                    free = [i for i in range(len(slots)) if i not in taken.get((city_name, side), set())]
-                    i = free[0] if free else len(slots) - 1
-                    chosen = (side, i, slots[i])
-                side, slot, (x, z) = chosen
-                taken.setdefault((city_name, side), set()).add(slot)
-                out[gid] = {"side": side, "x": x, "z": z, "width": GATE_WIDTH, "city": city_name}
-                conn.execute("INSERT OR REPLACE INTO gates VALUES (?,?,?,?,?,?,?,?,?)",
-                             (self.project, gid, city_name, side, slot, x, z, GATE_WIDTH, time.time()))
+            for city_name in sorted(new):
+                items = sorted(new[city_name])
+                r = cities[city_name].rect
+                lo, hi = r.x + MARGIN + POSTERN_ROOM, r.x2 - MARGIN - POSTERN_ROOM
+                if hi < lo:
+                    lo = hi = (lo + hi) / 2
+                old = sorted((key_of.get(gid, (g["x"], gid)), g["x"], gid) for gid, g in out.items()
+                             if g["city"] == city_name)
+                placed: list[tuple[str, float, float]] = []
+                if not old:
+                    n = len(items)
+                    step = GATE_STEP if n == 1 else min(GATE_STEP, (hi - lo) / (n - 1))
+                    span = step * (n - 1)
+                    mid = sum(k[0][0] for k in items) / n
+                    start = min(max(mid - span / 2, lo), max(lo, hi - span))
+                    width = min(GATE_WIDTH, 0.8 * step) if n > 1 else GATE_WIDTH
+                    placed = [(gid, start + i * step, width) for i, (_k, gid) in enumerate(items)]
+                else:
+                    cur = [(k, x) for k, x, _g in old]
+                    for key, gid in items:
+                        left = [x for k, x in cur if k < key]
+                        right = [x for k, x in cur if k > key]
+                        xl = max(left) if left else lo
+                        xr = min(right) if right else hi
+                        if xr < xl:
+                            xl, xr = xr, xl
+                        x = (xl + xr) / 2
+                        gap = min(x - xl if left else 2 * (x - xl), xr - x if right else 2 * (xr - x))
+                        placed.append((gid, x, max(1.0, min(GATE_WIDTH, 0.8 * gap if gap > 0 else 1.0))))
+                        cur.append((key, x))
+                for gid, x, width in placed:
+                    x = round(x, 2)
+                    out[gid] = {"side": "N", "x": x, "z": round(r.z, 2), "width": round(width, 2), "city": city_name}
+                    conn.execute("INSERT OR REPLACE INTO gates VALUES (?,?,?,?,?,?,?,?,?)",
+                                 (self.project, gid, city_name, "N", 0, x, round(r.z, 2), round(width, 2), now))
         return out
-
-    @staticmethod
-    def _slots(city: City, side: str, dense: bool = False) -> list[tuple[float, float]]:
-        """Gate positions on a wall, middle first; they always lie inside the wall's first segment (E/W walls up to
-        the depth at creation), so later growth towards +Z never moves them. `dense` appends the positions halfway
-        between the regular slots (slot indices of the regular ones stay valid)."""
-        r = city.rect
-        if side in ("E", "W"):
-            lo, hi = r.z + MARGIN, r.z + city.d0 - MARGIN
-        else:
-            lo, hi = r.x + MARGIN, r.x + r.w - MARGIN
-        if hi < lo:
-            lo = hi = (lo + hi) / 2
-        n = max(1, int((hi - lo) // GATE_STEP) + 1)
-        mid = (lo + hi) / 2
-        pos = sorted((lo + i * GATE_STEP for i in range(n)), key=lambda v: (abs(v - mid), v))
-        if dense:
-            pos += sorted((lo + (i + 0.5) * GATE_STEP for i in range(n - 1)), key=lambda v: (abs(v - mid), v))
-        if side in ("E", "W"):
-            x = r.x + r.w if side == "E" else r.x
-            return [(round(x, 2), round(p, 2)) for p in pos]
-        return [(round(p, 2), round(r.z, 2)) for p in pos]
 
 
 @dataclass

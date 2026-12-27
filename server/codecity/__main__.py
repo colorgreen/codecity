@@ -46,6 +46,16 @@ def _scan(args) -> int:
           f"shared buildings {sum(1 for b in w['buildings'] if b['shared'])}")
     print(f"functions {w['stats']['functions']}, overCc {w['stats']['overCc']}, smells {len(w['smells'])} "
           f"({', '.join(f'{k} {v}' for k, v in sorted(by_kind.items()))})")
+    levels: dict[str, int] = {}
+    for s in w["network"]["segments"]:
+        levels[s["level"]] = levels.get(s["level"], 0) + 1
+    flags: dict[str, int] = {}
+    for f in w["flows"]:
+        for x in f["flags"]:
+            flags[x] = flags.get(x, 0) + 1
+    print(f"network {len(w['network']['nodes'])} nodes, {len(w['network']['segments'])} segments "
+          f"({', '.join(f'{k} {v}' for k, v in sorted(levels.items()))}); flows {len(w['flows'])} "
+          f"({', '.join(f'{k} {v}' for k, v in sorted(flags.items())) or 'no flags'}); world {len(built.raw)} bytes")
     store.close()
     return 0
 

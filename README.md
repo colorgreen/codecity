@@ -80,7 +80,7 @@ the number of commits touching the file in the 60 days before the ref's commit (
 subtree has two or more buildings is an area, single-child chains collapse into one area named by the joined path
 (`deep/er`), a lone file stands in its parent's area, files in the component root form the root area. An area holds
 its own lots and its child areas; lots are the footprint plus 1 m, each area keeps about 25% spare lots (at least
-one), siblings are separated by 2 m lanes (3 m between districts), and blocks are packed greedily around the largest
+one), siblings are separated by 2 m lanes (4 m avenues between districts), and blocks are packed greedily around the largest
 one. Top-level areas whose buildings are mostly shared form the central quarter: at the first layout of a city they go
 in the middle and the other districts in rows and columns around them (`Area.central`, never changed later). Growth
 never moves anything: a new file takes a never-used lot of its directory's area, then a lot left by a deleted file,
@@ -88,9 +88,19 @@ then a new lot in free room of that area, then an annex area; two or more new fi
 area in free room of the nearest existing ancestor area, else an annex at the city's +Z edge (cities grow only
 towards +Z, so the N, E and W walls and their gates never move). The footprint (`size` 1 to 4) comes from the lines of
 code at first placement. Changing the layout model bumps `LAYOUT_VERSION`: the geography of each project is then
-discarded and rebuilt once (decisions and turns are kept). Gates get a persisted slot on the wall facing the calling
-cities. Routes walk a grid around building footprints to the ring road inside the wall (lanes preferred over streets
-between lots), leave through a point on their own wall, run between the cities and pass exactly through the gate.
+discarded and rebuilt once (decisions and turns are kept). Cities stand side by side with their N walls on one line
+(the busiest pair next to each other); the district holding most endpoint handlers stands in the row at the N wall and
+the gates are spread along the N wall in the order of their handler buildings (persisted; a later gate takes the middle
+between its neighbours).
+
+**Road network** (`network.py`, rebuilt with every world, deterministic). Every city and area is a box; its roads are
+the centre lines of its free ground (a ring inside the border and the middle of each gap between neighbouring areas or
+buildings), merged when closer than 1 m, cut 0.3 m before any obstacle, with a node at every crossing. Boxes connect
+only through ports: an area's entrance on its border, a building's door with a drive, gates and one postern per city
+on the N wall. Outside the walls the highway is a comb: one trunk north of all cities and one spur per gate and
+postern. Routes, flows and streets are shortest paths (with a turn penalty) climbing the box tree and descending again;
+the world carries the used segments with their load plus each city's main avenues. Flows, their flags and `tangle`
+smells: `flows.py`. The geometry rules are checked by `server/tests/netcheck.py` (also runnable against a server).
 
 **Detectors** (heuristic, degrade gracefully; an unknown stack still gives buildings with line counts):
 

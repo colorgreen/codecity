@@ -71,8 +71,8 @@ network, like streets in a city builder, not one line per call.
   They never cut across an area: a segment lies in the free ground between areas, and enters an area only through that
   area's entrance (a node on its border) to reach something inside it. Highways never overlap a city rectangle. Parallel
   segments keep a clear distance; calls that share a stretch share the same segments instead of running side by side.
-- **Cities are arranged for the flows.** Cities stand along a common highway corridor. The wall that carries a city's
-  gates faces the corridor, and so does the exit of each city that calls it. A city has at most one exit node per wall
+- **Cities are arranged for the flows.** Cities stand side by side, south of one common highway trunk; their north
+  walls share a line. Every gate and every exit is in the north wall, facing the trunk. A city has at most one exit node per wall
   (a postern on its wall line). Gates are ordered along their wall in the same order as their handler buildings stand
   behind it, and handler buildings stand in the area nearest that wall, so the stubs from gates to handlers do not
   cross. A trunk highway runs parallel to a gate wall with one short spur per gate (a comb), never a fan of diagonals.
@@ -201,8 +201,8 @@ Smell limits: function CC above 10, file above 400 lines, import cycles, a `cont
 (`layer`), a new or existing import crossing cities (`coupling`), two estates that import each other or a cycle of
 estates (`tangle`, located on the areas through `areaIds`).
 
-Flow flags: `mutual` = imports run in both directions between the two areas; `cycle` = the flow is part of a longer
-cycle of areas; `cross-city` = an import (not an endpoint call) between cities; `upward` = a lower layer importing a
+Flow flags: `mutual` = imports run in both directions between the two areas; `cycle` = the flow closes a cycle of three or more areas (it runs against the dominant direction of that cycle; the
+imports to cut are these); `cross-city` = an import (not an endpoint call) between cities; `upward` = a lower layer importing a
 higher one (for example logic importing an API handler, or a shared/central area importing a feature area).
 
 ### Pull requests and the turn

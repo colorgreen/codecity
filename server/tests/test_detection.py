@@ -85,12 +85,12 @@ class DetectionTest(unittest.TestCase):
             ("frontend/src/features/items/page.tsx", ("POST", "/api/admin/jobs/{id:int}/retry")),
             ("frontend/src/features/users/page.tsx", ("GET", "/api/people/{user_id}")),
         })
+        doors = {n["refId"]: n for n in self.w["network"]["nodes"] if n["kind"] == "door"}
         for r in self.w["routes"]:
             self.assertGreaterEqual(len(r["points"]), 4)
-            src = self.built.details[r["fromBuildingId"]]
-            dst = self.built.details[r["toBuildingId"]]
-            self.assertEqual(r["points"][0], [src["x"] + src["w"] / 2, src["z"] + src["d"] / 2])
-            self.assertEqual(r["points"][-1], [dst["x"] + dst["w"] / 2, dst["z"] + dst["d"] / 2])
+            src, dst = doors[r["fromBuildingId"]], doors[r["toBuildingId"]]      # from door to door
+            self.assertEqual(r["points"][0], [src["x"], src["z"]])
+            self.assertEqual(r["points"][-1], [dst["x"], dst["z"]])
             gate = next(g for g in self.w["gates"] if g["id"] == r["gateId"])
             self.assertIn([gate["x"], gate["z"]], r["points"])
         tag = next(r for r in self.w["routes"] if eps[r["endpointId"]][1].endswith("/tags"))

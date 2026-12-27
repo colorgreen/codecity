@@ -18,7 +18,7 @@ from .gitrepo import GitError, GitRepo
 from .sensitive import is_sensitive
 from .store import Store
 from .turn import TurnError, TurnService
-from .world import WorldService
+from .world import WORLD_VERSION, WorldService
 
 MAX_BODY = 64 * 1024
 PLACEHOLDER = """<!doctype html><html lang="pl"><meta charset="utf-8"><title>Code City</title>
@@ -47,6 +47,7 @@ class App:
             ("GET", r"/api/projects", self.projects),
             ("GET", r"/api/projects/([^/]+)/world", self.world),
             ("GET", r"/api/projects/([^/]+)/building", self.building),
+            ("GET", r"/api/projects/([^/]+)/streets", self.streets),
             ("GET", r"/api/projects/([^/]+)/source", self.source),
             ("GET", r"/api/projects/([^/]+)/prs", self.prs),
             ("GET", r"/api/projects/([^/]+)/prs/([^/]+)/turn", self.turn),
@@ -91,7 +92,7 @@ class App:
 
     def world(self, req, key):
         built, _sc, _ = self._world(self._project(key))
-        return RawJson(built.raw, built.gz, etag=f'"{key}-{built.world["project"]["sha"][:16]}-{len(built.raw)}"')
+        return RawJson(built.raw, built.gz, etag=f'"{key}-{built.world["project"]["sha"][:16]}-v{WORLD_VERSION}-{len(built.raw)}"')
 
     def building(self, req, key):
         built, _sc, _ = self._world(self._project(key))
@@ -101,6 +102,22 @@ class App:
         d = dict(built.details[bid])
         d.pop("lines", None)
         return d
+
+    def streets(self, req, key):
+        built, _sc, _ = self._world(self._project(key))
+        given = [(k, req.q(k)) for k in ("buildingId", "areaId", "shapeId") if req.q(k)]
+        if len(given) != 1:
+            raise ApiError(400, "bad_query", "Podaj dokładnie jeden z parametrów: buildingId, areaId albo shapeId.")
+        k, v = given[0]
+        w = built.world
+        known = {"buildingId": built.details, "areaId": {a["id"] for a in w["areas"]},
+                 "shapeId": {s["id"] for s in w["shapes"]}}[k]
+        if v not in known:
+            code, msg = {"buildingId": ("unknown_building", "Nie ma takiego budynku."),
+                         "areaId": ("unknown_area", "Nie ma takiego osiedla."),
+                         "shapeId": ("unknown_shape", "Nie ma takiego ładunku.")}[k]
+            raise ApiError(400, code, msg)
+        return built.streets(**{{"buildingId": "building_id", "areaId": "area_id", "shapeId": "shape_id"}[k]: v})
 
     def source(self, req, key):
         project = self._project(key)
