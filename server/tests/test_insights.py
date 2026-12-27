@@ -57,6 +57,10 @@ def build_db(path, now, head):
          "files": ["frontend/src/App.tsx", "docs/readme.md"]},
         {"number": 23, "state": "MERGED", "created_at": ago(200), "closed_at": ago(199), "updated_at": ago(199),
          "files": [API]},                                                   # outside every window
+        {"number": 24, "state": "MERGED", "created_at": ago(41), "closed_at": ago(40), "updated_at": ago(40),
+         "files": [PAGE, "frontend/src/App.tsx"]},                         # chronicle only: a file given back
+        {"number": 25, "state": "MERGED", "created_at": ago(51), "closed_at": ago(50), "updated_at": ago(50),
+         "files": [PAGE]},                                                  # chronicle only: last review said hold
         {"number": 30, "kind": "issue", "state": "CLOSED", "created_at": ago(10)},
         {"number": 40, "kind": "issue", "state": "OPEN", "created_at": ago(1)},
         {"number": 99, "repo": "other/repo", "state": "OPEN", "files": [API]},
@@ -65,6 +69,9 @@ def build_db(path, now, head):
         {"id": 1, "number": 12, "head_sha": "h12", "verdict": "take", "created_at": ago(0.3)},
         {"id": 2, "number": 13, "head_sha": "h13", "verdict": "take-fix", "created_at": ago(0.3)},
         {"id": 3, "number": 7, "head_sha": "old", "verdict": "take", "created_at": ago(1)},
+        {"id": 6, "number": 25, "verdict": "take", "created_at": ago(52)},
+        {"id": 7, "number": 25, "verdict": "hold", "created_at": ago(51)},
+        {"id": 8, "number": 25, "verdict": "take", "created_at": ago(49)},     # after the merge: ignored
         {"id": 4, "number": 20, "verdict": "hold", "created_at": ago(1.5), "findings": [
             {"severity": "blocker", "file": PAGE, "line": 3, "title": "Błąd A"},
             {"severity": "major", "file": PAGE, "line": 4, "title": "Uwaga B"},
@@ -92,6 +99,8 @@ def build_db(path, now, head):
         {"kind": "fixup", "number": 21, "state": "done", "updated_at": ago(8),
          "result": {"files": ["frontend/src/features/items/api.ts"], "reverted": ["frontend/src/features/users/page.tsx"]}},
         {"kind": "fixup", "number": 21, "state": "done", "updated_at": ago(8), "result": {"files": []}},
+        {"kind": "fixup", "number": 24, "state": "done", "updated_at": ago(40),
+         "result": {"files": [PAGE], "reverted": ["frontend/src/App.tsx"]}},
     ]
     decisions = [
         {"id": 101, "number": 7, "kind": "scope", "question": "Czy rozszerzyć zakres?\nSzczegóły", "state": "open",
@@ -106,7 +115,10 @@ def build_db(path, now, head):
     risks = [{"number": 21, "kind": "forbidden_edit", "ts": ago(8),
               "detail": {"files": ["frontend/src/features/users/page.tsx"]}},
              {"number": 21, "kind": "file_grant", "actor_type": "owner", "ts": ago(8), "detail": {"file": PAGE}}]
-    return make_friday_db(path, prs, reviews, checks, runs, work=work, decisions=decisions, risks=risks)
+    classifications = [{"number": 40, "components": ["backend"], "created_at": ago(2)},
+                       {"number": 40, "components": ["frontend", "nope"], "created_at": ago(1)}]   # newest wins
+    return make_friday_db(path, prs, reviews, checks, runs, work=work, decisions=decisions, risks=risks,
+                          classifications=classifications)
 
 
 class ScoringTest(unittest.TestCase):
@@ -123,23 +135,28 @@ class ScoringTest(unittest.TestCase):
                 lv = assign_levels(ranked)
                 crit = sum(1 for v in lv.values() if v == "critical")
                 cb = crit + sum(1 for v in lv.values() if v == "bad")
+                cbw = cb + sum(1 for v in lv.values() if v == "watch")
+                self.assertLessEqual(cbw, budget(n)[2], n)
+                self.assertLessEqual(budget(n)[2], max(budget(n)[1], n * 0.40), n)
                 if n >= 20:
                     self.assertLessEqual(crit, n * 0.05, n)
                     self.assertLessEqual(cb, n * 0.20, n)
                 else:
                     self.assertLessEqual(crit, 1, n)
                     self.assertLessEqual(cb, max(1, n * 0.20), n)
-        self.assertEqual(budget(10), (1, 2))
-        self.assertEqual(budget(40), (2, 8))
+        self.assertEqual(budget(10), (1, 2, 4))
+        self.assertEqual(budget(40), (2, 8, 16))
 
     def test_level_floors(self):
         many = [(f"a{i}", 10) for i in range(40)]
-        lv = assign_levels([("x", 59), ("y", 45), ("z", 44), ("w", 30), ("v", 29)] + many)
-        self.assertEqual((lv["x"], lv["y"], lv["z"], lv["w"], lv["v"]), ("bad", "bad", "watch", "watch", "ok"))
+        lv = assign_levels([("x", 59), ("y", 45), ("z", 44), ("u", 40), ("w", 39), ("v", 29)] + many)
+        self.assertEqual([lv[k] for k in "xyzuwv"], ["bad", "bad", "watch", "watch", "ok", "ok"])
+        lv = assign_levels([(f"s{i}", 50) for i in range(10)])           # watch capped at 40% by rank
+        self.assertEqual([lv[f"s{i}"] for i in range(10)], ["bad"] * 2 + ["watch"] * 2 + ["ok"] * 6)
         lv = assign_levels([("x", 60), ("y", 60)] + many)
         self.assertEqual((lv["x"], lv["y"]), ("critical", "critical"))       # 42 estates: 2 critical allowed
         lv = assign_levels([("x", 99), ("y", 98), ("z", 97)])                 # under 20: one critical
-        self.assertEqual([lv[k] for k in "xyz"], ["critical", "watch", "watch"])
+        self.assertEqual([lv[k] for k in "xyz"], ["critical", "ok", "ok"])     # and 40% of 3 leaves no watch
 
     def test_estate_selection(self):
         def area(i, depth, n, parent=None):
@@ -214,11 +231,21 @@ class InsightsTest(unittest.TestCase):
         self.assertEqual(raw["ownerDecisions"], 1.0)
         self.assertEqual(raw["costUsd"], 2.0)
         self.assertEqual(feats["prIds"], ["20", "21"])
-        self.assertTrue(any("Recenzje" in r for r in feats["reasons"]))
+        # rates: under 3 PRs no rework/attention, under 200 changed lines no findings (absolute numbers stay)
+        self.assertEqual(raw["reworkPerPr"], 3.5)                # (2 fixups + 2x1 failed + 2x1 given back + 1 risk) / 2
+        self.assertEqual(raw["questionsPerPr"], 0.5)
+        self.assertLess(raw["changedLines"], 200)
+        self.assertEqual(raw["findingsPerKloc"], round(3000 / raw["changedLines"], 3))
+        self.assertEqual((feats["parts"]["rework"], feats["parts"]["attention"], feats["parts"]["findings"]),
+                         (0.0, 0.0, 0.0))
         backend = self.by_area(ins)[self.area["backend/app"]]
         self.assertGreaterEqual(backend["raw"]["overCc"], 1)
         self.assertGreater(backend["raw"]["changedLines"], 0)
         self.assertEqual(backend["raw"]["prs"], 7)             # 23 is outside the window
+        self.assertEqual(backend["raw"]["reworkPerPr"], round(3 / 7, 3))     # PR 8: 3 fixups over 7 PRs
+        self.assertGreater(backend["parts"]["rework"], 0)
+        self.assertTrue(any("W 7 PR-ach" in r and "średnio 0,4" in r for r in backend["reasons"]),
+                        backend["reasons"])
         # PR 22's implement cost (keyed by the issue) lands on the PR: frontend/src (App.tsx, main.tsx)
         src = self.by_area(ins)[self.area["frontend/src"]]
         self.assertEqual(src["raw"]["costUsd"], 5.0)
@@ -248,7 +275,9 @@ class InsightsTest(unittest.TestCase):
         self.assertEqual(d["areaIds"], [self.area["backend/app"]])
         self.assertAlmostEqual(d["ageHours"], 24.0, places=0)
         self.assertNotIn("_snoozed", d)
+        self.assertEqual(d["cityIds"], ["c-backend"])
         self.assertEqual((ds[1]["prId"], ds[1]["areaIds"]), (None, []))  # an issue without a PR
+        self.assertEqual(ds[1]["cityIds"], ["c-frontend"])               # located by its classification
 
     def test_tour_order_cap_and_ratings(self):
         ins = self.fresh()
@@ -380,18 +409,32 @@ class InsightsTest(unittest.TestCase):
         weeks = ch["weeks"]
         self.assertEqual(len(weeks), 12)
         self.assertEqual(weeks, sorted(weeks, key=lambda w: w["start"]))
-        self.assertEqual(sum(w["prs"] for w in weeks), 3)       # 20, 21, 22 (23 too old, open ones not merged)
+        self.assertEqual(sum(w["prs"] for w in weeks), 5)       # 20, 21, 22, 24, 25 (23 too old, open not merged)
         top = {p["number"]: p for w in weeks for p in w["top"]}
-        self.assertEqual({n: p["outcome"] for n, p in top.items()}, {20: "trouble", 21: "trouble", 22: "clean"})
+        self.assertEqual({n: p["outcome"] for n, p in top.items()},
+                         {20: "rework",      # one failed work item; its hold was followed by a newer review
+                          21: "trouble",     # a file given back
+                          22: "clean", 24: "trouble",
+                          25: "trouble"})    # the last review before the merge said hold
+        wk24 = next(w for w in weeks if any(p["number"] == 24 for p in w["top"]))
+        out24 = {a["areaId"]: a["outcome"] for a in wk24["areas"]}
+        self.assertEqual(out24[self.area["frontend/src"]], "trouble")              # App.tsx was given back there
+        self.assertEqual(out24[self.area["frontend/src/features"]], "clean")       # nothing given back here
         self.assertEqual(top[22]["costUsd"], 5.0)
         wk21 = next(w for w in weeks if any(p["number"] == 21 for p in w["top"]))
         self.assertEqual(wk21["top"][0]["number"], 22)          # costliest first
-        areas = {a["areaId"]: a for w in weeks for a in w["areas"]}
-        self.assertEqual(areas[self.area["frontend/src/features"]]["outcome"], "trouble")
+        wk21 = next(w for w in weeks if any(p["number"] == 21 for p in w["top"]))
+        self.assertEqual({a["areaId"]: a["outcome"] for a in wk21["areas"]}[self.area["frontend/src/features"]],
+                         "trouble")
         self.assertTrue(all(len(w["buildingIds"]) <= 150 for w in weeks))
 
     def test_rework_outcome(self):
         self.assertEqual(ins_mod._outcome({"failedWork": 0, "reverted": set(), "hold": False, "fixups": 2}), "rework")
+        self.assertEqual(ins_mod._outcome({"failedWork": 1, "reverted": set(), "hold": False, "fixups": 0}), "rework")
+        self.assertEqual(ins_mod._outcome({"failedWork": 2, "reverted": set(), "hold": False, "fixups": 0}), "trouble")
+        self.assertEqual(ins_mod._outcome({"failedWork": 0, "reverted": {"x"}, "hold": False, "fixups": 0}), "trouble")
+        self.assertEqual(ins_mod._outcome({"failedWork": 0, "reverted": {"x"}, "hold": False, "fixups": 0}, False),
+                         "clean")
         self.assertEqual(ins_mod._outcome({"failedWork": 0, "reverted": set(), "hold": True, "fixups": 0}), "trouble")
         self.assertEqual(ins_mod._outcome({"failedWork": 0, "reverted": set(), "hold": False, "fixups": 1}), "clean")
 

@@ -332,12 +332,14 @@ CREATE TABLE decisions (id INTEGER PRIMARY KEY, app TEXT, repo TEXT, number INTE
 CREATE TABLE risks (id INTEGER PRIMARY KEY, ts TEXT, app TEXT, repo TEXT, number INTEGER, actor TEXT, actor_type TEXT,
     kind TEXT, severity TEXT, title TEXT, detail TEXT, decision_id INTEGER, state TEXT, ack_by TEXT, ack_at TEXT,
     ack_note TEXT);
+CREATE TABLE classifications (repo TEXT, number INTEGER, item_updated_at TEXT, type TEXT, priority TEXT, components TEXT,
+    security INTEGER, needs_decision INTEGER, summary TEXT, rationale TEXT, model TEXT, created_at TEXT, fingerprint TEXT);
 """
 
 
 def make_friday_db(path: Path, prs: list[dict], reviews: list[dict], checks: list[dict], runs: list[dict],
                    work: list[dict] | None = None, decisions: list[dict] | None = None,
-                   risks: list[dict] | None = None) -> Path:
+                   risks: list[dict] | None = None, classifications: list[dict] | None = None) -> Path:
     conn = sqlite3.connect(path)
     conn.executescript(FRIDAY_SCHEMA)
     for p in prs:
@@ -364,6 +366,10 @@ def make_friday_db(path: Path, prs: list[dict], reviews: list[dict], checks: lis
                       json.dumps(d.get("options", {"yes": "Tak", "no": "Nie"})), d.get("recommendation"),
                       d.get("state", "open"), d.get("answered_by"), d.get("answered_at"),
                       d.get("created_at", "2026-01-01T00:00:00Z"), d.get("snoozed_at")))
+    for k in classifications or []:
+        conn.execute("INSERT INTO classifications (repo, number, components, created_at) VALUES (?,?,?,?)",
+                     (k.get("repo", "acme/demo"), k["number"], json.dumps(k["components"]),
+                      k.get("created_at", "2026-01-01T00:00:00Z")))
     for r in risks or []:
         conn.execute("INSERT INTO risks (ts, app, repo, number, actor_type, kind, severity, detail, state) "
                      "VALUES (?,?,?,?,?,?,?,?,?)",

@@ -17,7 +17,9 @@ Interpretations of the contract (kept in one place):
 - Flows: only flows between areas take part (rules are per area pair); a city-to-city flow is never flagged here.
   Counted per estate: flagged without rule 1, forbidden (existing, flagged or not) 2, allowed 0. A tangle smell no
   longer counts once every flagged flow between its areas is allowed.
-- Attention budget: critical at most floor(5% n), but one when n < 20; critical + bad at most max(that, floor(20% n)).
+- Attention budget: critical at most floor(5% n), but one when n < 20; critical + bad at most max(that, floor(20% n));
+  critical + bad + watch at most max(that, floor(40% n)).
+- Rates: reworkPerPr and questionsPerPr divide the split sums by the number of PRs touching the estate (`raw.prs`).
 """
 from __future__ import annotations
 
@@ -49,6 +51,9 @@ CHRONICLE_TOP = 5
 SEV_POINTS = {"bad": 3, "warn": 1, "info": 0}
 FLAG_PL = {"mutual": "wzajemny", "cycle": "cykl", "cross-city": "między miastami", "upward": "pod prąd warstw"}
 FIX_KINDS = ("fixup", "conflict", "cifix")
+MIN_PRS = 3                 # rework and attention count from this many PRs of the window touching the estate
+MIN_CHANGED_LINES = 200     # findings count from this many changed lines of the estate in the window
+WATCH_SHARE = 0.40          # critical + bad + watch at most this share of the ranked estates
 LEVEL_PL = {"critical": "krytyczny", "bad": "zły", "watch": "do obserwacji", "ok": "w porządku"}
 
 
@@ -117,16 +122,17 @@ def percentiles(values: list[float]) -> list[float]:
     return out
 
 
-def budget(n: int) -> tuple[int, int]:
-    """(max critical, max critical + bad) for n ranked estates."""
+def budget(n: int) -> tuple[int, int, int]:
+    """(max critical, max critical + bad, max critical + bad + watch) for n ranked estates."""
     crit = n * 5 // 100 if n >= 20 else min(1, n)
-    return crit, max(crit, n * 20 // 100)
+    cb = max(crit, n * 20 // 100)
+    return crit, cb, max(cb, int(n * WATCH_SHARE))
 
 
 def assign_levels(ranked: list[tuple[str, int]]) -> dict[str, str]:
     """Levels for (areaId, score) sorted most critical first, capped by the attention budget."""
-    cap_c, cap_cb = budget(len(ranked))
-    out, nc, nb = {}, 0, 0
+    cap_c, cap_cb, cap_w = budget(len(ranked))
+    out, nc, nb, nw = {}, 0, 0, 0
     for aid, score in ranked:
         if nc < cap_c and score >= 60:
             out[aid] = "critical"
@@ -134,8 +140,9 @@ def assign_levels(ranked: list[tuple[str, int]]) -> dict[str, str]:
         elif nc + nb < cap_cb and score >= 45:
             out[aid] = "bad"
             nb += 1
-        elif score >= 30:
+        elif nc + nb + nw < cap_w and score >= 40:
             out[aid] = "watch"
+            nw += 1
         else:
             out[aid] = "ok"
     return out
@@ -179,6 +186,7 @@ class Ctx:
             if e:
                 self.subtree[e].add(aid)
         self.bld = {b["id"]: b for b in w["buildings"]}
+        self.city_of_component = {c["name"]: c["id"] for c in w["cities"]}
         self.rules = {(r["fromAreaId"], r["toAreaId"]): r for r in rules}
         self.changed = changed
         self._file_cache: dict[str, str | None] = {}
@@ -448,14 +456,18 @@ def _pr_info(cx: Ctx) -> dict[int, dict]:
         i["share"] = {e: c / tot for e, c in per.items()} if tot else {}
         rv = i["reviews"][-1] if i["reviews"] else None
         i["lastReview"] = rv
-        i["hold"] = any(r["verdict"] == "hold" for r in i["reviews"])
+        merged = _ts(i["closedAt"]) if i["state"] == "MERGED" else None
+        before = [r for r in i["reviews"] if merged is None or (_ts(r["createdAt"]) or 0) <= merged]
+        i["hold"] = bool(before) and before[-1]["verdict"] == "hold"      # the last review before the merge
     return info
 
 
-def _outcome(i: dict) -> str:
-    if i["failedWork"] or i["reverted"] or i["hold"]:
+def _outcome(i: dict, given_back: bool | None = None) -> str:
+    """Outcome of a PR; `given_back` overrides whether a file was given back (per area: only files in that area)."""
+    back = bool(i["reverted"]) if given_back is None else given_back
+    if i["hold"] or i["failedWork"] >= 2 or back:
         return "trouble"
-    if i["fixups"] >= 2:
+    if i["fixups"] >= 2 or i["failedWork"] == 1:
         return "rework"
     return "clean"
 
@@ -569,19 +581,25 @@ def _area_insights(cx: Ctx, pr_info: dict[int, dict]) -> list[dict]:
         values["complexity"].append((r["overCc"] * 1000 / r["nloc"] if r["nloc"] else 0) +
                                     (r["bigFiles"] * 10 / r["buildings"] if r["buildings"] else 0))
         values["tangle"].append(tangle_pts[e])
-        values["findings"].append(finding_pts[e])
-        values["rework"].append(r["fixups"] + 2 * r["failedWork"] + 2 * r["revertedFiles"] + r["riskEvents"])
-        values["attention"].append(r["ownerDecisions"])
+        rework = r["fixups"] + 2 * r["failedWork"] + 2 * r["revertedFiles"] + r["riskEvents"]
+        r["reworkPerPr"] = round(rework / r["prs"], 3) if r["prs"] else 0.0
+        r["questionsPerPr"] = round(r["ownerDecisions"] / r["prs"], 3) if r["prs"] else 0.0
+        r["findingsPerKloc"] = round(finding_pts[e] * 1000 / r["changedLines"], 3) if r["changedLines"] else 0.0
+        enough_prs = r["prs"] >= MIN_PRS
+        values["findings"].append(r["findingsPerKloc"] if r["changedLines"] >= MIN_CHANGED_LINES else 0.0)
+        values["rework"].append(r["reworkPerPr"] if enough_prs else 0.0)
+        values["attention"].append(r["questionsPerPr"] if enough_prs else 0.0)
         for k in ("fixups", "failedWork", "revertedFiles", "riskEvents", "ownerDecisions", "autoDecisions"):
             r[k] = round(r[k], 2)
         r["costUsd"] = round(r["costUsd"], 2)
+        r["_findingPts"] = finding_pts[e]
     pct = {p: percentiles(values[p]) for p in PARTS}
     out = []
     for k, e in enumerate(cx.estate_ids):
         parts = {p: pct[p][k] for p in PARTS}
         score = int(round(100 * sum(WEIGHTS[p] * parts[p] for p in PARTS)))
         out.append({"areaId": e, "score": score, "level": "ok", "parts": parts, "raw": raw[e],
-                    "reasons": _reasons(cx, parts, raw[e], values, k),
+                    "reasons": _reasons(cx, parts, raw[e]),
                     "smellIds": [x[2] for x in sorted(smell_ids[e])],
                     "flowIds": sorted(set(flow_ids[e]), key=lambda f: cx.flow_strength(cx.flow[f]), reverse=True),
                     "prIds": [str(-n) for _t, n in sorted(pr_ids[e])][:PR_IDS_MAX]})
@@ -602,7 +620,7 @@ def _direct_or_split(raw, cx, files, share, key):
             raw[e][key] += sh
 
 
-def _reasons(cx: Ctx, parts: dict, r: dict, values: dict, k: int) -> list[str]:
+def _reasons(cx: Ctx, parts: dict, r: dict) -> list[str]:
     days = cx.days
     texts = {}
     if parts["churn"]:
@@ -628,8 +646,9 @@ def _reasons(cx: Ctx, parts: dict, r: dict, values: dict, k: int) -> list[str]:
     if parts["findings"]:
         n = r["findingsConfirmed"]
         texts["findings"] = (f"Recenzje w {days} dni potwierdziły tu {n} "
-                             f"{plural(n, 'uwagę', 'uwagi', 'uwag')}"
-                             f" (ważone {num(values['findings'][k])} pkt).")
+                             f"{plural(n, 'uwagę', 'uwagi', 'uwag')} ({num(r.pop('_findingPts'))} pkt), "
+                             f"czyli {num(round(r['findingsPerKloc'], 2), 2)} pkt na 1000 zmienionych linii "
+                             f"(zmieniono {r['changedLines']}).")
     if parts["rework"]:
         bits = []
         if r["fixups"]:
@@ -640,12 +659,15 @@ def _reasons(cx: Ctx, parts: dict, r: dict, values: dict, k: int) -> list[str]:
             bits.append(f"{num(r['revertedFiles'])} {plural(r['revertedFiles'], 'oddany plik', 'oddane pliki', 'oddanych plików')}")
         if r["riskEvents"]:
             bits.append(f"{num(r['riskEvents'])} {plural(r['riskEvents'], 'zdarzenie', 'zdarzenia', 'zdarzeń')} ryzyka")
-        texts["rework"] = (f"Agenci mieli tu kłopoty w {r['prs']} PR: " + ", ".join(bits) +
+        texts["rework"] = (f"W {_prs(r['prs'])} agenci mieli średnio {num(round(r['reworkPerPr'], 1))} pkt "
+                           f"poprawek na PR, łącznie " + ", ".join(bits) +
                            (f"; koszt {usd(r['costUsd'])}." if r["costUsd"] else "."))
     if parts["attention"]:
         n = r["ownerDecisions"]
-        texts["attention"] = (f"Musiałeś sam odpowiedzieć na {num(n)} "
-                              f"{plural(n, 'pytanie', 'pytania', 'pytań')} o PR-y w tym osiedlu.")
+        texts["attention"] = (f"W {_prs(r['prs'])} musiałeś sam odpowiadać średnio na "
+                              f"{num(round(r['questionsPerPr'], 1))} pytania na PR, łącznie na {num(n)} "
+                              f"{plural(n, 'pytanie', 'pytania', 'pytań')}.")
+    r.pop("_findingPts", None)
     order = sorted((p for p in PARTS if parts[p] and texts.get(p)), key=lambda p: (-WEIGHTS[p] * parts[p], PARTS.index(p)))
     return [texts[p] for p in order[:3]]
 
@@ -704,11 +726,15 @@ def _owner_decisions(cx: Ctx, pr_info: dict) -> list[dict]:
         i = pr_info.get(d["pr"])
         bids, estates, _new = _pr_buildings(cx, i["fileSet"]) if i else ([], [], 0)
         created = _ts(d["createdAt"])
+        cities = list(dict.fromkeys([cx.area[e]["cityId"] for e in estates] + [cx.bld[x]["cityId"] for x in bids]))
+        if not cities:                    # an issue without a PR: the components the framework classified it into
+            cities = list(dict.fromkeys(cx.city_of_component[c] for c in d.get("components") or []
+                                        if c in cx.city_of_component))
         out.append({"id": str(d["id"]), "kind": d["kind"], "question": d["question"], "summary": d["summary"],
                     "options": d["options"], "recommendation": d["recommendation"], "createdAt": d["createdAt"],
                     "ageHours": round((cx.now - created) / 3600, 1) if created else None,
                     "prNumber": d["pr"], "prId": str(d["pr"]) if d["pr"] is not None else None,
-                    "areaIds": estates, "buildingIds": bids[:SITE_BUILDINGS_MAX],
+                    "areaIds": estates, "buildingIds": bids[:SITE_BUILDINGS_MAX], "cityIds": cities,
                     "_snoozed": bool(d["snoozedAt"])})
     out.sort(key=lambda d: (d["createdAt"] or "", d["id"]))
     return out
@@ -825,6 +851,10 @@ def _area_stop(cx: Ctx, a: dict, kind: str) -> dict:
     lvl = "krytyczne" if a["level"] == "critical" else "złe"
     return {"id": f"area:{a['areaId']}", "kind": kind, "title": f"Osiedle {label}: {lvl} (wynik {a['score']})",
             "reason": reason, "areaId": a["areaId"], "actions": ["order-refactor", "look"]}
+
+
+def _prs(n: int) -> str:
+    return "1 PR" if n == 1 else f"{n} PR-ach"
 
 
 def _cap(s: str) -> str:
@@ -995,12 +1025,14 @@ def _chronicle(cx: Ctx, weeks: int) -> dict:
         wk["costUsd"] += i["cost"]
         wk["fixups"] += i["fixups"]
         wk["failedWork"] += i["failedWork"]
+        back_in = {cx.estate_of_file(f) for f in i["reverted"]}
         for e, c in i["estateFiles"].items():
             a = wk["_areas"].setdefault(e, {"areaId": e, "files": 0, "prs": 0, "outcome": "clean"})
             a["files"] += c
             a["prs"] += 1
-            if rank[oc] > rank[a["outcome"]]:
-                a["outcome"] = oc
+            aoc = _outcome(i, e in back_in)
+            if rank[aoc] > rank[a["outcome"]]:
+                a["outcome"] = aoc
         for f in sorted(i["fileSet"]):
             b = cx.built.by_path.get(f)
             if b and b not in wk["_b"]:

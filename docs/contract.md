@@ -249,7 +249,8 @@ Purpose. The owner supervises agents that write and review the code. He has litt
 must lead him to the few places that need a human, show why, and let him decide in one click. Everything that a rule can
 decide stays with the agents and is shown only as ambient colour. These rules are binding for every feature below:
 
-- **Attention budget.** At most 5% of the estates are `critical` and at most 20% are `critical` or `bad`. The walk
+- **Attention budget.** At most 5% of the estates are `critical`, at most 20% are `critical` or `bad` and at most 40%
+  are `critical`, `bad` or `watch`. The walk
   (`tour`) has at most 5 stops plus one spot check. Every signal comes with a reason in one sentence and an action.
 - **Reasons, not a number.** A score is always shown with its parts (what raised it) and the raw values.
 - **Change history over static metrics.** Churn is relative (changed lines / lines of the estate), complexity is a
@@ -286,7 +287,8 @@ AreaInsight {
   parts: {churn, complexity, tangle, findings, rework, attention},   // each 0..1: percentile among ranked estates
   raw: {nloc, buildings, changedLines, relChurn, overCc, bigFiles, tangles, flaggedFlows,
         findingsConfirmed, findingsOpen, prs, fixups, failedWork, revertedFiles, riskEvents, costUsd,
-        ownerDecisions, autoDecisions},
+        ownerDecisions, autoDecisions,
+        reworkPerPr, questionsPerPr, findingsPerKloc},   // the rates behind the rework, attention and findings parts
   reasons: [string],                   // at most 3 plain Polish sentences, strongest part first, with the numbers
   smellIds: [id], flowIds: [id], prIds: [prId]     // prIds: PRs of the window that touched the estate, newest first, at most 20
 }
@@ -294,7 +296,9 @@ Site {prId, number, title, status: "waiting-owner"|"ci-failing"|"conflict"|"fixi
       ciState: string|null, draft: bool, updatedAt, areaIds: [id], buildingIds: [id],   // at most 40 buildings
       newFiles: int, files: int, costUsd, fixups: int, decisionIds: [id]}
 OwnerDecision {id, kind, question, summary, options: [{key, label}], recommendation: string|null,
-      createdAt, ageHours, prNumber: int|null, prId: prId|null, areaIds: [id], buildingIds: [id]}
+      createdAt, ageHours, prNumber: int|null, prId: prId|null, areaIds: [id], buildingIds: [id],
+      cityIds: [id]}   // cities of its PR's areas and buildings; for an issue without a PR the cities of the components
+                       // the framework classified it into (newest `classifications` row), so it still has a place
 Stop {id, kind: "decision"|"site"|"critical-area"|"flow"|"agent-trouble"|"spot-check",
       title, reason,                   // one sentence each, Polish; reason says why now and what it costs
       areaId: id|null, buildingId: id|null, flowId: id|null, prId: prId|null, decisionId: id|null,
@@ -305,13 +309,17 @@ Stop {id, kind: "decision"|"site"|"critical-area"|"flow"|"agent-trouble"|"spot-c
 Score. `score = 100 × (0.25 churn + 0.20 complexity + 0.15 tangle + 0.15 findings + 0.15 rework + 0.10 attention)`
 with each part a percentile among the ranked estates of the project (an estate with a raw value of zero gets 0 for that
 part). Raw values: `churn` = `relChurn` over `days`; `complexity` = `overCc` per 1000 lines plus `bigFiles` per 10
-buildings; `tangle` = tangle smells and flagged flows that touch the estate; `findings` = confirmed review findings
-(`bad` weighs 3, `warn` 1) located in the estate in the window, refuted ones excluded; `rework` = fixups done + 2 ×
-failed work + 2 × files the agent changed and had to give back + risk events about agent behaviour, of the PRs that
-touched the estate; `attention` = questions the owner had to answer himself about those PRs. A PR's cost and counts are
-split over the estates it touched in proportion to its files there. Levels by rank, capped by the attention budget:
-`critical` = top 5% of estates and score ≥ 60; `bad` = next, up to 20% in total, and score ≥ 45; `watch` = score ≥ 30;
-else `ok`. With fewer than 20 ranked estates at most one is `critical`.
+buildings; `tangle` = tangle smells and flagged flows that touch the estate. The framework parts are rates, so they do
+not just measure how many PRs passed through: `findings` = `findingsPerKloc`, confirmed review findings (`bad` weighs 3,
+`warn` 1) located in the estate in the window, refuted ones excluded, per 1000 changed lines of the estate in the
+window (0 below 200 changed lines); `rework` = `reworkPerPr`, (fixups done + 2 × failed work + 2 × files the agent
+changed and had to give back + risk events about agent behaviour) of the PRs that touched the estate, per such PR;
+`attention` = `questionsPerPr`, questions the owner had to answer himself about those PRs, per such PR (both 0 below 3
+PRs in the window). The absolute numbers stay in `raw` and the reasons give both (average per PR and the total). A PR's
+cost and counts are split over the estates it touched in proportion to its files there. Levels by rank, capped by the
+attention budget: `critical` = top 5% of estates and score ≥ 60; `bad` = next, up to 20% in total, and score ≥ 45;
+`watch` = next, up to 40% in total, and score ≥ 40; else `ok`. With fewer than 20 ranked estates at most one is
+`critical`.
 
 Site status, first match: an open owner question on the PR → `waiting-owner`; CI failed → `ci-failing`; not mergeable →
 `conflict`; fix or conflict work queued or running → `fixing`; last review missing or older than the head → `in-review`;
@@ -366,5 +374,28 @@ Chronicle {weeks: [{start: date, prs: int, costUsd, fixups, failedWork,
                     top: [{prId, number, title, costUsd, fixups, outcome}]}]}   // at most 5 per week, costliest first
 ```
 
-`outcome` of a PR: `trouble` = failed work, a file given back, or a review that said hold; `rework` = 2 or more fixups;
-else `clean`. An area takes the worst outcome of its PRs that week.
+`outcome` of a PR: `trouble` = the last review before the merge said hold, 2 or more failed work items, or a file had to
+be given back; `rework` = 2 or more fixups or exactly 1 failed work item; else `clean`. An area takes the worst outcome
+of its PRs that week, where a given-back file counts for an area only when the file lies in that area.
+
+### How the agent worked (observations in a turn)
+
+A turn also carries what the framework's records say about how the change was made. These are events with
+`source: "agent"`. They are observations: they need no decision and never block acceptance. Kinds:
+
+| kind | when | severity |
+|---|---|---|
+| `given-back` | the agent changed files it was not allowed to and had to give them back | `bad` |
+| `tests-touched` | a risk record says the agent deleted or weakened tests | `bad` (deleted) / `warn` |
+| `rework` | 3 or more fixups, or 2 or more failed work items | `warn`, `bad` from 5 fixups or 3 failures |
+| `scattered` | the change touched more ranked estates than 90% of the project's PRs of the last 90 days, and at least 4 | `warn` |
+| `lookalike` | the change added a file whose name stem equals that of an existing building of the same kind in another area | `warn` |
+| `costly` | cost per changed line above the project's 90th percentile, and at least 5 USD | `info` |
+| `flagged-flow` | files of the change take part today in a flagged or forbidden flow | `warn`, `bad` if forbidden |
+
+Each has a `title` and a `detail` in Polish with the numbers (and the other file for `lookalike`, the flow for
+`flagged-flow`), is located on a building when one applies (`buildingId`), and `evidence` lists the files or records.
+`Turn.agent` summarises: `{outcome: "clean"|"rework"|"trouble", costUsd, fixups, failedWork, givenBack: int,
+estates: int, medianEstates: number, observations: int}`. `PrSummary` gains `outcome`, `costUsd`, `fixups` and
+`observations: int`, and `GET .../prs` accepts `sort=trouble` (trouble first, then rework, each newest first).
+Scenario turns have no agent observations.

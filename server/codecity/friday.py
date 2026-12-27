@@ -1,7 +1,7 @@
 """Adapter for Friday's SQLite database: the only module that knows its schema.
 
 The database is opened read-only (`file:<path>?mode=ro`, plus `PRAGMA query_only`); nothing is ever written.
-Tables read: items, reviews, finding_checks, model_runs, work, decisions, risks.
+Tables read: items, reviews, finding_checks, model_runs, work, decisions, risks, classifications.
 """
 from __future__ import annotations
 
@@ -182,6 +182,13 @@ class FridayDB:
                                               "title": str(f.get("title") or "")}
                                              for f in _findings(r["findings"])] if inside else [],
                                 "checks": checks.get(r["id"], {})})
+            components: dict[int, list[str]] = {}         # newest classification per item wins
+            try:
+                for r in c.execute("SELECT number, components FROM classifications WHERE repo=? "
+                                   "ORDER BY created_at, rowid", (repo,)):
+                    components[r["number"]] = _str_list(r["components"])
+            except sqlite3.OperationalError:              # an older database without the table
+                components = {}
             decisions = []
             for r in c.execute("SELECT id, number, kind, question, summary, options, recommendation, state, "
                                "answered_by, answered_at, created_at, snoozed_at FROM decisions WHERE repo=? "
@@ -190,7 +197,8 @@ class FridayDB:
                                   "kind": r["kind"] or "", "question": r["question"] or "", "summary": r["summary"] or "",
                                   "options": _options(r["options"]), "recommendation": r["recommendation"] or None,
                                   "state": r["state"], "answeredBy": r["answered_by"], "answeredAt": r["answered_at"],
-                                  "createdAt": r["created_at"], "snoozedAt": r["snoozed_at"]})
+                                  "createdAt": r["created_at"], "snoozedAt": r["snoozed_at"],
+                                  "components": components.get(r["number"], []) if r["number"] is not None else []})
             risks = []
             marks = ",".join("?" * len(AGENT_RISKS))
             for r in c.execute(f"SELECT number, kind, severity, ts, detail FROM risks WHERE repo=? AND "
