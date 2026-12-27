@@ -9,6 +9,7 @@ from codecity.turn import TurnService
 from codecity.world import WorldService
 
 from fixtures import TempDir, commit, git, make_config, make_friday_db, make_repo
+from netcheck import check
 
 USERS_WITH_DB = '''import sqlite3
 
@@ -84,6 +85,12 @@ class PlanTest(unittest.TestCase):
         self.store.close()
         self._tmp.__exit__(None, None, None)
 
+    def assertOnNetwork(self, plan):
+        """Every dependency and resource use of the plan rides segments the world shows, point by point."""
+        res = check(self.worlds.get(self.project)[0].world, [], [plan])
+        self.assertEqual((res["offNetwork"]["plans"], res["unknownSegmentIds"]["plans"], res["plansWithoutPath"]),
+                         (0, 0, 0), res)
+
     def dep(self, plan, a, b):
         return next(d for d in plan["dependencies"]
                     if (d["fromAreaId"], d["toAreaId"]) == (self.area[a], self.area[b]))
@@ -112,6 +119,7 @@ class PlanTest(unittest.TestCase):
                           for r in plan["resources"]],
                          [("added", db["id"], users["id"], self.area["backend/app"], ["bypass"])])
         self.assertTrue(plan["resources"][0]["points"])
+        self.assertOnNetwork(plan)
         # the agent's flagged-flow observation names the same pairs as the plan
         flagged = [e for e in t["events"] if e.get("kind") == "flagged-flow"]
         key = short_hash(f"{self.area['backend/app/services']}>{self.area['backend/app/api']}")
@@ -148,6 +156,29 @@ class PlanTest(unittest.TestCase):
         self.assertEqual((new_gate["gateId"], new_gate["bridgeId"]), (None, None))
         self.assertIsNotNone(new_gate["buildingId"])
         self.assertEqual([r["flags"] for r in plan["resources"]], [["bypass"]])
+        self.assertOnNetwork(plan)
+
+    def test_plan_geometry_only_on_shown_segments(self):
+        # a dependency between two areas no flow joins yet: the planned path may use lanes the world does not show;
+        # the plan must route over the shown network instead
+        built = self.worlds.get(self.project)[0]
+        shown = {s["id"] for s in built.world["network"]["segments"]}
+        flows = {(f["fromAreaId"], f["toAreaId"]) for f in built.world["flows"]}
+        imports = []
+        by_area = {}
+        for b in built.world["buildings"]:
+            by_area.setdefault(b["areaId"], b["path"])
+        paths = sorted(by_area.items())
+        for i, (a, pa) in enumerate(paths):
+            for b, pb in paths[i + 1:]:
+                if (a, b) not in flows and (b, a) not in flows:
+                    imports.append({"from": pa, "to": pb, "status": "added"})
+        from codecity import planchanges
+        plan = planchanges.plan(built, self.project, {"imports": imports}, [], "scenario")
+        self.assertTrue(plan["dependencies"])
+        for d in plan["dependencies"]:
+            self.assertTrue(set(d["segments"]) <= shown, d)
+        self.assertOnNetwork(plan)
 
 
 if __name__ == "__main__":

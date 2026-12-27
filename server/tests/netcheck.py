@@ -21,7 +21,9 @@ Rules (key: what is counted):
   radius estimated from the shorter leg and the turn as for a sampled arc.
 - parallelClose: pairs of avenue segments running closer than 5 to each other away from their shared nodes.
 - offNetwork / unknownSegmentIds: route, flow and street polylines whose consecutive points are not consecutive
-  points of a network segment, and segment ids that do not exist.
+  points of a network segment, and segment ids that do not exist; the same for the dependencies and resource uses
+  of the given plans of PRs (`Turn.plan`, "plans").
+- plansWithoutPath: plan dependencies and resource uses between two areas (or an area and a resource) without points.
 - routesMissingGate: routes that do not cross the bridge of their gate.
 - unreachable: buildings whose door is not connected to the entrance of their district.
 - flowsWithoutPath: flows with no points.
@@ -34,6 +36,7 @@ from __future__ import annotations
 import json
 import math
 import sys
+import urllib.parse
 import urllib.request
 from collections import defaultdict
 
@@ -68,7 +71,8 @@ def _piece_rect_dist(ax, az, bx, bz, r) -> float:
 
 
 def _piece_hits_rect(ax, az, bx, bz, r, shrink: float) -> bool:
-    """The piece meets the rectangle shrunk by `shrink` (Liang-Barsky clipping)."""
+    """The piece meets the rectangle shrunk by `shrink` (Liang-Barsky clipping: Y.-D. Liang, B. A. Barsky, "A New
+    Concept and Method for Line Clipping", ACM Transactions on Graphics 3(1):1-22, 1984)."""
     x0, z0 = r["x"] + shrink, r["z"] + shrink
     x1, z1 = r["x"] + r["w"] - shrink, r["z"] + r["d"] - shrink
     if x1 <= x0 or z1 <= z0:
@@ -170,7 +174,7 @@ def _turn(ax, az, vx, vz, bx, bz) -> float:
     return math.acos(max(-1.0, min(1.0, c)))
 
 
-def check(world: dict, streets: list[dict] | None = None) -> dict:
+def check(world: dict, streets: list[dict] | None = None, plans: list[dict] | None = None) -> dict:
     net = world["network"]
     nodes = {n["id"]: n for n in net["nodes"]}
     segs = net["segments"]
@@ -454,8 +458,12 @@ def check(world: dict, streets: list[dict] | None = None) -> dict:
     unknown = {"routes": 0, "flows": 0, "streets": 0}
     links = [ln for r in world.get("resources", []) for ln in r["links"]]
     off["links"] = unknown["links"] = 0
+    plan_items = [x for pl in plans or [] for x in pl.get("dependencies", []) + pl.get("resources", [])]
+    res["plansWithoutPath"] = sum(1 for x in plan_items if not x["points"] and
+                                  (x.get("fromAreaId") and x.get("toAreaId") or x.get("resourceId") and x.get("areaId")))
+    off["plans"] = unknown["plans"] = 0
     for name, items in (("routes", world["routes"]), ("flows", world["flows"]), ("streets", streets or []),
-                        ("links", links)):
+                        ("links", links), ("plans", [x for x in plan_items if x["points"]])):
         for it in items:
             p = [tuple(q) for q in it["points"]]
             if len(p) < 2 or any((a, b) not in pairs for a, b in zip(p, p[1:])):
@@ -503,7 +511,7 @@ def check(world: dict, streets: list[dict] | None = None) -> dict:
 
 KEYS = ("missingNodes", "nearBuilding", "crossingArea", "avenueArea", "avenueCoast", "areaGaps", "areaCoast", "banks",
         "bridgeLand", "bridgeEnds", "bridgeCrossings", "joinOffNode", "sharpCorners", "parallelClose",
-        "routesMissingGate", "unreachable", "flowsWithoutPath", "resourcesUnlinked")
+        "routesMissingGate", "unreachable", "flowsWithoutPath", "resourcesUnlinked", "plansWithoutPath")
 
 
 def violations(res: dict) -> int:
@@ -526,5 +534,8 @@ if __name__ == "__main__":
             streets += _get(f"{base}/api/projects/{key}/streets?areaId={a['id']}")
         for s in [s for s in w["shapes"] if s["users"]][:6]:
             streets += _get(f"{base}/api/projects/{key}/streets?shapeId={s['id']}")
-        res = check(w, streets)
+        plans = []
+        for pr in _get(f"{base}/api/projects/{key}/prs?limit=12"):
+            plans.append(_get(f"{base}/api/projects/{key}/prs/{urllib.parse.quote(pr['id'], safe='')}/turn")["plan"])
+        res = check(w, streets, plans)
         print(key, violations(res), json.dumps(res, ensure_ascii=False))

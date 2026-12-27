@@ -76,8 +76,8 @@ integration; nothing is invented and nothing is configured by hand.
 
 | kind | what it is | detected from (heuristic) | on the map (Polish name) |
 |---|---|---|---|
-| `database` | a database the component reads or writes | database libraries and sessions (SQLAlchemy, sqlite3, psycopg, asyncpg, Django ORM, Prisma, pg, ...), entities with readers/writers | kopalnia: a mine; its ore is the entities |
-| `files` | the file system used as data storage | writes and reads of data files (`open` with a path that is data, `Path.write_text`, `shutil`, `fs.*`), not imports or reading its own config once | kamieniołom: a quarry |
+| `database` | a database the component reads or writes | database libraries and sessions (SQLAlchemy, sqlite3, psycopg, asyncpg, Django ORM, Prisma, pg, ...), entities with readers/writers (a file that only names entity classes and makes no database call itself is no reader) | kopalnia: a mine; its ore is the entities |
+| `files` | the file system used as data storage | writes and reads of data files (`open` with a path that is data, `Path.write_text`, `shutil`, `fs.*`), not imports, reading its own config, files shipped with the code (prompts, templates, package data), secrets or the kernel's `/proc`, `/sys`, `/dev` | kamieniołom: a quarry |
 | `cache` | cache or key-value store | redis, memcached and similar clients | lodownia: an ice house |
 | `queue` | message queue or broker | celery, rq, kafka, rabbit, SQS clients | poczta: a post station |
 | `mail` | outgoing mail or messages to people | smtplib, mail SDKs, chat bots (Telegram, Slack) | gołębnik: a dovecote |
@@ -115,8 +115,8 @@ side of its island (the coast then follows it); a nested area may stand anywhere
 distances to its siblings and to the parent's own buildings. After a move the roads, routes, flows and coast of that
 island are planned again; nothing else moves. Manual positions are persisted and survive rescans. `DELETE .../areas/{areaId}/move`
 gives the area back to the planner: the manual position is forgotten, the area returns to its planned place and
-`Area.moved` is false again. Undoing a move of an area that was not moved before uses this, so an undone move leaves
-no trace.
+`Area.moved` is false again (a move by hand onto exactly that planned place does the same). Undoing a move of an area
+that was not moved before uses this, so an undone move leaves no trace.
 
 ### Road network
 
@@ -129,11 +129,13 @@ network, like the streets of a town that grew along its traffic, not one line pe
 - **Planning.** Roads are planned by an algorithm on the free ground, not drawn by rule, with one objective: **the
   shortest total length of road that still serves the traffic well**. Avenues: connect all terminals of an island
   (area entrances, bridgeheads, resources) with an approximately minimal Steiner tree on a mesh of the free space
-  (e.g. Takahashi-Matsuyama or Kou-Markowsky-Berman), then add a shortcut only where a demand (a flow between areas,
-  routes to a bridge) would otherwise detour too far: a shortcut is worth building when traffic x saved distance
-  outweighs its length (the network design trade-off of Gastner & Newman 2006); roads sharing a direction are one
-  road. Lanes inside an area follow the same rule: a tree that reaches every door and the area's entrance, not a ring
-  around every block; a loop is closed only where it saves a long way round. Dead ends that serve nothing are removed.
+  (e.g. Takahashi-Matsuyama 1980 or Kou-Markowsky-Berman 1981), then add a shortcut only where a demand (a flow
+  between areas, routes to a bridge) would otherwise detour too far: a shortcut is worth building when traffic x saved
+  distance outweighs its length (a greedy reading of the length-versus-travel trade-off of Gastner & Newman, Phys.
+  Rev. E 74, 016117, 2006); roads sharing a direction are one road. Lanes inside an area follow the same rule: a tree
+  that reaches every door and the area's entrance, not a ring around every block; a loop is closed only where the
+  trips it shortens pay for its length, counting a trip's saving both relative to its straight distance (so short
+  trips between neighbours count, not only long ones) and in metres. Dead ends that serve nothing are removed.
   Paths are pulled taut (no needless bends) before they are smoothed into arcs. `World.stats.roads` reports the result
   (`lengthByLevel`, `meanDetour` = traffic-weighted network distance / free-space distance).
 - **Rules.** Segments are polylines (`Segment.points`, already smoothed; a straight segment has two points). Avenues,
@@ -193,7 +195,7 @@ The same town is read in two ways, and the client shows them as two modes of one
 | `POST /api/projects/{key}/prs/{prId}/reset` | `Turn` |
 | `POST /api/projects/{key}/rescan` | `{sha, changed}` |
 | `POST /api/projects/{key}/areas/{areaId}/move` body `{x, z}` (new minimum corner of the area) | `{area: Area, previous: {x, z}}`; the world must be fetched again. Errors: 404 `not_found`, 409 `overlap` (too close to another area or building), 409 `outside` (outside its parent or off its bank), 400 `bad_request` |
-| `DELETE /api/projects/{key}/areas/{areaId}/move` | `{area: Area, previous: {x, z}}`: forgets the manual position (idempotent: an area that was not moved is returned unchanged); the world must be fetched again. Errors: 404 `not_found` |
+| `DELETE /api/projects/{key}/areas/{areaId}/move` | `{area: Area, previous: {x, z}}`: forgets the manual position (idempotent: an area that was not moved is returned unchanged); the world must be fetched again. Errors: 404 `not_found`, 409 `overlap` (another estate has since been moved onto its planned place; nothing changes) |
 
 Errors: `{error: {code, message}}` with a 4xx/5xx status. Everything else (`/`, assets) serves the built web client from
 `web/dist`.
@@ -405,8 +407,14 @@ breaks a flow rule of the land-use plan (`forbidden`); the flags are those of it
 dependencies that gain imports (one that loses imports has none). An added endpoint whose router already has a gate
 joins it (`gateId`, `bridgeId`; a scenario endpoint joins the handler file's gate sharing at least two leading path
 segments); on a new router it forms a new gate: `gateId` and `bridgeId` are null and the client draws it at
-`buildingId` (null for a new file). A file the world does not know counts in the area of its directory. The agent's
-`flagged-flow` observation of a turn whose plan was computed names exactly the flagged dependencies that gain imports.
+`buildingId` (null for a new file). A file the world does not know counts in the area of its directory. The lists
+`dependencies`, `endpoints` and `resources` are complete (never cut; only `examples` is capped). Every dependency and
+resource use rides segments of the current `World.network` (`segments` are ids that exist there, `points` follow
+them exactly, as for flows): the flow's own path when the pair has a flow, else the shortest path over the shown
+segments between the two areas' entrances (or the area's entrance and the resource). The agent's `flagged-flow`
+observation of a turn whose plan was computed names exactly the flagged dependencies that gain imports, one observation
+each and all of them, worst first (`forbidden`, then `cycle`, `mutual`, `upward`, `cross-city`, then the most added
+imports); the client shows the first three and folds the rest.
 
 Rules of the turn (enforced by the server). At most `budget.crews` events may be set to `fix` (default 3, configurable).
 `phase` moves `build → inspect → result → accepted`; moving to `result` requires a decision for every event whose

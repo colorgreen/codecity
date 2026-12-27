@@ -11,13 +11,16 @@ item (`_pack`) with SIBLING_GAP between them and BORDER_GAP inside the area's bo
 remain (`network.py` runs the lanes in that free ground).
 
 An island's districts (top-level areas). Their centres come from a graph layout of the districts weighted by the
-imports and calls between them: stress majorization (Gansner, Koren, North, "Graph drawing by stress majorization",
-GD 2004; the localized update of their eq. 9) on graph-theoretic ideal distances, edge length size + gap +
-STRESS_EXTRA / (1 + ln(1 + traffic)), plus two anchors: the central quarter is pulled to the middle and districts
-with endpoint handlers (backend) or endpoint callers (frontend) towards the river bank. Overlaps are then removed by
-pairwise projection along the axis of least penetration, split by area (a push variant of overlap removal in the
-spirit of PRISM, Gansner and Hu 2010, without its proximity graph), keeping TOP_GAP plus a deterministic per-pair
-spread of up to TOP_SPREAD, so gaps and offsets vary like in a grown town. A compaction pass (`compact`) follows:
+imports and calls between them: stress majorization (E. R. Gansner, Y. Koren, S. C. North, "Graph Drawing by Stress
+Majorization", Graph Drawing 2004, LNCS 3383, pp. 239-250; the per-node update of their Sect. 2.3 "Localized
+optimization", eq. 12, with their recommended weights w_ij = d_ij^-2) on graph-theoretic ideal distances, edge length
+size + gap + STRESS_EXTRA / (1 + ln(1 + traffic)), plus two anchors added to that update (not in the paper): the
+central quarter is pulled to the middle and districts with endpoint handlers (backend) or endpoint callers (frontend)
+towards the river bank. Overlaps are then removed by pairwise projection along the axis of least penetration, split by
+area (much simpler than PRISM, E. R. Gansner and Y. Hu, "Efficient, Proximity-Preserving Node Overlap Removal", JGAA
+14(1):53-74, 2010, which minimises a stress on a Delaunay proximity graph; here only overlapping pairs are pushed
+apart), keeping TOP_GAP plus a deterministic per-pair spread of up to TOP_SPREAD, so gaps and offsets vary like in a
+grown town. A compaction pass (`compact`) follows:
 COMPACT_ITER rounds of a pull towards the river line (stronger for districts with endpoint traffic) and a weaker pull
 towards the middle along the river, each followed by the overlap removal, which prefers pushing along the river while
 the island is deeper than COMPACT_ASPECT allows; so an island is one compact body whose long side lies along the river.
@@ -30,18 +33,24 @@ banks. An island is shifted towards the river until its nearest area keeps BANK_
 Stability. Everything is persisted when first created and never moves by itself: a new file takes a never-used lot
 in its directory's area, then a lot left by a deleted file, then a new lot in free room of that area, then an annex;
 a new subdirectory gets a block in free room of its nearest existing ancestor area, else it becomes a new district
-(an annex for overflow) placed at the free spot nearest to the districts it exchanges traffic with (a Vogel spiral
-search around that point), so the island grows there. Resources (`resources`) stand in a row, RESOURCE_STEP apart,
+(an annex for overflow) placed at the free spot nearest to the districts it exchanges traffic with (a search along a
+Vogel spiral around that point: radius ~ sqrt(k), angle k x the golden angle; H. Vogel, "A better way to construct the
+sunflower head", Mathematical Biosciences 44:179-189, 1979), so the island grows there. Resources (`resources`) stand in a row, RESOURCE_STEP apart,
 along the side of the island away from the river, each at the free spot nearest to its place in the row (just behind
 the districts at that x), and keep it.
 Bridges keep their river position; a new gate joins a new bridge in the middle of the free stretch between its
 neighbours in handler order, or, when MAX_BRIDGES are standing, the bridge with the longest common path prefix. A
-manual move (`move`) translates an area with its sub-areas and lots and marks it `moved`. A new LAYOUT_VERSION
-discards the persisted geography of a project once and rebuilds it.
+manual move (`move`) translates an area with its sub-areas and lots and marks it `moved`, keeping the corner the
+planner gave it (`Area.plan`, translated with its ancestors when they move); empty lots of the parent that the moved
+area now covers are parked (with the placements of deleted files on them) and come back as soon as no sibling covers
+them. Giving the area back (`unmove`) moves it to that corner the same way and clears the mark, so a move followed by
+its undo leaves the persisted geography as it was. A new LAYOUT_VERSION discards the persisted geography of a project
+once and rebuilds it.
 """
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 import time
 from dataclasses import dataclass, field
@@ -172,6 +181,7 @@ class Area:
     annex: bool
     created_at: float
     moved: bool = False
+    plan: tuple[float, float] | None = None     # the planner's corner of a moved area (None: not moved)
 
 
 @dataclass
@@ -614,7 +624,7 @@ class Layout:
         if row and row[0] == LAYOUT_VERSION:
             return False
         for table in ("cities", "districts", "placements", "gates", "areas", "lots", "islands", "bridges",
-                      "bridge_gates", "resources"):
+                      "bridge_gates", "resources", "parked_lots"):
             conn.execute(f"DELETE FROM {table} WHERE project=?", (self.project,))
         conn.execute("INSERT OR REPLACE INTO layout_meta VALUES (?,?,?)", (self.project, LAYOUT_VERSION, time.time()))
         return True
@@ -626,11 +636,11 @@ class Layout:
                 (self.project,)):
             cities[name] = City(name, role, side, lattice)
         areas = {}
-        for aid, city, path, name, parent, x, z, w, d, central, annex, created, moved in conn.execute(
-                "SELECT id, city, path, name, parent, x, z, w, d, central, annex, created_at, moved FROM areas "
-                "WHERE project=? ORDER BY created_at, id", (self.project,)):
+        for aid, city, path, name, parent, x, z, w, d, central, annex, created, moved, px, pz in conn.execute(
+                "SELECT id, city, path, name, parent, x, z, w, d, central, annex, created_at, moved, plan_x, plan_z "
+                "FROM areas WHERE project=? ORDER BY created_at, id", (self.project,)):
             areas[aid] = Area(aid, city, path, name, parent, Rect(x, z, w, d), bool(central), bool(annex), created,
-                              bool(moved))
+                              bool(moved), (px, pz) if moved and px is not None and pz is not None else None)
         lots: dict[str, dict[int, Lot]] = {}
         for area, idx, x, z, w, d in conn.execute("SELECT area, idx, x, z, w, d FROM lots WHERE project=?",
                                                   (self.project,)):
@@ -652,9 +662,10 @@ class Layout:
 
     def _save_area(self, conn, a: Area):
         conn.execute("INSERT OR REPLACE INTO areas (project, id, city, path, name, parent, x, z, w, d, central, annex, "
-                     "created_at, moved) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                     "created_at, moved, plan_x, plan_z) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                      (self.project, a.id, a.city, a.path, a.name, a.parent, a.rect.x, a.rect.z, a.rect.w, a.rect.d,
-                      int(a.central), int(a.annex), a.created_at, int(a.moved)))
+                      int(a.central), int(a.annex), a.created_at, int(a.moved),
+                      a.plan[0] if a.plan else None, a.plan[1] if a.plan else None))
 
     def _save_lot(self, conn, lot: Lot):
         conn.execute("INSERT OR REPLACE INTO lots VALUES (?,?,?,?,?,?,?)",
@@ -1013,69 +1024,154 @@ class Layout:
             self._new_block(conn, st, city, parent, node, host.name + ANNEX_SUFFIX, True, fp, repo_of, now, traffic)
 
     # -- moves --------------------------------------------------------------------------------------------------------
+    def _area(self, st, area_id: str) -> Area:
+        a = st.areas.get(area_id)
+        if a is None or a.city not in st.cities:
+            raise MoveError(404, "not_found", f"Nie ma osiedla {area_id}.")
+        return a
+
     def move(self, area_id: str, x: float, z: float) -> tuple[Area, tuple[float, float]]:
-        """Move an area (with its sub-areas and lots) so that its minimum corner is (x, z). Raises MoveError."""
+        """Move an area (with its sub-areas and lots) so that its minimum corner is (x, z). Raises MoveError. A move to
+        the planner's own corner of a moved area gives it back (as `unmove`)."""
         with self.store.tx() as conn:
             st = self._load(conn)
-            a = st.areas.get(area_id)
-            if a is None or a.city not in st.cities:
-                raise MoveError(404, "not_found", f"Nie ma osiedla {area_id}.")
+            a = self._area(st, area_id)
             prev = (a.rect.x, a.rect.z)
             # the world sends 2 decimals: a corner sent back as read means the stored one
             x = a.rect.x if abs(x - a.rect.x) <= 0.0051 else x
             z = a.rect.z if abs(z - a.rect.z) <= 0.0051 else z
-            dx, dz = round(x - a.rect.x, 4), round(z - a.rect.z, 4)
-            if dx == 0 and dz == 0:
+            if round(x - a.rect.x, 4) == 0 and round(z - a.rect.z, 4) == 0:
                 return a, prev                                  # its own place: nothing moves, not marked
+            if a.plan is not None and abs(x - a.plan[0]) <= 0.0051 and abs(z - a.plan[1]) <= 0.0051:
+                x, z = a.plan
             new = Rect(round(x, 4), round(z, 4), a.rect.w, a.rect.d)
-            city = st.cities[a.city]
-            doomed: list[Lot] = []
-            if a.parent is None:
-                err = self._top_error(st, city, new, exclude=a.id)
-                if err == "overlap":
-                    raise MoveError(409, "overlap", "Za blisko innego osiedla albo innej wyspy (odstęp co najmniej "
-                                                    f"{TOP_GAP:g} m między dzielnicami).")
-                if err == "outside":
-                    raise MoveError(409, "outside", "Osiedle musi zostać na swoim brzegu rzeki, co najmniej "
-                                                    f"{BANK_CLEAR:g} m od brzegu.")
-            else:
-                parent = st.areas[a.parent]
-                if not self._inner(parent, BORDER_GAP).contains(new):
-                    raise MoveError(409, "outside", "Osiedle musi zostać wewnątrz swojego osiedla nadrzędnego.")
-                for s in st.areas.values():
-                    if s.parent == a.parent and s.id != a.id and \
-                            rect_gap(new.box(), s.rect.box()) < SIBLING_GAP - EPS:
-                        raise MoveError(409, "overlap", f"Za blisko sąsiedniego osiedla (odstęp co najmniej "
-                                                        f"{SIBLING_GAP:g} m).")
-                occupied = {p.lot for p in st.placements.values() if p.area == parent.id and p.present}
-                for lot in st.lots.get(parent.id, {}).values():
-                    if rect_gap(new.box(), lot.rect.box()) < LOT_CLEAR - EPS or new.near(lot.rect, 0.0):
-                        if lot.idx in occupied:
-                            raise MoveError(409, "overlap", "Za blisko budynku osiedla nadrzędnego.")
-                        doomed.append(lot)
-            for lot in doomed:                                  # empty lots under the moved estate are given up
-                conn.execute("DELETE FROM lots WHERE project=? AND area=? AND idx=?", (self.project, lot.area, lot.idx))
-                conn.execute("DELETE FROM placements WHERE project=? AND district=? AND lot=?",
-                             (self.project, lot.area, lot.idx))
-                del st.lots[lot.area][lot.idx]
-            subtree = [a.id]
-            changed = True
-            while changed:
-                changed = False
-                for s in st.areas.values():
-                    if s.parent in subtree and s.id not in subtree:
-                        subtree.append(s.id)
-                        changed = True
-            for sid in subtree:
-                s = st.areas[sid]
-                s.rect = s.rect.moved(dx, dz)
-                if sid == a.id:
-                    s.moved = True
-                self._save_area(conn, s)
-                for lot in st.lots.get(sid, {}).values():
-                    lot.rect = lot.rect.moved(dx, dz)
-                    self._save_lot(conn, lot)
+            doomed = self._check_place(st, a, new)
+            back = a.plan is not None and (new.x, new.z) == (round(a.plan[0], 4), round(a.plan[1], 4))
+            self._relocate(conn, st, a, new, doomed, manual=not back)
             return a, prev
+
+    def unmove(self, area_id: str) -> tuple[Area, tuple[float, float]]:
+        """Give a moved area back to the planner: it returns to the corner it had before its first manual move and is
+        no longer marked `moved`; an area that was not moved is returned unchanged. Raises MoveError (404, or 409
+        `overlap` when another estate now stands on that ground)."""
+        with self.store.tx() as conn:
+            st = self._load(conn)
+            a = self._area(st, area_id)
+            prev = (a.rect.x, a.rect.z)
+            if not a.moved:
+                return a, prev
+            if a.plan is None:                                  # moved before the planned corner was kept
+                a.moved = False
+                self._save_area(conn, a)
+                return a, prev
+            new = Rect(round(a.plan[0], 4), round(a.plan[1], 4), a.rect.w, a.rect.d)
+            try:
+                doomed = self._check_place(st, a, new)
+            except MoveError as e:
+                raise MoveError(e.status, "overlap" if e.status == 409 else e.code,
+                                "Pierwotne miejsce osiedla jest teraz zajęte: najpierw odsuń to, co tam stoi.") from None
+            self._relocate(conn, st, a, new, doomed, manual=False)
+            return a, prev
+
+    def _check_place(self, st, a: Area, new: Rect) -> list[Lot]:
+        """Validate a new rectangle of area `a`; returns the parent's empty lots it covers. Raises MoveError."""
+        city = st.cities[a.city]
+        doomed: list[Lot] = []
+        if a.parent is None:
+            err = self._top_error(st, city, new, exclude=a.id)
+            if err == "overlap":
+                raise MoveError(409, "overlap", "Za blisko innego osiedla albo innej wyspy (odstęp co najmniej "
+                                                f"{TOP_GAP:g} m między dzielnicami).")
+            if err == "outside":
+                raise MoveError(409, "outside", "Osiedle musi zostać na swoim brzegu rzeki, co najmniej "
+                                                f"{BANK_CLEAR:g} m od brzegu.")
+            return doomed
+        parent = st.areas[a.parent]
+        if not self._inner(parent, BORDER_GAP).contains(new):
+            raise MoveError(409, "outside", "Osiedle musi zostać wewnątrz swojego osiedla nadrzędnego.")
+        for s in st.areas.values():
+            if s.parent == a.parent and s.id != a.id and rect_gap(new.box(), s.rect.box()) < SIBLING_GAP - EPS:
+                raise MoveError(409, "overlap", f"Za blisko sąsiedniego osiedla (odstęp co najmniej {SIBLING_GAP:g} m).")
+        occupied = {p.lot for p in st.placements.values() if p.area == parent.id and p.present}
+        for lot in st.lots.get(parent.id, {}).values():
+            if self._covers(new, lot.rect):
+                if lot.idx in occupied:
+                    raise MoveError(409, "overlap", "Za blisko budynku osiedla nadrzędnego.")
+                doomed.append(lot)
+        return doomed
+
+    @staticmethod
+    def _covers(area: Rect, lot: Rect) -> bool:
+        return rect_gap(area.box(), lot.box()) < LOT_CLEAR - EPS or area.near(lot, 0.0)
+
+    def _relocate(self, conn, st, a: Area, new: Rect, doomed: list[Lot], manual: bool):
+        """Translate `a` with its subtree (lots, parked lots, planned corners of moved descendants) to `new`; park the
+        doomed lots of the parent, then bring back every parked lot of the parent that nothing covers any more."""
+        for lot in doomed:                                  # empty lots under the moved estate are parked
+            rows = conn.execute("SELECT path, size, created_at, removed_at FROM placements WHERE project=? AND "
+                                "district=? AND lot=?", (self.project, lot.area, lot.idx)).fetchall()
+            conn.execute("INSERT OR REPLACE INTO parked_lots VALUES (?,?,?,?,?,?,?,?)",
+                         (self.project, lot.area, lot.idx, lot.rect.x, lot.rect.z, lot.rect.w, lot.rect.d,
+                          json.dumps([list(r) for r in rows])))
+            conn.execute("DELETE FROM lots WHERE project=? AND area=? AND idx=?", (self.project, lot.area, lot.idx))
+            conn.execute("DELETE FROM placements WHERE project=? AND district=? AND lot=?",
+                         (self.project, lot.area, lot.idx))
+            for path, *_rest in rows:
+                st.placements.pop(path, None)
+            del st.lots[lot.area][lot.idx]
+        dx, dz = round(new.x - a.rect.x, 4), round(new.z - a.rect.z, 4)
+        prev = (a.rect.x, a.rect.z)
+        subtree = [a.id]
+        changed = True
+        while changed:
+            changed = False
+            for s in st.areas.values():
+                if s.parent in subtree and s.id not in subtree:
+                    subtree.append(s.id)
+                    changed = True
+        for sid in subtree:
+            s = st.areas[sid]
+            s.rect = s.rect.moved(dx, dz)
+            if sid == a.id:
+                if manual:
+                    if not s.moved:                         # first move: keep the planner's corner
+                        s.plan = prev
+                    s.moved = True
+                else:
+                    s.plan, s.moved = None, False
+                s.rect = Rect(new.x, new.z, s.rect.w, s.rect.d)
+            elif s.plan is not None:
+                s.plan = (round(s.plan[0] + dx, 4), round(s.plan[1] + dz, 4))
+            self._save_area(conn, s)
+            for lot in st.lots.get(sid, {}).values():
+                lot.rect = lot.rect.moved(dx, dz)
+                self._save_lot(conn, lot)
+            conn.execute("UPDATE parked_lots SET x=round(x+?, 4), z=round(z+?, 4) WHERE project=? AND area=?",
+                         (dx, dz, self.project, sid))
+        if a.parent is not None:
+            self._unpark(conn, st, a.parent)
+
+    def _unpark(self, conn, st, area_id: str):
+        """Parked lots of an area come back where no child area covers them and no lot overlaps them."""
+        rows = conn.execute("SELECT idx, x, z, w, d, placements FROM parked_lots WHERE project=? AND area=? "
+                            "ORDER BY idx", (self.project, area_id)).fetchall()
+        kids = [s.rect for s in st.areas.values() if s.parent == area_id]
+        lots = st.lots.setdefault(area_id, {})
+        for idx, x, z, w, d, pls in rows:
+            r = Rect(x, z, w, d)
+            if any(self._covers(k, r) for k in kids) or any(r.near(o.rect, 0.0) for o in lots.values()):
+                continue
+            conn.execute("DELETE FROM parked_lots WHERE project=? AND area=? AND idx=?", (self.project, area_id, idx))
+            new_idx = idx if idx not in lots else max(lots) + 1
+            lot = Lot(area_id, new_idx, r)
+            lots[new_idx] = lot
+            self._save_lot(conn, lot)
+            for path, size, created, removed in json.loads(pls or "[]"):
+                if path in st.placements:                       # the file came back and stands elsewhere
+                    continue
+                st.placements[path] = Placement(path, area_id, new_idx, size, False)
+                conn.execute("INSERT OR REPLACE INTO placements VALUES (?,?,?,?,?,?,?,?)",
+                             (self.project, path, area_id, new_idx, size, 0, created, removed))
 
     # -- resources ----------------------------------------------------------------------------------------------------
     def resources(self, wanted: list[tuple[str, str, float, float]], res: LayoutResult) -> dict[str, Rect]:

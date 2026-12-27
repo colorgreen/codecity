@@ -7,18 +7,21 @@ the 1-Lipschitz coast field). Its cost per metre prefers the middle of the gaps:
 clearance above the minimum, plus the same term for the coast.
 
 Planning, for the shortest total length of road that still serves the traffic (contract "Planning"):
-1. Tree. An approximately minimal Steiner tree over the ports' mesh cells by the shortest-path heuristic of Takahashi
-   and Matsuyama ("An approximate solution for the Steiner problem in graphs", Math. Japonica 1980, cited from
-   memory): starting at the port with the most traffic, the cheapest mesh path from the tree to the nearest port not
-   yet on it (multi-source Dijkstra) is added until every port is reached. The search cost is the mesh cost above
+1. Tree. An approximately minimal Steiner tree over the ports' mesh cells by the shortest-path heuristic of H.
+   Takahashi and A. Matsuyama ("An approximate solution for the Steiner problem in graphs", Mathematica Japonica
+   24:573-577, 1980): starting at the port with the most traffic, the cheapest mesh path from the tree to the nearest
+   port not yet on it (multi-source Dijkstra) is added until every port is reached. The search cost is the mesh cost above
    with edges already built at REUSE and cells within NEAR of a road (not on it) at NEAR_W, so new branches join
    the tree instead of running beside it.
 2. Shortcuts. For each demand (port, port, weight = imports and calls), heaviest first: its distance over the roads
-   built so far is compared with its own best mesh path P (A* with an admissible straight-line heuristic, Hart,
-   Nilsson, Raphael 1968); P is built when weight x (network distance - |P|) > ROAD_PRICE x the metres of P not yet
-   built. This is the cost-versus-efficiency trade-off of optimal network design (Gastner & Newman, "Shape and
-   efficiency in spatial distribution networks", J. Stat. Mech. 2006, cited from memory); ROAD_PRICE was tuned on
-   both real projects (KSeF and Friday) for the shortest avenues without a longer mean detour.
+   built so far is compared with its own best mesh path P (A* with an admissible straight-line heuristic: P. E.
+   Hart, N. J. Nilsson, B. Raphael, "A Formal Basis for the Heuristic Determination of Minimum Cost Paths", IEEE
+   Trans. Systems Science and Cybernetics 4(2):100-107, 1968); P is built when weight x (network distance - |P|) >
+   ROAD_PRICE x the metres of P not yet built. This is a greedy, one-shortcut-at-a-time reading of the objective
+   "total length + gamma x traffic-weighted travel distance" of M. T. Gastner and M. E. J. Newman, "Optimal design
+   of spatial distribution networks", Phys. Rev. E 74, 016117 (2006) (they minimise it globally by simulated
+   annealing; the per-shortcut rule is ours, with ROAD_PRICE = 1 / gamma); ROAD_PRICE was tuned on both real projects
+   (KSeF and Friday) for the shortest avenues without a longer mean detour.
 Two roads never cross diagonally between grid cells (the opposite diagonal of a used diagonal edge is closed), so
 roads cross or join only in shared cells; separate road networks of one island (a port the tree could not reach
 first) are joined by their cheapest connection.
@@ -30,7 +33,9 @@ clearances and stays clear of the other roads), then smoothed with circular fill
 (radius up to FILLET_MAX, at least FILLET_MIN where the legs allow it; vertices whose fillet would be smaller are
 dropped when the chord is clear) and re-checked: a fillet that would break a clearance is made smaller. Where the
 taut line leaves a corner that cannot be rounded to FILLET_MIN (a tight leg next to a junction), the chain is
-simplified by Douglas-Peucker instead (Douglas, Peucker 1973; tolerance DP_TOL), which keeps more room.
+simplified by Douglas-Peucker instead (D. H. Douglas, T. K. Peucker, "Algorithms for the reduction of the number of
+points required to represent a digitized line or its caricature", The Canadian Cartographer 10(2):112-122, 1973;
+tolerance DP_TOL), which keeps more room.
 """
 from __future__ import annotations
 
@@ -275,7 +280,7 @@ def plan(fl: Field, ports: list[Port], demands: list[tuple[str, str, float]]) ->
         rt.commit(path)
         tree.update(path)
         left -= tree
-    # 2. shortcuts where traffic x saved distance outweighs the added road (Gastner & Newman 2006)
+    # 2. shortcuts where traffic x saved distance outweighs the added road (after Gastner & Newman, PRE 2006)
     for a, b, w in order:
         ca, cb = by_key[a].cell, by_key[b].cell
         if ca not in tree or cb not in tree:

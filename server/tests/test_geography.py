@@ -3,7 +3,7 @@ import json
 import time
 import unittest
 
-from codecity.layout import MoveError
+from codecity.layout import Layout, MoveError
 from codecity.store import Store
 from codecity.turn import TurnService
 from codecity.world import WorldService
@@ -66,6 +66,11 @@ SCENARIO = {
 
 def rect(x):
     return (x["x"], x["z"], x["w"], x["d"])
+
+
+def _lots(store, project):
+    return {(k, i): (l.rect.x, l.rect.z, l.rect.w, l.rect.d)
+            for k, v in Layout(store, project).load().lots.items() for i, l in v.items()}
 
 
 def overlap(a, b, gap=0.0):
@@ -219,6 +224,127 @@ class GeographyTest(unittest.TestCase):
             self.assertEqual(back["area"]["rect"], r)
             w4 = svc.get(project)[0].world
             self.assertEqual(violations(check(w4, [])), 0, check(w4, []))       # the re-plan keeps the rules
+            store.close()
+
+    def test_undo_a_move_leaves_no_trace(self):
+        with TempDir() as root:
+            repo = make_repo(root)
+            conf = make_config(root, repo)
+            project = conf.projects[0]
+            store = Store(conf.state_db)
+            svc = WorldService(store)
+            w0 = json.loads(json.dumps(svc.get(project)[0].world))
+            lots0 = _lots(store, project.key)
+            # every area, district or nested: a move and its undo give back the very same world (roads and coast too)
+            for a in w0["areas"]:
+                r = a["rect"]
+                for dx, dz in ((-60, -10), (60, -10), (0, -80), (0, 3), (3, 0), (-3, 0), (0, -3), (0, 6), (6, 0)):
+                    try:
+                        svc.move(project, a["id"], r["x"] + dx, r["z"] + dz)
+                        break
+                    except MoveError:
+                        continue
+                else:
+                    self.fail(f"no free place for {a['path']}")
+                out = svc.unmove(project, a["id"])
+                self.assertEqual(out["previous"], {"x": round(r["x"] + dx, 2), "z": round(r["z"] + dz, 2)})
+                self.assertEqual((out["area"]["rect"], out["area"]["moved"]), (r, False))
+                w1 = svc.get(project)[0].world
+                self.assertEqual([k for k in w0 if w0[k] != w1[k]], [], a["path"])
+                self.assertEqual(_lots(store, project.key), lots0)
+            # idempotent: an area that was not moved comes back unchanged; an unknown one is not found
+            a = w0["areas"][0]
+            out = svc.unmove(project, a["id"])
+            self.assertEqual((out["area"], out["previous"]), (a, {"x": a["rect"]["x"], "z": a["rect"]["z"]}))
+            with self.assertRaises(MoveError) as e:
+                svc.unmove(project, "a-nope")
+            self.assertEqual((e.exception.status, e.exception.code), (404, "not_found"))
+            # two moves, one undo: back to the planner's corner, not to the first manual one
+            top = next(x for x in w0["areas"] if x["depth"] == 0 and x["cityId"] == "c-backend")
+            r = top["rect"]
+            svc.move(project, top["id"], r["x"] - 60, r["z"] - 10)
+            svc.move(project, top["id"], r["x"] - 61, r["z"] - 10)
+            self.assertEqual(svc.unmove(project, top["id"])["area"]["rect"], r)
+            # a move back onto the planner's corner by hand is the same as the undo
+            svc.move(project, top["id"], r["x"] - 60, r["z"] - 10)
+            back = svc.move(project, top["id"], r["x"], r["z"])
+            self.assertFalse(back["area"]["moved"])
+            self.assertEqual(svc.get(project)[0].world, w0)
+            store.close()
+
+    def test_undo_brings_back_covered_lots(self):
+        with TempDir() as root:
+            repo = make_repo(root)
+            conf = make_config(root, repo)
+            project = conf.projects[0]
+            store = Store(conf.state_db)
+            svc = WorldService(store)
+            w0 = svc.get(project)[0].world
+            lay = Layout(store, project.key)
+            spot = None
+            shifts = sorted(((dx, dz) for dx in range(-40, 41, 2) for dz in range(-40, 41, 2)
+                             if max(abs(dx), abs(dz)) >= 8), key=lambda s: (abs(s[0]) + abs(s[1]), s))
+            for sub in (x for x in w0["areas"] if x["depth"] >= 1):
+                r = sub["rect"]
+                for dx, dz in shifts:                   # a place at least 8 m away, so a 4 m lot fits beside r
+                    try:
+                        lay.move(sub["id"], r["x"] + dx, r["z"] + dz)
+                    except MoveError:
+                        continue
+                    lay.unmove(sub["id"])
+                    spot = (r["x"] + dx, r["z"] + dz)
+                    break
+                if spot:
+                    break
+            self.assertIsNotNone(spot)
+            # an empty lot of the parent (as growth makes them) on the far side of where the sub-area is going to stand
+            if abs(dx) >= 8:
+                lx, lz = (spot[0] + r["w"] - 4.0 if dx > 0 else spot[0]), spot[1] + r["d"] / 2 - 2.0
+            else:
+                lx, lz = spot[0] + r["w"] / 2 - 2.0, (spot[1] + r["d"] - 4.0 if dz > 0 else spot[1])
+            with store.tx() as conn:
+                idx = 1 + conn.execute("SELECT max(idx) FROM lots WHERE project=? AND area=?",
+                                       (project.key, sub["parentId"])).fetchone()[0]
+                conn.execute("INSERT INTO lots VALUES (?,?,?,?,?,?,?)", (project.key, sub["parentId"], idx, lx, lz, 4.0, 4.0))
+            lots0 = _lots(store, project.key)
+            lay.move(sub["id"], *spot)
+            self.assertNotIn((sub["parentId"], idx), _lots(store, project.key))          # covered: parked
+            self.assertEqual(store.q("SELECT count(*) FROM parked_lots")[0][0], 1)
+            area, _prev = lay.unmove(sub["id"])
+            self.assertEqual((round(area.rect.x, 2), round(area.rect.z, 2), area.moved), (r["x"], r["z"], False))
+            self.assertEqual(_lots(store, project.key), lots0)                            # and back again
+            self.assertEqual(store.q("SELECT count(*) FROM parked_lots")[0][0], 0)
+            store.close()
+
+    def test_undo_refused_when_the_ground_is_taken(self):
+        with TempDir() as root:
+            repo = make_repo(root)
+            conf = make_config(root, repo)
+            project = conf.projects[0]
+            store = Store(conf.state_db)
+            svc = WorldService(store)
+            w0 = svc.get(project)[0].world
+            lay = Layout(store, project.key)
+            tops = [x for x in w0["areas"] if x["depth"] == 0 and x["cityId"] == "c-frontend"]
+            self.assertGreaterEqual(len(tops), 2)
+            a, b = tops[0], tops[1]
+            ra = a["rect"]
+            moved = False
+            for dx, dz in ((0, 400), (300, 60), (-300, 60), (0, 200), (200, 0), (-200, 0)):
+                try:
+                    lay.move(a["id"], ra["x"] + dx, ra["z"] + dz)
+                    moved = True
+                    break
+                except MoveError:
+                    continue
+            self.assertTrue(moved)
+            lay.move(b["id"], ra["x"], ra["z"])                     # b takes a's planned ground
+            with self.assertRaises(MoveError) as e:
+                lay.unmove(a["id"])
+            self.assertEqual((e.exception.status, e.exception.code), (409, "overlap"))
+            got = {x.id: x for x in lay.load().areas.values()}
+            self.assertTrue(got[a["id"]].moved)
+            self.assertEqual((round(got[b["id"]].rect.x, 2), round(got[b["id"]].rect.z, 2)), (ra["x"], ra["z"]))
             store.close()
 
     def test_turn_sites_for_all_four_colours(self):

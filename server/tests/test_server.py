@@ -36,10 +36,10 @@ class ServerTest(unittest.TestCase):
         cls.app.store.close()
         cls._tmp.__exit__(None, None, None)
 
-    def call(self, path, body=None, headers=None):
+    def call(self, path, body=None, headers=None, method=None):
         data = json.dumps(body).encode() if body is not None else None
         req = urllib.request.Request(self.base + path, data=data, headers=headers or {},
-                                     method="POST" if data is not None or path.endswith("/reset") else "GET")
+                                     method=method or ("POST" if data is not None or path.endswith("/reset") else "GET"))
         try:
             with urllib.request.urlopen(req) as r:
                 raw = r.read()
@@ -66,7 +66,7 @@ class ServerTest(unittest.TestCase):
                     "routes", "smells", "network", "flows", "terrain", "resources", "stats"):
             self.assertIn(key, w)
         self.assertEqual(set(w["terrain"]), {"islands", "river", "bridges"})
-        self.assertIn("-v8-", headers.get("ETag"))
+        self.assertIn("-v9-", headers.get("ETag"))
         bid = w["buildings"][0]["id"]
         st, d, _ = self.call(f"/api/projects/demo/building?id={bid}")
         self.assertEqual(st, 200)
@@ -148,9 +148,59 @@ class ServerTest(unittest.TestCase):
         st, w2, _ = self.call("/api/projects/demo/world")
         self.assertEqual(next(a for a in w2["areas"] if a["id"] == sub["id"])["rect"], r)
 
+    def test_undo_move(self):
+        st, w, _ = self.call("/api/projects/demo/world")
+        sub = next(a for a in w["areas"] if a["depth"] == 1)
+        url = f"/api/projects/demo/areas/{sub['id']}/move"
+        st, err, _ = self.call("/api/projects/demo/areas/a-nope/move", method="DELETE")
+        self.assertEqual((st, err["error"]["code"]), (404, "not_found"))
+        st, out, _ = self.call(url, method="DELETE")                 # not moved: returned unchanged
+        self.assertEqual((st, out["area"], out["previous"]), (200, sub, {"x": sub["rect"]["x"], "z": sub["rect"]["z"]}))
+        r = sub["rect"]
+        for dx, dz in ((0, 3), (3, 0), (-3, 0), (0, -3), (0, 6), (6, 0), (-6, 0), (0, -6)):
+            st, out, _ = self.call(url, {"x": r["x"] + dx, "z": r["z"] + dz})
+            if st == 200:
+                break
+        self.assertEqual((st, out["area"]["moved"]), (200, True))
+        st, out, _ = self.call(url, method="DELETE")
+        self.assertEqual((st, out["area"], out["previous"]), (200, sub, {"x": r["x"] + dx, "z": r["z"] + dz}))
+        st, w2, _ = self.call("/api/projects/demo/world")
+        self.assertEqual(w2, w)
+
     def test_static_placeholder_without_dist(self):
         with urllib.request.urlopen(self.base + "/") as r:
             self.assertIn(b"Code City", r.read())
+
+
+class StaticTest(unittest.TestCase):
+    def test_hashed_assets_are_immutable_and_gzipped(self):
+        with TempDir() as root:
+            conf = make_config(root, make_repo(root))
+            (root / "dist" / "assets").mkdir(parents=True)
+            (root / "dist" / "index.html").write_text("<!doctype html><title>Code City</title>", encoding="utf-8")
+            js = ("export const a = 1;\n" * 200).encode()
+            (root / "dist" / "assets" / "index-Bb9cE9L4.js").write_bytes(js)
+            app = App(conf)
+            httpd = make_server(conf, "127.0.0.1", 0, app, quiet=True)
+            threading.Thread(target=httpd.serve_forever, daemon=True).start()
+            base = f"http://127.0.0.1:{httpd.server_address[1]}"
+            try:
+                for _ in range(2):              # the second answer comes from the in-memory cache
+                    req = urllib.request.Request(base + "/assets/index-Bb9cE9L4.js", headers={"Accept-Encoding": "gzip"})
+                    with urllib.request.urlopen(req) as r:
+                        self.assertEqual(r.headers["Cache-Control"], "public, max-age=31536000, immutable")
+                        self.assertEqual(r.headers["Content-Encoding"], "gzip")
+                        self.assertEqual(gzip.decompress(r.read()), js)
+                with urllib.request.urlopen(base + "/assets/index-Bb9cE9L4.js") as r:
+                    self.assertIsNone(r.headers["Content-Encoding"])
+                    self.assertEqual(r.read(), js)
+                with urllib.request.urlopen(base + "/") as r:
+                    self.assertEqual(r.headers["Cache-Control"], "no-cache")
+                    self.assertIsNone(r.headers["Content-Encoding"])
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
+                app.store.close()
 
 
 if __name__ == "__main__":

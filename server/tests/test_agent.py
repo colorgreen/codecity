@@ -215,6 +215,21 @@ class AgentTest(unittest.TestCase):
         ev = self.obs(302)[1]
         self.assertEqual([(e["kind"], e["severity"]) for e in ev], [("flagged-flow", "bad")])
 
+    def test_flagged_flow_names_every_flagged_dependency_worst_first(self):
+        view = self.svc.owner.agent_view(self.project)
+        areas = [a["id"] for a in self.svc.worlds.get(self.project)[0].world["areas"]]
+        flags = [["cross-city"], ["upward"], ["mutual"], ["cycle", "upward"], ["mutual", "forbidden"], ["upward"]]
+        deps = [{"status": "added", "fromAreaId": areas[0], "toAreaId": areas[k + 1], "fromCityId": "c-backend",
+                 "toCityId": "c-backend", "importsBefore": 0, "importsAfter": 1 + (k == 5), "flowId": None,
+                 "flags": f, "examples": [{"from": f"backend/app/x{k}.py", "to": "y.py"}], "points": [], "segments": []}
+                for k, f in enumerate(flags)]
+        plan = {"basis": "diff", "note": None, "dependencies": deps, "endpoints": [], "resources": []}
+        ev = view._flagged_flow(302, [], plan)
+        self.assertEqual(len(ev), 6)                                       # no cap: the client folds the rest
+        self.assertEqual([e["file"] for e in ev], [f"backend/app/x{k}.py" for k in (4, 3, 2, 5, 1, 0)])
+        self.assertEqual([e["severity"] for e in ev], ["bad"] + ["warn"] * 5)
+        self.assertEqual(len({e["id"] for e in ev}), 6)
+
     def test_events_ids_and_order(self):
         t, ev = self.obs(410)
         self.assertTrue(all(e["id"].startswith("ag-410-") for e in ev))

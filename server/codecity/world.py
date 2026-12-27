@@ -25,7 +25,7 @@ from .network import FerryIn, Network, Path, BridgeIn
 from .terrain import bridge_geo, make_field, outline, strip_rect
 from .store import Store
 
-WORLD_VERSION = 8          # format of the served world (part of its ETag); bump when the world changes for one sha
+WORLD_VERSION = 9          # format of the served world (part of its ETag); bump when the world changes for one sha
 RIVER_RUN_OUT = 120.0      # the published river reaches at least this far beyond the land on both sides
 CC_LIMIT = 10
 SIZE_LIMIT = 400
@@ -1659,10 +1659,18 @@ class WorldService:
 
     def move(self, project: Project, area_id: str, x: float, z: float) -> dict:
         """Move an area by hand (Layout.move) and re-plan the world; `{area, previous}`. Raises layout.MoveError."""
+        return self._replan(project, lambda lay: lay.move(area_id, x, z))
+
+    def unmove(self, project: Project, area_id: str) -> dict:
+        """Give a moved area back to the planner (Layout.unmove) and re-plan the world; `{area, previous}`. Raises
+        layout.MoveError."""
+        return self._replan(project, lambda lay: lay.unmove(area_id))
+
+    def _replan(self, project: Project, change) -> dict:
         self.get(project)
         with self._lock(project.key):
             sha, wb, sem = self._sem[project.key]
-            area, prev = Layout(self.store, project.key).move(area_id, x, z)
+            area, prev = change(Layout(self.store, project.key))
             built = wb.geography(sem, self._geo.setdefault(project.key, {}))
             self._cache[project.key] = (sha, built, wb.scan)
         out = next(a for a in built.world["areas"] if a["id"] == area.id)

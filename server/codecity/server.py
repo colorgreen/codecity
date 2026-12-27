@@ -1,11 +1,13 @@
 """HTTP server: JSON API from docs/contract.md plus the built web client from `web/dist`."""
 from __future__ import annotations
 
+import gzip
 import json
 import math
 import mimetypes
 import re
 import sys
+import threading
 import traceback
 import urllib.parse
 from http import HTTPStatus
@@ -24,6 +26,7 @@ from .turn import TurnError, TurnService
 from .world import WORLD_VERSION, WorldService
 
 MAX_BODY = 64 * 1024
+HASHED = re.compile(r"assets/[^/]+-[A-Za-z0-9_-]{8,}\.(?:js|css)")  # built by Vite: content hash in the name
 PLACEHOLDER = """<!doctype html><html lang="pl"><meta charset="utf-8"><title>Code City</title>
 <body style="font-family:system-ui;background:#1d2330;color:#e8e2d0;display:grid;place-items:center;height:100vh;margin:0">
 <div style="max-width:36em;text-align:center"><h1>Code City</h1>
@@ -61,6 +64,7 @@ class App:
             ("POST", r"/api/projects/([^/]+)/prs/([^/]+)/reset", self.reset),
             ("POST", r"/api/projects/([^/]+)/rescan", self.rescan),
             ("POST", r"/api/projects/([^/]+)/areas/([^/]+)/move", self.move_area),
+            ("DELETE", r"/api/projects/([^/]+)/areas/([^/]+)/move", self.unmove_area),
             ("GET", r"/api/projects/([^/]+)/insights", self.insights),
             ("POST", r"/api/projects/([^/]+)/tour/([^/]+)/rating", self.tour_rating),
             ("GET", r"/api/projects/([^/]+)/plan", self.plan),
@@ -210,6 +214,17 @@ class App:
         self.owner.invalidate(project.key)
         return out
 
+    def unmove_area(self, req, key, area_id):
+        """Give a moved estate back to the planner (docs/contract.md, "Moving an estate by hand")."""
+        project = self._project(key)
+        self._world(project)
+        try:
+            out = self.worlds.unmove(project, area_id)
+        except MoveError as e:
+            raise ApiError(e.status, e.code, e.message) from None
+        self.owner.invalidate(project.key)
+        return out
+
     # -- owner's view -----------------------------------------------------------------------------------------------
     def _days(self, req):
         v = req.q("days")
@@ -306,6 +321,8 @@ class Request:
 
 def make_handler(app: App, quiet: bool = False):
     dist = Path(app.conf.web_dist)
+    gz_cache: dict[tuple[str, int, int], bytes] = {}
+    gz_lock = threading.Lock()
 
     class Handler(BaseHTTPRequestHandler):
         server_version = f"CodeCity/{VERSION}"
@@ -383,8 +400,22 @@ def make_handler(app: App, quiet: bool = False):
             ctype = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
             if ctype.startswith("text/") or ctype in ("application/javascript", "application/json"):
                 ctype += "; charset=utf-8"
-            cache = "no-cache" if target.name == "index.html" else "public, max-age=3600"
-            self._send(200, target.read_bytes(), ctype, {"Cache-Control": cache})
+            if not HASHED.fullmatch(target.relative_to(root).as_posix()):
+                cache = "no-cache" if target.name == "index.html" else "public, max-age=3600"
+                return self._send(200, target.read_bytes(), ctype, {"Cache-Control": cache})
+            headers = {"Cache-Control": "public, max-age=31536000, immutable", "Vary": "Accept-Encoding"}
+            st = target.stat()
+            key = (str(target), st.st_mtime_ns, st.st_size)
+            if "gzip" not in (self.headers.get("Accept-Encoding") or ""):
+                return self._send(200, target.read_bytes(), ctype, headers)
+            with gz_lock:
+                body = gz_cache.get(key)
+            if body is None:                    # compressed once per file version, kept in memory
+                body = gzip.compress(target.read_bytes(), compresslevel=9, mtime=0)
+                with gz_lock:
+                    gz_cache[key] = body
+            headers["Content-Encoding"] = "gzip"
+            self._send(200, body, ctype, headers)
 
         def do_GET(self):
             if self.path.startswith("/api/") or self.path == "/api":

@@ -10,8 +10,9 @@ path inside one box.
   win), every line is cut where it would come closer than CLEAR to an obstacle, nodes stand at every crossing, only
   the connected part holding most nodes is kept. Of this grid only a tree reaching the area's terminals (its
   entrance, its child areas' entrances, its doors) is kept, Takahashi-Matsuyama from the entrance with turn costs;
-  a loop is closed only for the area's traffic (imports through it, trips to its entrance) where the tree makes a
-  trip LOOP_SAVE longer and weight x saving exceeds LANE_PRICE x the added lane (Gastner & Newman 2006). A child
+  a loop is closed only for the area's traffic (imports through it, trips to its entrance) where weight x saved way x
+  (1 / straight distance + 1 / LOOP_SCALE) exceeds LANE_PRICE x the added lane (a length-versus-travel trade-off after
+  Gastner & Newman, Phys. Rev. E 74, 016117, 2006, with travel counted as detour factor and metres). A child
   area's entrance is a node on its border with a stub out to the parent's nearest line and a stub in to its own ring
   lane; a building's door is a node on its footprint with a drive to the nearest lane (the side facing its area's
   entrance).
@@ -50,9 +51,9 @@ LANE_MERGE = 3.0     # parallel lane lines of an area closer than this become on
 LANE_FILLET = 1.5
 TURN = 2.0           # cost of a right-angle turn, in metres of road
 BRIDGE_STUB = 11.0   # straight approach of a bridge (and its gate) before it joins the avenues
-LOOP_SAVE = 40.0     # a lane loop is closed only where it saves a terminal at least this long a way round
-LANE_PRICE = 2.0     # ... and weight x saving exceeds this x the length of lane it adds
-LOOP_ROUNDS = 12     # at most this many loops per area
+LANE_PRICE = 0.11    # a lane loop pays where weight x saving x (1/straight + 1/LOOP_SCALE) > this x its new lane
+LOOP_SCALE = 100.0   # metres of saved way that weigh as much as a detour factor of 1
+LOOP_MIN = 1.0       # straight distances below this count as this
 HAIRPIN = 40.0       # extra cost of a turn sharper than 120 degrees (allowed: a dead end may need it)
 EPS = 1e-6
 WATER = "water"      # box of bridges and ferries
@@ -628,9 +629,12 @@ class Network:
     def _prune(self, box: _Box, kids: list[str], own: list[str], demands: dict[tuple[int, int], float]):
         """Keep of the box's lane grid only a tree reaching its terminals (own entrance, child entrances, doors):
         Takahashi-Matsuyama on the grid from the entrance, with TURN per right-angle turn so the tree runs straight.
-        Then close loops for the box's traffic (`_box_demands`, plus one trip from every terminal to the entrance) by
-        the Gastner-Newman trade-off: the shortest grid path of a demand is added where the tree makes it at least
-        LOOP_SAVE longer and weight x saved metres exceeds LANE_PRICE x the lane it adds (best first, LOOP_ROUNDS)."""
+        Then close loops for the box's traffic (`_box_demands`, plus one trip from every terminal to the entrance),
+        greedily lowering LANE_PRICE x lane length + sum over trips of weight x (way / straight + way / LOOP_SCALE),
+        a trade-off between road length and travel in the spirit of Gastner & Newman (Phys. Rev. E 74, 016117, 2006)
+        where travel counts both as a detour factor (short trips between neighbours matter, not only long ones) and
+        in metres: the shortest grid path of a trip is added where weight x (tree way - grid way) x (1 / straight +
+        1 / LOOP_SCALE) exceeds LANE_PRICE x the lane it adds, best gain first, until no trip pays for its loop."""
         adj = self.adj.get(box.id)
         if not adj:
             return
@@ -666,14 +670,16 @@ class Network:
             if df < math.inf and a not in mine:
                 mine[a] = self._dists(adj, a, keep)[0]
             dt = mine[a].get(b, math.inf) if df < math.inf else math.inf
-            if df == math.inf or dt - df < LOOP_SAVE:
+            if df == math.inf or dt - df < EPS:
                 return 0.0, []
             segs, n = [], b
             while n != a:
                 pn, ps = full[a][1][n]
                 segs.append(ps)
                 n = pn
-            return w * (dt - df) - LANE_PRICE * sum(self.slen[x] for x in segs if x not in keep), segs
+            add = sum(self.slen[x] for x in segs if x not in keep)
+            e = max(math.dist(self.xy[a], self.xy[b]), LOOP_MIN)
+            return w * (dt - df) * (1.0 / e + 1.0 / LOOP_SCALE) - LANE_PRICE * add, segs
 
         heap = []                                         # lazy greedy: gains only shrink as loops are added
         for (a, b), w in sorted(want.items()):
@@ -681,8 +687,7 @@ class Network:
             if g > 0:
                 heap.append((-g, a, b, w))
         heapq.heapify(heap)
-        added = 0
-        while heap and added < LOOP_ROUNDS:
+        while heap:                                       # ends: a pair once served gains nothing more
             _g, a, b, w = heapq.heappop(heap)
             g, segs = gain(a, b, w)
             if g <= 0:
@@ -692,7 +697,6 @@ class Network:
                 continue
             keep.update(segs)
             mine.clear()
-            added += 1
         self.adj[box.id] = {n: [(m, x) for m, x in nb if x in keep] for n, nb in adj.items()}
         self.adj[box.id] = {n: nb for n, nb in self.adj[box.id].items() if nb}
 
@@ -931,6 +935,48 @@ class Network:
             return None
         return self._join([self._within(pa, la), self._water(self.ferry_seg[fk], la[0]), self._within(lb, pb)])
 
+    def shown_path(self, a: tuple[str, str], b: tuple[str, str], seg_of: dict[int, str]) -> Path | None:
+        """Path between two ports over the segments the world shows (`seg_of` of `emit`): the planned path when the
+        world already shows all of it, else the shortest path over the shown segments only (for a plan of a PR whose
+        dependency has no flow yet). None when the shown network does not join the two ports."""
+        p = self.path(a, b)
+        if p is not None and all(s in seg_of for s in p.segs):
+            return p
+        pa, pb = self.port(*a), self.port(*b)
+        if pa is None or pb is None:
+            return None
+        with self.lock:
+            adj = getattr(self, "_shown_adj", None)
+            if adj is None or self._shown_for is not seg_of:
+                adj = {}
+                for s in sorted(seg_of):
+                    adj.setdefault(self.sa[s], []).append((self.sb[s], s))
+                    adj.setdefault(self.sb[s], []).append((self.sa[s], s))
+                self._shown_adj, self._shown_for = adj, seg_of
+        src, dst = pa[0], pb[0]
+        dist, prev = {src: 0.0}, {}
+        heap = [(0.0, src)]
+        while heap:
+            d, n = heapq.heappop(heap)
+            if n == dst:
+                break
+            if d > dist[n] + EPS:
+                continue
+            for m, s in adj.get(n, ()):
+                nd = d + self.slen[s]
+                if nd < dist.get(m, math.inf) - EPS:
+                    dist[m] = nd
+                    prev[m] = (n, s)
+                    heapq.heappush(heap, (nd, m))
+        if dst not in dist:
+            return None
+        nodes, segs, n = [dst], [], dst
+        while n != src:
+            n, s = prev[n]
+            nodes.append(n)
+            segs.append(s)
+        return Path(nodes[::-1], segs[::-1])
+
     def ferry_path(self, ca: str, cb: str) -> Path | None:
         fk = self.ferry_of.get(frozenset((ca, cb)))
         if fk is None:
@@ -1129,7 +1175,7 @@ class Network:
         for s in p.segs:
             sid = seg_of.get(s)
             nxt = self.sb[s] if self.sa[s] == cur_node else self.sa[s]
-            if sid is None:                   # a piece the world does not show (a plan of a PR): the fine piece
+            if sid is None:                   # a piece the world does not show (use shown_path to avoid): the fine piece
                 seq = [[round(x, 2), round(z, 2)] for x, z in (self.spts[s] if self.sa[s] == cur_node
                                                               else self.spts[s][::-1])]
                 out += seq[1:] if out and out[-1] == seq[0] else seq

@@ -8,7 +8,8 @@ a hash of the project key (a deterministic meander, RIVER_AMP / RIVER_WAVE). Wid
 curvature radius above 80 m, so the nearest point of the centreline to p lies within |z - r(x)| of x; the signed
 distance is found by Newton steps on the squared distance from t = x.
 
-Coast. An island is the set {f <= 0} of a scalar field (a signed-distance construction, Quilez' smooth union):
+Coast. An island is the set {f <= 0} of a scalar field (a signed-distance construction with the quadratic
+polynomial smooth minimum of I. Quilez, "smooth minimum", iquilezles.org/articles/smin, web article without a date):
 
     f(p) = smax(u(p) - M, W/2 - s(p), K_BANK),   u = smin over {top-level area rectangles, the capsules of their
                                                   minimum spanning tree, the riverside strip} of the distance to it
@@ -20,7 +21,8 @@ districts of one island is narrower than about 2 CLOSE_R. Every term is 1-Lipsch
 implies that p is at least c from the coast; the router uses this. The capsules make the island one piece whatever
 the gaps between its districts, the strip (from the island's ground down to the river, over the bank span of its
 bridges) makes the riverside coast follow the river bank. The outline is the zero contour of f found by marching
-squares (linear interpolation) on a grid aligned to world multiples of FIELD_CELL, then decimated to the points where
+squares (the 2-D analogue of marching cubes, W. E. Lorensen and H. E. Cline, SIGGRAPH 1987, Computer Graphics
+21(4):163-169; linear interpolation along the cell edges) on a grid aligned to world multiples of FIELD_CELL, then decimated to the points where
 it crosses the lattice lines x = kL, z = kL. Both steps are local: ground that did not change keeps its contour
 points, so a move or growth only changes the coast near the change (the lattice L is persisted per island and grows
 only when an island would get more than MAX_OUTLINE points). Outlines are counter-clockwise seen from above (+Y), i.e.
@@ -412,8 +414,9 @@ def make_field(rects, strip, river: River | None, bank: int, pad: float = 6.0) -
 
 def _closing(f: list[float], nx: int, nz: int, h: float, r: float) -> list[float]:
     """Morphological closing of the land {f <= 0} by a disc of radius r on the field itself: dilate ({f <= r}), then
-    erode by the distance to the outside of the dilated land (two-pass chamfer distance transform, Borgefors 1986,
-    seeded with r - f in the cells next to that outside; cited from memory). Fills bays and widens necks narrower than
+    erode by the distance to the outside of the dilated land (two-pass chamfer distance transform: G. Borgefors,
+    "Distance transformations in digital images", Computer Vision, Graphics, and Image Processing 34(3):344-371,
+    1986; seeded with r - f in the cells next to that outside). Fills bays and widens necks narrower than
     about 2r; land never shrinks; local (a change moves the result at most about 2r away)."""
     inf = math.inf
     d = [0.0 if v > r else inf for v in f]

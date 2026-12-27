@@ -20,7 +20,9 @@ Both sides are aggregated by `flows.build_flows` (sibling areas, as flows are); 
 dependency: `added` (none before), `removed` (none after) or `modified`. A dependency that gains imports carries the
 after-side flags of its flow (`mutual`, `cycle`, `upward`, `cross-city`) and `forbidden` when a flow rule of the
 land-use plan forbids that direction; a dependency that loses imports carries none. Its points ride the network
-between the two areas (district entrances for districts, sub-area entrances inside a district).
+between the two areas (district entrances for districts, sub-area entrances inside a district), only over segments
+the world shows: the flow's own path when it has one, else the shortest path over the shown segments
+(`Network.shown_path`), so `segments` are ids of `World.network` and `points` follow them exactly.
 
 Endpoints are compared by (method, full path) among the changed handler files: `modified` when the request or
 response schema changes. An added endpoint whose router already has a gate joins that gate and its bridge (`gateId`,
@@ -28,7 +30,7 @@ response schema changes. An added endpoint whose router already has a gate joins
 segments); one on a new router forms a new gate: both ids are null and the client draws it at the handler
 (`buildingId`, null for a new file). Resource uses are compared per (resource, file): a use that appears or vanishes
 in a changed file; `bypass` when the file is of the API or UI layer (controller, page, component, layout), as for
-links; points ride the link route from the file's district to the resource.
+links; points ride the link route from the file's district to the resource (again over shown segments only).
 """
 from __future__ import annotations
 
@@ -245,7 +247,7 @@ def plan(built: BuiltWorld, project, inputs: dict, rules: list[dict], basis: str
         kind = (built.details[b]["kind"] if b in built.details else (pseudo.get(path) or {}).get("kind"))
         pts, segs = [], []
         if res is not None and top is not None:
-            p = built.net.path(("area", top), ("resource", res["id"]))
+            p = built.net.shown_path(("area", top), ("resource", res["id"]), built.seg_of)
             if p is not None:
                 pts, segs = built.net.points(p, built.seg_of), built.net.seg_ids(p, built.seg_of)
         out_res.append({"status": "removed" if r.get("status") == "removed" else "added",
@@ -282,7 +284,7 @@ def _key_of(f: dict):
 def _route(built: BuiltWorld, f: dict) -> tuple[list, list]:
     net = built.net
     if f["fromAreaId"]:
-        p = net.path(("area", f["fromAreaId"]), ("area", f["toAreaId"]))
+        p = net.shown_path(("area", f["fromAreaId"]), ("area", f["toAreaId"]), built.seg_of)
     else:
         p = net.ferry_path(f["fromCityId"], f["toCityId"])
         if p is None:                                 # islands joined only by bridges: the first of them

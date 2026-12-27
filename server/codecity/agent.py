@@ -20,7 +20,9 @@ Interpretations of the contract (kept in one place):
 - `flagged-flow`: a file of the change is the IMPORTING end of an import of a flow that is flagged (no rule) or
   forbidden today. For a flagged flow only files the PR ADDED count (new code wired into a bad dependency; counting every
   touched file flagged 40-60% of all PRs and drowned the rest); for a forbidden flow (the owner's own rule) any changed
-  file does. At most 3 flows per PR, strongest first.
+  file does. Every such flow is named, one observation each (the evidence stays complete; the client shows the first
+  FLOWS_SHOWN and folds the rest), worst first: forbidden, then by the worst flag (FLAG_RANK: cycle, mutual, upward,
+  cross-city), then the most imports the change adds (the strongest flow without a plan).
 - Order in `Turn.events`: after the review and smell events: bad before warn before info, then by kind order below.
 """
 from __future__ import annotations
@@ -42,7 +44,8 @@ REWORK_FIXUPS, REWORK_FIXUPS_BAD = 3, 5
 REWORK_FAILED, REWORK_FAILED_BAD = 2, 3
 LOOKALIKE_MIN_STEM = 5
 EVIDENCE_MAX = 12
-FLOWS_MAX = 3
+FLOWS_SHOWN = 3            # the client shows this many flagged-flow observations and folds the rest (not a cap here)
+FLAG_RANK = ("forbidden", "cycle", "mutual", "upward", "cross-city")   # worst first
 LOOKALIKES_MAX = 5
 KIND_ORDER = ("given-back", "tests-touched", "rework", "scattered", "lookalike", "costly", "flagged-flow")
 SEV_ORDER = {"bad": 0, "warn": 1, "info": 2}
@@ -110,6 +113,11 @@ def is_costly(cost: float, cost_per_line: float | None, baseline_cpl: list[float
 
 def _count(n: int, one: str, few: str, many: str) -> str:
     return f"{n} {plural(n, one, few, many)}"
+
+
+def flag_rank(flags) -> int:
+    """Rank of the worst flag of a flow or dependency (FLAG_RANK; unknown flags after the known ones)."""
+    return min((FLAG_RANK.index(x) if x in FLAG_RANK else len(FLAG_RANK) for x in flags), default=len(FLAG_RANK) + 1)
 
 
 def _more(files: list[str], cap: int = 3) -> str:
@@ -309,16 +317,17 @@ class AgentView:
                           (st == "forbidden" or status[bids[b]] == "added"))
             if mine:
                 hits.append((st != "forbidden", f, st, mine))
-        hits.sort(key=lambda h: (h[0], _neg(cx.flow_strength(h[1]))))
+        hits.sort(key=lambda h: (h[0], flag_rank(h[1]["flags"]), _neg(cx.flow_strength(h[1]))))
         out = []
-        for _first, f, st, mine in hits[:FLOWS_MAX]:
+        for _first, f, st, mine in hits:
             flags = ", ".join(FLAG_PL.get(x, x) for x in f["flags"])
             arrow = f"{cx.area_label(f['fromAreaId'])} → {cx.area_label(f['toAreaId'])}"
             what = "zakazanym przez Ciebie" if st == "forbidden" else f"podejrzanym ({flags})"
+            is_ = "zakazany przez Ciebie" if st == "forbidden" else f"podejrzany ({flags})"
             out.append(self._event(
                 number, "flagged-flow", "bad" if st == "forbidden" else "warn", f"Zmiana w {what} przepływie",
                 f"{'Nowe pliki' if st == 'flagged' else 'Pliki'} zmiany importują w przepływie {arrow}, który dziś jest "
-                f"{what} ({_count(f['imports'], 'import', 'importy', 'importów')}): {_more(mine)}.",
+                f"{is_} ({_count(f['imports'], 'import', 'importy', 'importów')}): {_more(mine)}.",
                 mine, [f"flow {arrow}" + (f" ({flags})" if flags else "")] + mine, key=f["id"]))
         return out
 
@@ -329,21 +338,24 @@ class AgentView:
         def label(aid, cid):
             return cx.area_label(aid) if aid else (cid or "?").removeprefix("c-")
 
-        deps = sorted(deps, key=lambda d: ("forbidden" not in d["flags"], -(d["importsAfter"] - d["importsBefore"]),
-                                           d["fromAreaId"] or "", d["toAreaId"] or ""))
+        deps = sorted(deps, key=lambda d: (flag_rank(d["flags"]), -(d["importsAfter"] - d["importsBefore"]),
+                                           d["fromAreaId"] or d["fromCityId"] or "", d["toAreaId"] or d["toCityId"] or ""))
         out = []
-        for d in deps[:FLOWS_MAX]:
+        for d in deps:
             forbidden = "forbidden" in d["flags"]
             flags = ", ".join(FLAG_PL.get(x, x) for x in d["flags"] if x != "forbidden")
             arrow = f"{label(d['fromAreaId'], d['fromCityId'])} → {label(d['toAreaId'], d['toCityId'])}"
             what = "zakazanym przez Ciebie" if forbidden else f"podejrzanym ({flags})"
+            is_ = "zakazany przez Ciebie" if forbidden else f"podejrzany ({flags})"
+            if forbidden and flags:
+                is_ += f" i podejrzany ({flags})"
             mine = list(dict.fromkeys(x["from"] for x in d["examples"]))
             n = d["importsAfter"] - d["importsBefore"]
-            new = "nowy " if d["status"] == "added" else ""
+            new = "nowym " if d["status"] == "added" else ""
             out.append(self._event(
                 number, "flagged-flow", "bad" if forbidden else "warn", f"Zmiana w {what} przepływie",
                 f"Zmiana dodaje {_count(n, 'import', 'importy', 'importów')} w {new}przepływie {arrow}, który po niej "
-                f"jest {what} ({_count(d['importsAfter'], 'import', 'importy', 'importów')}): {_more(mine)}.",
+                f"jest {is_} ({_count(d['importsAfter'], 'import', 'importy', 'importów')}): {_more(mine)}.",
                 mine, [f"flow {arrow}" + (f" ({flags})" if flags else "")] + mine,
                 key=d["flowId"] or short_hash(f"{d['fromAreaId'] or d['fromCityId']}>{d['toAreaId'] or d['toCityId']}")))
         return out
