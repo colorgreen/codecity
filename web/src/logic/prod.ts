@@ -4,7 +4,11 @@ import type { Action, IssueDraft, OwnerDecision, Turn, TurnEvent } from '../type
 
 export type ProdKind = 'review-answer' | 'decision-answer' | 'codemap-reaction' | 'codemap-approve' | 'new-item';
 export interface ProdHistoryItem { id: number; at: string; kind: string; target: string; fridayStatus: number | null; ok: boolean; summary: string }
-export interface ProdStatus { available: boolean; reason: string | null; guiUrl: string | null; costs: Record<string, number>; history: ProdHistoryItem[] }
+export interface ProdStatus {
+  available: boolean; reason: string | null; guiUrl: string | null; costs: Record<string, number>; history: ProdHistoryItem[];
+  /** Friday's project (app) name, null when unknown; "Zgłoś do Friday": whether it may send, why not, discreet project */
+  app?: string | null; ask?: { enabled: boolean; reason: string | null; blocked: boolean } | null;
+}
 export interface FridayReview { decisionId: number; question: string; options: { key: string; label: string }[]; headSha: string | null; reviewId: number | null; matches: boolean; reason: string | null; guiUrl: string | null }
 export interface FridayCodeMap { id: number; state: string; headSha: string; current: boolean; open: boolean; approved: boolean; drafts: number; guiUrl: string | null }
 export interface FridayTargets {
@@ -175,7 +179,9 @@ const costs = (v: unknown): Record<string, number> => Object.fromEntries(Object.
 export function normalizeStatus(v: unknown): ProdStatus | null {
   if (!v || typeof v !== 'object') return null;
   const s = obj(v);
-  return { available: s.available === true, reason: str(s.reason), guiUrl: str(s.guiUrl), costs: costs(s.costs),
+  const ask = s.ask && typeof s.ask === 'object' ? obj(s.ask) : null;
+  return { available: s.available === true, reason: str(s.reason), guiUrl: str(s.guiUrl), costs: costs(s.costs), app: str(s.app),
+    ask: ask ? { enabled: ask.enabled === true, reason: str(ask.reason), blocked: ask.blocked === true } : null,
     history: (Array.isArray(s.history) ? s.history : []).map((x) => { const h = obj(x); return { id: Number(h.id) || 0, at: str(h.at) ?? '', kind: str(h.kind) ?? '', target: str(h.target) ?? '',
       fridayStatus: typeof h.fridayStatus === 'number' ? h.fridayStatus : null, ok: h.ok === true, summary: str(h.summary) ?? '' }; }) };
 }
@@ -194,7 +200,7 @@ export function normalizeTargets(v: unknown, prId: string): FridayTargets {
 /** Polish names of the kinds in "Historia akcji". */
 export const KIND_PL: Record<string, string> = {
   'review-answer': 'odpowiedź na recenzję', 'decision-answer': 'odpowiedź na decyzję', 'codemap-reaction': 'reakcja w mapie kodu',
-  'codemap-approve': 'odbiór mapy kodu', 'new-item': 'nowe zgłoszenie',
+  'codemap-approve': 'odbiór mapy kodu', 'new-item': 'nowe zgłoszenie', dictation: 'zgłoszenie do Friday',
 };
 
 /** The line under the decision buttons of a finding in prod mode: does this choice reach Friday, and as what. */

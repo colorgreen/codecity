@@ -107,6 +107,7 @@ class App:
             ("GET", r"/api/projects/([^/]+)/friday/actions", self.prod_status),
             ("POST", r"/api/projects/([^/]+)/friday/actions", self.prod_act),
             ("POST", r"/api/projects/([^/]+)/friday/token", self.prod_token),
+            ("POST", r"/api/projects/([^/]+)/friday/dictation", self.prod_dictation),
             ("GET", r"/api/projects/([^/]+)/prs/([^/]+)/friday", self.prod_targets),
         ]
         self.routes = [(m, re.compile("^" + p + "$"), fn) for m, p, fn in self.routes]
@@ -161,7 +162,7 @@ class App:
             except Exception:  # noqa: BLE001 - a broken Friday DB must not hide the project list
                 count = 0
             out.append({"key": p.key, "name": p.name, "ref": p.ref, "sha": sha, "hasFriday": self.turns.has_friday(p),
-                        "prCount": count, "revision": self.revisions.peek(p.key)})
+                        "prCount": count, "revision": self.revisions.peek(p.key), "askFriday": p.ask_friday})
         return out
 
     def revision(self, req, key):
@@ -398,6 +399,12 @@ class App:
         body = req.json()                       # read first: the connection stays usable after a refusal
         self.prod.check_token(req.h.headers.get(TOKEN_HEADER))
         return self._owner_call(self.prod.act, self._project(key), body, req.h.headers.get(TOKEN_HEADER))
+
+    def prod_dictation(self, req, key):
+        """"Zgłoś do Friday": the owner's request goes to Friday's `POST /api/dictations` (prod mode, token)."""
+        body = req.json()
+        self.prod.check_token(req.h.headers.get(TOKEN_HEADER))
+        return self.prod.ask(self._project(key, need_repo=False), body, req.h.headers.get(TOKEN_HEADER))
 
     def dispatch(self, method, path):
         allowed = False

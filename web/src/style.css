@@ -1350,3 +1350,34 @@ body:not(.compact) .corner > .prod-switch { grid-column: 1 / -1; }
 .ctl-select { display: flex; gap: 8px; align-items: center; padding: 6px 4px; }
 .ctl-select select { flex: 1; min-height: 30px; }
 body.compact .ctl-select select { min-height: 44px; }
+
+/* ---- "Zgłoś do Friday" (ui/askDialog.ts): context chips, text, mic, draft, the request preview ---- */
+.modal.ask-dlg { width: min(600px, 100%); gap: 8px; overflow: auto; }
+.ask-chips { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+.ask-chip { display: inline-flex; align-items: center; gap: 3px; padding: 2px 3px 2px 9px; font-size: 12px; max-width: 100%; }
+.ask-chip > span { overflow: hidden; text-overflow: ellipsis; }
+.ask-chip-x { border: 0; background: none; color: var(--muted); font-size: 15px; line-height: 1; width: 20px; height: 20px; border-radius: 50%; cursor: pointer; padding: 0; }
+.ask-chip-x:hover { background: color-mix(in srgb, var(--bad) 20%, transparent); color: var(--ink); }
+.ask-text { width: 100%; box-sizing: border-box; font: inherit; font-size: 14px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--card); color: var(--ink); resize: vertical; min-height: 96px; }
+.ask-interim { margin: 0; font-style: italic; color: var(--muted); font-size: 13px; }
+.ask-interim[hidden] { display: none; }
+.ask-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; } .ask-row .spacer { flex: 1; }
+.ask-mic { display: inline-flex; align-items: center; gap: 5px; }
+.ask-mic .ico { width: 16px; height: 16px; }
+.ask-mic.rec { background: var(--bad); border-color: var(--bad); color: #fff; animation: live-pulse 1.4s ease-in-out infinite; }
+.ask-mic[hidden] { display: none; }
+.ask-draft { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; font-size: 13px; user-select: none; }
+.ask-info { display: inline-grid; place-items: center; width: 15px; height: 15px; border-radius: 50%; border: 1px solid var(--muted); color: var(--muted); font: 600 10px/1 system-ui, sans-serif; }
+.ask-effect { margin: 0; }
+.ask-why { margin: 0; font-size: 13px; } .ask-why[hidden] { display: none; }
+.ask-why.off b { color: var(--bad); }
+.ask-err[hidden] { display: none; }
+.ask-preview summary { cursor: pointer; font-size: 12.5px; color: var(--muted); }
+.ask-pre { margin: 6px 0 0; padding: 8px 10px; max-height: 200px; overflow: auto; font-size: 11.5px; line-height: 1.4; white-space: pre-wrap; word-break: break-word;
+  background: var(--chip); border-radius: 8px; }
+.ask-go[disabled] { opacity: 0.55; cursor: not-allowed; }
+body.compact .ask-text { font-size: 16px; }     /* no zoom on focus in mobile Safari */
+body.compact .ask-mic, body.compact .ask-draft { min-height: 44px; }
+body.compact .ask-chip-x { width: 28px; height: 28px; }
+body.compact .ask-pre { max-height: 140px; }

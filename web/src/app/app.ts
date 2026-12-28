@@ -46,6 +46,7 @@ import { LiveRefresh } from './live';
 import { UseCaseController } from './usecases';
 import { SearchExtras } from './searchExtras';
 import { ProdController } from './prod';
+import { AskController } from './ask';
 import { readAbsStyle, writeAbsStyle, type AbsStyleSetting } from '../logic/abstractions';
 import { browserStore } from '../camera/prefs';
 
@@ -90,6 +91,8 @@ export class App {
   live: LiveRefresh;
   /** prod mode: chosen actions carried out by Friday through its API (app/prod.ts) */
   prod: ProdController;
+  /** "Zgłoś do Friday": a written or dictated request with the context of the map (app/ask.ts) */
+  ask: AskController;
   sel: Sel | null = null;
   details = new Map<string, BuildingDetail>();
   /** the building, estate, shape, event or flow whose streets are shown (kept while one of its streets is selected) */
@@ -151,6 +154,7 @@ export class App {
     this.panel = new Panel(root);
     this.hud = new Hud(root, this);
     this.prod = new ProdController(root, this);
+    this.ask = new AskController(this);
     this.turnbar = new TurnBar(root, this);
     this.turnCtl = new TurnController(this);
     this.changeCtl = new ChangeController(this);

@@ -40,6 +40,16 @@ export class ProdController {
     this.setOn(this.available.enabled && this.wantOn && !!readToken(store('localStorage')));
   }
 
+  /** A refused or missing token: forget it and switch off (the next switch-on asks again). */
+  forgetToken(): void { dropToken(store('localStorage')); this.setOn(false); }
+
+  /** Read the availability and the history again (after an action sent from elsewhere, e.g. "Zgłoś do Friday"). */
+  async reloadStatus(): Promise<void> {
+    const key = this.app.key;
+    try { const s = (await this.app.source.prodStatus?.(key)) ?? null; if (this.app.key === key && s) this.status = s; } catch { /* the history waits */ }
+    this.ui.render();
+  }
+
   private setOn(on: boolean): void {
     this.on = on;
     saveOn(store('sessionStorage'), on);

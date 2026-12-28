@@ -8,7 +8,7 @@ import { KIND_INFO } from '../../logic/kinds';
 import { aLink, bLink, methodChip, shapeLinks } from './common';
 import { groupUsage, shareCount } from '../../logic/shared';
 import { estateChip } from './insight';
-import { actions, allList, button, group, more, reasons, topList, verdict } from './brief';
+import { actions, allList, askButton, button, group, more, reasons, topList, verdict } from './brief';
 import { buildingBrief, toneWord } from '../../logic/brief';
 import { ANNEX_INFO, annexOfChange, annexSummary, annexWords } from '../../logic/homestead';
 import { previewSection } from './preview';
@@ -63,7 +63,8 @@ export function buildingCard(app: App, id: string): boolean {
     events.length ? topList('Zgłoszenia', events, (e) => link(e.title, () => app.select({ t: 'ev', id: e.id }), e.title, 'sev-' + e.severity), { score: sevRank, which: 'najpoważniejsze' }) : null,
     po ? h('p', { class: 'small muted' }, 'Miasto po zmianie (propozycja): szczegóły pliku są w widoku „Przed”.')
       : actions(at ? button(`Kod: ${at.name} :${at.line}`, () => void app.prefab.openAt(id, at.line), { primary: true, title: `Wejdź do środka i pokaż kod w linii ${at.line}` }) : null,
-        button('Wejdź do środka', () => void app.prefab.enter(id), { primary: !at, title: 'Cały kod pliku, jego funkcje i metryki' })),
+        button('Wejdź do środka', () => void app.prefab.enter(id), { primary: !at, title: 'Cały kod pliku, jego funkcje i metryki' }),
+        askButton(app)),
     depBlock(app, { t: 'b', id }),
     more(
       h('p', { class: 'mono path-line' }, b.path),

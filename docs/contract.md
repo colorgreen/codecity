@@ -48,7 +48,8 @@ Friday's own HTTP API (see "Prod mode: actions executed by Friday").
 
 `[server] host, port, state_db, watch_seconds (default 30, 0 = off), fetch_minutes (default 10)` · `[friday] db`
 (optional), `api`, `prod_token_file`, `gui_url` (optional, prod mode, see "Prod mode") · `[[project]] key, name, repo,
-ref, friday_repo (optional), friday_app (optional, prod mode), mirror (default false, see "Freshness"), mirror_url (optional),
+ref, friday_repo (optional), friday_app (optional, prod mode), ask_friday (default true, see "Zgłoś do Friday"), mirror (default
+false, see "Freshness"), mirror_url (optional),
 components = [{name, role, path, stack}]`, optional `roles = [{match = ["glob", ...], kind}]`, optional `preview = "dir"` (a
 static Storybook build of the project, see Previews). Areas always follow the
 directory tree (no configuration). Relative paths resolve against the app root (the directory holding `server/` and
@@ -1079,8 +1080,10 @@ the server or sent to Friday.
 ```
 ProdStatus    {available, reason: string|null, guiUrl: string|null,         // guiUrl: Friday's decisions screen
                costs: {stage: avgUsd},                                     // real average per model run from model_runs (this repo)
-               history: [ProdLogEntry]}                                    // newest first, at most 20
-ProdLogEntry  {id, at, kind, target, fridayStatus: int|null, ok: bool, summary}   // target e.g. "decision:11#7", "codemap:3#f1", "area:a-x"
+               history: [ProdLogEntry],                                    // newest first, at most 20
+               app: string|null,                                           // Friday's project name (friday_app or its database)
+               ask: {enabled, reason: string|null, blocked}}               // "Zgłoś do Friday" (below); blocked: ask_friday = false
+ProdLogEntry  {id, at, kind, target, fridayStatus: int|null, ok: bool, summary}   // target e.g. "decision:11#7", "codemap:3#f1", "area:a-x", "file:app/x.py#f:12"
 FridayTargets {available, reason, prId, costs, guiUrl,                     // guiUrl: the PR in Friday's GUI
                review: {decisionId, question, options: [{key, label}], headSha, reviewId, matches: bool, reason, guiUrl} | null,
                reviewReason: string|null,                                  // why a review answer is not possible now
@@ -1125,3 +1128,46 @@ request: what Friday will do, the consequence (commits on the PR branch, an issu
 the model cost with the real average from `model_runs` for that stage when known, and a link to the item in Friday's
 GUI when `gui_url` is set; "Wykonaj w Friday" sends the steps one by one, the first failure stops the rest and the turn
 keeps its phase. Turning prod mode off returns to the behaviour without it.
+
+### Zgłoś do Friday: a written or dictated request
+
+Purpose. The owner looks at a building (say, in the wrong package), writes or dictates what he wants done and sends
+it; Friday turns it into an issue draft and processes it like any dictation from its own GUI.
+
+Window. Opened by "Zgłoś do Friday" on the selection bar (every kind of selection), on the building and estate cards,
+in the inside view of a building, and by the key `Z` (also with nothing selected). It holds: the context as removable
+chips, a text field, a mic button (the browser's Web Speech API, `SpeechRecognition` / `webkitSpeechRecognition`,
+`pl-PL`, continuous with the interim text shown live; hidden when the browser has none), the checkbox "Przygotuj jako
+szkic" (tooltip: "Szybka wstępna implementacja: zobaczysz zmiany w kodzie i testy. Bez recenzji i poprawek, może być
+niepełna. Po zatwierdzeniu Friday dokończy ją normalnie."), what Friday will do with it, the preview of the exact request
+("Podgląd żądania do Friday") and "Wyślij do Friday" (red marker in prod mode). Esc closes it (the Escape stack),
+Ctrl+Enter sends, a click beside it closes it only while the text is empty. The window is its own confirmation: it
+shows the request, the consequence and the real average cost of Friday's `issuedraft` stage when known.
+
+Context. Gathered from the app state and written as one Polish preamble in front of the text, `Kontekst z Code City:
+<chip>; <chip>.` + an empty line + the text (no preamble when every chip was removed). Chips: the project (name, ref,
+short sha); the PR of an open turn (not for scenarios); then the selected object: a building (`plik <path> (osiedle
+<path>, wyspa <name>)`) with the class or function picked in the search (`klasa lub funkcja <name> w linii <n>`), or the
+file of the inside view with its lit lines (`linie <a>-<b>`); an estate (`osiedle <path> (<n> budynków, wyspa <name>)`);
+a gate; an endpoint (`endpoint GET /api/x (funkcja f w pliku <path>)`), for a road also its caller; a data shape; a
+flow between estates; a finding of the turn; the file of a change card.
+
+Sending. Only in prod mode (the switch on, the token in this browser); otherwise the window still opens with the
+preview and the button disabled: "Tryb prod wyłączony: nic nie zostanie wysłane" (plus the configuration's reason, or
+"Włącz „Tryb prod” w rogu ekranu, żeby wysłać."). A project with `ask_friday = false` (discreet projects) never sends:
+the button says so in any mode, the server refuses it (`ProjectSummary.askFriday`, `ProdStatus.ask.blocked`).
+
+```
+POST /api/projects/{key}/friday/dictation    X-Codecity-Token
+     {transcript, source: "speech"|"text" (default text), draft: bool (default false), target?: string}
+  -> {ok: true, fridayStatus, summary, action: ProdLogEntry, item: {id, state}, guiUrl}     // guiUrl: Friday's items screen
+```
+
+Checks in order: the token (403 `prod_token`, or 403 `prod_off` without the token configuration), `ask_friday`
+(403 `ask_blocked`), prod mode available for the project (409 `prod_off` with the reason), the body (400 `bad_request`;
+transcript non-empty, at most 16000 characters, Friday's dictation limit: 400 `too_long`), Friday's app name (409
+`no_app`). Then Friday's `POST /api/dictations` gets exactly `{app, transcript, source, draft}` (`transcript` as the
+browser sent and previewed it; `target` only names the log entry, kind `dictation`), with the headers and error mapping
+of every prod action. `source` is `speech` when the mic added text, else `text`: Friday orders the implementation of a
+dictated request at once, a typed one only becomes an issue (Friday's `pa_stages.dictation`). After sending: a toast
+"Friday analizuje zgłoszenie #<id>. Issue na GitHubie założy runner." with "Otwórz w Friday" when `gui_url` is set.
