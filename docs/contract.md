@@ -206,6 +206,8 @@ The same town is read in two ways, and the client shows them as two modes of one
 | `POST /api/projects/{key}/prs/{prId}/reset` | `Turn` |
 | `GET /api/projects/{key}/prs/{prId}/world` | `World` after the PR (`project.hypothetical` true); 404 `no_after_world` when `Turn.after` is false |
 | `GET /api/projects/{key}/prs/{prId}/change?path=` | `ChangeDetail` of one changed file of the turn (see "What a change does"); 404 `not_found` when the path is not a change of the turn, 403 `sensitive` for a sensitive path |
+| `GET /api/projects/{key}/usecases` | `[UseCase]` without `points` and `segments` in the steps (see "Use cases"), sorted by kind and name; ETag per (sha, world, analyser) |
+| `GET /api/projects/{key}/usecases/{id}` | `UseCase` with the roads of every step; 404 `unknown_usecase` when the id is not in the current map |
 | `POST /api/projects/{key}/rescan` | `{sha, changed}` |
 | `POST /api/projects/{key}/areas/{areaId}/move` body `{x, z}` (new minimum corner of the area) | `{area: Area, previous: {x, z}}`; the world must be fetched again. Errors: 404 `not_found`, 409 `overlap` (too close to another area or building), 409 `outside` (outside its parent or off its bank), 400 `bad_request` |
 | `DELETE /api/projects/{key}/areas/{areaId}/move` | `{area: Area, previous: {x, z}}`: forgets the manual position (idempotent: an area that was not moved is returned unchanged); the world must be fetched again. Errors: 404 `not_found`, 409 `overlap` (another estate has since been moved onto its planned place; nothing changes) |
@@ -721,6 +723,59 @@ current town with the change colours as for any turn; "Po" is the town after, wi
 new and rewired buildings, new estates outlined in green, and a sealed new estate behind its wall. The PR card says
 per context in one line what changed at the boundary ("superadmin: nowe osiedle za murem, 1 brama, 1 wejście,
 wychodzi do 4 osiedli").
+
+## Use cases: business processes traced from code
+
+A use case is one business process followed from where it starts (a screen, a button, an HTTP endpoint, a scheduled
+job, a background thread, a command) through the functions it calls to the data and the outside world it touches. It is
+computed from the code alone, deterministically (no model, no runtime data), and drawn on the map as one journey with
+numbered stops.
+
+```
+UseCase {id, name, kind: "screen"|"action"|"endpoint"|"job"|"worker"|"cli"|"webhook",
+         entry: {path, line, label, function, screens?: [name], declared?: path},
+         steps: [Step], buildings: [buildingId], areas: [areaId], resources: [resourceId],
+         crosses: {bridges: [bridgeId], gates: [gateId]}, length: int, truncated: bool,
+         confidence: "exact"|"partial"}
+Step {index, buildingId|null, path, function, line, call: string,
+      kind: "call"|"http"|"read"|"write"|"external"|"enqueue", cond: "alt"|"loop"|null, depth,
+      routeId|null, endpointId|null, gateId|null, resourceId|null, shapes: [shapeId],
+      points: [[x, z], ...], segments: [segmentId]}
+```
+
+- `id` is `"uc-" + hash(kind, path, function, label, line)`: stable while the entry point stays where it is.
+- Entry points. Front end: every screen of the router (`path` + `element`/`Component`, lazy imports, registries of
+  pages) is "Otwarcie ekranu X" (what the screen loads); every user action inside a screen or the components it renders
+  (`onClick`, `onSubmit`, `onChange`..., `useMutation`, handlers that end in a request) is „label” na ekranie X, the
+  label taken from the control's text, `aria-label`, `title` or the form's submit button, else the handler's name, else
+  the request. Back end: HTTP endpoints of the world (`webhook` when the path says hook/callback), scheduled jobs
+  (APScheduler `add_job`/`scheduled_job`, `schedule.every`, cron-like decorators, stage registries with `plan`/`run`),
+  background threads and workers (`Thread(target=)`, executors, Celery tasks), commands (argparse subcommands,
+  `click` commands, `if __name__ == "__main__"`), message handlers, and systemd `.timer` units whose service runs a
+  command of the project.
+- Tracing. Python by `ast` (import aliases, `module.func`, `self`/`cls` methods along the class chain, attributes and
+  locals typed by annotation or constructor, a factory's return annotation, nested functions); TypeScript by imported
+  identifiers, API client wrappers and the request matched to a world route. A call into another building is a stop, a
+  call inside the same building is followed without a stop; an HTTP request is a stop at the endpoint's building and
+  continues in its handler; database reads and writes, files and external systems are stops at a resource. Calls in a
+  branch or an `except` are `alt`, in a loop `loop` (a `try` body is not conditional). Order is the source order.
+  Plumbing (connections, sessions, migrations, logging setup) and leaves that reach nothing are dropped; a function is
+  visited once per use case (cycles end there).
+- Limits: a chain of 12 calls and 60 stops per use case; past them `truncated` is true. `confidence` is `partial` when
+  the trace is truncated or a project call could not be resolved (dynamic dispatch, an unannotated parameter, a missing
+  handler).
+- Roads: the road of a step leads from the stop that made the call (not always the previous stop) to its building or
+  resource, the shortest path over the shown network (the same drawing rules as flows and routes); an HTTP step uses
+  the route of the world. `crosses` lists the bridges and gates on these roads.
+- Use cases with a single stop are kept for the back end (an endpoint that only answers) and dropped for screens and
+  actions; actions that neither send a request nor touch a resource are dropped.
+- Per-file facts are cached by blob (analysis kind `flow`, own version), use cases per (sha, world, analyser version).
+  The world JSON does not change.
+
+The client opens them from **Procesy**: a list grouped as Ekrany i akcje, API, Zadania w tle i harmonogram, Polecenia (CLI),
+searchable, each row with the number of stops, estates crossed and resources touched. Choosing one draws the journey
+(roads in order with a moving cart, numbered stops on buildings, resources at the end, the rest dimmed) and lists the
+steps; previous/next fly the camera stop by stop, play walks them like the tour. URL `uc=<id>`; Esc closes.
 
 ## Owner's view: attention, decisions, agents
 

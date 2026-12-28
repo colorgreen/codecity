@@ -2,6 +2,7 @@
 import { normalizeChangeDetail, normalizeDetail, normalizePr, normalizeStreets, normalizeTurn, normalizeWorld, normalizeMove } from './normalize';
 import { normalizeChronicle, normalizeDraft, normalizeInsights, normalizePlan } from './normalizeInsights';
 import { normalizeRevision, type RevisionStatus } from './revision';
+import { normalizeUseCase, normalizeUseCases, type UseCase } from '../logic/usecases';
 import type { Action, BuildingDetail, ChangeDetail, Chronicle, Insights, IssueDraft, Phase, Plan, ProjectSummary, PrSort, PrSummary, RescanResult, SourceExcerpt, Street, StreetQuery, Turn, World, MoveResult } from '../types';
 
 export class ApiError extends Error {
@@ -49,6 +50,10 @@ export interface DataSource {
   revision?(key: string, after?: number, wait?: number, signal?: AbortSignal): Promise<RevisionStatus>;
   /** where a story of the project's component previews is shown (a URL of the Storybook build, or a page of its own) */
   preview?(key: string, storyId: string): PreviewFrame;
+  /** business processes traced from the code ("Procesy"), without their roads; null when the server has none */
+  useCases?(key: string): Promise<UseCase[] | null>;
+  /** one process with the roads of its steps; 404 `unknown_usecase` when the map changed */
+  useCase?(key: string, id: string): Promise<UseCase>;
 }
 
 /** What the "Podgląd" iframe shows: the Storybook build's page for a story, or (fixture mode) a page of its own. */
@@ -143,6 +148,14 @@ export class HttpSource implements DataSource {
   }
   async change(key: string, prId: string, path: string) {
     return normalizeChangeDetail(await call<unknown>('GET', `${this.p(key)}/prs/${enc(prId)}/change?path=${enc(path)}`), path);
+  }
+  async useCases(key: string): Promise<UseCase[] | null> {
+    try { return normalizeUseCases(await call<unknown>('GET', `${this.p(key)}/usecases`)); } catch (e) { if (isMissingEndpoint(e)) return null; throw e; }
+  }
+  async useCase(key: string, id: string): Promise<UseCase> {
+    const u = normalizeUseCase(await call<unknown>('GET', `${this.p(key)}/usecases/${enc(id)}`));
+    if (!u) throw new ApiError('bad_usecase', 'Serwer zwrócił pusty proces.');
+    return u;
   }
   async afterWorld(key: string, prId: string) { return normalizeWorld(await call<World>('GET', `${this.p(key)}/prs/${enc(prId)}/world`)); }
   async revision(key: string, after?: number, wait?: number, signal?: AbortSignal): Promise<RevisionStatus> {

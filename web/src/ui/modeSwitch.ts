@@ -7,11 +7,14 @@ import { MODES, MODE_INFO, type MapMode } from '../logic/mode';
 export class ModeSwitch {
   el: HTMLElement;
   private btns: Record<MapMode, HTMLButtonElement>;
+  /** "Procesy": the business processes traced from the code, drawn on either map */
+  private uc: HTMLButtonElement;
 
   constructor(private app: App, cls: string) {
     this.btns = Object.fromEntries(MODES.map((m) => [m, h('button', { class: 'seg-btn', type: 'button', 'data-mode': m, title: MODE_INFO[m].title,
       onclick: () => app.setMode(m) }, MODE_INFO[m].label)])) as Record<MapMode, HTMLButtonElement>;
-    this.el = h('div', { class: 'mode-switch ' + cls, role: 'group', 'aria-label': 'Mapa: plan albo ruch' }, ...MODES.map((m) => this.btns[m]));
+    this.uc = h('button', { class: 'seg-btn uc-btn', type: 'button', title: 'Procesy: jak ekrany, API, zadania i polecenia przechodzą przez kod', onclick: () => app.usecases.toggle() }, 'Procesy');
+    this.el = h('div', { class: 'mode-switch ' + cls, role: 'group', 'aria-label': 'Mapa: plan albo ruch' }, ...MODES.map((m) => this.btns[m]), this.uc);
   }
 
   render(): void {
@@ -23,6 +26,11 @@ export class ModeSwitch {
       b.disabled = turn && m === 'ruch';
       b.title = turn && m === 'ruch' ? 'Zmiana (PR) pokazuje się na planie; ruch po jej zamknięciu' : MODE_INFO[m].title;
     }
+    const ucOn = app.usecases.open && !turn;
+    this.uc.hidden = !app.usecases.available;
+    this.uc.disabled = turn;
+    this.uc.setAttribute('aria-pressed', String(ucOn));
+    this.uc.classList.toggle('on', ucOn);
     this.el.hidden = !app.world;
   }
 }

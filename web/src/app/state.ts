@@ -1,6 +1,7 @@
 // Selection model and URL state.
 import { modeOf, setModeParam, type MapMode } from '../logic/mode';
 import { viewOf, type TurnView } from '../logic/after';
+import { readUcParam, setUcParam } from '../logic/usecases';
 // b building, a area (estate), g gate, br bridge (or pier) carrying one or more gates, rs resource (mine, quarry, harbour...), ep endpoint, r route (road through a gate), st street (import roads; `ids`
 // holds every road of a bundled street), fl flow between estates, sh data shape, ev turn event, sm smell, grp bubble group,
 // dec owner decision (open question), site construction site (open PR, id = prId), tr traffic line (Ruch: data in motion),
@@ -35,6 +36,8 @@ export interface UrlState {
   mode?: MapMode;
   /** a refactor proposal's "Po" (the town after the PR); only with `pr` */
   view?: TurnView;
+  /** the process (use case) drawn on the map */
+  uc?: string | null;
 }
 
 export function readUrl(search = location.search): UrlState {
@@ -42,7 +45,7 @@ export function readUrl(search = location.search): UrlState {
   return {
     project: q.get('project'), pr: q.get('pr'), sel: decodeSel(q.get('sel')), fixture: q.get('fixture') === '1',
     catalog: q.get('catalog') === '1', inside: q.get('inside') || null, mode: modeOf(q),
-    view: q.get('pr') ? viewOf(q) : 'przed',
+    view: q.get('pr') ? viewOf(q) : 'przed', uc: readUcParam(search),
   };
 }
 
@@ -57,6 +60,7 @@ export function urlQuery(s: UrlState): string {
   if (sel) q.set('sel', sel);
   if (s.inside) q.set('inside', s.inside);
   setModeParam(q, s.mode ?? 'plan');
+  setUcParam(q, s.uc);
   return q.toString();
 }
 
