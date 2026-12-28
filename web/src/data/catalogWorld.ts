@@ -27,13 +27,14 @@ export function buildCatalogWorld(): World {
         id: frontId(`b-${kind}-${size}`), cityId: 'c-cat', areaId: did, shared: false, usedBy: [], path: `katalog/${kind}/${size}`, name: `${KIND_INFO[kind].name} (${size})`,
         kind, size, x: rect.x + PAD + j * LOT + (LOT - w) / 2, z: rect.z + PAD + (LOT - w) / 2, w, d: w,
         nloc: [0, 40, 150, 300, 500][size], functions: 3, maxCc: 2, churn: 0, hasTests: null, flags: [],
+        house: { x: rect.x + PAD + j * LOT + (LOT - w) / 2, z: rect.z + PAD + (LOT - w) / 2, w, d: w }, annexes: [], preview: null,
       });
     });
   });
   const maxX = Math.max(...districts.map((d) => d.rect.x + d.rect.w)) + 8;
   const maxZ = Math.max(...districts.map((d) => d.rect.z + d.rect.d)) + 8;
   return {
-    project: { key: 'katalog', name: 'Katalog budynków', ref: 'main', sha: 'katalog', scannedAt: '2026-12-26T00:00:00Z' },
+    project: { key: 'katalog', name: 'Katalog budynków', ref: 'main', sha: 'katalog', scannedAt: '2026-12-26T00:00:00Z', preview: null, hypothetical: false },
     bounds: { minX: -20, minZ: -20, maxX: maxX + 20, maxZ: maxZ + 20 },
     cities: [{ id: 'c-cat', name: 'Katalog', role: 'other', stack: '-', rect: { x: 0, z: 0, w: maxX, d: maxZ }, stats: { buildings: buildings.length, nloc: 0 } }],
     areas: districts, buildings, gates: [], shapes: [], roads: [], routes: [], smells: [], network: { nodes: [], segments: [] }, flows: [], resources: [], traffic: [],

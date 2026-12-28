@@ -10,6 +10,9 @@ import { groupUsage, shareCount } from '../../logic/shared';
 import { estateChip } from './insight';
 import { actions, allList, button, group, more, reasons, topList, verdict } from './brief';
 import { buildingBrief, toneWord } from '../../logic/brief';
+import { ANNEX_INFO, annexOfChange, annexSummary, annexWords } from '../../logic/homestead';
+import { previewSection } from './preview';
+import { count } from '../../logic/plural';
 
 
 export function buildingCard(app: App, id: string): boolean {
@@ -19,12 +22,15 @@ export function buildingCard(app: App, id: string): boolean {
   const turn = app.turnCtl.turn;
   const events = turn?.events.filter((e) => e.buildingId === id) ?? [];
   const smells = app.world!.smells.filter((s) => s.buildingIds.includes(id));
-  const changes = turn?.steps.flatMap((s) => s.changes).filter((c) => c.buildingId === id) ?? [];
+  // in "Po" of a refactor proposal the buildings are the after-world's: a change finds its building by path
+  const po = app.turnCtl.view === 'po';
+  const changes = turn?.steps.flatMap((s) => s.changes).filter((c) => (po ? c.path === b.path || b.annexes.some((a) => a.path === c.path) : c.buildingId === id)) ?? [];
+  const annexChange = changes.length ? annexOfChange(changes[changes.length - 1], b) : null;
   const info = KIND_INFO[b.kind] ?? KIND_INFO.other;
   const brief = buildingBrief(b, app.world!.buildings);
   const sevRank = (x: { severity: string }) => (x.severity === 'bad' ? 2 : x.severity === 'warn' ? 1 : 0);
   // in a turn the change and its findings come first: that is why the owner opened the card
-  const change = changes.length ? h('span', null, `W tym PR: ${changes[changes.length - 1].status} `,
+  const change = changes.length ? h('span', null, `W tym PR: ${changes[changes.length - 1].status}${annexChange ? ' (' + ANNEX_INFO[annexChange.kind].name + ')' : ''} `,
     h('span', { class: 'add' }, '+' + changes.reduce((n, c) => n + (c.additions ?? 0), 0)), ' ',
     h('span', { class: 'del' }, '−' + changes.reduce((n, c) => n + (c.deletions ?? 0), 0))) : null;
   const gates = idx.gateByBuilding.get(id) ?? [];
@@ -35,11 +41,16 @@ export function buildingCard(app: App, id: string): boolean {
       r.fromBuildingId === id ? null : h('span', { class: 'muted' }, ' od ', bLink(app, r.fromBuildingId, idx.building(r.fromBuildingId)?.name)));
   };
   const bRow = (bid: string) => bLink(app, bid);
+  // a homestead: one line naming its annexes ("ogródek: 6 historyjek · strażnica: 12 testów")
+  const annexLine = b.annexes.length ? h('p', { class: 'annex-line' }, annexSummary(b.annexes)) : null;
   const content: (Node | null)[] = [
     verdict(`${info.name}${brief.tone !== 'ok' || !changes.length ? ' · ' + toneWord(brief.tone) : ''}`, brief.tone),
+    annexLine,
+    previewSection(app, b),
     reasons([change, ...brief.reasons].slice(0, 3)),
     events.length ? topList('Zgłoszenia', events, (e) => link(e.title, () => app.select({ t: 'ev', id: e.id }), e.title, 'sev-' + e.severity), { score: sevRank, which: 'najpoważniejsze' }) : null,
-    actions(button('Wejdź do środka', () => void app.prefab.enter(id), { primary: true, title: 'Właściwości, eksporty, funkcje i kod pliku' })),
+    po ? h('p', { class: 'small muted' }, 'Miasto po zmianie (propozycja): szczegóły pliku są w widoku „Przed”.')
+      : actions(button('Wejdź do środka', () => void app.prefab.enter(id), { primary: true, title: 'Właściwości, eksporty, funkcje i kod pliku' })),
     more(
       h('p', { class: 'mono path-line' }, b.path),
       estateChip(app, b.id),
@@ -47,10 +58,13 @@ export function buildingCard(app: App, id: string): boolean {
       facts([['Osiedle', aLink(app, b.areaId)], ['Linie (NLOC)', num(b.nloc)], ['Funkcje', num(b.functions)], ['Maks. złożoność', num(b.maxCc)],
         ['Commity (60 dni)', num(b.churn)], ['Testy', b.hasTests === true ? 'tak' : b.hasTests === false ? 'nie' : null],
         ['Współdzielony', b.shared ? `${shareCount(b)} ${plural(shareCount(b), 'osiedle', 'osiedla', 'osiedli')}` : null]]),
+      b.annexes.length ? group(`Przybudówki (${b.annexes.length})`, h('ul', { class: 'links annexes' }, ...b.annexes.map((a) => h('li', null,
+        h('b', null, ANNEX_INFO[a.kind].name), a.count !== null ? h('span', { class: 'muted' }, ' · ' + annexWords(a).replace(/^[^:]*: /, '')) : null,
+        h('div', { class: 'mono small' }, a.path), h('span', { class: 'muted small' }, count(a.nloc, 'linia', 'linie', 'linii')))))) : null,
       b.usedBy.length ? group(`Używany w (${b.usedBy.length})`, h('ul', { class: 'links' }, ...groupUsage(b.usedBy, idx.tree).flatMap((g) => g.areaIds.map((aid) => h('li', null, aLink(app, aid)))))) : null,
       smells.length ? group(`Zapachy kodu (${smells.length})`, h('ul', { class: 'links' }, ...smells.map((s) => h('li', null, link(s.title, () => app.select({ t: 'sm', id: s.id }), s.title, 'sev-' + s.severity))))) : null,
       gates.length ? group('Bramy obsługiwane tutaj', h('ul', { class: 'links' }, ...gates.map((g) => h('li', null, link(`${g.name} (${g.endpoints.length} furtek)`, () => app.select({ t: 'g', id: g.id })))))) : null,
-      !det ? h('p', { class: 'muted' }, 'Wczytuję szczegóły…') : null,
+      !det && !po ? h('p', { class: 'muted' }, 'Wczytuję szczegóły…') : null,
       det && det.shapes.length ? group(`Kształty danych (${det.shapes.length})`, shapeLinks(app, det.shapes)) : null,
       det ? group(`Importy: ${det.importsOut.length} wychodzące, ${det.importsIn.length} przychodzące`,
         topList('Importuje', det.importsOut, bRow), allList('Importuje', det.importsOut, bRow),

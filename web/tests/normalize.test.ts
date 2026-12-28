@@ -35,4 +35,18 @@ describe('tolerance to an older or mid-change server', () => {
     expect(t.steps[0].changes[0].shapeIds).toEqual([]);
     expect(t.events[0].shapeIds).toEqual([]);
   });
+  it('fills the homestead, boundary, preview and refactor fields an older server leaves out', () => {
+    const w = normalizeWorld({ project: { key: 'k' }, cities: [city], buildings: [bld('a')], areas: [{ id: 'ar', cityId: 'c1', parentId: null, name: 'a', path: 'a', depth: 0, rect: { x: 0, z: 0, w: 9, d: 9 } }],
+      roads: [], routes: [], gates: [], smells: [] } as unknown as World);
+    expect(w.buildings[0]).toMatchObject({ house: { x: 1, z: 1, w: 3, d: 3 }, annexes: [], preview: null });
+    expect(w.areas[0].boundary).toBeNull();
+    expect(w.project).toMatchObject({ key: 'k', preview: null, hypothetical: false });
+    const t = normalizeTurn({ steps: [{ changes: [{ path: 'x', annex: 'stories' }, { path: 'y', annex: 'banner' }] }], events: [] } as unknown as Turn);
+    expect(t.after).toBe(false);
+    expect(t.contexts).toEqual([]);
+    expect(t.steps[0].changes.map((c) => c.annex)).toEqual(['stories', null]);
+    const t2 = normalizeTurn({ steps: [], events: [], after: true, plan: { basis: 'refactor', note: 'n', dependencies: [], endpoints: [], resources: [] } } as unknown as Turn);
+    expect(t2.after).toBe(true);
+    expect(t2.plan?.basis).toBe('refactor');
+  });
 });

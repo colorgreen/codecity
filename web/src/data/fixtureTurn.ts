@@ -6,12 +6,14 @@ import { rectGap } from '../logic/coast';
 import { summarize } from '../logic/turnRules';
 
 const ch = (path: string, status: Change['status'], additions: number | null, deletions: number | null, building = true, shapeIds: string[] = []): Change =>
-  ({ path, buildingId: building ? idOf(path) : null, status, additions, deletions, shapeIds, from: null, site: null });
+  ({ path, buildingId: building ? idOf(path) : null, status, additions, deletions, shapeIds, from: null, site: null, annex: null });
 
 /** The sample turn that shows every change colour (modified, added, deleted, renamed), ghosts and a rename arrow. */
 export const COLOURS_PR = 'pr-kolory';
 
 export const FIXTURE_PRS: PrSummary[] = [
+  { id: 'pr-superadmin', number: null, title: 'Propozycja: panel superadmina za murem', state: 'open', author: 'agent', updatedAt: '2026-12-27T08:45:00Z',
+    additions: 53, deletions: 8, files: 5, findings: 0, verdict: null, source: 'scenario', outcome: null, costUsd: null, fixups: 0, observations: 0 },
   { id: COLOURS_PR, number: 44, title: 'Przykład: kolory zmian', state: 'open', author: 'agent', updatedAt: '2026-12-27T08:30:00Z',
     additions: 318, deletions: 142, files: 10, findings: 0, verdict: null, source: 'friday', outcome: 'clean', costUsd: 1.74, fixups: 0, observations: 0 },
   { id: 'pr-42', number: 42, title: 'Kody rabatowe w koszyku', state: 'open', author: 'ania.k', updatedAt: '2026-12-19T15:20:00Z',
@@ -54,7 +56,7 @@ const STEPS_42: Step[] = [
     ch('web/src/features/cart/DiscountField.tsx', 'added', 64, 0), ch('web/src/features/cart/CartPage.tsx', 'modified', 22, 5),
     ch('web/src/features/cart/cartApi.ts', 'modified', 9, 1), ch('web/src/shared/api/types.ts', 'modified', 4, 0, false, ['t-CartView'])] },
   { index: 4, title: 'Testy i dokumentacja', layer: 'tests', changes: [
-    ch('api/tests/test_discounts.py', 'added', 88, 0, false), ch('CHANGELOG.md', 'modified', 3, 0, false)] },
+    { ...ch('api/tests/test_discounts.py', 'added', 88, 0), buildingId: idOf('api/app/cart/discounts.py'), annex: 'tests' }, ch('CHANGELOG.md', 'modified', 3, 0, false)] },
 ];
 
 const ev = (e: Partial<TurnEvent> & Pick<TurnEvent, 'id' | 'kind' | 'severity' | 'title' | 'file'>): TurnEvent => ({
@@ -201,6 +203,8 @@ function coloursSteps(w: Pick<World, 'areas' | 'buildings'> | null): Step[] {
       ghost('api/app/orders/legacy_export.py', 'deleted', 'a-c-api-api-app-orders-reports', 220, 0, 58)] },
     { index: 1, title: 'Witryna: plakietka kuponu i porządki', layer: 'ui', changes: [
       ch('web/src/features/cart/CartPage.tsx', 'modified', 18, 6),
+      // a satellite file: only the homestead's garden is tinted, not the house
+      { ...ch('web/src/shared/ui/Button.stories.tsx', 'modified', 24, 3), buildingId: idOf('web/src/shared/ui/Button.tsx'), annex: 'stories' },
       ghost('web/src/features/orders/detail/CouponBadge.tsx', 'added', 'a-c-web-web-src-features-orders-detail', 60, 60, 0),
       rename('web/src/shared/format.ts', 'web/src/shared/money.ts', null),
       rename('web/src/features/cart/cartApi.ts', 'web/src/shared/api/cartApi.ts', 'a-c-web-web-src-shared-api'),
@@ -222,10 +226,11 @@ export function fixtureTurn(prId: string, world: (Pick<World, 'areas' | 'buildin
     steps,
     events: [...(is42 ? EVENTS_42 : []), ...(OBSERVATIONS[prId] ?? [])],
     budget: { crews: 3, avgFixupUsd: is42 ? 0.42 : null },
-    plan: prId === COLOURS_PR ? coloursPlan(world?.network && world.flows && world.gates && world.resources ? world as Parameters<typeof coloursPlan>[0] : null)
+    plan: prId === 'pr-superadmin' ? { basis: 'refactor', note: 'Propozycja przebudowy: panel administracyjny i raport dzienny w jednym osiedlu, z wejściem tylko przez fasadę superadmin/__init__.py.', dependencies: [], endpoints: [], resources: [] }
+      : prId === COLOURS_PR ? coloursPlan(world?.network && world.flows && world.gates && world.resources ? world as Parameters<typeof coloursPlan>[0] : null)
       : prId === 'pr-41' ? UNAVAILABLE_PLAN : EMPTY_PLAN,
     decisions: {}, phase: 'build', summary: { fixed: 0, deferred: 0, accepted: 0, open: 0, crewsUsed: 0 },
-    agent: AGENT[prId] ?? null,
+    agent: AGENT[prId] ?? null, after: false, contexts: [],
   };
   return { ...base, pr: { ...base.pr, observations: (OBSERVATIONS[prId] ?? []).length }, summary: summarize(base) };
 }

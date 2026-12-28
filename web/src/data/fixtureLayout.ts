@@ -16,7 +16,7 @@ export const PAD = 4;
 const GAP = SPACING.sibling;
 
 interface Dir { name: string; path: string; files: string[]; kids: Map<string, Dir> }
-export interface AreaDraft extends Omit<Area, 'rect' | 'buildings' | 'moved'> { files: string[] }
+export interface AreaDraft extends Omit<Area, 'rect' | 'buildings' | 'moved' | 'boundary'> { files: string[] }
 
 function count(d: Dir): number { let n = d.files.length; for (const k of d.kids.values()) n += count(k); return n; }
 

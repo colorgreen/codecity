@@ -6,7 +6,7 @@ import type { Theme } from './theme';
 import { setTRS, unitBox } from './geometries';
 import { BADGE_COLS, badgeAtlas } from './textures';
 import { TILE_H } from './levels';
-import { modelTop } from '../logic/kinds';
+import { houseRect, modelTop } from '../logic/kinds';
 import { isStrongShared, shareCount } from '../logic/shared';
 
 export const PLINTH_H = TILE_H + 0.14;
@@ -27,8 +27,10 @@ export class SharedLayer {
     const rows = Math.max(1, Math.ceil(labels.length / BADGE_COLS));
     const pos: number[] = [], uv: number[] = [], idx: number[] = [];
     list.forEach((b, i) => {
-      setTRS(plinths, i, b.x + b.w / 2, 0, b.z + b.d / 2, b.w + 1.7, PLINTH_H, b.d + 1.7);
-      const px = b.x + b.w + 0.35, pz = b.z + b.d + 0.35, top = TILE_H + modelTop(b) + 1.8;
+      // a homestead: the plinth under its house only (the garden and the yards stay on the ground)
+      const r = houseRect(b), pad = b.annexes?.length ? 0.5 : 1.7;
+      setTRS(plinths, i, r.x + r.w / 2, 0, r.z + r.d / 2, r.w + pad, PLINTH_H, r.d + pad);
+      const px = r.x + r.w + (b.annexes?.length ? 0.1 : 0.35), pz = r.z + r.d + (b.annexes?.length ? 0.1 : 0.35), top = TILE_H + modelTop(b) + 1.8;
       setTRS(poles, i, px, 0, pz, 0.14, top, 0.14);
       const li = labels.indexOf(badgeLabel(shareCount(b)));
       const u0 = (li % BADGE_COLS) / BADGE_COLS, u1 = u0 + 1 / BADGE_COLS;

@@ -1,5 +1,6 @@
 // Side panel (desktop) / bottom sheet (narrow screens) that hosts one card at a time.
-import { clear, h } from './dom';
+import { h } from './dom';
+import { dropPreviews as dropFrames } from './cards/preview';
 import { icon } from './icons';
 import { dragToClose } from './sheet';
 
@@ -44,8 +45,16 @@ export class Panel {
     this.titleEl.title = title;
     // "Więcej" and full lists stay open while the same card re-renders; a new card opens with them folded
     const open = same ? new Set([...this.body.querySelectorAll<HTMLDetailsElement>('details[data-k]')].filter((d) => d.open).map((d) => d.dataset.k)) : new Set();
-    clear(this.body);
-    for (const c of content) if (c) this.body.append(c);
+    // a node of the new content that is already in the body stays where it is (a preview's iframe would reload if it
+    // moved); the rest is replaced around it
+    const list = content.filter((c): c is Node => !!c);
+    const keep = new Set(list.filter((c) => c.parentNode === this.body));
+    for (const c of [...this.body.childNodes]) if (!keep.has(c)) { if (c instanceof Element) dropFrames(c); c.remove(); }
+    let next: ChildNode | null = this.body.firstChild;
+    for (const c of list) {
+      if (c === next) { next = next.nextSibling; continue; }
+      this.body.insertBefore(c, next);
+    }
     if (open.size) for (const d of this.body.querySelectorAll<HTMLDetailsElement>('details[data-k]')) if (open.has(d.dataset.k)) d.open = true;
     this.el.hidden = false;
     this.el.classList.toggle('min', min);
@@ -55,6 +64,7 @@ export class Panel {
   }
 
   hide(): void {
+    dropFrames(this.body);
     this.el.hidden = true;
     document.body.classList.remove('panel-open');
   }

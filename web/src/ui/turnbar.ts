@@ -41,6 +41,14 @@ export class TurnBar {
     const s = t.summary;
     const wholeBtn = () => btn('Cały PR', () => tc.showWhole(), t.phase === 'build' && tc.whole ? 'on' : '',
       { title: 'Wszystkie zmiany PR naraz, w kolorach (C)', 'aria-pressed': String(t.phase === 'build' && tc.whole) });
+    // a refactor proposal: "Przed | Po" (today's town with the changes, the town after the PR)
+    const po = tc.view === 'po';
+    const NO_STEPS = 'W widoku „Po” nie ma kroków: to miasto po całej zmianie. Kroki są w „Przed” (P).';
+    const viewSwitch = t.after ? h('div', { class: 'mode-switch tb-view', role: 'group', 'aria-label': 'Przed albo po zmianie (P)' },
+      ...(['przed', 'po'] as const).map((v) => h('button', { class: 'seg-btn' + (tc.view === v ? ' on' : ''), type: 'button', onclick: () => void tc.setView(v),
+        'aria-pressed': String(tc.view === v), disabled: tc.viewLoading,
+        title: v === 'po' ? 'Miasto po tej propozycji (P)' : 'Dzisiejsze miasto ze zmianami propozycji (P)' }, v === 'po' ? 'Po' : 'Przed'))) : null;
+    if (viewSwitch) row.push(viewSwitch);
     if (t.phase === 'build') {
       // one line: the counts in the four colours (and the plan's warnings) + the step buttons; the rest is in the card
       const st = tc.whole ? null : t.steps[tc.step];
@@ -48,14 +56,14 @@ export class TurnBar {
       const warn = planCounts(t.plan).warnings;
       row.push(
         h('div', { class: 'caption tb-counts' },
-          st ? h('strong', { title: st.title }, `Krok ${tc.step + 1}/${t.steps.length}`) : null,
+          st && !po ? h('strong', { title: st.title }, `Krok ${tc.step + 1}/${t.steps.length}`) : null,
           compactCounts(upto),
           warn ? h('span', { class: 'tb-warn', title: `Ostrzeżenia planu: ${warn} (lista w karcie)` }, h('span', { class: 'ico-wrap', html: icon('alert') }), String(warn)) : null),
         h('div', { class: 'ctrls' },
           wholeBtn(),
-          btn('Wstecz', () => tc.prev(), '', { disabled: tc.whole, title: 'Poprzedni krok (P)' }),
-          btn(tc.autoPlaying ? 'Pauza' : 'Auto', () => tc.toggleAuto(), '', { title: 'Odtwarzaj kroki (Spacja)', 'aria-pressed': String(tc.autoPlaying) }),
-          btn(tc.whole ? 'Krok 1' : 'Dalej', () => tc.next(), '', { disabled: !tc.whole && tc.step >= t.steps.length - 1, title: 'Następny krok (N)' }),
+          btn('Wstecz', () => tc.prev(), '', { disabled: tc.whole || po, title: po ? NO_STEPS : t.after ? 'Poprzedni krok ([)' : 'Poprzedni krok (P)' }),
+          btn(tc.autoPlaying ? 'Pauza' : 'Auto', () => tc.toggleAuto(), '', { disabled: po, title: po ? NO_STEPS : 'Odtwarzaj kroki (Spacja)', 'aria-pressed': String(tc.autoPlaying) }),
+          btn(tc.whole ? 'Krok 1' : 'Dalej', () => tc.next(), '', { disabled: po || (!tc.whole && tc.step >= t.steps.length - 1), title: po ? NO_STEPS : 'Następny krok (N)' }),
           btn('Do inspekcji', () => void tc.toPhase('inspect'), 'primary', { disabled: tc.busy })));
     } else if (t.phase === 'inspect') {
       const left = crewsLeft(t);

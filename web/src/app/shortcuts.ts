@@ -32,6 +32,9 @@ export function installShortcuts(app: App): void {
       if (area) { app.jumpToRank(area); return; }
     }
     if (!turn) return;
+    // a refactor proposal: P switches "Przed | Po" ([ stays the previous step); in "Po" there are no steps
+    if (k === 'p' && turn.after) { void app.turnCtl.toggleView(); return; }
+    if (app.turnCtl.view === 'po' && (k === 'n' || k === ']' || k === '[' || k === ' ')) return;
     if (k === 'n' || k === ']') { app.turnCtl.next(); return; }
     if (k === 'p' || k === '[') { app.turnCtl.prev(); return; }
     if (k === 'c') { app.turnCtl.showWhole(); return; }

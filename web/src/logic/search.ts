@@ -1,4 +1,5 @@
 // Search over buildings, estates, gates, endpoints and data shapes of a world.
+import { annexSearchText } from './homestead';
 import type { World } from '../types';
 import { KIND_INFO, kindSearchText } from './kinds';
 import { LEVEL_NAME, areaLevel } from './areas';
@@ -21,7 +22,7 @@ export function buildIndex(world: World): SearchEntry[] {
   const out: SearchEntry[] = [];
   for (const b of world.buildings) {
     // the kind's Polish name and role are searchable too ("kościół", "młyn", "endpointy")
-    out.push({ type: 'building', id: b.id, label: b.name, sub: `${KIND_INFO[b.kind]?.name ?? 'dom'} · ${b.path}`, text: norm(`${b.path} ${kindSearchText(b.kind)}`) });
+    out.push({ type: 'building', id: b.id, label: b.name, sub: `${KIND_INFO[b.kind]?.name ?? 'dom'} · ${b.path}`, text: norm(`${b.path} ${kindSearchText(b.kind)}${b.annexes?.length ? ' ' + annexSearchText(b) : ''}`) });
   }
   for (const g of world.gates) {
     out.push({ type: 'gate', id: g.id, label: g.name, sub: `${g.endpoints.length} furtek`, text: norm(g.name) });

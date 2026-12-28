@@ -1,7 +1,8 @@
 // Changes of a pull request on the map: one colour per status (modified blue, added green, deleted red, renamed
 // yellow) with an icon so colour is never the only cue; marks on existing buildings, ghost buildings on the server's
 // provisional sites, and an arrow between the two ends of a rename that changes area. Pure, no three.js.
-import type { Building, Change, ChangeSite, ChangeStatus, Turn } from '../types';
+import type { AnnexKind, Building, Change, ChangeSite, ChangeStatus, Turn } from '../types';
+import { annexOfChange } from './homestead';
 import type { XZ } from './polyline';
 
 export type ShownStatus = Exclude<ChangeStatus, 'unknown'>;
@@ -24,6 +25,8 @@ export interface ChangeMark {
   buildingId: string | null;
   /** a ghost on a provisional lot (a file with no building at the scanned ref, or the other end of a rename) */
   ghost: ChangeSite | null;
+  /** the change is in this annex of the building (only the annex is coloured); null for the main file */
+  annex: AnnexKind | null;
 }
 
 export interface ChangeArrow { from: XZ; to: XZ; path: string }
@@ -35,7 +38,7 @@ const centre = (r: { x: number; z: number; w: number; d: number }): XZ => [r.x +
  * is the old path points from that building to its site (where it will stand); when the building is the new path the
  * arrow comes from the site (where it stood).
  */
-export function changeMarks(changes: Change[], building: (id: string) => Pick<Building, 'path' | 'x' | 'z' | 'w' | 'd'> | undefined): { marks: ChangeMark[]; arrows: ChangeArrow[] } {
+export function changeMarks(changes: Change[], building: (id: string) => (Pick<Building, 'path' | 'x' | 'z' | 'w' | 'd'> & Partial<Pick<Building, 'annexes'>>) | undefined): { marks: ChangeMark[]; arrows: ChangeArrow[] } {
   const latest = new Map<string, Change>();
   for (const c of changes) latest.set(c.path, c);
   const marks: ChangeMark[] = [], arrows: ChangeArrow[] = [];
@@ -43,7 +46,9 @@ export function changeMarks(changes: Change[], building: (id: string) => Pick<Bu
     const status = shownStatus(c.status);
     const b = c.buildingId ? building(c.buildingId) : undefined;
     if (!b && !c.site) continue;
-    marks.push({ status, path: c.path, buildingId: b ? c.buildingId : null, ghost: c.site });
+    // a satellite's change colours only its annex (the house stays as it is)
+    const annex = b ? annexOfChange(c, { annexes: b.annexes ?? [] })?.kind ?? null : null;
+    marks.push({ status, path: c.path, buildingId: b ? c.buildingId : null, ghost: c.site, annex });
     if (status === 'renamed' && b && c.site) {
       const isNew = b.path === c.path;
       arrows.push(isNew ? { from: centre(c.site), to: centre(b), path: c.path } : { from: centre(b), to: centre(c.site), path: c.path });

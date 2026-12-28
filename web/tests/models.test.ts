@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { KINDS, KIND_TOP } from '../src/logic/kinds';
-import { MILL_HUB, MILL_SAIL, modelGeometry, sailsGeometry } from '../src/scene/models';
+import { ANNEX_TOP, MILL_HUB, MILL_SAIL, annexGeometry, modelGeometry, sailsGeometry } from '../src/scene/models';
+import { ANNEX_KINDS } from '../src/logic/homestead';
 
 describe('procedural models', () => {
   for (const k of KINDS) {
@@ -24,4 +25,19 @@ describe('procedural models', () => {
     expect(s.boundingSphere!.radius).toBeLessThan(0.52);
     expect(MILL_HUB[1] - MILL_SAIL).toBeGreaterThan(0.2);
   });
+});
+
+describe('annex models', () => {
+  for (const k of ANNEX_KINDS) {
+    it(`${k}: stands on the ground inside its unit plot, top matches ANNEX_TOP`, () => {
+      const g = annexGeometry(k);
+      g.computeBoundingBox();
+      const b = g.boundingBox!;
+      expect(b.min.y).toBeGreaterThanOrEqual(-1e-6);
+      for (const v of [b.min.x, b.min.z]) expect(v).toBeGreaterThanOrEqual(-0.52);
+      for (const v of [b.max.x, b.max.z]) expect(v).toBeLessThanOrEqual(0.52);
+      expect(Math.abs(b.max.y - ANNEX_TOP[k])).toBeLessThan(0.03);
+      for (const a of ['position', 'normal', 'color', 'glow']) expect(g.getAttribute(a)).toBeTruthy();
+    });
+  }
 });

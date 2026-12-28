@@ -19,6 +19,7 @@ import { chronicleGround } from '../logic/chronicle';
 import { agentWorkValues, clusterPoint, decisionGroupLabel, groupByPlace, levelMarker, SITE_STATUS } from '../logic/insights';
 import { insightBuildingColor, insightGroundColor, isInsightLens } from '../logic/lens';
 import { lineageTint, selectedLineage, trafficLanes, trafficStyle } from './ruch';
+import { afterMarks } from '../logic/after';
 import { dependencySentence, endpointSentence, isForbidden, isWarning, moreWarningsText, PLAN_FLAG_TEXT, planLines, planShown, resourceSentence, WARN_PILLS, WARN_PILLS_SMALL, warningPills, worstFlags } from '../logic/planChanges';
 
 export const COL = {
@@ -102,7 +103,7 @@ export function flowStyle(app: App): { state: (f: Flow) => FlowState; selected: 
   }
   if (s && s.t !== 'grp') return { state: () => 'dim', selected: null };
   if (app.chronicle.open) return { state: () => 'dim', selected: null };
-  if (app.turnCtl.turn) return { state: () => 'dim', selected: null };
+  if (app.turnCtl.turn && !poBefore(app)) return { state: () => 'dim', selected: null };
   return { state: () => 'normal', selected: null };
 }
 
@@ -110,9 +111,15 @@ export function flowStyle(app: App): { state: (f: Flow) => FlowState; selected: 
 export function turnMarks(app: App): ReturnType<typeof changeMarks> {
   const turn = app.turnCtl.turn, idx = app.idx!;
   if (!turn) return { marks: [], arrows: [] };
+  // "Po" of a refactor proposal: the same changes on the town after the PR, matched by path (no ghosts, no arrows)
+  const before = poBefore(app);
+  if (before) return { marks: afterMarks(turn, before, app.world!).marks, arrows: [] };
   const upto = turn.phase === 'build' && !app.turnCtl.whole ? app.turnCtl.step : Infinity;
   return changeMarks(turn.steps.filter((s) => s.index <= upto).flatMap((s) => s.changes), (id) => idx.building(id));
 }
+
+/** Today's town while "Po" of a refactor proposal is shown (the scene shows the town after the PR), else null. */
+export function poBefore(app: App) { return app.turnCtl.turn && app.turnCtl.view === 'po' ? app.turnCtl.beforeWorld : null; }
 
 export function changedBuildings(turn: Turn, upto = Infinity): Set<string> {
   const out = new Set<string>();
@@ -147,6 +154,8 @@ export function syncScene(app: App): void {
   } else if (sel?.t === 'a' && idx.area(sel.id)) {
     stage.areas.select(sel.id);
     focus = new Set(idx.tree.buildingsIn(sel.id).map((id) => bi(id)!).filter((i) => i !== undefined));
+    // the boundary line of the card: its entrances from outside lit
+    if (app.boundaryFocus === sel.id) for (const id of idx.area(sel.id)?.boundary?.entrances ?? []) ring(id, COL.sel);
     for (const b of world.buildings) if (isStrongShared(b) && b.usedBy.some((u) => idx.tree.contains(sel.id, u))) { ring(b.id, COL.shared); focus.add(bi(b.id)!); }
   } else if (sel?.t === 'sh') {
     const s = idx.shapes.get(sel.id);
@@ -197,7 +206,7 @@ export function syncScene(app: App): void {
   for (const ri of routes) ring(world.routes[ri].fromBuildingId, COL.caller);
   let focusRoutes = routes;
   // a step of a turn: the routes of its changed buildings are lit (the whole-PR view keeps to the four change colours)
-  if (turn && !routes.length && !(app.turnCtl.whole && turn.phase === 'build')) {
+  if (turn && !routes.length && !(app.turnCtl.whole && turn.phase === 'build') && !poBefore(app)) {
     const changed = changedBuildings(turn);
     focusRoutes = world.routes.map((r, i) => (changed.has(r.fromBuildingId) || changed.has(r.toBuildingId) ? i : -1)).filter((i) => i >= 0);
   }
@@ -229,7 +238,11 @@ export function syncScene(app: App): void {
   const ts = trafficStyle(app);
   stage.traffic.style(ruch, ts.state, ts.selected);
   // the changes of a PR in the plan
-  stage.planChanges.set(turn && turn.phase !== 'accepted' ? planLines(turn.plan) : [], app.turnCtl.planFocus);
+  const po = poBefore(app);
+  stage.planChanges.set(turn && turn.phase !== 'accepted' && !po ? planLines(turn.plan) : [], app.turnCtl.planFocus);
+  // "Po": new estates outlined green, the lots moved and deleted buildings leave as empty lots
+  const after = po && turn ? afterMarks(turn, po, world) : null;
+  stage.after.set(after?.newAreas ?? [], after?.empty ?? []);
   // streets (shared shapes of data, a part of the plan) for the selection context, fetched from the server
   if (!ruch) app.requestStreets();
   const items = ruch ? [] : streetItems(app, app.streetContext, app.streetLoader.value ?? []);
@@ -243,6 +256,8 @@ export function syncScene(app: App): void {
   // turn the open PRs stand as scaffolding
   const scaf: number[] = [];
   const strong = new Set<number>();
+  // a change of a satellite file tints only its annex (the house keeps its colour, the homestead stays in focus)
+  const annexAccent = new Map<string, number>();
   if (turn && turn.phase !== 'accepted') {
     const { marks, arrows } = turnMarks(app);
     stage.changes.set(marks, arrows, idx.bIndex);
@@ -256,10 +271,12 @@ export function syncScene(app: App): void {
     for (const m of marks) {
       const i = bi(m.buildingId);
       if (i === undefined) continue;
+      // an annex alone: the house steps back with the rest of the town (only the annex is the change)
+      if (m.annex) { annexAccent.set(`${i}:${m.annex}`, CHANGE_STYLE[m.status].color); continue; }
       changed.add(i);
       if (!accent.has(i)) { accent.set(i, CHANGE_STYLE[m.status].color); strong.add(i); }
     }
-    if (!focus && changed.size) focus = changed;
+    if (!focus && (changed.size || annexAccent.size)) focus = changed;
   } else {
     stage.changes.set([], [], idx.bIndex);
     app.clusters.set([]);
@@ -292,11 +309,12 @@ export function syncScene(app: App): void {
   const subject = tourStop ? subjectAreas(app) : null;
   const calm = (a: { id: string }) => (subject && !subject.some((s) => idx.tree.contains(s, a.id) || idx.tree.contains(a.id, s)) ? { color: 0xa8a49a, mix: 0.3 } : null);
   const lineage = selectedLineage(app);
+  stage.annexes.paint(focus, week ? 0.6 : strong.size || annexAccent.size ? 0.8 : dim, annexAccent, app.theme.name === 'night' ? 0x3a3a3a : 0xbdbdbd);
   if (week) {
     // estates tinted by that week's outcome
     stage.buildings.paint(null, focus, accent, 0.6);
     stage.areas.tint((a) => chronicleGround(week.outcome.get(a.id)));
-  } else if (strong.size) {
+  } else if (strong.size || annexAccent.size) {
     // a turn: the four change colours are the reading; the lens colours step back so they do not compete
     stage.buildings.paint(null, focus, accent, 0.8, strong);
     stage.areas.tint(null);
@@ -356,7 +374,15 @@ export function signItems(app: App): { items: Sign[]; groups: SignGroup[] } {
           title: `Dopuszczona zależność ${name}${rule?.note ? ': ' + rule.note : ''}`, onPick: () => app.select({ t: 'fl', id: f.id }) });
     }
   }
-  if (turn && turn.phase !== 'accepted') { const pl = planSigns(app); out.push(...pl.items); groups.push(...pl.groups); }
+  const po = poBefore(app);
+  if (turn && turn.phase !== 'accepted' && !po) { const pl = planSigns(app); out.push(...pl.items); groups.push(...pl.groups); }
+  // "Po": a label on every estate that exists only after the PR
+  if (turn && po) {
+    const known = new Set(po.areas.map((a) => a.path));
+    for (const a of world.areas) if (a.path && !known.has(a.path)) out.push({ id: 'na:' + a.id, x: a.rect.x + a.rect.w / 2, y: TILE_H + 1.2, z: a.rect.z - 1.5,
+      kind: 'plan pl-added new-area', icon: 'area', text: 'nowe osiedle', priority: 2,
+      title: `${a.name}: osiedle, które powstaje w tej propozycji`, onPick: () => app.select({ t: 'a', id: a.id }) });
+  }
   // Ruch, a bridge selected: at its bridgeheads the way requests and responses go, in their band colours
   if (app.shown === 'ruch' && app.sel?.t === 'br') {
     const br = idx.bridges.get(app.sel.id), traffic = app.stage.traffic;

@@ -14,6 +14,7 @@ import { flowTitle } from './flow';
 import { shareCount, sharedUsedBy } from '../../logic/shared';
 import { estateInsight } from './insight';
 import { actions, allList, button, group, more, reasons, topList, verdict } from './brief';
+import { boundaryFacts, boundarySentence } from '../../logic/boundary';
 
 export function areaCard(app: App, id: string): boolean {
   const idx = app.idx!, tree = idx.tree, a = tree.area(id);
@@ -48,8 +49,14 @@ export function areaCard(app: App, id: string): boolean {
     link(flowTitle(app, f), () => app.select({ t: 'fl', id: f.id })),
     h('span', { class: 'muted' }, ` · ${f.imports + f.calls}${f.flags.length ? ' · ' + f.flags.length + ' ' + plural(f.flags.length, 'flaga', 'flagi', 'flag') : ''}`));
   const byFlags = (f: (typeof fl)[number]) => f.flags.length * 1000 + f.imports + f.calls;
+  // its boundary in one line (a wall, or how open it is); a click lights its entrances
+  const bs = boundarySentence(a.boundary);
+  const lit = app.boundaryFocus === a.id;
+  const bLine = bs ? h('p', { class: 'boundary-line' + (a.boundary!.sealed ? ' sealed' : '') + (lit ? ' on' : '') },
+    link(bs, () => app.toggleBoundary(a.id), lit ? 'Zgaś wejścia' : 'Pokaż wejścia z zewnątrz na mapie')) : null;
+  const head = ins ? [ins.head, bLine, ins.why] : [own![0], bLine, ...own!.slice(1)];
   const content: (Node | null)[] = [
-    ...(ins ? [ins.head, ins.why] : own!),
+    ...head,
     actions(ins?.action, move),
     more(
       h('p', { class: 'crumbs' }, ...chain.slice(0, -1).flatMap((c) => [aLink(app, c.id, c.name), ' › ']), h('b', null, a.name), h('span', { class: 'muted mono' }, '  ' + (a.path || ''))),
@@ -58,6 +65,9 @@ export function areaCard(app: App, id: string): boolean {
         { title: 'Zapomnij ręczne położenie: osiedle wraca tam, gdzie postawił je planista' })) : null,
       ...(ins?.more ?? []),
       fl.length ? group(`Zależności (${fl.length})`, topList('Zależności', fl, flowRow, { score: byFlags, which: 'najgorsze' }), allList('Zależności', fl, flowRow)) : null,
+      a.boundary ? group('Granica', facts(boundaryFacts(a.boundary)),
+        a.boundary.entrances.length ? topList('Wejścia z zewnątrz', a.boundary.entrances, (id) => bLink(app, id)) : null,
+        allList('Wejścia z zewnątrz', a.boundary.entrances, (id) => bLink(app, id))) : null,
       group('Zawartość', facts([['Budynki', num(all.length)], ['Linie (NLOC)', num(nloc)], ['Pod-osiedla', kids.length ? String(kids.length) : null],
         ['Współdzielone tutaj', all.filter((b) => b.shared).length ? String(all.filter((b) => b.shared).length) : null]])),
       kids.length ? group(`Pod-osiedla (${kids.length})`, h('ul', { class: 'links' }, ...kids.map((k) => h('li', null, aLink(app, k.id, k.name), h('span', { class: 'muted' }, ` · ${k.buildings} ${plural(k.buildings, 'budynek', 'budynki', 'budynków')}`))))) : null,

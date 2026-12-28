@@ -22,6 +22,9 @@ import { GhostLayer } from './ghost';
 import { ResourceLayer } from './resources';
 import { MarkerLayer } from './markers';
 import { TerrainLayer } from './terrain';
+import { AnnexLayer } from './annexes';
+import { WallLayer } from './walls';
+import { AfterLayer } from './after';
 import { CameraRig } from '../camera/rig';
 
 export type Pick =
@@ -64,6 +67,12 @@ export class Stage {
   ghost = new GhostLayer();
   markers!: MarkerLayer;
   areas!: AreaLayer;
+  /** annexes of homesteads (gardens, watchtowers...) */
+  annexes!: AnnexLayer;
+  /** walls and gatehouses of sealed estates */
+  walls!: WallLayer;
+  /** "Po" of a refactor proposal: new estates and the lots moved buildings leave */
+  after!: AfterLayer;
   streets!: StreetLayer;
   shared!: SharedLayer;
   private routeList: Route[] = [];
@@ -143,6 +152,10 @@ export class Stage {
     this.buildings = new BuildingLayer(world.buildings, theme);
     this.decorAt = 0;
     this.buildings.group.position.y = TILE_H;
+    this.annexes = new AnnexLayer(world.buildings, theme);
+    this.annexes.group.position.y = TILE_H;
+    this.walls = new WallLayer(world.areas, world.network, theme);
+    this.after = new AfterLayer();
     this.buildingList = world.buildings;
     this.network = new NetworkLayer(world, this.netIdx, theme);
     this.streets = new StreetLayer(theme, this.netIdx, (sg, scale) => this.roadWidth(sg, scale));
@@ -157,7 +170,7 @@ export class Stage {
     this.markers = new MarkerLayer(world.buildings);
     this.changes = new ChangeLayer(world.buildings);
     this.resources = new ResourceLayer(world.resources, world.terrain.islands);
-    this.worldGroup.add(this.terrain.group, this.bridges.group, this.gates.group, this.areas.group, this.shared.group, this.buildings.group, this.network.group, this.flows.group,
+    this.worldGroup.add(this.terrain.group, this.bridges.group, this.gates.group, this.areas.group, this.walls.group, this.after.group, this.shared.group, this.buildings.group, this.annexes.group, this.network.group, this.flows.group,
       this.traffic.group, this.planChanges.group, this.streets.group, this.carts.group, this.scaffold.group, this.markers.group, this.changes.group, this.resources.group);
     this.updateDetail();
     this.rig.setBounds(world.bounds);
@@ -166,7 +179,7 @@ export class Stage {
 
   private unload(): void {
     if (!this.buildings) return;
-    for (const l of [this.buildings, this.terrain, this.bridges, this.gates, this.areas, this.shared, this.streets, this.network, this.flows, this.traffic, this.planChanges, this.carts, this.scaffold, this.markers, this.changes, this.resources]) l.dispose();
+    for (const l of [this.buildings, this.annexes, this.walls, this.after, this.terrain, this.bridges, this.gates, this.areas, this.shared, this.streets, this.network, this.flows, this.traffic, this.planChanges, this.carts, this.scaffold, this.markers, this.changes, this.resources]) l.dispose();
     this.worldGroup.traverse((o) => {
       const m = o as THREE.Mesh;
       if (m.isMesh) { m.geometry?.dispose(); }
@@ -220,10 +233,10 @@ export class Stage {
     if (!this.network) return false;
     const ppm = pixelsPerMetre(this.host.clientHeight || 800, this.rig.cur.r, this.camera.fov);
     const a = this.network.setDetail(ppm), b = this.flows.setDetail(ppm), d = this.buildings.setDetail(ppm), e = this.traffic.setDetail(ppm), f = this.planChanges.setDetail(ppm);
-    const g = this.streets.setDetail(ppm), h = this.carts.setDetail(ppm);
+    const g = this.streets.setDetail(ppm), h = this.carts.setDetail(ppm), i = this.annexes.setDetail(ppm), j = this.walls.setDetail(ppm);
     if (e) this.onLanes.forEach((fn) => fn());
     const c = this.gates.updateBanners(this.camera, this.host.clientHeight || 800, this.bannerFocus);
-    return a || b || c || d || e || f || g || h;
+    return a || b || c || d || e || f || g || h || i || j;
   }
 
   private bannerFocus: ReadonlySet<string> = new Set();
@@ -247,7 +260,7 @@ export class Stage {
   pick(x: number, y: number): Pick | null {
     this.rayAt(x, y);
     const street = this.streets.pickMesh;
-    const targets: THREE.Object3D[] = [...this.gates.pickables, this.bridges.pick, ...this.resources.meshes, ...this.carts.meshes, ...this.buildings.meshes, this.network.pick, this.flows.pick,
+    const targets: THREE.Object3D[] = [...this.gates.pickables, this.bridges.pick, ...this.resources.meshes, ...this.carts.meshes, ...this.buildings.meshes, ...this.annexes.meshes, this.network.pick, this.flows.pick,
       this.traffic.pick, this.areas.plots, ...(street ? [street] : [])];
     const hits = this.ray.intersectObjects(targets, false);
     let best: Pick | null = null;
@@ -268,7 +281,7 @@ export class Stage {
         if (route) { best = { type: 'route', route, point: hit.point, via: 'cart' }; bestRank = 1; continue; }
         if (item) { best = { type: 'street', item, point: hit.point }; bestRank = 1; continue; }
       }
-      const bi = this.buildings.ownerOf(hit);
+      const bi = Math.max(this.buildings.ownerOf(hit), this.annexes.ownerOf(hit));
       if (bi >= 0 && bestRank > 2) { best = { type: 'building', building: this.buildingList[bi], point: hit.point }; bestRank = 2; continue; }
       const it = this.streets.itemOf(hit);
       if (it && bestRank > 3) { best = { type: 'street', item: it, point: hit.point }; bestRank = 3; continue; }
@@ -292,10 +305,10 @@ export class Stage {
     if (!this.buildings) return null;
     this.rayAt(x, y);
     const street = this.streets.pickMesh;
-    const hits = this.ray.intersectObjects([...this.buildings.meshes, this.flows.pick, this.traffic.pick, this.network.pick, ...(street ? [street] : [])], false);
+    const hits = this.ray.intersectObjects([...this.buildings.meshes, ...this.annexes.meshes, this.flows.pick, this.traffic.pick, this.network.pick, ...(street ? [street] : [])], false);
     let best: Hover = null, rank = 9;
     for (const hit of hits.slice(0, 12)) {
-      const bi = this.buildings.ownerOf(hit);
+      const bi = Math.max(this.buildings.ownerOf(hit), this.annexes.ownerOf(hit));
       if (bi >= 0) { if (rank > 0) { best = { type: 'building', bi }; rank = 0; } continue; }
       const it = this.streets.itemOf(hit);
       if (it && rank > 1) { best = { type: 'street', id: it.id }; rank = 1; continue; }

@@ -10,6 +10,7 @@ import { allList, group, more, topList } from './brief';
 import { changeSize, sevScore } from '../../logic/brief';
 import { agentBlock } from './agent';
 import { planBlock } from './planBlock';
+import { boundsBlock } from './bounds';
 import { splitEvents } from '../../logic/turnRules';
 
 const LAYER: Record<string, string> = { data: 'dane', logic: 'logika', api: 'API', ui: 'interfejs', tests: 'testy', other: 'inne' };
@@ -17,13 +18,26 @@ const DEC: Record<string, string> = { fix: 'ekipa', defer: 'remont', accept: 'pr
 
 /** A change as one short line: colour badge, file name (full path on hover) and the size. */
 function changeLine(app: App, c: Change): HTMLElement {
-  const b = c.buildingId ? app.idx!.building(c.buildingId) : undefined;
+  const b = buildingOf(app, c);
   const name = c.path.slice(c.path.lastIndexOf('/') + 1);
   return h('span', null, changeDot(c.status), ' ', b ? link(name, () => app.select({ t: 'b', id: b.id }), c.path, 'path') : h('span', { class: 'mono', title: c.path }, name),
     h('span', { class: 'muted small' }, ` +${c.additions ?? 0} −${c.deletions ?? 0}`));
 }
 
-const placedIn = (app: App) => (c: Change) => !!(c.buildingId && app.idx!.building(c.buildingId)) || !!c.site;
+/** The building of a change; in "Po" of a refactor proposal the after-world's building with its path. */
+function buildingOf(app: App, c: Change) {
+  if (app.turnCtl.view === 'po') return app.world!.buildings.find((b) => b.path === c.path || b.annexes.some((a) => a.path === c.path));
+  return c.buildingId ? app.idx!.building(c.buildingId) : undefined;
+}
+
+const placedIn = (app: App) => (c: Change) => !!buildingOf(app, c) || (app.turnCtl.view !== 'po' && !!c.site);
+
+/** The plan block of a turn card: not in "Po" (the map draws the after-world's own dependencies), nor an empty one of a proposal. */
+function planOf(app: App, t: Parameters<typeof planBlock>[1]) {
+  const p = t.plan;
+  if (app.turnCtl.view === 'po' || (t.after && p && !p.dependencies.length && !p.endpoints.length && !p.resources.length)) return { head: null, more: null };
+  return planBlock(app, t);
+}
 
 /** The whole PR at once: how the agent worked, the plan warnings, the three biggest changes and the steps; every
  *  change per step in "Więcej". The change colours are in the turn bar. */
@@ -32,14 +46,18 @@ function wholeCard(app: App): void {
   const placed = placedIn(app);
   const all = t.steps.flatMap((s) => s.changes);
   const off = all.filter((c) => !placed(c));
-  const plan = planBlock(app, t);
-  app.panel.show(`Budowa · cały PR · ${t.steps.length} ${plural(t.steps.length, 'krok', 'kroki', 'kroków')}`, t.pr.title,
+  const plan = planOf(app, t);
+  const bounds = boundsBlock(app, t);
+  const po = app.turnCtl.view === 'po';
+  app.panel.show(po ? 'Propozycja · po zmianie' : `${t.after ? 'Propozycja' : 'Budowa'} · cały PR · ${t.steps.length} ${plural(t.steps.length, 'krok', 'kroki', 'kroków')}`, t.pr.title,
+    bounds.head,
     t.review ? h('p', { class: 'muted small clamp3', title: 'Kliknij, aby rozwinąć', onclick: (e: Event) => (e.currentTarget as HTMLElement).classList.toggle('open') }, 'Review: ' + t.review.summary) : null,
     agentBlock(app, t),
     plan.head,
     topList('Zmiany', all, (c) => changeLine(app, c), { score: changeSize, which: 'największe' }),
-    h('ol', { class: 'step-list' }, ...t.steps.map((s, k) => h('li', null, link(s.title, () => app.turnCtl.setStep(k), 'Pokaż ten krok')))),
+    po ? null : h('ol', { class: 'step-list' }, ...t.steps.map((s, k) => h('li', null, link(s.title, () => app.turnCtl.setStep(k), 'Pokaż ten krok')))),
     more(
+      bounds.more,
       plan.more,
       ...t.steps.map((s, k) => {
         const onMap = s.changes.filter(placed);
@@ -47,7 +65,8 @@ function wholeCard(app: App): void {
           : h('p', { class: 'muted small' }, s.changes.length ? 'tylko ładunki albo pliki bez miejsca na mapie' : 'brak zmian'));
       }),
       off.length ? group(`Zmiany bez miejsca na mapie (${off.length})`, h('ul', { class: 'changes' }, ...off.map((c) => changeRow(app, c)))) : null,
-      h('p', { class: 'muted small' }, 'Pliki bez budynku stoją jako półprzezroczyste duchy; reszta miasta jest przygaszona.')));
+      h('p', { class: 'muted small' }, po ? 'Przeniesione budynki stoją na nowych miejscach (żółte), puste działki po nich mają żółty obrys.'
+        : 'Pliki bez budynku stoją jako półprzezroczyste duchy; reszta miasta jest przygaszona.')));
 }
 
 export function stepCard(app: App): void {
@@ -59,7 +78,7 @@ export function stepCard(app: App): void {
   const cargo = st.changes.filter((c) => !placed(c) && c.shapeIds?.length);
   const offMap = st.changes.filter((c) => !placed(c) && !c.shapeIds?.length);
   const shapes = [...new Set(st.changes.flatMap((c) => c.shapeIds ?? []))];
-  const plan = planBlock(app, t);
+  const plan = planOf(app, t);
   const shapeName = (sid: string) => { const s = app.idx!.shapes.get(sid); return h('span', null, s ? shapeChip(s.kind) : null, ' ', link(s?.name ?? sid, () => app.select({ t: 'sh', id: sid }), 'Karta ładunku')); };
   app.panel.show(`Budowa · krok ${i + 1} z ${t.steps.length} · warstwa: ${LAYER[st.layer] ?? st.layer}`, st.title,
     i === 0 && t.review ? h('p', { class: 'muted small clamp3', title: 'Kliknij, aby rozwinąć', onclick: (e: Event) => (e.currentTarget as HTMLElement).classList.toggle('open') }, 'Review: ' + t.review.summary) : null,
@@ -105,7 +124,8 @@ export function overviewCard(app: App): void {
     : t.phase === 'result'
       ? h('p', null, `Ekipy poprawiły ${s.fixed} ${plural(s.fixed, 'zgłoszenie', 'zgłoszenia', 'zgłoszeń')}: ich dymki zniknęły. Odłożone (${s.deferred}) i przyjęte (${s.accepted}) zostają.`)
       : h('p', null, `Budowa odebrana: kolory zmian zdjęte. Na budynkach zostały znaczniki: ${s.deferred} ${plural(s.deferred, 'remont', 'remonty', 'remontów')} i ${s.accepted} ${plural(s.accepted, 'przyjęte ryzyko', 'przyjęte ryzyka', 'przyjętych ryzyk')}.`);
-  const content: (Node | null)[] = [head];
+  const bounds = boundsBlock(app, t);
+  const content: (Node | null)[] = [bounds.head, head];
   const rows = (list: TurnEvent[]) => h('ul', { class: 'ev-list' }, ...list.map((e) => eventRow(app, e)));
   const rest: (Node | null)[] = [];
   if (t.phase !== 'inspect') {
@@ -128,7 +148,7 @@ export function overviewCard(app: App): void {
       rows(dataOnly.filter(visible))));
   }
   if (offMap.length) rest.push(group(`Poza mapą (${offMap.length})`, h('p', { class: 'muted small' }, 'Zgłoszenia bez budynku (np. dokumentacja, pliki spoza miast).'), rows(offMap)));
-  content.push(agentBlock(app, t), more(...rest));
+  content.push(agentBlock(app, t), more(bounds.more, ...rest));
   if (!findings.length) content.push(h('p', { class: 'muted' }, 'Ten pull request nie ma zgłoszeń. Możesz od razu zakończyć turę.'));
   const title = t.phase === 'inspect' ? 'Inspekcja budowy' : t.phase === 'result' ? 'Po rundzie poprawek' : 'Budowa odebrana';
   app.panel.show('Tura', title, ...content);

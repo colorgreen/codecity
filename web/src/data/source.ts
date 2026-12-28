@@ -39,12 +39,24 @@ export interface DataSource {
   moveArea?(key: string, areaId: string, x: number, z: number): Promise<MoveResult>;
   /** give the area back to the planner (forget its manual position); the world must be fetched again afterwards */
   resetMove?(key: string, areaId: string): Promise<MoveResult>;
+  /** the town after a pull request whose turn has `after` (a refactor proposal); 404 `no_after_world` otherwise */
+  afterWorld?(key: string, prId: string): Promise<World>;
+  /** where a story of the project's component previews is shown (a URL of the Storybook build, or a page of its own) */
+  preview?(key: string, storyId: string): PreviewFrame;
 }
+
+/** What the "Podgląd" iframe shows: the Storybook build's page for a story, or (fixture mode) a page of its own. */
+export type PreviewFrame = { src: string; srcdoc?: undefined } | { srcdoc: string; src?: undefined };
+
+/** The Storybook page of one story (docs/contract.md, "Previews"): `/preview/{key}/iframe.html?id=<storyId>&viewMode=story`. */
+export const previewSrc = (key: string, storyId: string, base = '') => `${base}preview/${enc(key)}/iframe.html?id=${enc(storyId)}&viewMode=story`;
 
 /** Statuses that mean "this server has no such endpoint" rather than a failure worth reporting. */
 export function isMissingEndpoint(e: unknown): boolean {
   return e instanceof ApiError && (e.status === 404 || e.status === 405 || e.status === 501);
 }
+
+const enc = encodeURIComponent;
 
 async function call<T>(method: string, url: string, body?: unknown): Promise<T> {
   let res: Response;
@@ -66,7 +78,6 @@ async function call<T>(method: string, url: string, body?: unknown): Promise<T> 
   return data as T;
 }
 
-const enc = encodeURIComponent;
 
 export class HttpSource implements DataSource {
   mode = 'real' as const;
@@ -124,6 +135,8 @@ export class HttpSource implements DataSource {
   async chronicle(key: string, weeks: number): Promise<Chronicle | null> {
     try { return normalizeChronicle(await call<unknown>('GET', `${this.p(key)}/chronicle?weeks=${weeks}`)); } catch (e) { if (isMissingEndpoint(e)) return null; throw e; }
   }
+  async afterWorld(key: string, prId: string) { return normalizeWorld(await call<World>('GET', `${this.p(key)}/prs/${enc(prId)}/world`)); }
+  preview(key: string, storyId: string): PreviewFrame { return { src: previewSrc(key, storyId, this.base.replace(/api\/?$/, '')) }; }
   async refactorDraft(key: string, areaId: string): Promise<IssueDraft> {
     const d = normalizeDraft(await call<unknown>('GET', `${this.p(key)}/areas/${enc(areaId)}/refactor-draft`), areaId);
     if (!d) throw new ApiError('bad_draft', 'Serwer zwrócił pusty szkic.');

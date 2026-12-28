@@ -24,7 +24,35 @@ export interface Area {
   central: boolean;
   /** placed by hand (move); false from an older server */
   moved: boolean;
+  /** how the estate meets the rest (docs/contract.md, "Boundaries"); null from an older server: drawn as an open estate */
+  boundary?: Boundary | null;
 }
+
+/** How an estate meets the rest of the town, counted over its whole subtree. */
+export interface Boundary {
+  buildings: number; gates: number; endpoints: number;
+  /** its buildings imported from outside the estate */
+  entrances: string[];
+  /** imports from outside into it (wiring of `entry` buildings not counted) */
+  inbound: { imports: number; areas: number };
+  /** imports from it to the outside */
+  outbound: { imports: number; areas: number };
+  /** imports inside it */
+  internal: number;
+  /** a bounded context: at most one entrance and one gate, at least two buildings */
+  sealed: boolean;
+}
+
+/** Satellite files of a homestead (docs/contract.md, "Homesteads"). */
+export type AnnexKind = 'stories' | 'tests' | 'styles' | 'fixtures' | 'docs' | 'index';
+export interface Annex {
+  kind: AnnexKind; path: string; nloc: number;
+  /** stories: number of stories, tests: number of test cases, when known */
+  count: number | null;
+  /** its plot inside the homestead's footprint */
+  x: number; z: number; w: number; d: number;
+}
+export interface StoryRef { id: string; name: string }
 
 /** Role of a source file (docs/contract.md, table of BuildingKind). */
 export type BuildingKind =
@@ -39,7 +67,14 @@ export interface Building {
   path: string; name: string; kind: BuildingKind;
   /** size class from nloc; the footprint w, d follows it (derived from w when an older server omits it) */
   size: SizeClass;
+  /** footprint of the whole homestead (house and annexes), minimum corner */
   x: number; z: number; w: number; d: number;
+  /** where the main building's model stands (the footprint when it has no annexes); filled by normalize */
+  house: Rect;
+  /** satellite files (stories, tests, styles...); [] when none */
+  annexes: Annex[];
+  /** stories of this component in the project's Storybook; null when none */
+  preview: { stories: StoryRef[] } | null;
   /** sent by older servers; ignored by the client (height carries no metric) */
   h?: number;
   nloc: number; functions: number; maxCc: number; churn: number;
@@ -188,7 +223,7 @@ export interface PlanResource {
 }
 /** What a PR changes in the plan of the town (dependencies, contracts, resources). */
 export interface PlanChanges {
-  basis: 'diff' | 'scenario' | 'unavailable';
+  basis: 'diff' | 'scenario' | 'refactor' | 'unavailable';
   /** Polish, shown when unavailable or partial */
   note: string | null;
   dependencies: PlanDependency[]; endpoints: PlanEndpoint[]; resources: PlanResource[];
@@ -223,8 +258,16 @@ export interface Resource {
   links: ResourceLink[];
 }
 
+/** The project's Storybook build (docs/contract.md, "Previews"). */
+export interface PreviewBuild { sha: string | null; builtAt: string | null; stale: boolean }
 export interface World {
-  project: { key: string; name: string; ref: string; sha: string; scannedAt: string };
+  project: {
+    key: string; name: string; ref: string; sha: string; scannedAt: string;
+    /** null when the project has no Storybook build */
+    preview: PreviewBuild | null;
+    /** true for the town after a pull request (`.../prs/{prId}/world`) */
+    hypothetical: boolean;
+  };
   bounds: { minX: number; minZ: number; maxX: number; maxZ: number };
   cities: City[]; areas: Area[]; buildings: Building[]; gates: Gate[];
   shapes: Shape[]; roads: Road[]; routes: Route[]; smells: Smell[];
@@ -283,6 +326,8 @@ export interface Change {
   site: ChangeSite | null;
   /** shapes defined in the changed file (cargo changes) */
   shapeIds: string[];
+  /** the change is in this annex of the building (a satellite file); null for the main file */
+  annex?: AnnexKind | null;
 }
 export interface Step { index: number; title: string; layer: StepLayer; changes: Change[] }
 export type EventKind = 'bug' | 'smell' | 'architecture' | 'tests' | 'security' | 'docs' | 'other';
@@ -316,6 +361,16 @@ export interface Turn {
   summary: TurnSummary;
   /** null for scenarios and without framework data */
   agent: AgentSummary | null;
+  /** the town after the PR can be fetched (`.../prs/{prId}/world`); false from an older server */
+  after: boolean;
+  /** estates whose boundary the PR changes, new estates first (at most 8) */
+  contexts: Context[];
+}
+/** An estate whose boundary a PR changes. Ids are of the current world and of the world after the PR. */
+export interface Context {
+  path: string; name: string; status: 'added' | 'removed' | 'changed';
+  areaIdBefore: string | null; areaIdAfter: string | null;
+  before: Boundary | null; after: Boundary | null;
 }
 
 // Owner's view (docs/contract.md, "Owner's view: attention, decisions, agents"). Not part of the world: it changes

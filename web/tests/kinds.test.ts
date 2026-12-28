@@ -54,11 +54,12 @@ describe('building kinds', () => {
 });
 
 describe('fixture worlds', () => {
-  it('the invented shop contains every kind, with sizes matching the footprint', () => {
+  it('the invented shop contains every kind, with sizes matching the footprint (the house of a homestead)', () => {
     const w = buildFixtureWorld();
     expect(new Set(w.buildings.map((b) => b.kind))).toEqual(new Set(KINDS));
     for (const b of w.buildings) {
-      expect(b.size).toBe(sizeFromWidth(b.w));
+      // a homestead's footprint is its whole lot; the size class is the house's
+      expect(b.size).toBe(sizeFromWidth(b.annexes.length ? b.house.w : b.w));
       expect(b.h).toBeUndefined();
     }
   });

@@ -1,7 +1,9 @@
 // Fixture data source: same contract, same turn rules, decisions kept in localStorage.
 import type { Action, Building, BuildingDetail, Chronicle, FlowRule, Plan, PrSort, ExportInfo, FunctionInfo, Insights, IssueDraft, MoveResult, Phase, PropInfo, ProjectSummary, PrSummary, SourceExcerpt, Street, StreetQuery, Turn, World } from '../types';
 import { PROPS } from './fixtureCatalog';
-import { ApiError, type DataSource } from './source';
+import { ApiError, type DataSource, type PreviewFrame } from './source';
+import { REFACTOR_PR, refactorContexts, refactorSteps, refactorWorld } from './fixtureRefactor';
+import { fixturePreviewPage } from './fixtureHomesteads';
 import { buildFixtureWorld } from './fixtureWorld';
 import { Graph } from './fixtureNetwork';
 import { fixtureStreets } from './fixtureStreets';
@@ -50,7 +52,7 @@ export class FixtureSource implements DataSource {
     if (!check.ok) throw new ApiError(check.code, check.reason, 409);
     const before = this.moves, previous = { x: a.rect.x, z: a.rect.z };
     this.kv.setItem('codecity:fixture:moves', JSON.stringify({ ...before, [areaId]: { x, z } }));
-    this.w = null; this.graph = null; this.ins = null;
+    this.w = null; this.after = null; this.graph = null; this.ins = null;
     try {
       const moved = this.worldData.areas.find((v) => v.id === areaId)!;
       return { area: structuredClone(moved), previous };
@@ -70,7 +72,7 @@ export class FixtureSource implements DataSource {
     const previous = { x: a.rect.x, z: a.rect.z };
     const { [areaId]: _gone, ...rest } = this.moves;
     this.kv.setItem('codecity:fixture:moves', JSON.stringify(rest));
-    this.w = null; this.graph = null; this.ins = null;
+    this.w = null; this.after = null; this.graph = null; this.ins = null;
     return { area: structuredClone(this.worldData.areas.find((v) => v.id === areaId)!), previous };
   }
   private check(key: string) { if (key !== (this.custom?.key ?? 'kramik')) throw new ApiError('not_found', 'Nie ma takiego projektu.', 404); }
@@ -138,8 +140,19 @@ export class FixtureSource implements DataSource {
     return sort === 'trouble' ? list.sort((a, b) => rank[a.outcome ?? 'clean'] - rank[b.outcome ?? 'clean']) : list;
   }
 
+  private after: World | null = null;
+  private get afterData(): World { return (this.after ??= refactorWorld(this.worldData, this.moves)); }
+  /** The town after the refactor proposal (the only fixture PR with `after`). */
+  async afterWorld(key: string, prId: string): Promise<World> {
+    this.check(key);
+    if (this.custom || prId !== REFACTOR_PR) throw new ApiError('no_after_world', 'Ten pull request nie ma widoku „Po”.', 404);
+    return structuredClone(this.afterData);
+  }
+  /** A page of its own per story (the fixture has no Storybook build); one story fails on purpose. */
+  preview(_key: string, storyId: string): PreviewFrame { return { srcdoc: fixturePreviewPage(storyId) }; }
+
   private load(prId: string): Turn {
-    const base = fixtureTurn(prId, this.custom ? null : this.worldData);
+    const base = this.custom ? fixtureTurn(prId, null) : prId === REFACTOR_PR ? this.refactorTurn() : fixtureTurn(prId, this.worldData);
     if (!base) throw new ApiError('not_found', 'Nie ma takiego pull requesta.', 404);
     const raw = this.kv.getItem('codecity:fixture:' + prId);
     if (raw) {
@@ -160,6 +173,13 @@ export class FixtureSource implements DataSource {
       if (e instanceof RuleError) throw new ApiError(e.code, e.message, 409);
       throw e;
     }
+  }
+
+  private refactorTurn(): Turn | null {
+    const t = fixtureTurn(REFACTOR_PR, this.worldData);
+    if (!t) return null;
+    const after = this.afterData;
+    return { ...t, steps: refactorSteps(after), after: true, contexts: refactorContexts(this.worldData, after) };
   }
 
   async turn(key: string, prId: string): Promise<Turn> { this.check(key); return structuredClone(this.load(prId)); }

@@ -1,5 +1,6 @@
 // The game: one pull request is one turn (build, inspect, result, accepted).
-import type { Action, Phase, Turn } from '../types';
+import type { Action, Phase, Turn, World } from '../types';
+import type { TurnView } from '../logic/after';
 import type { App } from './app';
 import { toast } from '../ui/dom';
 import { canFinish, crewsLeft, needsDecision } from '../logic/turnRules';
@@ -37,6 +38,14 @@ export class TurnController {
   /** the plan changes as the server sent them (before the owner's rules are applied) */
   private rawPlan: Turn['plan'] = null;
   private auto: number | null = null;
+  /** a refactor proposal: "Przed" (today's town with the changes) or "Po" (the town after the PR, `GET .../world`) */
+  view: TurnView = 'przed';
+  /** the town after the PR, fetched once per PR */
+  afterWorld: World | null = null;
+  private afterFor: string | null = null;
+  /** today's town while "Po" is shown (the scene shows the after-world) */
+  beforeWorld: World | null = null;
+  private viewBusy = false;
 
   constructor(private app: App) {}
 
@@ -44,6 +53,9 @@ export class TurnController {
 
   clear(): void {
     this.stopAuto();
+    this.leaveAfter();
+    this.afterWorld = null;
+    this.afterFor = null;
     this.turn = null;
     this.step = 0;
     this.whole = false;
@@ -101,9 +113,53 @@ export class TurnController {
     });
   }
 
-  async open(prId: string, quiet = false): Promise<void> {
+  /** The other world the turn compares with: in "Po" today's town, in "Przed" the town after the PR (when fetched). */
+  get otherWorld(): World | null { return this.view === 'po' ? this.beforeWorld : this.afterWorld; }
+
+  /** "Przed | Po" of a refactor proposal. "Po" fetches the town after the PR once and swaps the scene, the camera stays. */
+  async setView(v: TurnView): Promise<void> {
+    const t = this.turn;
+    if (!t?.after || v === this.view || this.viewBusy) return;
+    if (v === 'przed') { this.leaveAfter(); this.app.sync(); return; }
+    if (!this.app.source.afterWorld) { toast('Ten serwer nie pokazuje miasta po zmianie.', 'error'); return; }
+    this.viewBusy = true;
+    this.app.turnbar.render();
+    try {
+      if (!this.afterWorld || this.afterFor !== t.pr.id) {
+        const w = await this.app.source.afterWorld(this.app.key, t.pr.id);
+        if (this.turn?.pr.id !== t.pr.id) return;
+        this.afterWorld = w;
+        this.afterFor = t.pr.id;
+      }
+      this.stopAuto();
+      this.whole = true;
+      this.planFocus = null;
+      this.beforeWorld = this.app.world;
+      this.view = 'po';
+      this.app.swapWorld(this.afterWorld);
+    } catch (e) {
+      toast('Nie udało się wczytać miasta po zmianie: ' + friendlyError(e, t), 'error');
+    } finally {
+      this.viewBusy = false;
+      this.app.turnbar.render();
+    }
+  }
+  toggleView(): Promise<void> { return this.setView(this.view === 'po' ? 'przed' : 'po'); }
+  get viewLoading(): boolean { return this.viewBusy; }
+
+  /** Back to today's town (no sync: the caller redraws). */
+  private leaveAfter(): void {
+    if (this.view !== 'po') return;
+    this.view = 'przed';
+    const w = this.beforeWorld;
+    this.beforeWorld = null;
+    if (w) this.app.swapWorld(w, false);
+  }
+
+  async open(prId: string, quiet = false, view: TurnView = 'przed'): Promise<void> {
     const t = await this.app.source.turn(this.app.key, prId);
     this.stopAuto();
+    if (this.turn?.pr.id !== prId) { this.leaveAfter(); this.afterWorld = null; this.afterFor = null; }
     this.take(t);
     this.step = 0;
     // a turn opens on the footprint of the whole PR; the steps then focus one by one
@@ -112,7 +168,8 @@ export class TurnController {
     this.app.sel = null;
     this.app.sync();
     this.flyToSite();
-    if (!quiet) toast(`Tura: ${t.pr.number ? '#' + t.pr.number + ' ' : ''}${t.pr.title}`);
+    if (!quiet) toast(`${t.after ? 'Propozycja' : 'Tura'}: ${t.pr.number ? '#' + t.pr.number + ' ' : ''}${t.pr.title}`);
+    if (view === 'po' && t.after) await this.setView('po');
   }
 
   close(): void {
@@ -123,7 +180,7 @@ export class TurnController {
   }
 
   setStep(i: number): void {
-    if (!this.turn) return;
+    if (!this.turn || this.view === 'po') return;
     this.step = Math.max(0, Math.min(this.turn.steps.length - 1, i));
     this.whole = false;
     this.planFocus = null;
@@ -159,7 +216,7 @@ export class TurnController {
 
   toggleAuto(): void {
     if (this.auto !== null) { this.stopAuto(); this.app.turnbar.render(); return; }
-    if (!this.turn) return;
+    if (!this.turn || this.view === 'po') return;
     if (this.whole || this.step >= this.turn.steps.length - 1) this.setStep(0);
     this.auto = window.setInterval(() => {
       if (!this.turn || this.turn.phase !== 'build' || this.step >= this.turn.steps.length - 1) { this.stopAuto(); this.app.turnbar.render(); return; }

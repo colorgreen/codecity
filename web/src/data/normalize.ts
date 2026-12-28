@@ -4,6 +4,8 @@
 import type { AgentSummary, Outcome, PrSummary, Area, Bridge, Building, BuildingDetail, BuildingKind, Change, ChangeSite, City, Flow, FlowFlag, Gate, Island, MoveResult, NetNode, Network, Rect, River, Road, Segment, SegmentLevel, Shape, ShapeField, Smell, Street, Terrain, Turn, TurnEvent, World, Resource, ResourceKind, Traffic, TrafficKind, TrafficMeasured, PlanChanges, PlanDependency, PlanEndpoint, PlanResource, PlanStatus, PlanFlag } from '../types';
 import { KINDS, normalizeBuilding } from '../logic/kinds';
 import { roundedRect } from '../logic/coast';
+import { isAnnexKind, normalizeHomestead } from '../logic/homestead';
+import { normalizeBoundary, normalizeContexts } from '../logic/boundary';
 
 type Loose = Record<string, unknown>;
 const arr = <T>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
@@ -171,19 +173,19 @@ function areasOf(w: Loose, buildings: Building[]): Area[] {
       id: str(a.id), cityId: str(a.cityId), parentId: typeof a.parentId === 'string' ? a.parentId : null,
       name: str(a.name, str(a.path, str(a.id))), path: str(a.path), depth: typeof a.depth === 'number' ? a.depth : 0,
       rect: (a.rect as Rect) ?? { x: 0, z: 0, w: 1, d: 1 }, buildings: typeof a.buildings === 'number' ? a.buildings : 0, central: !!a.central,
-      moved: !!a.moved,
+      moved: !!a.moved, boundary: normalizeBoundary(a.boundary),
     }));
   }
   const districts = arr<Loose>(w.districts);
   if (districts.length) {
     return districts.map((d) => ({
       id: str(d.id), cityId: str(d.cityId), parentId: null, name: str(d.name, str(d.id)), path: str(d.name), depth: 0,
-      rect: d.rect as Rect, buildings: buildings.filter((b) => (b as unknown as Loose).districtId === d.id).length, central: false, moved: false,
+      rect: d.rect as Rect, buildings: buildings.filter((b) => (b as unknown as Loose).districtId === d.id).length, central: false, moved: false, boundary: null,
     }));
   }
   return cities.map((c) => ({
     id: 'city-area:' + c.id, cityId: c.id, parentId: null, name: c.name, path: '', depth: 0,
-    rect: { ...c.rect }, buildings: buildings.filter((b) => b.cityId === c.id).length, central: false, moved: false,
+    rect: { ...c.rect }, buildings: buildings.filter((b) => b.cityId === c.id).length, central: false, moved: false, boundary: null,
   }));
 }
 
@@ -237,7 +239,7 @@ export function normalizePlan(v: unknown): PlanChanges | null {
   if (!v || typeof v !== 'object') return null;
   const p = v as Loose;
   const status = (x: unknown): PlanStatus => (PLAN_STATUS.includes(x as PlanStatus) ? x as PlanStatus : 'modified');
-  const basis = p.basis === 'diff' || p.basis === 'scenario' || p.basis === 'unavailable' ? p.basis : 'diff';
+  const basis = p.basis === 'diff' || p.basis === 'scenario' || p.basis === 'refactor' || p.basis === 'unavailable' ? p.basis : 'diff';
   const dependencies: PlanDependency[] = arr<Loose>(p.dependencies).map((d) => ({
     status: status(d.status), fromAreaId: str(d.fromAreaId), toAreaId: str(d.toAreaId), fromCityId: str(d.fromCityId), toCityId: str(d.toCityId),
     importsBefore: num(d.importsBefore), importsAfter: num(d.importsAfter), flowId: strOrNull(d.flowId),
@@ -271,6 +273,7 @@ export function normalizeWorld(input: World): World {
     b.flags = arr(lb.flags);
     b.usedBy = arr<string>(lb.usedBy);
     b.shared = typeof lb.shared === 'boolean' ? lb.shared : b.usedBy.length >= 2;
+    normalizeHomestead(b);
   }
   const areas = areasOf(w, buildings);
   const areaIds = new Set(areas.map((a) => a.id));
@@ -306,7 +309,7 @@ export function normalizeWorld(input: World): World {
   for (const g of gates) if (!g.bridgeId) g.bridgeId = terrain.bridges.find((b) => b.gateIds.includes(g.id))?.id ?? null;
   const st = (w.stats ?? {}) as Partial<World['stats']>;
   const out: World = {
-    project: { key: '', name: '', ref: '', sha: '', scannedAt: '', ...(w.project as object) } as World['project'], bounds: landBounds(w.bounds, terrain.islands),
+    project: normalizeProject(w.project), bounds: landBounds(w.bounds, terrain.islands),
     cities, areas, buildings, gates, shapes, roads, routes, smells,
     network: normalizeNetwork(w.network), flows: arr<Loose>(w.flows).map(normalizeFlow), terrain,
     resources: arr<Loose>(w.resources).map(normalizeResource).filter((r): r is Resource => !!r),
@@ -318,6 +321,17 @@ export function normalizeWorld(input: World): World {
     },
   };
   return out;
+}
+
+/** The project block: the Storybook build (null without one) and whether this is the town after a PR. */
+export function normalizeProject(v: unknown): World['project'] {
+  const p = (v ?? {}) as Loose;
+  const pv = p.preview as Loose | null | undefined;
+  return {
+    ...(p as object), key: str(p.key), name: str(p.name), ref: str(p.ref), sha: str(p.sha), scannedAt: str(p.scannedAt),
+    preview: pv && typeof pv === 'object' ? { sha: strOrNull(pv.sha), builtAt: strOrNull(pv.builtAt), stale: pv.stale === true } : null,
+    hypothetical: p.hypothetical === true,
+  } as World['project'];
 }
 
 /** Road statistics of the planner, or null when absent or empty. */
@@ -343,6 +357,7 @@ export function normalizeDetail(input: BuildingDetail): BuildingDetail {
   d.endpoints = arr(l.endpoints);
   d.usedBy = arr(l.usedBy);
   d.shared = typeof l.shared === 'boolean' ? l.shared : d.usedBy.length >= 2;
+  normalizeHomestead(d as unknown as Building);
   return d;
 }
 
@@ -367,6 +382,7 @@ export function normalizeChange(c: Loose): Change {
     path: str(c.path), buildingId: strOrNull(c.buildingId), status: STATUSES.includes(c.status as Change['status']) ? c.status as Change['status'] : 'unknown',
     additions: typeof c.additions === 'number' ? c.additions : null, deletions: typeof c.deletions === 'number' ? c.deletions : null,
     from: strOrNull(c.from), site: normalizeChangeSite(c.site), shapeIds: arr<string>(c.shapeIds),
+    annex: isAnnexKind(c.annex) ? c.annex : null,
   };
 }
 
@@ -388,6 +404,8 @@ export function normalizeTurn(t: Turn): Turn {
   t.decisions = t.decisions ?? {};
   t.agent = normalizeAgent((t as unknown as Loose).agent);
   t.plan = normalizePlan((t as unknown as Loose).plan);
+  t.after = (t as unknown as Loose).after === true;
+  t.contexts = normalizeContexts((t as unknown as Loose).contexts);
   if (t.pr) t.pr = normalizePr(t.pr as unknown as Loose) as Turn['pr'];
   return t;
 }

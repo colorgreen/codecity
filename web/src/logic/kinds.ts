@@ -1,6 +1,6 @@
 // Building kinds (file roles): Polish names, roles, lens colours, model heights and compatibility with older servers.
 // Pure data and functions, no three.js, so it is testable and shared by the scene and the UI.
-import type { Building, BuildingDetail, BuildingKind, SizeClass } from '../types';
+import type { Building, BuildingDetail, BuildingKind, Rect, SizeClass } from '../types';
 
 export interface KindInfo {
   /** Polish name of the model shown in the UI */
@@ -85,13 +85,19 @@ export const KIND_TOP: Record<BuildingKind, number> = {
 
 export const LANDMARKS: BuildingKind[] = ['integration', 'job', 'security', 'entry', 'layout'];
 
-/** Uniform scale of a building's model: the shorter side of its footprint. */
-export function modelScale(b: Pick<Building, 'w' | 'd'>): number {
-  return Math.max(0.5, Math.min(b.w, b.d)) * 0.96;
+/** Where the main building's model stands: its `house` (a homestead), else the whole footprint. */
+export function houseRect(b: Pick<Building, 'x' | 'z' | 'w' | 'd'> & { house?: Rect | null }): Rect {
+  return b.house ?? { x: b.x, z: b.z, w: b.w, d: b.d };
+}
+
+/** Uniform scale of a building's model: the shorter side of its house (a homestead's annexes stand beside it). */
+export function modelScale(b: Pick<Building, 'w' | 'd'> & { house?: Rect | null }): number {
+  const r = b.house ?? b;
+  return Math.max(0.5, Math.min(r.w, r.d)) * 0.96;
 }
 
 /** Height of the model's highest point above its lot. */
-export function modelTop(b: Pick<Building, 'w' | 'd' | 'kind'>): number {
+export function modelTop(b: Pick<Building, 'w' | 'd' | 'kind'> & { house?: Rect | null }): number {
   return modelScale(b) * (KIND_TOP[b.kind] ?? KIND_TOP.other);
 }
 

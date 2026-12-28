@@ -11,6 +11,7 @@ import { ferryLine, islandOutline, makeRiver, riverFrame, riverX, spreadAlong } 
 import { planRoads, type Demand, type Terminal } from './fixtureRoads';
 import { polyLength, type XZ } from '../logic/polyline';
 import { fixtureTraffic } from './fixtureTraffic';
+import { applyHomesteads, fixtureBoundaries, FIXTURE_STORIES, HOMESTEAD_NLOC } from './fixtureHomesteads';
 
 /** File role by path, roughly like the server's heuristics (explicit kinds in the catalogue win). */
 export function kindOf(path: string, role: string): BuildingKind {
@@ -50,6 +51,20 @@ export function parseField(spec: string): ShapeField {
 export interface FixtureOptions {
   /** areas moved by hand: new minimum corners (the fixture's answer to the move endpoint) */
   moves?: Record<string, { x: number; z: number }>;
+  /** areas held at these minimum corners without counting as moved (the town after a PR keeps its geography) */
+  pins?: Record<string, { x: number; z: number }>;
+  /** the river's x where it starts (the town after a PR keeps the river where it was) */
+  riverX0?: number;
+  /** a refactor applied to the catalogue: the town after a pull request (fixtureRefactor.ts) */
+  refactor?: FixtureRefactor;
+}
+
+/** Files renamed (old full path → new full path), files added per city, imports dropped and added (by path suffix, as in IMPORTS). */
+export interface FixtureRefactor {
+  rename: Record<string, string>;
+  add: { cityId: string; file: FileSpec }[];
+  dropImports: [string, string][];
+  addImports: [string, string][];
 }
 
 /** Bridges per pair of islands before gates are merged (the contract's MAX_BRIDGES is about 14; the small shop merges sooner so the look shows). */
@@ -59,26 +74,34 @@ const RIVER_W = 34, MEANDER = 7;
 export function buildFixtureWorld(opt: FixtureOptions = {}): World {
   const areas: Area[] = [];
   const buildings: Building[] = [];
+  const ref = opt.refactor;
+  const renamed = (p: string) => ref?.rename[p] ?? p;
+  // a suffix that named a renamed file (in the catalogue's imports, gates, entities) names its new path
+  const alias = (suffix: string) => { for (const [o, n] of Object.entries(ref?.rename ?? {})) if (o === suffix || o.endsWith('/' + suffix)) return n; return suffix; };
   const drafts = CITIES.map((spec) => {
-    const files = spec.files.map((f): FileSpec => (typeof f === 'string' ? { path: f } : f));
+    const files = [...spec.files.map((f): FileSpec => (typeof f === 'string' ? { path: renamed(f) } : { ...f, path: renamed(f.path) })),
+      ...(ref?.add ?? []).filter((x) => x.cityId === spec.id).map((x) => x.file)];
     return { spec, files, ...areasFromPaths(spec.id, spec.root, files.map((f) => f.path)) };
   });
   // buildings without positions first: usedBy and the central quarter do not depend on geography
   for (const { spec, files, areaOf } of drafts) {
     for (const fs of files) {
       const r = rng(hashStr(fs.path));
-      const nloc = fs.nloc ?? Math.round(30 + r() * 390);
+      const nloc = fs.nloc ?? HOMESTEAD_NLOC[fs.path] ?? Math.round(30 + r() * 390);
       const size = sizeClassOf(nloc);
       buildings.push({
         id: idOf(fs.path), cityId: spec.id, areaId: areaOf.get(fs.path)!, path: fs.path, name: fs.path.split('/').pop()!,
         kind: fs.kind ?? kindOf(fs.path, spec.role), size, x: 0, z: 0, w: size + 1.5, d: size + 1.5,
         nloc, functions: fs.functions ?? Math.max(1, Math.round(nloc / (18 + r() * 14))), maxCc: fs.maxCc ?? Math.round(1 + r() * 8),
         churn: fs.churn ?? Math.round(r() * r() * 12), hasTests: spec.role === 'infra' ? null : r() > 0.4, flags: [], shared: false, usedBy: [],
+        house: { x: 0, z: 0, w: size + 1.5, d: size + 1.5 }, annexes: [], preview: FIXTURE_STORIES[fs.path] ? { stories: FIXTURE_STORIES[fs.path] } : null,
       });
     }
   }
-  const byPath = (suffix: string) => buildings.find((b) => b.path === suffix || b.path.endsWith('/' + suffix));
-  const roads: Road[] = IMPORTS.map(([a, b], i) => {
+  const byPath = (raw: string) => { const suffix = alias(raw); return buildings.find((b) => b.path === suffix || b.path.endsWith('/' + suffix)); };
+  const dropped = new Set((ref?.dropImports ?? []).map(([a, b]) => a + '>' + b));
+  const imports = [...IMPORTS.filter(([a, b]) => !dropped.has(a + '>' + b)), ...(ref?.addImports ?? [])];
+  const roads: Road[] = imports.map(([a, b], i) => {
     const from = byPath(a)!, to = byPath(b)!;
     const scope = from.cityId !== to.cityId ? 'cross-city' as const : from.areaId !== to.areaId ? 'city' as const : 'area' as const;
     return { id: 'i-' + i, from: from.id, to: to.id, scope, cargo: [] };
@@ -128,23 +151,27 @@ export function buildFixtureWorld(opt: FixtureOptions = {}): World {
   const spec = (id: string) => drafts.find((d) => d.spec.id === id)!;
   const bare = (id: string) => layoutCity(layoutInput(spec(id)), [0, 0]).city;
   const rb = bare('c-api'), rf = bare('c-web'), ro = bare('c-ops');
-  const riverX0 = rb.x + rb.w + SPACING.coast + 12 + MEANDER * 1.35 + RIVER_W / 2;
+  const riverX0 = opt.riverX0 ?? rb.x + rb.w + SPACING.coast + 12 + MEANDER * 1.35 + RIVER_W / 2;
   const origins = new Map<string, [number, number]>([
     ['c-api', [0, 0]],
     ['c-web', [riverX0 + MEANDER * 1.35 + RIVER_W / 2 + SPACING.coast + 12 - rf.x, rb.z + rb.d / 2 - (rf.z + rf.d / 2)]],
     ['c-ops', [rb.x + rb.w * 0.32 - (ro.x + ro.w / 2), rb.z + rb.d + 62 - ro.z]],
   ]);
   const moves = new Map(Object.entries(opt.moves ?? {}));
+  const placed = new Map([...Object.entries(opt.pins ?? {}), ...moves]);
   const containers = new Map<string, Container[]>();
   const cities: City[] = [];
   for (const d of drafts) {
-    const out = layoutCity(layoutInput(d, moves), origins.get(d.spec.id)!);
+    const out = layoutCity(layoutInput(d, placed), origins.get(d.spec.id)!);
     containers.set(d.spec.id, out.containers);
     for (const b of buildings.filter((x) => x.cityId === d.spec.id)) {
       const lot = out.lots.get(b.path)!;
       b.x = lot.x + (LOT - b.w) / 2;
       b.z = lot.z + (LOT - b.d) / 2;
+      b.house = { x: b.x, z: b.z, w: b.w, d: b.d };
     }
+    // files with satellites become homesteads: the whole lot, the house at its north edge, annexes around it
+    applyHomesteads(buildings.filter((x) => x.cityId === d.spec.id), (b) => out.lots.get(b.path)!, LOT);
     for (const a of d.areas) {
       const { files: _files, ...rest } = a;
       void _files;
@@ -269,6 +296,7 @@ export function buildFixtureWorld(opt: FixtureOptions = {}): World {
     if (s.kind === 'cycle' && !b.flags.includes('cycle')) b.flags.push('cycle');
     if (s.kind === 'layer' && !b.flags.includes('layer')) b.flags.push('layer');
   }
+  fixtureBoundaries(areas, buildings, roads, gates);
   const resources = resourceLinks(res, graph, areas, byId, topOf);
   for (const r of resources) if (r.kind === 'database') r.shapes = shapes.filter((x) => x.kind === 'entity').map((x) => x.id);
   const pts = islands.flatMap((i) => i.outline);
@@ -276,7 +304,8 @@ export function buildFixtureWorld(opt: FixtureOptions = {}): World {
   const lengthByLevel: Partial<Record<SegmentLevel, number>> = {};
   for (const sg of network.segments) lengthByLevel[sg.level] = Math.round((lengthByLevel[sg.level] ?? 0) + polyLength(sg.points));
   return {
-    project: { key: 'kramik', name: 'Kramik (sklep demo)', ref: 'main', sha: 'f1x7ur3a0c0de', scannedAt: '2026-12-20T10:00:00Z' },
+    project: { key: 'kramik', name: 'Kramik (sklep demo)', ref: 'main', sha: 'f1x7ur3a0c0de', scannedAt: '2026-12-20T10:00:00Z',
+      preview: { sha: 'f1x7ur3a0c0de', builtAt: '2026-12-20T10:05:00Z', stale: false }, hypothetical: false },
     bounds: { minX: Math.min(...pts.map((p) => p[0])) - 20, minZ: Math.min(...pts.map((p) => p[1])) - 20, maxX: Math.max(...pts.map((p) => p[0])) + 20, maxZ: Math.max(...pts.map((p) => p[1])) + 20 },
     cities, areas, buildings, gates, shapes, roads, routes, smells, network, flows,
     terrain: { islands, river, bridges }, resources, traffic,

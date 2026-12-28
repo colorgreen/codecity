@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import type { Building, BuildingKind } from '../types';
 import type { Theme } from './theme';
 import { MILL_HUB, SMOKE, modelGeometry, sailsGeometry } from './models';
-import { modelScale } from '../logic/kinds';
+import { houseRect, modelScale } from '../logic/kinds';
 import { hashStr } from '../logic/rng';
 
 /** Model rotations by hash: the front faces the default camera or one side, never straight away from it. */
@@ -17,10 +17,10 @@ const UP = new THREE.Vector3(0, 1, 0);
 
 export function buildingRotation(b: Pick<Building, 'id'>): number { return ROTS[hashStr(b.id) % ROTS.length]; }
 
-/** Model-to-world matrix (relative to the district tiles) of a building. */
+/** Model-to-world matrix (relative to the district tiles) of a building: the model stands on its house. */
 export function buildingMatrix(b: Building, out = new THREE.Matrix4()): THREE.Matrix4 {
-  const s = modelScale(b);
-  return out.compose(new THREE.Vector3(b.x + b.w / 2, 0, b.z + b.d / 2),
+  const s = modelScale(b), h = houseRect(b);
+  return out.compose(new THREE.Vector3(h.x + h.w / 2, 0, h.z + h.d / 2),
     new THREE.Quaternion().setFromAxisAngle(UP, buildingRotation(b)), new THREE.Vector3(s, s, s));
 }
 

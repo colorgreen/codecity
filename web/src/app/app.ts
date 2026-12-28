@@ -38,6 +38,7 @@ import { MoveController } from './move';
 import { SignOverlay } from '../ui/signs';
 import { ClusterOverlay } from '../ui/changeClusters';
 import { layoutMode, type Layout } from '../logic/layout';
+import type { TurnView } from '../logic/after';
 import { MODE_INFO, shownMode, type MapMode } from '../logic/mode';
 
 export class App {
@@ -85,6 +86,9 @@ export class App {
   layers = { flows: true };
   /** routes highlighted now (indices into world.routes) */
   focusRoutes: number[] = [];
+  /** the estate whose entrances from outside are lit (the boundary line of its card) */
+  boundaryFocus: string | null = null;
+  toggleBoundary(areaId: string): void { this.boundaryFocus = this.boundaryFocus === areaId ? null : areaId; this.sync(); }
   /** a rescan is running */
   rescanning = false;
   /** id of the route whose first cart the camera follows */
@@ -192,10 +196,10 @@ export class App {
     this.projects = await this.source.projects();
     if (!this.projects.length) throw new Error('Serwer nie zna żadnego projektu (sprawdź local/config.toml).');
     const key = this.projects.some((p) => p.key === url.project) ? url.project! : this.projects[0].key;
-    await this.loadProject(key, url.sel, url.pr, url.inside ?? null);
+    await this.loadProject(key, url.sel, url.pr, url.inside ?? null, url.view ?? 'przed');
   }
 
-  async loadProject(key: string, sel: Sel | null = null, pr: string | null = null, inside: string | null = null): Promise<void> {
+  async loadProject(key: string, sel: Sel | null = null, pr: string | null = null, inside: string | null = null, view: TurnView = 'przed'): Promise<void> {
     if (this.prefab.open) this.prefab.exit();
     this.tour.leave();
     this.chronicle.reset();
@@ -218,7 +222,7 @@ export class App {
     this.insights.start();
     this.hud.setLoading(null);
     this.hud.render();
-    if (pr) await this.turnCtl.open(pr, true).catch((e) => toast(String(e.message ?? e), 'error'));
+    if (pr) await this.turnCtl.open(pr, true, view).catch((e) => toast(String(e.message ?? e), 'error'));
     if (sel) this.select(sel, true);
     // a deep link to a decision or a site has no place until the insights arrive: fly then
     this.pendingFly = sel && (sel.t === 'dec' || sel.t === 'site') ? sel : null;
@@ -238,6 +242,26 @@ export class App {
     this.sync();
   }
 
+  /**
+   * Show another world in place of the current one, keeping the camera (a refactor proposal's "Przed | Po"; the same
+   * path as the reload after a move). The selection is dropped: its ids belong to the other world.
+   */
+  swapWorld(world: World, sync = true): void {
+    const view = { ...this.stage.rig.cur };
+    this.world = world;
+    this.idx = new WorldIndex(world);
+    this.searchIndex = buildIndex(world);
+    this.details.clear();
+    this.streetLoader.reset();
+    this.sel = null;
+    this.streetContext = null;
+    this.flowStreets = null;
+    this.follow = null;
+    if (sync) this.rebuildScene();
+    else { this.stage.load(world, this.theme); this.labels.set(world); }
+    this.stage.rig.flyTo(view, true);
+  }
+
   get fixtureMode(): boolean { return this.source.mode === 'fixture'; }
 
   sync(): void {
@@ -254,7 +278,8 @@ export class App {
     this.turnbar.render();
     this.selbar.render();
     this.prefab.render();
-    writeUrl({ project: this.key, pr: this.turnCtl.turn?.pr.id ?? null, sel: this.sel, fixture: readUrl().fixture, inside: this.prefab.buildingId, mode: this.mode });
+    writeUrl({ project: this.key, pr: this.turnCtl.turn?.pr.id ?? null, sel: this.sel, fixture: readUrl().fixture, inside: this.prefab.buildingId, mode: this.mode,
+      view: this.turnCtl.view });
     this.stage.wake();
   }
 
@@ -273,6 +298,7 @@ export class App {
 
   select(sel: Sel, fly = true): void {
     const isNew = this.sel?.t !== sel.t || this.sel?.id !== sel.id;
+    if (isNew) this.boundaryFocus = null;
     this.sel = sel;
     if (sel.t === 'b' || sel.t === 'a' || sel.t === 'sh' || sel.t === 'ev' || sel.t === 'fl') this.streetContext = sel;
     else if (sel.t !== 'st') this.streetContext = null;
@@ -374,9 +400,13 @@ export class App {
     this.sync();
   }
 
+  /** The scene shows a town that does not exist yet ("Po" of a refactor proposal): the server has no details of it. */
+  get hypothetical(): boolean { return this.turnCtl.view === 'po' || !!this.world?.project.hypothetical; }
+
   async loadDetail(id: string): Promise<BuildingDetail | null> {
     const hit = this.details.get(id);
     if (hit) return hit;
+    if (this.hypothetical) return null;
     try {
       const d = await this.source.building(this.key, id);
       this.details.set(id, d);

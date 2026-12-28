@@ -6,7 +6,8 @@ import * as THREE from 'three';
 import type { Building } from '../types';
 import { CHANGE_STYLE, SHOWN, type ChangeArrow, type ChangeMark } from '../logic/changes';
 import { dashes, type XZ } from '../logic/polyline';
-import { modelTop } from '../logic/kinds';
+import { houseRect, modelTop } from '../logic/kinds';
+import { ANNEX_TOP } from './models';
 import { flatGeometry } from './flat';
 import { setTRS, unitBox } from './geometries';
 import { TILE_H } from './levels';
@@ -58,7 +59,7 @@ export class ChangeLayer {
 
   /** Show these marks and arrows (empty lists clear the layer). */
   set(marks: ChangeMark[], arrows: ChangeArrow[], byId: Map<string, number>): void {
-    const key = marks.map((m) => m.status + m.path).join('|') + '#' + arrows.length;
+    const key = marks.map((m) => m.status + m.path + (m.buildingId ?? '')).join('|') + '#' + arrows.length;
     if (key === this.key) return;
     this.key = key;
     this.marks = marks; this.arrowList = arrows; this.byId = byId;
@@ -94,12 +95,16 @@ export class ChangeLayer {
       };
       const bi = m.buildingId ? byId.get(m.buildingId) : undefined;
       if (bi !== undefined) {
-        const b0 = this.buildings[bi];
-        halo(b0.x + b0.w / 2, b0.z + b0.d / 2, Math.max(b0.w, b0.d) * 0.75 + 1.5);
         const b = this.buildings[bi];
-        setTRS(this.pads, pads, b.x + b.w / 2, TILE_H - 0.06, b.z + b.d / 2, b.w + 2.2, 0.14, b.d + 2.2);
+        halo(b.x + b.w / 2, b.z + b.d / 2, Math.max(b.w, b.d) * 0.75 + 1.5);
+        // a homestead: a satellite's change sits on its annex, the main file's on the house (the garden stays as it is)
+        const annex = m.annex ? (b.annexes ?? []).find((a) => a.kind === m.annex) : undefined;
+        const homestead = (b.annexes ?? []).length > 0;
+        const r = annex ?? (homestead ? houseRect(b) : b), over = annex || homestead ? 0.5 : 2.2;
+        setTRS(this.pads, pads, r.x + r.w / 2, TILE_H - 0.06, r.z + r.d / 2, r.w + over, 0.14, r.d + over);
         this.pads.setColorAt(pads++, c.setHex(style.color));
-        icon(b.x + b.w / 2, TILE_H + modelTop(b) + 2.6, b.z + b.d / 2);
+        const top = annex ? Math.min(annex.w, annex.d) * 0.9 * Math.min(ANNEX_TOP[annex.kind], 2.3) : modelTop(b);
+        icon(r.x + r.w / 2, TILE_H + top + 2.6, r.z + r.d / 2);
       }
       if (m.ghost) {
         const g = m.ghost, h = 1.6 + g.size * 1.3;
