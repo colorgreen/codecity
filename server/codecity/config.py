@@ -49,6 +49,7 @@ class Project:
     mirror: bool = False               # read from Code City's own bare mirror (`repo` below), see "Freshness"
     checkout: Path | None = None       # with `mirror`: the configured checkout (only the source of the origin URL)
     configured_ref: str | None = None  # with `mirror`: the ref as configured (`origin/main`); `ref` is the mirror's
+    mirror_url: str | None = None      # with `mirror`: clone from this URL instead of the checkout's remote.origin.url
 
 
 def mirror_ref(ref: str) -> str:
@@ -132,13 +133,14 @@ def parse(data: dict, app_root: Path = APP_ROOT) -> Config:
         mirror = raw.get("mirror", False)
         if not isinstance(mirror, bool):
             raise ConfigError(f"project {key!r}: mirror must be true or false")
+        mirror_url = str(raw.get("mirror_url") or "").strip() or None
         projects.append(Project(key=key, name=str(raw.get("name") or key),
                                 repo=mirrors / f"{key}.git" if mirror else repo,
                                 ref=mirror_ref(ref) if mirror else ref, friday_repo=raw.get("friday_repo") or None,
                                 components=comps, roles=roles,
                                 preview=_resolve(base, str(raw["preview"])) if raw.get("preview") else None,
                                 mirror=mirror, checkout=repo if mirror else None,
-                                configured_ref=ref if mirror else None))
+                                configured_ref=ref if mirror else None, mirror_url=mirror_url if mirror else None))
     crews = int(game.get("crews", server.get("crews", 3)))
     return Config(
         host=str(server.get("host") or "127.0.0.1"),

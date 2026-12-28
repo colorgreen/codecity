@@ -30,3 +30,4 @@ crews = 3                         # how many events may be set to "fix" in one t
 # preview = "local/previews/shop"  # optional: a static Storybook build
 # mirror = true                    # optional: read from Code City's own mirror local/mirrors/<key>.git, fetched from
 #                                  # the clone's origin URL (the clone itself is never touched); default false
+# mirror_url = "git@github.com:owner/repo.git"   # optional: mirror this URL instead of the checkout's origin

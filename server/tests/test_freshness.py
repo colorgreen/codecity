@@ -292,6 +292,14 @@ class MirrorTest(unittest.TestCase):
         self.assertIn("remote.origin.url", app.freshness.status(self.project)["fetch"]["error"])
 
 
+    def test_mirror_url_overrides_the_checkout_origin(self):
+        # the checkout's origin points elsewhere (a fork): mirror_url names the repository where the PRs live
+        git(self.checkout, "remote", "set-url", "origin", str(self.root / "no-such-fork.git"))
+        self.make_app()
+        self.project.mirror_url = str(self.remote)
+        self.assertTrue(self.app.freshness.ensure_mirror(self.project))
+        self.assertTrue((self.project.repo / "HEAD").exists())
+
 class ConfigTest(unittest.TestCase):
     def test_mirror_ref_and_defaults(self):
         self.assertEqual([cfg.mirror_ref(r) for r in ("origin/main", "refs/remotes/origin/dev", "HEAD", "main")],

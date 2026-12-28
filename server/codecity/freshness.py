@@ -135,7 +135,7 @@ class Freshness:
                 return True
             now = self.clock()
             st.last_fetch = now
-            url = origin_url(project.checkout) if project.checkout else None
+            url = project.mirror_url or (origin_url(project.checkout) if project.checkout else None)
             if not url:
                 st.fetch = {"at": _iso(now), "ok": False,
                             "error": f"brak remote.origin.url w {project.checkout}"}

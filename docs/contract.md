@@ -43,7 +43,7 @@ repositories through read-only git commands and reads Friday's SQLite database r
 ## Configuration (`local/config.toml`)
 
 `[server] host, port, state_db, watch_seconds (default 30, 0 = off), fetch_minutes (default 10)` · `[friday] db`
-(optional) · `[[project]] key, name, repo, ref, friday_repo (optional), mirror (default false, see "Freshness"),
+(optional) · `[[project]] key, name, repo, ref, friday_repo (optional), mirror (default false, see "Freshness"), mirror_url (optional),
 components = [{name, role, path, stack}]`, optional `roles = [{match = ["glob", ...], kind}]`, optional `preview = "dir"` (a
 static Storybook build of the project, see Previews). Areas always follow the
 directory tree (no configuration). Relative paths resolve against the app root (the directory holding `server/` and
@@ -219,7 +219,8 @@ Errors: `{error: {code, message}}` with a 4xx/5xx status. Everything else (`/`, 
 (`World.project.sha`, `scannedAt`); Code City never fetches into that clone, so it is as fresh as whoever fetches it
 (Friday fetches its own checkout every few minutes; other clones only when someone does). With `mirror = true` the
 project is read instead from Code City's own bare mirror `local/mirrors/<key>.git` (created once with
-`git clone --mirror` from the clone's `remote.origin.url`, then only `git fetch --prune` of branches, tags and
+`git clone --mirror` from the clone's `remote.origin.url`, or from `mirror_url` when the project sets it (the
+repository where the PRs live may differ from the checkout's origin, e.g. a fork), then only `git fetch --prune` of branches, tags and
 `refs/pull/*/head`; `origin/<b>` in `ref` means the mirror's `refs/heads/<b>`); the clone is then only the source of
 the URL. PRs, reviews, checks, code maps and decisions come from Friday's database, read when asked. Friday's
 `sync_state` (`main_ref`, `main_sha`) says where the default branch stands on GitHub: that is how far the map can be
