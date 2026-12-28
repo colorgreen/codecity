@@ -103,7 +103,7 @@ export class SelBar {
           actions: [
             ['Pokaż całe', () => flyToSel(app, s), 'primary'],
             ...(parent ? [['Wyżej: ' + parent.name, () => app.select({ t: 'a', id: parent.id })] as [string, () => void]] : []),
-            ...(app.move.available ? [['Przenieś', () => app.move.start(a.id)] as [string, () => void]] : []),
+            ...(app.move.available ? [['Przenieś', () => app.move.start(a.id), 'local-only'] as [string, () => void, string]] : []),
             ['Wspólne budynki', () => this.scrollPanel('Wspólne budynki')],
             ['Ładunki', () => this.scrollPanel('Ładunki')],
           ],

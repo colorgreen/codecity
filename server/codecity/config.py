@@ -50,6 +50,7 @@ class Project:
     checkout: Path | None = None       # with `mirror`: the configured checkout (only the source of the origin URL)
     configured_ref: str | None = None  # with `mirror`: the ref as configured (`origin/main`); `ref` is the mirror's
     mirror_url: str | None = None      # with `mirror`: clone from this URL instead of the checkout's remote.origin.url
+    friday_app: str | None = None      # Friday's project (app) name for prod mode; None: read from Friday's database
 
 
 def mirror_ref(ref: str) -> str:
@@ -74,6 +75,9 @@ class Config:
     watch_seconds: int = 30            # the freshness watcher's interval; 0 = off
     fetch_minutes: int = 10            # mirrors without Friday data are fetched this often
     mirrors_dir: Path | None = None
+    friday_api: str | None = None      # prod mode: base URL of Friday's GUI API (`[friday] api`)
+    prod_token_file: Path | None = None  # prod mode: file with the token the browser must send (`[friday] prod_token_file`)
+    friday_gui: str | None = None      # prod mode: base URL of Friday's GUI for links (`[friday] gui_url`, optional)
 
     def project(self, key: str) -> Project | None:
         return next((p for p in self.projects if p.key == key), None)
@@ -140,7 +144,8 @@ def parse(data: dict, app_root: Path = APP_ROOT) -> Config:
                                 components=comps, roles=roles,
                                 preview=_resolve(base, str(raw["preview"])) if raw.get("preview") else None,
                                 mirror=mirror, checkout=repo if mirror else None,
-                                configured_ref=ref if mirror else None, mirror_url=mirror_url if mirror else None))
+                                configured_ref=ref if mirror else None, mirror_url=mirror_url if mirror else None,
+                                friday_app=str(raw["friday_app"]) if raw.get("friday_app") else None))
     crews = int(game.get("crews", server.get("crews", 3)))
     return Config(
         host=str(server.get("host") or "127.0.0.1"),
@@ -155,4 +160,7 @@ def parse(data: dict, app_root: Path = APP_ROOT) -> Config:
         watch_seconds=max(0, int(server.get("watch_seconds", 30))),
         fetch_minutes=max(1, int(server.get("fetch_minutes", 10))),
         mirrors_dir=mirrors,
+        friday_api=str(friday["api"]).rstrip("/") if friday.get("api") else None,
+        prod_token_file=_resolve(base, str(friday["prod_token_file"])) if friday.get("prod_token_file") else None,
+        friday_gui=str(friday["gui_url"]).rstrip("/") if friday.get("gui_url") else None,
     )

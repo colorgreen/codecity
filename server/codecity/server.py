@@ -23,6 +23,7 @@ from .friday import FridayDB
 from .gitrepo import GitError, GitRepo
 from .insights import InsightsService, OwnerError
 from .layout import MoveError
+from .prod import TOKEN_HEADER, ProdError, ProdService
 from .sensitive import is_sensitive
 from .store import Store
 from .turn import TurnError, TurnService
@@ -67,6 +68,7 @@ class App:
         self.owner = InsightsService(self.store, self.worlds, self.friday, self.turns.has_friday)
         self.turns.owner = self.owner            # one cache for insights and the baselines of the turn
         self.cards = ChangeCards(self.turns)
+        self.prod = ProdService(conf, self.store, self.friday, self.owner)   # prod mode (docs/contract.md "Prod mode")
         self.revisions = self.worlds.revisions
         self.worlds.on_swap.append(self._world_swapped)
         self.freshness = Freshness(conf, self.worlds, self.friday, self.turns.has_friday,
@@ -99,6 +101,10 @@ class App:
             ("GET", r"/api/projects/([^/]+)/chronicle", self.chronicle),
             ("GET", r"/api/projects/([^/]+)/usecases", self.use_cases),
             ("GET", r"/api/projects/([^/]+)/usecases/([^/]+)", self.use_case),
+            ("GET", r"/api/projects/([^/]+)/friday/actions", self.prod_status),
+            ("POST", r"/api/projects/([^/]+)/friday/actions", self.prod_act),
+            ("POST", r"/api/projects/([^/]+)/friday/token", self.prod_token),
+            ("GET", r"/api/projects/([^/]+)/prs/([^/]+)/friday", self.prod_targets),
         ]
         self.routes = [(m, re.compile("^" + p + "$"), fn) for m, p, fn in self.routes]
 
@@ -361,6 +367,25 @@ class App:
         if u is None:
             raise ApiError(404, "unknown_usecase", "Nie ma takiego procesu (mapa mogła się zmienić).")
         return u
+    # -- prod mode ---------------------------------------------------------------------------------------------------
+    def prod_status(self, req, key):
+        return self.prod.status(self._project(key, need_repo=False))
+
+    def prod_targets(self, req, key, pr):
+        return self.prod.targets(self._project(key, need_repo=False), pr)
+
+    def prod_token(self, req, key):
+        """Checks the token the owner typed when switching prod mode on; nothing is sent to Friday."""
+        project = self._project(key, need_repo=False)
+        req.json()
+        self.prod.check_token(req.h.headers.get(TOKEN_HEADER))
+        why = self.prod.reason(project)
+        return {"ok": why is None, "reason": why}
+
+    def prod_act(self, req, key):
+        body = req.json()                       # read first: the connection stays usable after a refusal
+        self.prod.check_token(req.h.headers.get(TOKEN_HEADER))
+        return self._owner_call(self.prod.act, self._project(key), body, req.h.headers.get(TOKEN_HEADER))
 
     def dispatch(self, method, path):
         allowed = False
@@ -456,8 +481,8 @@ def make_handler(app: App, quiet: bool = False):
             body = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
             self._send(status, body, "application/json; charset=utf-8", {"Cache-Control": "no-store"})
 
-        def _error(self, status, code, message):
-            self._json(status, {"error": {"code": code, "message": message}})
+        def _error(self, status, code, message, extra: dict | None = None):
+            self._json(status, {"error": {**(extra or {}), "code": code, "message": message}})
 
         def _api(self, method):
             url = urllib.parse.urlsplit(self.path)
@@ -467,6 +492,8 @@ def make_handler(app: App, quiet: bool = False):
                 self._json(200, fn(req, *args))
             except (ApiError, TurnError, OwnerError) as e:
                 self._error(e.status, e.code, e.message)
+            except ProdError as e:
+                self._error(e.status, e.code, e.message, e.extra)
             except Exception as e:  # noqa: BLE001 - report as 500 JSON
                 traceback.print_exc()
                 self._error(500, "internal", f"Błąd serwera: {type(e).__name__}")

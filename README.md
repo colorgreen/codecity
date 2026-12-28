@@ -23,7 +23,12 @@ The repository has two parts: `server/` (Python 3, standard library only, `lizar
   dropped from the tree listing before anything is read, and `/source` refuses them with 403.
 - **Read-only Friday database.** It is opened as `file:<path>?mode=ro` with `PRAGMA query_only`; nothing is written.
 - **Own state.** Layout, analysis cache and player decisions live only in Code City's SQLite file (`server.state_db`).
-- The server binds to `127.0.0.1` by default and makes no external network calls.
+- **Writes to Friday only in prod mode.** With `[friday] api` and `prod_token_file` configured, the owner may switch on
+  "Tryb prod": then a few confirmed actions (review answers, decisions, code map reactions and approval, a refactor
+  order as a new item) are sent to Friday's own HTTP API with the token; never to its database. Without the
+  configuration the switch is disabled. See "Prod mode" in `docs/contract.md`.
+- The server binds to `127.0.0.1` by default and makes no external network calls (except the calls to the configured
+  Friday API in prod mode).
 
 ## Configuration
 

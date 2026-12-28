@@ -290,6 +290,8 @@ export class TurnController {
     const t = this.turn;
     if (!t) return;
     this.stopAuto();
+    // prod mode: what Friday should do is confirmed and sent first; a cancel or a failure keeps the phase
+    if (this.busy || !(await this.app.prod.beforePhase(phase))) return;
     const ok = await this.call(() => this.app.source.phase(this.app.key, t.pr.id, phase));
     if (!ok) return;
     this.app.sel = null;

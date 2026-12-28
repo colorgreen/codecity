@@ -3,6 +3,7 @@ import { normalizeChangeDetail, normalizeDetail, normalizePr, normalizeStreets, 
 import { normalizeChronicle, normalizeDraft, normalizeInsights, normalizePlan } from './normalizeInsights';
 import { normalizeRevision, type RevisionStatus } from './revision';
 import { normalizeUseCase, normalizeUseCases, type UseCase } from '../logic/usecases';
+import { normalizeStatus, normalizeTargets, type FridayTargets, type ProdStatus } from '../logic/prod';
 import type { Action, BuildingDetail, ChangeDetail, Chronicle, Insights, IssueDraft, Phase, Plan, ProjectSummary, PrSort, PrSummary, RescanResult, SourceExcerpt, Street, StreetQuery, Turn, World, MoveResult } from '../types';
 
 export class ApiError extends Error {
@@ -54,7 +55,17 @@ export interface DataSource {
   useCases?(key: string): Promise<UseCase[] | null>;
   /** one process with the roads of its steps; 404 `unknown_usecase` when the map changed */
   useCase?(key: string, id: string): Promise<UseCase>;
+  /** prod mode (docs/contract.md "Prod mode"): availability, costs and the action history; null from an older server */
+  prodStatus?(key: string): Promise<ProdStatus | null>;
+  /** what Friday waits for on a PR right now (its open review decision, its newest code map) */
+  prodTargets?(key: string, prId: string): Promise<FridayTargets>;
+  /** check the token typed by the owner (nothing reaches Friday) */
+  prodCheckToken?(key: string, token: string): Promise<{ ok: boolean; reason: string | null }>;
+  /** one action carried out by Friday; the token goes in `X-Codecity-Token` */
+  prodAct?(key: string, body: Record<string, unknown>, token: string): Promise<ProdResult>;
 }
+
+export interface ProdResult { ok: boolean; fridayStatus: number; summary: string; guiUrl: string | null }
 
 /** What the "Podgląd" iframe shows: the Storybook build's page for a story, or (fixture mode) a page of its own. */
 export type PreviewFrame = { src: string; srcdoc?: undefined } | { srcdoc: string; src?: undefined };
@@ -69,12 +80,12 @@ export function isMissingEndpoint(e: unknown): boolean {
 
 const enc = encodeURIComponent;
 
-async function call<T>(method: string, url: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+async function call<T>(method: string, url: string, body?: unknown, signal?: AbortSignal, extra?: Record<string, string>): Promise<T> {
   let res: Response;
   try {
     res = await fetch(url, {
       method, signal,
-      headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+      headers: body === undefined && !extra ? undefined : { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...extra },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
@@ -163,6 +174,20 @@ export class HttpSource implements DataSource {
     return normalizeRevision(await call<unknown>('GET', `${this.p(key)}/revision${q}`, undefined, signal));
   }
   preview(key: string, storyId: string): PreviewFrame { return { src: previewSrc(key, storyId, this.base.replace(/api\/?$/, '')) }; }
+  async prodStatus(key: string): Promise<ProdStatus | null> {
+    try { return normalizeStatus(await call<unknown>('GET', `${this.p(key)}/friday/actions`)); } catch (e) { if (isMissingEndpoint(e)) return null; throw e; }
+  }
+  async prodTargets(key: string, prId: string): Promise<FridayTargets> {
+    return normalizeTargets(await call<unknown>('GET', `${this.p(key)}/prs/${enc(prId)}/friday`), prId);
+  }
+  async prodCheckToken(key: string, token: string) {
+    const r = await call<{ ok?: boolean; reason?: string | null }>('POST', `${this.p(key)}/friday/token`, {}, undefined, { 'X-Codecity-Token': token });
+    return { ok: r?.ok === true, reason: r?.reason ?? null };
+  }
+  async prodAct(key: string, body: Record<string, unknown>, token: string): Promise<ProdResult> {
+    const r = await call<Partial<ProdResult> | null>('POST', `${this.p(key)}/friday/actions`, body, undefined, { 'X-Codecity-Token': token });
+    return { ok: r?.ok === true, fridayStatus: Number(r?.fridayStatus) || 0, summary: String(r?.summary ?? ''), guiUrl: r?.guiUrl ?? null };
+  }
   async refactorDraft(key: string, areaId: string): Promise<IssueDraft> {
     const d = normalizeDraft(await call<unknown>('GET', `${this.p(key)}/areas/${enc(areaId)}/refactor-draft`), areaId);
     if (!d) throw new ApiError('bad_draft', 'Serwer zwrócił pusty szkic.');

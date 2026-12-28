@@ -15,6 +15,9 @@ crews = 3                         # how many events may be set to "fix" in one t
 
 # [friday]                        # optional: pull requests and reviews from Friday's database (read-only)
 # db = "/path/to/friday/state/state.db"
+# api = "http://127.0.0.1:8766"    # optional, prod mode: Friday's GUI API; actions go there only in prod mode
+# prod_token_file = "local/prod.token"   # prod mode: the token the browser must send (X-Codecity-Token)
+# gui_url = "https://friday.example"     # optional: links to Friday's GUI in the confirmation dialogs
 
 # [[project]]
 # key = "shop"
@@ -22,6 +25,7 @@ crews = 3                         # how many events may be set to "fix" in one t
 # repo = "/path/to/clone"
 # ref = "origin/main"
 # friday_repo = "owner/shop"      # optional: repo name in Friday's database
+# friday_app = "shop"             # optional, prod mode: Friday's project name (default: read from its database)
 # components = [
 #   { name = "api", role = "backend",  path = "api",    stack = "python" },
 #   { name = "ui",  role = "frontend", path = "ui/src", stack = "node-web" },

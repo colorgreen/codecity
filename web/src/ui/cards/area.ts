@@ -30,7 +30,7 @@ export function areaCard(app: App, id: string): boolean {
   const up = ai ? null : app.insights.estateOfArea(id);
   const smells = app.world!.smells.filter((s) => s.buildingIds.some((b) => tree.contains(id, idx.areaOf(b))) || s.areaIds.some((x) => tree.contains(id, x)));
   const ins = ai ? estateInsight(app, ai) : null;
-  const move = app.move.available ? h('button', { class: 'btn', type: 'button', onclick: () => app.move.start(a.id),
+  const move = app.move.available ? h('button', { class: 'btn local-only', type: 'button', onclick: () => app.move.start(a.id),
     title: a.parentId ? 'Przestaw osiedle ręką w obrębie osiedla nadrzędnego' : 'Przestaw osiedle ręką na jego wyspie, po jego stronie rzeki' }, 'Przenieś') : null;
   // an estate outside the ranking: what is flagged in it, compared with what it holds
   const bad = smells.filter((s) => s.severity === 'bad').length;

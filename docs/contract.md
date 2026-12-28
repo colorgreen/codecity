@@ -3,6 +3,8 @@
 Code City shows a software project as a land of islands with towns on them you can fly around in 3D, and lets you play the review of
 one pull request as a turn of a game. It is a standalone application: it shares no code with Friday. It reads
 repositories through read-only git commands and reads Friday's SQLite database read-only through one adapter module.
+Only in prod mode, switched on by the owner with a token, does it ask Friday to carry out some of his actions, through
+Friday's own HTTP API (see "Prod mode: actions executed by Friday").
 
 ## Metaphor
 
@@ -35,15 +37,18 @@ repositories through read-only git commands and reads Friday's SQLite database r
   towards the remote (the configured checkout's `origin` URL); configured checkouts stay untouched.
 - Never read or serve files matching `.env*`, `certs/`, `*.key`, `*.pem`, `*.crt`, `*.psw`, `*secret*`, `*credentials*`.
 - Friday's database is opened with `file:<path>?mode=ro`. No writes, no schema changes, ever.
-- Player decisions are stored only in Code City's own SQLite file (`server.state_db`). They do not reach Friday.
+- Player decisions are stored only in Code City's own SQLite file (`server.state_db`). They do not reach Friday, except
+  in prod mode: Code City writes to Friday only through Friday's HTTP API (`[friday] api`, the API Friday's own GUI
+  uses), only in prod mode and only with the prod token; never into Friday's database (see "Prod mode").
 - No project-specific data in tracked files: tests use synthetic fixtures; real paths live in `local/` (git-ignored).
 - The server binds to `127.0.0.1` unless told otherwise. No external network calls at runtime, except the fetch of an
-  own mirror from its origin. UI texts are in Polish.
+  own mirror from its origin and, in prod mode, the calls to the configured Friday API. UI texts are in Polish.
 
 ## Configuration (`local/config.toml`)
 
 `[server] host, port, state_db, watch_seconds (default 30, 0 = off), fetch_minutes (default 10)` · `[friday] db`
-(optional) · `[[project]] key, name, repo, ref, friday_repo (optional), mirror (default false, see "Freshness"), mirror_url (optional),
+(optional), `api`, `prod_token_file`, `gui_url` (optional, prod mode, see "Prod mode") · `[[project]] key, name, repo,
+ref, friday_repo (optional), friday_app (optional, prod mode), mirror (default false, see "Freshness"), mirror_url (optional),
 components = [{name, role, path, stack}]`, optional `roles = [{match = ["glob", ...], kind}]`, optional `preview = "dir"` (a
 static Storybook build of the project, see Previews). Areas always follow the
 directory tree (no configuration). Relative paths resolve against the app root (the directory holding `server/` and
@@ -210,6 +215,10 @@ The same town is read in two ways, and the client shows them as two modes of one
 | `GET /api/projects/{key}/usecases/{id}` | `UseCase` with the roads of every step; 404 `unknown_usecase` when the id is not in the current map |
 | `POST /api/projects/{key}/rescan` | `{sha, changed}` |
 | `POST /api/projects/{key}/areas/{areaId}/move` body `{x, z}` (new minimum corner of the area) | `{area: Area, previous: {x, z}}`; the world must be fetched again. Errors: 404 `not_found`, 409 `overlap` (too close to another area or building), 409 `outside` (outside its parent or off its bank), 400 `bad_request` |
+| `GET /api/projects/{key}/friday/actions` | `ProdStatus` (prod mode: availability, costs, the action history) |
+| `POST /api/projects/{key}/friday/actions` body `ProdAction`, header `X-Codecity-Token` | `ProdResult`; see "Prod mode" |
+| `POST /api/projects/{key}/friday/token`, header `X-Codecity-Token` | `{ok, reason}`: the token is right (403 `prod_token` when not); nothing reaches Friday |
+| `GET /api/projects/{key}/prs/{prId}/friday` | `FridayTargets`: what Friday waits for on the PR now |
 | `DELETE /api/projects/{key}/areas/{areaId}/move` | `{area: Area, previous: {x, z}}`: forgets the manual position (idempotent: an area that was not moved is returned unchanged); the world must be fetched again. Errors: 404 `not_found`, 409 `overlap` (another estate has since been moved onto its planned place; nothing changes) |
 
 Errors: `{error: {code, message}}` with a 4xx/5xx status. Everything else (`/`, assets) serves the built web client from
@@ -514,7 +523,8 @@ Event {id, source: "review"|"codemap"|"smell"|"scenario",
        kind: "bug"|"smell"|"architecture"|"tests"|"security"|"docs"|"other",
        severity: "bad"|"warn"|"info", title, detail, fix, file, line: int|null,
        buildingId: id|null, cityId: id|null, shapeIds: [shapeId],     // shapes defined in `file`, if any
-       verdict: "confirmed"|"refuted"|"unclear"|null, evidence: string|null}
+       verdict: "confirmed"|"refuted"|"unclear"|null, evidence: string|null,
+       codeMap?: {id, finding, headSha, sent: "fix"|"ignore"|"issue"|null, draft: ...|null}}   // `codemap` events only
 ```
 
 Changes on the map. Every change of a turn is shown in one colour, with a shape so that colour is not the only cue:
@@ -530,7 +540,10 @@ points at the building that exists (old or new path) and, when the other path li
 
 Sources. `friday`: PRs from `items` (kind `pr`, repo = `friday_repo`); changed files from `items.files` and, when the
 commits exist in the clone, from `git diff`/`git show --name-status --numstat`; events from the latest row of `reviews`
-for that PR that has findings, joined with `finding_checks` verdicts; `smell` events are the world's smells located in
+for that PR that has findings, joined with `finding_checks` verdicts (ids `r<reviewId>-<index>`); `codemap` events are
+the findings of the PR's newest finished code map (`code_maps`, one built for the PR's head preferred; ids
+`cm<mapId>-<findingId>`, `codeMap` names the map, the finding and the reaction Friday already has: `sent`, or `draft`
+while it waits for the map's review); `smell` events are the world's smells located in
 buildings the PR changes. `scenario`: JSON files `local/scenarios/<project key>/*.json` holding `{pr, steps?, events}`
 in the shapes above (ids prefixed `s-`), for hypothetical pull requests; steps are derived when omitted. A scenario has exactly its authored events (no `smell` events are added).
 
@@ -794,6 +807,7 @@ decide stays with the agents and is shown only as ambient colour. These rules ar
 - **Colour is the one attention channel**, with a redundant shape or icon per level (colour-vision deficiency).
 - **Read-only on the framework.** All framework data (PRs, reviews, work, cost, decisions, risks) is read through
   `friday.py` only, read-only. Nothing is sent to the framework: an order for a refactor is a draft the owner copies.
+  The one exception is prod mode (below), and only through Friday's HTTP API.
 
 Estates. An *estate* in this section is an area with at least 3 buildings in its subtree whose parent is the city or a
 top-level area (depth 0 or 1); a top-level area with estates below it is not ranked itself when its children cover at
@@ -885,7 +899,8 @@ double and yields a stop until it is gone.
 ### Refactor order
 
 `GET /api/projects/{key}/areas/{areaId}/refactor-draft` → `IssueDraft`: one order for the whole estate instead of one
-issue per bubble. Built from a fixed template, no model. Nothing is sent anywhere.
+issue per bubble. Built from a fixed template, no model. Nothing is sent anywhere (in prod mode the owner may send it
+to Friday as a new item, see "Prod mode").
 
 ```
 IssueDraft {title, body: markdown, type: "improvement", components: [componentName], areaId, files: [path]}
@@ -941,3 +956,79 @@ estates: int, medianEstates: number, observations: int}`. `PrSummary` gains `out
 `observations: int`, and `GET .../prs` accepts `sort=trouble` (trouble first, then rework, each newest first).
 Scenario turns have no agent observations, and `Turn.agent` is `null` there and for every turn without a framework
 database (their `PrSummary` has `outcome`, `costUsd` and `fixups` null and `observations` 0).
+
+## Prod mode: actions executed by Friday
+
+Purpose. On the machine where Friday runs, the owner may switch on **prod mode** and have some of his clicks on the map
+carried out by Friday, instead of only being stored in Code City. Off (the default, and always without the
+configuration), everything is as described above: decisions stay in Code City.
+
+Configuration. `[friday] api = "http://127.0.0.1:8766"` (the base URL of Friday's GUI API) and
+`prod_token_file = "<path>"` (a file holding a secret token); `gui_url` (optional) is the base URL of Friday's GUI for
+links. Prod mode is available for a project only when `api` (http or https) and `prod_token_file` are set, the token
+file is readable and not empty, Friday's database is configured and the project has `friday_repo`; otherwise the
+switch is disabled with the reason as its tooltip ("Tryb prod wyłączony w konfiguracji" without the keys). Friday's
+project (app) name, needed for new items and links, is the project's `friday_app` or the newest `app` of the
+repository's rows in Friday's `decisions`, `code_maps` or `new_items`.
+
+Hard rule. Code City writes to Friday only through Friday's HTTP API, only in prod mode and only with the token; it
+never writes Friday's database (still opened `mode=ro`). Every request: `X-FRIDAY: 1` (Friday's CSRF guard), no
+`Origin`, `X-Forwarded-User: codecity` (Friday keeps it as a label in `answered_by`, `approved_by`, reaction marks and
+its audit; Friday's logic only tells `auto` apart from a person, so `codecity` acts as the owner and is not trusted
+for anything else), JSON body, 15 s timeout, no proxies, no redirects. GET endpoints never call Friday.
+
+Token. The owner types the token once when switching on (kept in the browser's `localStorage`; the switch's state is
+per tab in `sessionStorage`). Every `POST .../friday/actions` and `.../friday/token` must carry `X-Codecity-Token` equal
+to the token file's content (stripped; compared in constant time; the file is read on each request); a missing or
+wrong token is 403 `prod_token` (the client forgets the token and switches off). The token is never logged, stored by
+the server or sent to Friday.
+
+```
+ProdStatus    {available, reason: string|null, guiUrl: string|null,         // guiUrl: Friday's decisions screen
+               costs: {stage: avgUsd},                                     // real average per model run from model_runs (this repo)
+               history: [ProdLogEntry]}                                    // newest first, at most 20
+ProdLogEntry  {id, at, kind, target, fridayStatus: int|null, ok: bool, summary}   // target e.g. "decision:11#7", "codemap:3#f1", "area:a-x"
+FridayTargets {available, reason, prId, costs, guiUrl,                     // guiUrl: the PR in Friday's GUI
+               review: {decisionId, question, options: [{key, label}], headSha, reviewId, matches: bool, reason, guiUrl} | null,
+               reviewReason: string|null,                                  // why a review answer is not possible now
+               codeMap: {id, state, headSha, current: bool, open: bool, approved: bool, drafts: int, guiUrl} | null}
+ProdAction    {kind: "review-answer"|"decision-answer"|"codemap-reaction"|"codemap-approve"|"new-item",
+               prId?, eventIds?, decisionId?, option?, codeMapId?, finding?, action?, areaId?}
+ProdResult    {ok: true, fridayStatus, summary, action: ProdLogEntry, guiUrl}
+```
+
+`review.matches`: Friday's open `review` decision asks about the commit (`context.head_sha`) of the review the turn's
+`review` events come from; otherwise its `reason` says to refresh the turn or answer in Friday.
+
+Mapping. Each kind is validated against Friday's current data (read-only database) before Friday is called:
+
+| Code City action | kind | Friday request | Checked first (error) |
+|---|---|---|---|
+| "Zakończ turę" with review findings set to "Wyślij ekipę" | `review-answer` `{prId, eventIds}` | `POST /api/decisions/{id}/answers` `{option: "fix", findings: [indices]}` | an open `review` decision of the PR (409 `not_waiting`: "Friday nie czeka teraz na decyzję w tym PR."), of the same commit as the turn's review (409 `stale_review`), every id a finding of that review (400 `bad_event`), at most 20 |
+| "Zakończ turę" with no review finding sent to a fix ("Odłóż", "Przyjmij") | `review-answer` `{prId, eventIds: []}` | same, `{option: "ignore"}` | as above |
+| "Zakończ turę" with decided `codemap` findings | `codemap-reaction` `{codeMapId, finding, action}` (fix → `fix`, defer → `issue`, accept → `ignore`) | `POST /api/code-maps/{id}/reactions` `{finding, action, note: "", remember: "none"}`: a draft in Friday | the map is the project's, finished, of the PR's current head, the PR open (409 `stale_map`, `map_not_ready`, `pr_closed`), the finding exists (404) and has no sent reaction (409 `already_sent`) |
+| "Odbierz budowę" on a PR with a code map | `codemap-approve` `{prId}` | no drafts: `PUT /api/code-maps/{id}/approval`; drafts waiting: `POST /api/code-maps/{id}/reviews` (sends them: fixes as one fixup, issues queued; approves when there is no fix) | the newest map of the PR as above (409 `no_code_map`, `nothing_to_do` when already approved without drafts) |
+| "Czeka na Ciebie": an option of an open decision | `decision-answer` `{decisionId, option}` | `POST /api/decisions/{id}/answers` `{option}` | the decision is the project's (404), open (409 `not_waiting`), the option one of its keys (400 `bad_option`) |
+| "Zleć refaktor": "Wyślij do Friday" | `new-item` `{areaId}` | `POST /api/new-items` `{app, repo, title, body, type, components}` | the draft is built on the server from the same template as `refactor-draft` (never taken from the browser); Friday's app name known (409 `no_app`) |
+
+No `note` is sent with an answer: Friday passes an answer's note to the fixer as the owner's instructions.
+Friday's errors (`{error: "..."}`) come back as 502 `friday_rejected` with `fridayStatus` and a Polish sentence
+around Friday's own text; no answer in 15 s is 504 `friday_timeout` ("sprawdź w Friday, czy akcja się wykonała");
+no connection is 502 `friday_unreachable`. One action runs at a time. Every call that reached or tried to reach Friday
+is recorded in Code City's own table `prod_actions` (time, kind, target, method, path, body, Friday's status, ok,
+summary), shown as "Historia akcji".
+
+Stays local, also in prod mode ("tylko w Code City" on their buttons): flow rules (allow / forbid), moving estates,
+ratings of the walk's stops, and the per-finding decision buttons themselves (they are sent by "Zakończ turę").
+Hypothetical (scenario) PRs never reach Friday.
+
+Client. A checkbox "Tryb prod" next to "Sterowanie" and "Legenda" in the camera corner (on phones a row of the "⋯"
+menu), disabled with the reason as its tooltip when not available. Switching on asks for the token and checks it
+(`.../friday/token`). While on: a thin red frame around the viewport and a small red label "PROD: akcje idą do Friday"
+at its top edge, which opens "Historia akcji" (the last actions, a link to Friday, "Wyłącz tryb prod"); buttons that
+go to Friday carry a red marker, buttons with no Friday counterpart say "tylko w Code City", and the turn bar's note
+says whether "Zakończ turę" will reach Friday or why not. Every action first shows a confirmation dialog listing each
+request: what Friday will do, the consequence (commits on the PR branch, an issue on GitHub, the merge gate released),
+the model cost with the real average from `model_runs` for that stage when known, and a link to the item in Friday's
+GUI when `gui_url` is set; "Wykonaj w Friday" sends the steps one by one, the first failure stops the rest and the turn
+keeps its phase. Turning prod mode off returns to the behaviour without it.

@@ -87,8 +87,8 @@ export function ruleBlock(app: App, f: Flow): HTMLElement | null {
       h('span', { class: 'muted small' }, ' · raz, na stałe: pytanie nie wróci')),
     note,
     h('div', { class: 'row-btns' },
-      h('button', { class: 'btn small allow', type: 'button', disabled: busy, onclick: () => void app.plan.decide(f, 'allow', note.value) }, h('span', { class: 'ico-wrap', html: icon('seal') }), 'Dopuszczam'),
-      h('button', { class: 'btn small primary', type: 'button', disabled: busy, onclick: () => void app.plan.decide(f, 'forbid', note.value) }, h('span', { class: 'ico-wrap', html: icon('barrier') }), 'Zakazuję')));
+      h('button', { class: 'btn small allow local-only', type: 'button', disabled: busy, onclick: () => void app.plan.decide(f, 'allow', note.value) }, h('span', { class: 'ico-wrap', html: icon('seal') }), 'Dopuszczam'),
+      h('button', { class: 'btn small primary local-only', type: 'button', disabled: busy, onclick: () => void app.plan.decide(f, 'forbid', note.value) }, h('span', { class: 'ico-wrap', html: icon('barrier') }), 'Zakazuję')));
 }
 
 function streetLabel(app: App, roadIds: string[]): string {
