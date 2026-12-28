@@ -10,6 +10,7 @@ import { flowsBetween } from '../../logic/flows';
 import { flowTitle } from './flow';
 import { crewsLeft, isObservation } from '../../logic/turnRules';
 import { AGENT_KIND } from './agent';
+import { eventHint } from '../../logic/prod';
 
 const KIND: Record<string, string> = { bug: 'błąd', smell: 'zapach kodu', architecture: 'architektura', tests: 'testy', security: 'bezpieczeństwo',
   docs: 'dokumentacja', other: 'inne', complexity: 'złożoność', size: 'rozmiar', cycle: 'cykl', layer: 'warstwy', coupling: 'sprzężenie', tangle: 'splot osiedli' };
@@ -59,6 +60,7 @@ function decisionBlock(app: App, e: TurnEvent): HTMLElement {
   }, h('span', { class: 'd-ico', html: icon(o.a) }), h('span', { class: 'd-text' }, h('strong', null, o.label, h('kbd', null, o.key)), h('span', null, o.why))));
   return section('Decyzja', e.verdict === 'refuted' ? h('p', { class: 'muted' }, 'Zgłoszenie obalone: decyzja nie jest wymagana.') : null,
     h('div', { class: 'decisions' }, ...buttons),
+    app.prod.on ? h('p', { class: 'small prod-hint' }, eventHint(e, app.prod.current)) : null,
     !editable ? h('p', { class: 'muted' }, 'Tura zakończona: decyzji nie można zmienić.') : cur ? h('p', { class: 'muted small' }, 'Kliknij wybraną decyzję ponownie (lub 0), żeby ją cofnąć.') : null);
 }
 

@@ -1,7 +1,8 @@
 """Adapter for Friday's SQLite database: the only module that knows its schema.
 
 The database is opened read-only (`file:<path>?mode=ro`, plus `PRAGMA query_only`); nothing is ever written.
-Tables read: items, reviews, finding_checks, model_runs, work, decisions, risks, classifications, code_maps, sync_state.
+Tables read: items, reviews, finding_checks, model_runs, work, decisions, risks, classifications, code_maps, sync_state,
+new_items (only its `app` column, for prod mode).
 """
 from __future__ import annotations
 
@@ -170,6 +171,92 @@ class FridayDB:
                 out[n["file"]] = (module, role)
         return {f: r for f, (_m, r) in out.items()}
 
+    def code_map_findings(self, repo: str, number: int, head_sha: str | None = None) -> dict | None:
+        """The findings of the newest finished code map of the PR (one built for `head_sha` preferred), for the turn's
+        `codemap` events: `{id, headSha, findings: [dict], marks: {findingId: mark}}`; None without one."""
+        try:
+            with closing(self.connect()) as c:
+                rows = c.execute("SELECT id, head_sha, map, marks FROM code_maps WHERE repo=? AND number=? AND "
+                                 "state='done' AND map IS NOT NULL ORDER BY finished_at DESC, id DESC",
+                                 (repo, number)).fetchall()
+        except sqlite3.OperationalError:
+            return None
+        if not rows:
+            return None
+        row = next((r for r in rows if head_sha and r["head_sha"] == head_sha), rows[0])
+        data = _json_obj(row["map"])
+        found = [f for f in data.get("findings") or [] if isinstance(f, dict) and isinstance(f.get("id"), str)]
+        return {"id": row["id"], "headSha": row["head_sha"], "findings": found, "marks": _json_obj(row["marks"])}
+
+    # -- prod mode: the current state of what an action targets (docs/contract.md "Prod mode") ----------------------
+    def pr_head(self, repo: str, number: int) -> dict | None:
+        """`{state, headSha}` of a PR, None when Friday does not know it."""
+        with closing(self.connect()) as c:
+            r = c.execute("SELECT state, head_sha FROM items WHERE repo=? AND number=? AND kind='pr'",
+                          (repo, number)).fetchone()
+        return {"state": (r["state"] or "").upper(), "headSha": r["head_sha"]} if r else None
+
+    def decision(self, did: int) -> dict | None:
+        """One decision with its options and the commit it asks about (`context.head_sha`)."""
+        with closing(self.connect()) as c:
+            r = c.execute("SELECT id, app, repo, number, kind, question, options, recommendation, context, state, "
+                          "snoozed_at FROM decisions WHERE id=?", (did,)).fetchone()
+        return _decision_row(r) if r else None
+
+    def open_review_decision(self, repo: str, number: int) -> dict | None:
+        """The newest open decision of kind `review` on the PR (Friday asks which findings to fix), None without."""
+        with closing(self.connect()) as c:
+            r = c.execute("SELECT id, app, repo, number, kind, question, options, recommendation, context, state, "
+                          "snoozed_at FROM decisions WHERE repo=? AND number=? AND kind='review' AND state='open' "
+                          "ORDER BY id DESC LIMIT 1", (repo, number)).fetchone()
+        return _decision_row(r) if r else None
+
+    def review_of(self, review_id: int) -> dict | None:
+        with closing(self.connect()) as c:
+            r = c.execute("SELECT id, repo, number, head_sha, findings FROM reviews WHERE id=?", (review_id,)).fetchone()
+        if r is None:
+            return None
+        return {"id": r["id"], "repo": r["repo"], "number": r["number"], "headSha": r["head_sha"],
+                "findings": len(_findings(r["findings"]))}
+
+    def code_map(self, mid: int | None = None, repo: str | None = None, number: int | None = None) -> dict | None:
+        """A code map by id, or the newest one of a PR (`repo`, `number`), with its findings and reactions (`marks`);
+        None without one (or an older database without the table)."""
+        q = ("SELECT id, app, repo, number, head_sha, state, approved_at, map, marks FROM code_maps " +
+             ("WHERE id=?" if mid is not None else "WHERE repo=? AND number=? ORDER BY id DESC LIMIT 1"))
+        try:
+            with closing(self.connect()) as c:
+                r = c.execute(q, (mid,) if mid is not None else (repo, number)).fetchone()
+        except sqlite3.OperationalError:
+            return None
+        if r is None:
+            return None
+        data = _json_obj(r["map"])
+        return {"id": r["id"], "app": r["app"], "repo": r["repo"], "number": r["number"], "headSha": r["head_sha"],
+                "state": r["state"], "approvedAt": r["approved_at"], "marks": _json_obj(r["marks"]),
+                "findings": [f for f in data.get("findings") or [] if isinstance(f, dict) and isinstance(f.get("id"), str)]}
+
+    def app_of(self, repo: str) -> str | None:
+        """Friday's project (app) name of a repository, from the newest row that names it."""
+        for q in ("SELECT app FROM decisions WHERE repo=? ORDER BY id DESC LIMIT 1",
+                  "SELECT app FROM code_maps WHERE repo=? ORDER BY id DESC LIMIT 1",
+                  "SELECT app FROM new_items WHERE repo=? ORDER BY id DESC LIMIT 1"):
+            try:
+                with closing(self.connect()) as c:
+                    r = c.execute(q, (repo,)).fetchone()
+            except sqlite3.OperationalError:
+                continue
+            if r is not None and r[0]:
+                return str(r[0])
+        return None
+
+    def stage_costs(self, repo: str) -> dict[str, float]:
+        """Real average cost of one model run per stage for the repository (`model_runs`), rounded to cents/100."""
+        with closing(self.connect()) as c:
+            rows = c.execute("SELECT stage, AVG(cost) FROM model_runs WHERE repo=? AND cost IS NOT NULL AND cost > 0 "
+                             "GROUP BY stage", (repo,)).fetchall()
+        return {r[0]: round(float(r[1]), 4) for r in rows if r[0] and r[1] is not None}
+
     # -- costs ------------------------------------------------------------------------------------------------------
     def avg_fixup_cost(self, repo: str) -> float | None:
         with closing(self.connect()) as c:
@@ -317,6 +404,21 @@ def _options(raw) -> list[dict]:
     if isinstance(data, list):
         return [{"key": str(x), "label": str(x)} for x in data if isinstance(x, (str, int))]
     return []
+
+
+def _json_obj(raw) -> dict:
+    try:
+        data = json.loads(raw) if raw else {}
+    except (TypeError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _decision_row(r) -> dict:
+    return {"id": r["id"], "app": r["app"], "repo": r["repo"], "number": r["number"], "kind": r["kind"] or "",
+            "question": r["question"] or "", "options": _options(r["options"]),
+            "recommendation": r["recommendation"] or None, "state": r["state"],
+            "headSha": _json_obj(r["context"]).get("head_sha"), "snoozed": bool(r["snoozed_at"])}
 
 
 def _findings(raw) -> list[dict]:

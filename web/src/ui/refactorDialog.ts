@@ -34,7 +34,8 @@ export async function openRefactorDialog(app: App, areaId: string, onCopied?: ()
   const closeBtn = h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Zamknij', title: 'Zamknij (Esc)', html: icon('close'), onclick: () => close() });
   const modal = h('div', { class: 'modal rf', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'rf-title' },
     h('div', { class: 'm-head' }, h('h2', { id: 'rf-title' }, 'Zleć refaktor', area ? h('span', { class: 'muted rf-where' }, ' · ' + area.name) : null), closeBtn),
-    h('p', { class: 'rf-note' }, h('span', { class: 'ico-wrap', html: icon('accept') }), 'Nic nie zostało wysłane. Wklej to jako nowe zgłoszenie.'),
+    h('p', { class: 'rf-note' }, h('span', { class: 'ico-wrap', html: icon('accept') }), app.prod.on
+      ? 'Nic nie zostało wysłane. Wklej to jako nowe zgłoszenie albo wyślij do Friday (tryb prod).' : 'Nic nie zostało wysłane. Wklej to jako nowe zgłoszenie.'),
     body, foot, status);
   const back = h('div', { class: 'modal-back', onclick: (e: Event) => { if (e.target === back) close(); } }, modal);
   // a layer of the Escape stack while open (logic/escape.ts)
@@ -86,6 +87,14 @@ export async function openRefactorDialog(app: App, areaId: string, onCopied?: ()
   foot.replaceChildren(
     h('button', { class: 'btn rf-copy-title', type: 'button', onclick: () => void copy(d.title, 'tytuł', titleIn) }, h('span', { class: 'ico-wrap', html: icon('copy') }), 'Kopiuj tytuł'),
     h('button', { class: 'btn primary rf-copy', type: 'button', onclick: () => void copy(d.body, 'treść', raw) }, h('span', { class: 'ico-wrap', html: icon('copy') }), 'Kopiuj treść'),
+    // prod mode: the same order sent to Friday's queue (an issue on GitHub), after a confirmation (app/prod.ts)
+    app.prod.on ? h('button', { class: 'btn prod-act rf-send', type: 'button', title: 'Friday doda to zgłoszenie do kolejki i założy issue na GitHubie',
+      onclick: async () => {
+        if (!(await app.prod.orderRefactor(areaId, area?.name ?? areaId, d))) return;
+        status.textContent = 'Wysłane do Friday: zgłoszenie czeka w kolejce, issue założy runner.';
+        status.className = 'rf-status ok';
+        onCopied?.();
+      } }, h('span', { class: 'ico-wrap', html: icon('alert') }), 'Wyślij do Friday') : '',
     h('span', { class: 'spacer' }),
     h('button', { class: 'btn rf-close', type: 'button', onclick: () => close() }, 'Zamknij'));
 }

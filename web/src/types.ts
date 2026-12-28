@@ -379,6 +379,8 @@ export interface TurnEvent {
   /** shapes defined in `file`, if any */
   shapeIds: string[];
   verdict: 'confirmed' | 'refuted' | 'unclear' | null; evidence: string | null;
+  /** `codemap` events: the code map and its finding in Friday, and the reaction Friday already has (prod mode) */
+  codeMap?: { id: number; finding: string; headSha: string; sent: string | null; draft: string | null };
 }
 export type AgentKind = 'given-back' | 'tests-touched' | 'rework' | 'scattered' | 'lookalike' | 'costly' | 'flagged-flow';
 /** What the framework's records say about how the change was made. */

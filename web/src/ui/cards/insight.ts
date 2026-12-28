@@ -107,13 +107,17 @@ export function decisionCard(app: App, id: string): boolean {
     d.summary ? h('p', null, d.summary) : null,
     d.options.length ? h('div', { class: 'opt-chips' }, ...d.options.map((o) => {
       const rec = d.recommendation !== null && (o.key === d.recommendation || o.label === d.recommendation);
-      return h('span', { class: 'opt-chip' + (rec ? ' rec' : ''), title: rec ? 'rekomendacja agenta' : undefined }, rec ? h('span', { class: 'ico-wrap', html: icon('accept') }) : null, o.label, rec ? h('span', { class: 'rec-l' }, 'rekomendowane') : null);
+      const inner = [rec ? h('span', { class: 'ico-wrap', html: icon('accept') }) : null, o.label, rec ? h('span', { class: 'rec-l' }, 'rekomendowane') : null];
+      // prod mode: each option is an answer Friday carries out (after a confirmation, app/prod.ts)
+      if (app.prod.on) return h('button', { class: 'opt-chip prod-act' + (rec ? ' rec' : ''), type: 'button', disabled: app.prod.busy,
+        title: 'Odpowiedz tak w Friday (po potwierdzeniu)', onclick: () => void app.prod.answerDecision(d, o.key) }, ...inner);
+      return h('span', { class: 'opt-chip' + (rec ? ' rec' : ''), title: rec ? 'rekomendacja agenta' : undefined }, ...inner);
     })) : null,
     d.recommendation && !d.options.some((o) => o.key === d.recommendation || o.label === d.recommendation)
       ? h('p', { class: 'small' }, h('b', null, 'Rekomendacja: '), d.recommendation) : null,
     where ? h('p', { class: 'small' }, 'Dotyczy: ', where) : null,
     actions(d.prId ? h('button', { class: 'btn primary', type: 'button', onclick: () => void openTurn(app, d.prId!) }, 'Otwórz turę PR-a') : null),
-    h('p', { class: 'muted small' }, 'Odpowiadasz we frameworku. Code City niczego tam nie wysyła.'),
+    h('p', { class: 'muted small' }, app.prod.on ? 'Tryb prod: kliknięta odpowiedź trafi do Friday po potwierdzeniu.' : 'Odpowiadasz we frameworku. Code City niczego tam nie wysyła.'),
     more(
       facts([
         ['PR', d.prId ? prLink(app, d.prId, d.prNumber, site?.title) : 'bez PR-a'],

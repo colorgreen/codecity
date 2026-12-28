@@ -59,6 +59,9 @@ export class MoreMenu {
       row('legend', 'Legenda', () => app.hud.toggleLegend(), { cls: 'mm-compact' }),
       row('settings', 'Sterowanie kamerą', () => app.hud.controls.toggle(), { cls: 'mm-compact' }),
       row('help', 'Pomoc: jak czytać mapę', () => app.help.show(), { cls: 'mm-compact' }),
+      // prod mode: on phones the corner is hidden, the switch lives here (ui/prodMode.ts)
+      row('alert', app.prod.on ? 'Tryb prod: włączony' : 'Tryb prod', () => void app.prod.toggle(!app.prod.on),
+        { pressed: app.prod.on, disabled: !app.prod.available.enabled && !app.prod.on, sub: app.prod.on ? 'akcje idą do Friday · historia: czerwona etykieta u góry' : app.prod.available.enabled ? 'akcje wykona Friday' : app.prod.available.tip, cls: 'mm-compact' }),
       inf.notice ? h('p', { class: 'mm-notice' }, inf.notice) : null].filter((x): x is NonNullable<typeof x> => !!x));
   }
 }

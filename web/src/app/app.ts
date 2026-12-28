@@ -44,6 +44,7 @@ import { MODE_INFO, shownMode, type MapMode } from '../logic/mode';
 import { DEP_SHOW_DEFAULT, type DepGroup, type DepShow } from '../logic/deps';
 import { LiveRefresh } from './live';
 import { UseCaseController } from './usecases';
+import { ProdController } from './prod';
 
 export class App {
   stage: Stage;
@@ -80,6 +81,8 @@ export class App {
   where: WherePanel;
   /** live refresh: the revision of the open project, long-polled (app/live.ts) */
   live: LiveRefresh;
+  /** prod mode: chosen actions carried out by Friday through its API (app/prod.ts) */
+  prod: ProdController;
   sel: Sel | null = null;
   details = new Map<string, BuildingDetail>();
   /** the building, estate, shape, event or flow whose streets are shown (kept while one of its streets is selected) */
@@ -130,6 +133,7 @@ export class App {
     this.insights = new InsightsController(this);
     this.panel = new Panel(root);
     this.hud = new Hud(root, this);
+    this.prod = new ProdController(root, this);
     this.turnbar = new TurnBar(root, this);
     this.turnCtl = new TurnController(this);
     this.changeCtl = new ChangeController(this);
@@ -234,6 +238,7 @@ export class App {
     this.stage.rig.flyTo(this.stage.rig.home(), true);
     this.whereShown = false;
     this.insights.start();
+    void this.prod.load(key);
     this.hud.setLoading(null);
     this.hud.render();
     if (pr) await this.turnCtl.open(pr, true, view).catch((e) => toast(String(e.message ?? e), 'error'));
@@ -310,6 +315,7 @@ export class App {
     this.turnbar.render();
     this.selbar.render();
     this.prefab.render();
+    this.prod.render();
     writeUrl({ project: this.key, pr: this.turnCtl.turn?.pr.id ?? null, sel: this.sel, fixture: readUrl().fixture, inside: this.prefab.buildingId, mode: this.mode,
       view: this.turnCtl.view, uc: this.usecases.urlId });
     this.stage.wake();

@@ -169,6 +169,7 @@ class TurnService:
             if rv:
                 for i, f in enumerate(rv["findings"]):
                     events.append(self._review_event(rv, i, f, built))
+            events += self._codemap_events(project, raw, built)
             changed_ids = {c["buildingId"] for st in steps for c in st["changes"]
                            if c["buildingId"] and c["status"] != "deleted"}
             changed_paths = {c["path"] for st in steps for c in st["changes"] if c["status"] != "deleted"}
@@ -391,6 +392,34 @@ class TurnService:
                 "fix": f.get("fix") or "", "file": path, "line": line, "buildingId": bid, "cityId": city,
                 "shapeIds": list(built.shapes_by_file.get(path, [])) if path else [],
                 "verdict": check.get("verdict"), "evidence": check.get("evidence")}
+
+    def _codemap_events(self, project, raw: dict, built) -> list[dict]:
+        """Findings of the PR's newest finished code map (one of its head preferred) as `codemap` events; `codeMap`
+        names the map and the finding (for prod mode's reactions) and the reaction Friday already has (`sent`, or
+        `draft` while it waits for "Zatwierdź")."""
+        cm = self.friday.code_map_findings(project.friday_repo, raw["number"], raw.get("headSha"))
+        out = []
+        for f in (cm or {}).get("findings", []):
+            path = f.get("file") if isinstance(f.get("file"), str) else None
+            bid, city = self._locate(built, path)
+            try:
+                line = int(f["line"]) if f.get("line") is not None else None
+            except (TypeError, ValueError):
+                line = None
+            mark = cm["marks"].get(f["id"]) if isinstance(cm["marks"].get(f["id"]), dict) else None
+            sev = str(f.get("severity") or "").lower()
+            title = str(f.get("title") or "")
+            out.append({"id": f"cm{cm['id']}-{f['id']}", "source": "codemap",
+                        "kind": classify_kind(f"{title} {f.get('category') or ''}"),
+                        "severity": "bad" if sev == "bad" else "warn" if sev == "warn" else "info",
+                        "title": title, "detail": "", "fix": str(f.get("suggestion") or ""), "file": path, "line": line,
+                        "buildingId": bid, "cityId": city,
+                        "shapeIds": list(built.shapes_by_file.get(path, [])) if path else [],
+                        "verdict": None, "evidence": None,
+                        "codeMap": {"id": cm["id"], "finding": f["id"], "headSha": cm["headSha"],
+                                    "sent": (mark or {}).get("action") if mark and not mark.get("draft") else None,
+                                    "draft": (mark or {}).get("action") if mark and mark.get("draft") else None}})
+        return out
 
     def _scenario_event(self, e, built) -> dict:
         path = e.get("file") or None

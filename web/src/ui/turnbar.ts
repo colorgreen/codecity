@@ -41,6 +41,10 @@ export class TurnBar {
     const btn = (label: string, f: () => void, cls = '', extra: Record<string, string | boolean> = {}) =>
       h('button', { class: 'btn ' + cls, type: 'button', onclick: f, ...extra }, label);
     const row: (Node | null)[] = [];
+    // prod mode: a button that sends to Friday has a red marker, one that stays here says so (ui/prodMode.ts)
+    const prodPlan = (p: Phase) => this.app.prod.planFor(p);
+    const prodCls = (p: Phase) => { const pl = prodPlan(p); return !pl ? '' : pl.steps.length ? ' prod-act' : ' local-only'; };
+    const prodTip = (p: Phase) => { const pl = prodPlan(p); return !pl ? '' : pl.steps.length ? ' · wyśle do Friday (po potwierdzeniu)' : ` · tylko w Code City: ${pl.localReason ?? ''}`; };
     const s = t.summary;
     const wholeBtn = () => btn('Cały PR', () => tc.showWhole(), t.phase === 'build' && tc.whole ? 'on' : '',
       { title: 'Wszystkie zmiany PR naraz, w kolorach (C)', 'aria-pressed': String(t.phase === 'build' && tc.whole) });
@@ -81,12 +85,12 @@ export class TurnBar {
         h('div', { class: 'ctrls' },
           wholeBtn(),
           btn('Zgłoszenia', () => { this.app.sel = null; tc.panelDismissed = false; this.app.sync(); }, '', { title: 'Lista zgłoszeń' }),
-          btn('Zakończ turę', () => void tc.toPhase('result'), 'primary', {
-            disabled: !canFinish(t) || tc.busy, title: canFinish(t) ? 'Przejdź do wyników' : `Najpierw zdecyduj o ${s.open} ${plural(s.open, 'zgłoszeniu', 'zgłoszeniach', 'zgłoszeniach')}` })));
+          btn('Zakończ turę', () => void tc.toPhase('result'), 'primary' + prodCls('result'), {
+            disabled: !canFinish(t) || tc.busy || this.app.prod.busy, title: (canFinish(t) ? 'Przejdź do wyników' : `Najpierw zdecyduj o ${s.open} ${plural(s.open, 'zgłoszeniu', 'zgłoszeniach', 'zgłoszeniach')}`) + prodTip('result') })));
     } else if (t.phase === 'result') {
       row.push(
         h('div', { class: 'caption' }, `Naprawione: ${s.fixed} · odłożone: ${s.deferred} · przyjęte: ${s.accepted}`),
-        h('div', { class: 'ctrls' }, wholeBtn(), btn('Odbierz budowę', () => void tc.toPhase('accepted'), 'primary', { disabled: tc.busy })));
+        h('div', { class: 'ctrls' }, wholeBtn(), btn('Odbierz budowę', () => void tc.toPhase('accepted'), 'primary' + prodCls('accepted'), { disabled: tc.busy || this.app.prod.busy, title: 'Odbierz budowę' + prodTip('accepted') })));
     } else {
       row.push(
         h('div', { class: 'caption' }, `Budowa odebrana. Remontów do zrobienia: ${s.deferred}, przyjętego ryzyka: ${s.accepted}.`),
@@ -98,8 +102,11 @@ export class TurnBar {
     const phaseTag = h('span', { class: 'tb-phase', title: PHASES.map((p) => PHASE_LABEL[p]).join(' › ') }, `${cur + 1}/${PHASES.length} ${PHASE_LABEL[t.phase]}`);
     let note: HTMLElement | null = null;
     // a proposal has nothing to decide that could be mistaken for Friday's decisions
-    if (!localStorage.getItem(NOTE_KEY) && !t.after && phases) {
-      note = h('p', { class: 'local-note' }, 'Decyzje zapisują się tylko tutaj, nie trafiają do Friday. ',
+    if (this.app.prod.on && phases && t.phase !== 'accepted') {
+      // prod mode: always said, it decides whether a click reaches Friday
+      note = h('p', { class: 'local-note prod-note' }, this.app.prod.note());
+    } else if (!localStorage.getItem(NOTE_KEY) && !t.after && phases) {
+      note = h('p', { class: 'local-note' }, this.app.prod.note() + ' ',
         h('button', { class: 'link', type: 'button', onclick: () => { localStorage.setItem(NOTE_KEY, '1'); this.render(); } }, 'Rozumiem'));
     }
     if (t.phase === 'build') {
