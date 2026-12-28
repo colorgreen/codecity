@@ -7,7 +7,7 @@ import type { View } from '../camera/rig';
 import type { Sel } from './state';
 import { PrefabView } from '../ui/prefabView';
 import { modelTop } from '../logic/kinds';
-import { loadWhole, type SourceText } from '../logic/sourceFile';
+import { functionRange, loadWhole, type SourceText } from '../logic/sourceFile';
 import { ApiError } from '../data/source';
 
 const FLY_MS = 650;
@@ -63,6 +63,16 @@ export class PrefabController {
     this.view.focusCode(true);
     // the list of functions marks the focused one
     this.app.sync();
+  }
+
+  /** Enter a building and show its code at a line (a class or function picked in the search): the function that
+   *  starts there is lit whole. */
+  async openAt(id: string, line: number): Promise<void> {
+    await this.enter(id);
+    if (this.buildingId !== id) return;
+    const fns = [...(this.app.details.get(id)?.functions ?? [])].sort((a, z) => a.line - z.line);
+    const i = fns.findIndex((f) => f.line === line);
+    this.focusLines(...(i >= 0 ? functionRange(fns, i, Infinity) : [line, line] as [number, number]));
   }
 
   /** Enter a building's prefab view. Inside the view this switches directly to another building. */

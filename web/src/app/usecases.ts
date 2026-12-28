@@ -72,6 +72,9 @@ export class UseCaseController {
     this.error = null;
   }
 
+  /** Fetch the list without opening it (the search lists the processes too). */
+  ensureList(): void { if (this.available) void this.loadList(); }
+
   private async loadList(): Promise<void> {
     const app = this.app, key = app.key, stamp = `${key}|${app.world?.project.sha ?? ''}`;
     if (this.listKey === stamp && (this.list || this.loading)) return;

@@ -44,6 +44,7 @@ import { MODE_INFO, shownMode, type MapMode } from '../logic/mode';
 import { DEP_SHOW_DEFAULT, type DepGroup, type DepShow } from '../logic/deps';
 import { LiveRefresh } from './live';
 import { UseCaseController } from './usecases';
+import { SearchExtras } from './searchExtras';
 import { ProdController } from './prod';
 import { readAbsStyle, writeAbsStyle, type AbsStyleSetting } from '../logic/abstractions';
 import { browserStore } from '../camera/prefs';
@@ -64,6 +65,10 @@ export class App {
   world: World | null = null;
   idx: WorldIndex | null = null;
   searchIndex: SearchEntry[] = [];
+  /** classes, functions and use cases for the search (fetched on its first focus) */
+  searchExtras = new SearchExtras(this);
+  /** a class or function picked in the search: its building's card offers its code at that line */
+  codeAt: { buildingId: string; line: number; name: string } | null = null;
   lens: Lens = 'kind';
   /** the owner picked a lens himself: insights arriving do not switch it to "Krytyczność" any more */
   lensChosen = false;
@@ -349,6 +354,7 @@ export class App {
   select(sel: Sel, fly = true): void {
     const isNew = this.sel?.t !== sel.t || this.sel?.id !== sel.id;
     if (isNew) this.boundaryFocus = null;
+    if (this.codeAt && (sel.t !== 'b' || sel.id !== this.codeAt.buildingId)) this.codeAt = null;
     this.sel = sel;
     if (sel.t === 'b' || sel.t === 'a' || sel.t === 'sh' || sel.t === 'ev' || sel.t === 'fl') this.streetContext = sel;
     else if (sel.t !== 'st') this.streetContext = null;
@@ -440,6 +446,7 @@ export class App {
 
   deselect(): void {
     this.sel = null;
+    this.codeAt = null;
     this.boundaryFocus = null;
     this.streetContext = null;
     this.follow = null;

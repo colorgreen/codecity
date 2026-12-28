@@ -3,6 +3,7 @@ import { normalizeChangeDetail, normalizeDetail, normalizePr, normalizeStreets, 
 import { normalizeChronicle, normalizeDraft, normalizeInsights, normalizePlan } from './normalizeInsights';
 import { normalizeRevision, type RevisionStatus } from './revision';
 import { normalizeUseCase, normalizeUseCases, type UseCase } from '../logic/usecases';
+import { normalizeSymbols, type SymbolIndex } from '../logic/search';
 import { normalizeStatus, normalizeTargets, type FridayTargets, type ProdStatus } from '../logic/prod';
 import type { Action, BuildingDetail, ChangeDetail, Chronicle, Insights, IssueDraft, Phase, Plan, ProjectSummary, PrSort, PrSummary, RescanResult, SourceExcerpt, Street, StreetQuery, Turn, World, MoveResult } from '../types';
 
@@ -53,6 +54,8 @@ export interface DataSource {
   preview?(key: string, storyId: string): PreviewFrame;
   /** business processes traced from the code ("Procesy"), without their roads; null when the server has none */
   useCases?(key: string): Promise<UseCase[] | null>;
+  /** classes, interfaces, functions and methods for the search; null when the server has none */
+  symbols?(key: string): Promise<SymbolIndex | null>;
   /** one process with the roads of its steps; 404 `unknown_usecase` when the map changed */
   useCase?(key: string, id: string): Promise<UseCase>;
   /** prod mode (docs/contract.md "Prod mode"): availability, costs and the action history; null from an older server */
@@ -162,6 +165,9 @@ export class HttpSource implements DataSource {
   }
   async useCases(key: string): Promise<UseCase[] | null> {
     try { return normalizeUseCases(await call<unknown>('GET', `${this.p(key)}/usecases`)); } catch (e) { if (isMissingEndpoint(e)) return null; throw e; }
+  }
+  async symbols(key: string): Promise<SymbolIndex | null> {
+    try { return normalizeSymbols(await call<unknown>('GET', `${this.p(key)}/symbols`)); } catch (e) { if (isMissingEndpoint(e)) return null; throw e; }
   }
   async useCase(key: string, id: string): Promise<UseCase> {
     const u = normalizeUseCase(await call<unknown>('GET', `${this.p(key)}/usecases/${enc(id)}`));

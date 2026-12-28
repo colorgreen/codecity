@@ -77,7 +77,8 @@ export class SelBar {
           facts: [idx.tree.label(b.areaId) || (idx.cities.get(b.cityId)?.name ?? ''), brief.reasons[0] ?? toneWord(brief.tone),
             ...(b.shared ? [`wspólny: ${shareCount(b)} ${plural(shareCount(b), 'osiedle', 'osiedla', 'osiedli')}`] : [])],
           actions: [
-            ['Wejdź do środka', () => void app.prefab.enter(b.id), 'primary'],
+            ...(app.codeAt?.buildingId === b.id ? [[`Kod: ${app.codeAt.name} :${app.codeAt.line}`, () => { const at = app.codeAt; if (at) void app.prefab.openAt(b.id, at.line); }, 'primary'] as [string, () => void, string]] : []),
+            ['Wejdź do środka', () => void app.prefab.enter(b.id), app.codeAt?.buildingId === b.id ? '' : 'primary'],
             ['Pokaż użycia', () => {
               const pts = [b, ...usedBy].map((x) => x!);
               const areas = b.usedBy.map((a) => idx.area(a)?.rect).filter((r): r is NonNullable<typeof r> => !!r);
