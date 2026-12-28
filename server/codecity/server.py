@@ -26,6 +26,7 @@ from .layout import MoveError
 from .sensitive import is_sensitive
 from .store import Store
 from .turn import TurnError, TurnService
+from .usecases import UseCaseService
 from .world import WORLD_VERSION, WorldService
 
 MAX_BODY = 64 * 1024
@@ -70,6 +71,7 @@ class App:
         self.worlds.on_swap.append(self._world_swapped)
         self.freshness = Freshness(conf, self.worlds, self.friday, self.turns.has_friday,
                                    on_friday_change=self._friday_changed, on_fetched=self._fetched)
+        self.usecases = UseCaseService(self.store, self.worlds)
         self.routes = [
             ("GET", r"/api/health", self.health),
             ("GET", r"/api/projects", self.projects),
@@ -95,6 +97,8 @@ class App:
             ("DELETE", r"/api/projects/([^/]+)/plan/rules/([^/]+)", self.delete_rule),
             ("GET", r"/api/projects/([^/]+)/areas/([^/]+)/refactor-draft", self.refactor_draft),
             ("GET", r"/api/projects/([^/]+)/chronicle", self.chronicle),
+            ("GET", r"/api/projects/([^/]+)/usecases", self.use_cases),
+            ("GET", r"/api/projects/([^/]+)/usecases/([^/]+)", self.use_case),
         ]
         self.routes = [(m, re.compile("^" + p + "$"), fn) for m, p, fn in self.routes]
 
@@ -340,6 +344,23 @@ class App:
         if weeks is None or not 1 <= weeks <= 52:
             raise ApiError(400, "bad_query", "weeks musi być liczbą od 1 do 52.")
         return self._owner_call(self.owner.chronicle, self._project(key), weeks)
+
+    def _use_cases(self, key):
+        try:
+            return self.usecases.get(self._project(key))
+        except GitError as e:
+            raise ApiError(502, "git_error", f"Nie udało się odczytać repozytorium: {e}") from None
+
+    def use_cases(self, req, key):
+        data = self._use_cases(key)
+        return RawJson(data["list"], data["gz"], etag=data["etag"])
+
+    def use_case(self, req, key, uc_id):
+        data = self._use_cases(key)
+        u = data["full"].get(uc_id)
+        if u is None:
+            raise ApiError(404, "unknown_usecase", "Nie ma takiego procesu (mapa mogła się zmienić).")
+        return u
 
     def dispatch(self, method, path):
         allowed = False

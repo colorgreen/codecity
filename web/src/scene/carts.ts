@@ -14,7 +14,7 @@ const KINDS: ShapeKind[] = ['entity', 'schema', 'type'];
 
 /** One lane of traffic: a route (through a gate) or a street (import). */
 export interface Traffic {
-  owner: { type: 'route' | 'street' | 'traffic'; id: string };
+  owner: { type: 'route' | 'street' | 'traffic' | 'usecase'; id: string };
   points: [number, number][];
   /** cargo on the way out (request / first shape) and back (response) */
   out: ShapeKind | null;

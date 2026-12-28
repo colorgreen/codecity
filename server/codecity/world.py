@@ -16,6 +16,7 @@ from types import SimpleNamespace
 
 from . import aliases as aliases_mod
 from . import analysis
+from . import flowfacts
 from . import homestead
 from . import previews
 from . import resources as resources_mod
@@ -515,6 +516,7 @@ class WorldBuilder:
         self.hypothetical = refactor is not None
         self.revision = 0                    # `World.project.revision` (the WorldService sets it before geography)
         self.router_full: dict[tuple[str, str], str] = {}     # (file, router variable) -> full path prefix
+        self.call_eps: dict[tuple[str, int, str], str] = {}    # (file, line, callee) of a frontend call -> endpoint id
 
     def _ident(self, path: str) -> str:
         """The identity of a file for the ids of what it defines (shapes, endpoints, gates): its path, or the path
@@ -774,7 +776,7 @@ class WorldBuilder:
                                smells=smells, flags=flags, cities_files=cities_files, central=central,
                                traffic=traffic, bank_w=bank_w, hs=hs, annexes=annexes, strong_out=strong_out,
                                test_pairs=test_pairs, resolved=resolved, py_symbols=py_symbols,
-                               router_full=dict(self.router_full))
+                               router_full=dict(self.router_full), call_eps=dict(self.call_eps))
 
     def geography(self, s: SimpleNamespace, cache: dict | None = None) -> BuiltWorld:
         """Everything placed: layout, bridges, terrain, the road network and what rides it. `cache` (kept by the
@@ -1644,6 +1646,7 @@ class WorldBuilder:
                 ep = _best_endpoint(segs, call.get("method"), endpoints, api_prefix)
                 if ep is None:
                     continue
+                self.call_eps.setdefault((path, call["line"], call["callee"]), ep["id"])
                 src = building_id(path)
                 key = (src, ep["id"])
                 if key in seen:
@@ -1938,7 +1941,7 @@ class WorldService:
 
     def __init__(self, store: Store, revisions: "Revisions | None" = None):
         self.store = store
-        self.store.cache_prune(analysis.ANALYZER_VERSIONS)
+        self.store.cache_prune(analysis.ANALYZER_VERSIONS + [flowfacts.FLOW_VERSION])
         self.revisions = revisions or Revisions()
         self.on_swap: list = []
         self._cache: dict[str, tuple[str, BuiltWorld, Scan]] = {}
