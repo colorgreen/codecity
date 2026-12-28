@@ -23,13 +23,13 @@ import threading
 import time
 from concurrent.futures import ProcessPoolExecutor
 
-from . import analysis, flowfacts
+from . import actors, analysis, flowfacts
 from . import resources as res_mod
 from .gitrepo import GitRepo
 from .layout import short_hash
 from .network import Network
 
-USECASE_VERSION = 1           # format of the served use cases (part of their ETag)
+USECASE_VERSION = 2           # format of the served use cases (part of their ETag)
 MAX_DEPTH = 12
 MAX_STEPS = 60
 MAX_RENDER = 4                # levels of rendered child components a screen's opening follows
@@ -110,6 +110,15 @@ class Index:
             for e in g["endpoints"]:
                 self.gate_of_ep[e["id"]] = g
         self.routes = {(r["fromBuildingId"], r["endpointId"]): r for r in self.w["routes"]}
+        self.ep_callers: dict[str, list[str]] = {}       # endpoint id -> files of the front end that call it
+        for r in self.w["routes"]:
+            b = self.bmap.get(r["fromBuildingId"])
+            if b and b["path"] not in self.ep_callers.setdefault(r["endpointId"], []):
+                self.ep_callers[r["endpointId"]].append(b["path"])
+        rank = {"page": 0, "component": 1}
+        kind_of = {b["path"]: b["kind"] for b in self.w["buildings"]}
+        for v in self.ep_callers.values():         # screens and components first, request helpers last
+            v.sort(key=lambda p: (rank.get(kind_of.get(p), 2), p))
         self.res_ids = {r["id"] for r in self.w["resources"]}
         self.res = {r["id"]: r for r in self.w["resources"]}
         ents = [s for s in sem.shapes if s["kind"] == "entity"]
@@ -505,7 +514,7 @@ class Index:
                         head not in ((self.facts.get(path) or {}).get("imports") or {}):
                     out.append({"k": "unresolved", "line": line, "call": callee})
                 continue
-            if tgt == node or PLUMBING.match(tgt[1].rsplit(".", 1)[-1]):
+            if tgt == node or PLUMBING.match(tgt[1].rsplit(".", 1)[-1]) or self.path_helper(tgt):
                 continue
             tfn = self.fn(tgt)
             if mode == "load" and tfn is not None and tfn.get("mut"):
@@ -572,6 +581,19 @@ class Index:
                         out.append({"k": "call", "tgt": tgt, "line": line, "cond": None, "call": r})
                 return out
         return None
+
+    def path_helper(self, node) -> bool:
+        """A front-end function that only builds a request path (`adminBase = (id) => `/x/${id}``): not a stop."""
+        if node[0].endswith(".py") or "." in node[1]:
+            return False
+        ts = (self.sc.files.get(node[0]) or {}).get("ts") or {}
+        return node[1] in (ts.get("bases") or {})
+
+    def guards(self, ep: dict) -> list[str]:
+        """The guards of an endpoint: the dependencies of its router and of its handler (`Depends(api_admin)`)."""
+        f = self.facts.get(ep["_path"]) or {}
+        h = self.handler_node(ep)
+        return list(f.get("rguards") or []) + list(((self.fn(h) or {}).get("g") or []) if h else [])
 
     def handler_node(self, ep: dict):
         path, name = ep["_path"], ep.get("function")
@@ -673,8 +695,8 @@ def _py_entries(ix: Index) -> list[dict]:
     for e in sorted(ix.sem.endpoints, key=lambda e: (e["_path"], e["path"], e["method"])):
         h = ix.handler_node(e)
         tev = ix.table_events(e) if h is None else None
-        hook = bool(re.search(r"(?i)(^|/)(webhooks?|hooks?|callbacks?)(/|$)|webhook", e["path"]))
-        out.append({"kind": "webhook" if hook else "endpoint", "path": e["_path"], "node": h,
+        hook = actors.is_hook_path(e["path"])
+        out.append({"kind": "webhook" if hook else "endpoint", "path": e["_path"], "node": h, "ep": e,
                     "function": h[1] if h else e.get("function"), "line": e.get("line"),
                     "label": f"{e['method']} {e['path']}", "name": f"{'Webhook ' if hook else ''}{e['method']} {e['path']}",
                     "events": tev,
@@ -703,7 +725,7 @@ def _py_entries(ix: Index) -> list[dict]:
                     continue
                 title = cls.get("title") or t[2]
                 out.append({"kind": "job", "path": t[1], "node": None, "events": steps, "function": t[2],
-                            "line": cls.get("l"), "label": title, "name": f"Etap {title}",
+                            "line": cls.get("l"), "label": title, "name": f"Etap {title}", "stage": True,
                             "first": {"kind": "call", "call": "etap uruchamiany przez pętlę"}})
                 continue
             tgt = ix.py_resolve(path, ctx, en["fn"]) if en.get("fn") else None
@@ -732,7 +754,8 @@ def _py_entries(ix: Index) -> list[dict]:
                 continue
             out.append({"kind": k, "path": tgt[0], "node": tgt, "function": tgt[1],
                         "line": (ix.fn(tgt) or {}).get("l"), "label": label, "name": name, "declared": path,
-                        "first": {"kind": "call", "call": first}, "main": bool(en.get("main"))})
+                        "first": {"kind": "call", "call": first}, "main": bool(en.get("main")),
+                        "trigger": en.get("trigger"), "spawn": en.get("via")})
     return out
 
 
@@ -764,9 +787,10 @@ def _timers(ix: Index, cli: list[dict], read) -> list[dict]:
             continue
         name = p.rsplit("/", 1)[-1]
         out.append({"kind": "job", "path": p, "node": hit["node"], "function": hit["function"], "line": 1,
-                    "label": name, "name": f"Harmonogram {name}: {hit['label']}",
+                    "label": name, "name": f"Harmonogram {name}: {hit['label']}", "timer": True,
+                    "when": f"{when.group(1)}={when.group(2).strip()}" if when else None,
                     "first": {"kind": "call", "call": f"systemd {when.group(1)}={when.group(2).strip()}" if when
-                              else "systemd timer"}, "via": hit})
+                              else "systemd timer"}, "via": hit, "command": hit["label"]})
     return out
 
 
@@ -824,7 +848,9 @@ def _ts_entries(ix: Index) -> tuple[list[dict], list[dict]]:
         label = ", ".join(sc_["paths"]) or title
         out_s.append({"kind": "screen", "path": node[0], "node": node, "function": node[1],
                       "line": (ix.fn(node) or {}).get("l"), "label": label, "name": f"Otwarcie ekranu {title}",
-                      "screen": title, "first": {"kind": "call", "call": f"otwarcie ekranu {label}"}})
+                      "screen": title, "routes": list(sc_["paths"]), "declared": sc_["declared"],
+                      "first": {"kind": "call", "call": f"otwarcie ekranu {label}"}})
+        scr_rec = out_s[-1]
         # components rendered by the screen (a few levels): their actions are the screen's actions
         comps, frontier = {node}, [node]
         for _ in range(MAX_RENDER):
@@ -847,11 +873,17 @@ def _ts_entries(ix: Index) -> tuple[list[dict], list[dict]]:
                 akey = (n[0], i)
                 if akey in seen_actions:
                     seen_actions[akey]["screens"].append(title)
+                    seen_actions[akey]["screen_recs"].append(scr_rec)
                     continue
                 lab = a.get("label") or _prop_label(ix, n[0], a)
+                handler = a.get("h") or "funkcja w miejscu"
                 rec = {"kind": "action", "path": n[0], "node": ("@action", n[0], i), "function": a["fn"],
                        "line": a["l"], "label": lab, "screen": title, "screens": [title], "action": a,
-                       "first": {"kind": "call", "call": f"{a['ev']} na <{a['tag']}>" + (f" „{lab}”" if lab else "")}}
+                       "screen_recs": [scr_rec],
+                       "trigger": {"event": a["ev"], "element": a["tag"], "label": lab, "handler": handler,
+                                   "verb": actors.verb_of(a["ev"])},
+                       "first": {"kind": "call", "call": f"{a['ev']} na <{a['tag']}>" + (f" „{lab}”" if lab else "") +
+                                 f" → {handler}"}}
                 seen_actions[akey] = rec
                 out_a.append(rec)
     return out_s, out_a
@@ -925,6 +957,8 @@ def build(built, sc, facts: dict[str, dict], read=None) -> list[dict]:
     if read is not None:
         entries += _timers(ix, clis, read)
     scr, acts = _ts_entries(ix)
+    clocks = [e for e in entries if e.get("timer") or (e["kind"] == "job" and not e.get("stage"))]
+    stage_clock = next((e["label"] for e in clocks if e.get("timer")), None) or (clocks[0]["label"] if clocks else None)
     out = []
     for en in scr + acts + entries:
         bid = ix.bid(en["path"])
@@ -940,7 +974,7 @@ def build(built, sc, facts: dict[str, dict], read=None) -> list[dict]:
             got = tr.run(first, None, "action", evs)
             if not en["label"]:                # no visible label: the handler it runs, else the request it sends
                 en["label"] = _action_label(ix, evs, got["steps"])
-            en["name"] = f"„{en['label']}” na ekranie {en['screen']}"
+                en["trigger"]["label"] = None
         elif en.get("events") is not None:
             got = tr.run(first, None, "back", en["events"])
         elif en["kind"] == "screen":
@@ -963,9 +997,11 @@ def build(built, sc, facts: dict[str, dict], read=None) -> list[dict]:
         if en["kind"] == "action" and not any(s["kind"] in ("http", "read", "write", "external") for s in steps):
             continue
         uid = "uc-" + short_hash(f"{en['kind']}:{en['path']}:{en['function']}:{en['label']}:{en.get('line')}")
-        out.append({"id": uid, "name": en["name"], "kind": en["kind"],
+        who = _actor(ix, en, steps, stage_clock)
+        out.append({"id": uid, "name": _process_name(en, who), "kind": en["kind"], "actor": who,
                     "entry": {"path": en["path"], "line": en["line"], "label": en["label"], "function": en["function"],
                               **({"screens": en["screens"]} if en.get("screens") else {}),
+                              **({"trigger": en["trigger"]} if en["kind"] == "action" else {}),
                               **({"declared": en["declared"]} if en.get("declared") and en["declared"] != en["path"]
                                  else {})},
                     "steps": steps, "truncated": got["truncated"],
@@ -991,6 +1027,97 @@ def build(built, sc, facts: dict[str, dict], read=None) -> list[dict]:
     return uniq
 
 
+def _screen_signals(rec: dict) -> list[tuple[str, str]]:
+    out = [(r, f"ścieżka ekranu {r}") for r in rec.get("routes") or []]
+    out.append((rec["path"], f"plik ekranu {rec['path'].rsplit('/', 1)[-1]}"))
+    if rec.get("declared") and rec["declared"] != rec["path"]:
+        out.append((rec["declared"], f"trasa w {rec['declared'].rsplit('/', 1)[-1]}"))
+    out.append((rec.get("screen") or "", f"ekran {rec.get('screen')}"))
+    return out
+
+
+def _http_signals(ix: Index, steps: list[dict]) -> list[tuple[str, str]]:
+    """Guards of the endpoints a front-end trace reaches: the strongest evidence of who may do it."""
+    out = []
+    for s in steps:
+        ep = ix.ep.get(s.get("endpointId") or "") if s["kind"] == "http" else None
+        if ep:
+            out += [(g, f"woła endpoint {ep['method']} {ep['path']}, który wymaga {g.split(':')[0].split('.')[-1]}")
+                    for g in ix.guards(ep)]
+    return out
+
+
+def _actor(ix: Index, en: dict, steps: list[dict], stage_clock: str | None) -> dict:
+    """The guessed actor of an entry point (see `actors.py`)."""
+    k = en["kind"]
+    if k in ("screen", "action"):
+        recs = (en.get("screen_recs") or [en])[:1]      # the screen the name tells (a shared control: the first)
+        sig = _http_signals(ix, steps)
+        for r in recs:
+            sig += _screen_signals(r)
+        routes = [p for r in recs for p in r.get("routes") or []]
+        where = f"ekran {routes[0]}" if routes else f"ekran {en.get('screen')}"
+        why = f"akcja na ekranie {routes[0] if routes else en.get('screen')}" if k == "action" else \
+            f"{where} w kodzie frontendu"
+        return actors.person(sig, routes, why)
+    if k in ("endpoint", "webhook") and en.get("ep"):
+        ep = en["ep"]
+        imports = [v[0] for v in ((ix.facts.get(ep["_path"]) or {}).get("imports") or {}).values() if v and v[0]]
+        return actors.endpoint_actor(ep, ix.guards(ep), ix.ep_callers.get(ep["id"], []), k == "webhook", imports)
+    if k == "webhook":                                   # a message handler (a bot, a consumer)
+        f = ix.facts.get(en.get("declared") or en["path"]) or {}
+        imports = [v[0] for v in (f.get("imports") or {}).values() if v and v[0]]
+        name = actors.sender_of(en["label"] or "", en["function"], en.get("declared") or en["path"], imports=imports)
+        return actors.actor("webhook", name or "System zewnętrzny",
+                            f"obsługa wiadomości {en['label']}" + (f" z {name}" if name else ""))
+    if k == "job":
+        if en.get("timer"):
+            return actors.actor("clock", "Zegar (harmonogram)", f"systemd {en.get('when') or 'timer'}")
+        if en.get("stage"):
+            if stage_clock:
+                return actors.actor("clock", "Zegar (harmonogram)", f"etap pętli, pętlę uruchamia {stage_clock}")
+            return actors.actor("clock", "Pętla programu", "etap z rejestru, uruchamia go pętla programu")
+        trig = en.get("trigger")
+        return actors.actor("clock", "Zegar (harmonogram)", f"harmonogram{': ' + trig if trig else ''}")
+    if k == "worker":
+        if en.get("spawn") == "task":
+            return actors.actor("queue", "Kolejka", f"zadanie kolejki {en['label']}")
+        where = (en.get("declared") or en["path"]).rsplit("/", 1)[-1]
+        return actors.actor("queue", "Wątek w tle", f"wątek startowany w {where}")
+    if en.get("main"):
+        return actors.actor("cli", "Operator (CLI)", f"uruchomienie pliku {en['label']}")
+    return actors.actor("cli", "Operator (CLI)", f"polecenie {en['label']}")
+
+
+def _process_name(en: dict, who: dict) -> str:
+    """The use case's name as a process: who does what, where."""
+    k, w, lab = en["kind"], who["label"], en["label"]
+    if k == "screen":
+        return f"{w} otwiera ekran {en['screen']}"
+    if k == "action":
+        t = en["trigger"]
+        if t.get("label"):
+            return f"{w} {t['verb']} „{lab}” na ekranie {en['screen']}"
+        el = actors.element_of(t["element"]) or "element"
+        verb = "wysyła" if t["event"] == "onSubmit" else t["verb"]
+        return f"{w} {verb} {el} na ekranie {en['screen']} ({lab})"
+    if k == "endpoint":
+        return f"{w} wywołuje {lab}"
+    if k == "webhook":
+        return f"{w} wysyła webhook {lab}" if en.get("ep") else f"{w} przysyła wiadomość {lab}"
+    if k == "job":
+        if en.get("timer"):
+            return f"Zegar uruchamia {lab}: {en.get('command')}"
+        if en.get("stage"):
+            return f"{'Zegar' if w.startswith('Zegar') else w} uruchamia etap {lab}"
+        return f"Zegar uruchamia zadanie {lab}"
+    if k == "worker":
+        return f"Kolejka uruchamia zadanie {lab}" if en.get("spawn") == "task" else f"Wątek w tle wykonuje {lab}"
+    if en.get("main"):
+        return f"Operator uruchamia {lab}"
+    return f"Operator uruchamia polecenie {lab}"
+
+
 def _geometry(built, ix: Index, ucs: list[dict]) -> None:
     """Number the stops, route each from the stop that reaches it, and sum up what the use case touches."""
     net, seg_of = built.net, built.seg_of
@@ -1012,13 +1139,25 @@ def _geometry(built, ix: Index, ucs: list[dict]) -> None:
             pts, segs = [], []
             if s["kind"] == "http":
                 r = next((x for x in ix.w["routes"] if x["id"] == s.get("routeId")), None) if s.get("routeId") else None
+                g = ix.gates.get(s.get("gateId")) if s.get("gateId") else None
                 if r is not None:
                     pts, segs = r["points"], r["segments"]
-                g = ix.gates.get(s.get("gateId")) if s.get("gateId") else None
+                elif i == 0 and g is not None and g.get("bridgeId") and s.get("buildingId"):
+                    # the caller comes in: a person of the front end over the bridge, an outside system at the gate
+                    outside = (u.get("actor") or {}).get("kind") in ("system", "webhook")
+                    starts = [("gate", g["bridgeId"])] if outside else [("head", g["bridgeId"]), ("gate", g["bridgeId"])]
+                    pts, segs = path_between(starts[0], ("building", s["buildingId"]))
+                    for start in starts:
+                        if pts or net is None:
+                            break
+                        # no shown road there: the planned one (from the bridge, else from its gate), drawn as a line
+                        p = net.path(start, ("building", s["buildingId"]))
+                        pts, segs = (net.points(p, seg_of), []) if p is not None else ([], [])
                 if g is not None:
                     if g["id"] not in gates:
                         gates.append(g["id"])
-                    if g.get("bridgeId") and g["bridgeId"] not in bridges and r is not None:
+                    came_over = r is not None or (bool(pts) and (u.get("actor") or {}).get("kind") not in ("system", "webhook"))
+                    if g.get("bridgeId") and g["bridgeId"] not in bridges and came_over:
                         bridges.append(g["bridgeId"])
             elif s.get("resourceId"):
                 if src:

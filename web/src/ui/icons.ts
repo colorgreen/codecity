@@ -54,6 +54,11 @@ const P: Record<string, string> = {
   settings: '<circle cx="12" cy="12" r="3" fill="none"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1" fill="none"/>',
   back: '<path d="M15 5l-7 7 7 7" fill="none"/>',
   next: '<path d="M9 5l7 7-7 7" fill="none"/>',
+  person: '<circle cx="12" cy="6.5" r="3" fill="none"/><path d="M5.5 21v-3.5a6.5 6.5 0 0 1 13 0V21" fill="none"/>',
+  admin: '<circle cx="10" cy="7" r="3" fill="none"/><path d="M3.5 21v-3a6.5 6.5 0 0 1 10-5.4" fill="none"/><path d="M17.5 12l3.5 1.5v2.8c0 2.2-1.5 3.8-3.5 4.7-2-.9-3.5-2.5-3.5-4.7v-2.8z" fill="none"/>',
+  plug: '<path d="M9 3v5M15 3v5M6.5 8h11v3a5.5 5.5 0 0 1-11 0zM12 16.5V21" fill="none"/>',
+  queue: '<path d="M4 6h16M4 12h16M4 18h10" fill="none"/><path d="M17 15.5l3 2.5-3 2.5" fill="none"/>',
+  terminal: '<rect x="3" y="4.5" width="18" height="15" rx="2" fill="none"/><path d="M7 9.5l3 2.5-3 2.5M12.5 15h4.5" fill="none"/>',
 };
 
 export function icon(name: string, cls = 'ico'): string {

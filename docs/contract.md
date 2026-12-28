@@ -817,7 +817,9 @@ numbered stops.
 
 ```
 UseCase {id, name, kind: "screen"|"action"|"endpoint"|"job"|"worker"|"cli"|"webhook",
-         entry: {path, line, label, function, screens?: [name], declared?: path},
+         actor: {kind: "person"|"admin"|"guest"|"system"|"webhook"|"clock"|"queue"|"cli", label, reason, guess: true},
+         entry: {path, line, label, function, screens?: [name], declared?: path,
+                 trigger?: {event, element, label|null, handler, verb}},
          steps: [Step], buildings: [buildingId], areas: [areaId], resources: [resourceId],
          crosses: {bridges: [bridgeId], gates: [gateId]}, length: int, truncated: bool,
          confidence: "exact"|"partial"}
@@ -828,6 +830,25 @@ Step {index, buildingId|null, path, function, line, call: string,
 ```
 
 - `id` is `"uc-" + hash(kind, path, function, label, line)`: stable while the entry point stays where it is.
+- `name` reads as a process: who does what, where („Osoba na froncie klika „Zapisz kryterium” na ekranie Limits”,
+  „Superadministrator wywołuje POST /api/admin/limits”, „Zegar uruchamia zadanie nightly”, „Operator uruchamia polecenie
+  sync”). An action without visible text: `{who} {verb} {element} na ekranie X ({handler or request})`.
+- `actor` is a guess from the code (always `guess: true`, `reason` in short Polish, shown as „zgadnięty”). Screens and
+  actions: a person on the front end (`person`, „Osoba na froncie”); `admin` („Administrator”, „Superadministrator”)
+  when a guard of an endpoint the trace reaches (`Depends(api_superadmin)`, a router's `dependencies=`, a decorator),
+  the screen's route, its file or the routes file says admin / superadmin (the strongest wins, the endpoint's guard
+  first); `guest` („Gość (bez logowania)”) on login, sign-up, landing, contact and demo routes. Endpoints: the person
+  of the front end when a frontend file calls it (the world's routes; role from its guards and path); else `webhook`
+  on hook paths (the system named by the path, the handler or the file's imports: GitHub, Telegram, Stripe…, else
+  „System zewnętrzny”), `system` „Monitoring” on health / metrics paths, `admin` „… (przez API)” when guarded,
+  otherwise `system` „System zewnętrzny”. Message handlers: `webhook` with the system of their imports. Jobs, systemd
+  timers and stages of a plugin registry: `clock` („Zegar (harmonogram)”; a stage names the timer or job that runs the
+  loop, „Pętla programu” when the project has none). Queue tasks and threads: `queue` („Kolejka”, „Wątek w tle”).
+  Commands: `cli` („Operator (CLI)”).
+- `entry.trigger` (actions): the event (`onSubmit`), the element's tag (`form`, `Button`), the visible label (null when
+  the name had to come from the handler or the request), the handler named in the attribute (`submit`; „funkcja w
+  miejscu” for an inline arrow) and the Polish verb („klika”, „zmienia”, „wybiera”, „przełącza”…). The entry step's
+  `call` is `{event} na <{element}> „{label}” → {handler}`.
 - Entry points. Front end: every screen of the router (`path` + `element`/`Component`, lazy imports, registries of
   pages) is "Otwarcie ekranu X" (what the screen loads); every user action inside a screen or the components it renders
   (`onClick`, `onSubmit`, `onChange`..., `useMutation`, handlers that end in a request) is „label” na ekranie X, the
@@ -839,7 +860,9 @@ Step {index, buildingId|null, path, function, line, call: string,
   command of the project.
 - Tracing. Python by `ast` (import aliases, `module.func`, `self`/`cls` methods along the class chain, attributes and
   locals typed by annotation or constructor, a factory's return annotation, nested functions); TypeScript by imported
-  identifiers, API client wrappers and the request matched to a world route. A call into another building is a stop, a
+  identifiers, API client wrappers and the request matched to a world route; handlers wrapped by a call
+  (`form.handleSubmit(async (v) => …)`, `debounce(…)`), the project's own mutation hooks (`use…Mutation((base, v) =>
+  api.post(…))`, followed like `useMutation`) and the function a mutation names (`mutationFn: save`) are followed. A call into another building is a stop, a
   call inside the same building is followed without a stop; an HTTP request is a stop at the endpoint's building and
   continues in its handler; database reads and writes, files and external systems are stops at a resource. Calls in a
   branch or an `except` are `alt`, in a loop `loop` (a `try` body is not conditional). Order is the source order.
@@ -850,16 +873,23 @@ Step {index, buildingId|null, path, function, line, call: string,
   handler).
 - Roads: the road of a step leads from the stop that made the call (not always the previous stop) to its building or
   resource, the shortest path over the shown network (the same drawing rules as flows and routes); an HTTP step uses
-  the route of the world. `crosses` lists the bridges and gates on these roads.
+  the route of the world. The entry step of an endpoint or webhook comes from outside to the handler's building: a
+  person of the front end from the far end of its gate's bridge (else from the gate), an outside system from the gate;
+  without segment ids when the world shows no road there. `crosses` lists the bridges and gates on these roads.
 - Use cases with a single stop are kept for the back end (an endpoint that only answers) and dropped for screens and
   actions; actions that neither send a request nor touch a resource are dropped.
 - Per-file facts are cached by blob (analysis kind `flow`, own version), use cases per (sha, world, analyser version).
+  Python facts keep the guards of a function (`g`: dependencies of its parameters and decorators whose names speak of
+  roles, auth, users, tokens) and of a module's routers (`rguards`).
   The world JSON does not change.
 
 The client opens them from **Procesy**: a list grouped as Ekrany i akcje, API, Zadania w tle i harmonogram, Polecenia (CLI),
 searchable, each row with the number of stops, estates crossed and resources touched. Choosing one draws the journey
-(roads in order with a moving cart, numbered stops on buildings, resources at the end, the rest dimmed) and lists the
-steps; previous/next fly the camera stop by stop, play walks them like the tour. URL `uc=<id>`; Esc closes.
+(the actor as a marker at the start: beside the first building for a person, the clock, the queue and the operator, at
+the start of the road over the bridge or at the gate for an outside system; roads in order with a moving cart, numbered
+stops on buildings, resources at the end with „zapis” / „odczyt”, the rest dimmed) and lists the steps as a story
+(who does what, the request through the gate, the handler, the services, the data). The card's verdict starts with the
+actor marked „zgadnięty”, the first reason says why; previous/next fly the camera stop by stop, play walks them like the tour. URL `uc=<id>`; Esc closes.
 
 ## Symbols: the search over classes and functions
 

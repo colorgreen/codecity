@@ -13,7 +13,7 @@ from . import analyze_py as apy
 from . import analyze_ts as ats
 from .resources import DB_READ, DB_WRITE, _db_handle
 
-FLOW_NUMBER = "8"
+FLOW_NUMBER = "9"
 FLOW_VERSION = "uc" + FLOW_NUMBER
 MAX_FUNCS = 500
 MAX_CALLS = 160            # calls kept per function
@@ -34,6 +34,9 @@ _DEFAULTS_KEYS = {"func", "fn", "handler", "cmd", "command", "run", "callback", 
 _HTTP_VERBS = {"get", "post", "put", "patch", "delete", "request", "send", "stream", "head", "options"}
 _HTTP_HOLDERS = re.compile(r"(?i)client|session|http|api$")
 _HTTP_LIBS = {"requests", "httpx", "aiohttp", "urllib", "urllib3", "http", "zeep"}
+# names of guards that tell who may call (route dependencies, decorators): kept for the use case's actor
+_GUARD = re.compile(r"(?i)admin|super|role|perm|auth|login|staff|owner|user|token|api_?key|signature|secret|webhook")
+_GUARD_WRAP = {"Depends", "Security"}
 
 
 # ------------------------------------------------------------------------------------------------------------ python
@@ -134,6 +137,7 @@ class _PyFns(ast.NodeVisitor):
         self.fn: list[dict] = []     # open functions
         self.cond: list[str] = []
         self.module = {"calls": [], "vars": {}}
+        self.rguards: list[str] = []  # dependencies of a router made at module level (`APIRouter(dependencies=)`)
 
     # -- scopes
     def _cur(self) -> dict:
@@ -185,6 +189,9 @@ class _PyFns(ast.NodeVisitor):
         ret = _ann_type(node.returns)
         if ret:
             f["ret"] = ret
+        g = _guards(node)
+        if g:
+            f["g"] = g
         sw, sr = _sql_of(node)
         if sw:
             f["sqlw"] = sw
@@ -217,7 +224,7 @@ class _PyFns(ast.NodeVisitor):
                 self.entries.append({"k": "job", "fn": q, "line": node.lineno, "label": apy._const_str(apy._kw(call, "id"))
                                      if call else None, "trigger": arg0})
             elif last in _TASK_DECOS and (dn in _TASK_DECOS or "." in dn):
-                self.entries.append({"k": "worker", "fn": q, "line": node.lineno,
+                self.entries.append({"k": "worker", "fn": q, "line": node.lineno, "via": "task",
                                      "label": apy._const_str(apy._kw(call, "name")) if call else None})
             elif last == "command" and dn != last:              # click, typer: `@cli.command("name")`
                 self.entries.append({"k": "cli", "fn": q, "line": node.lineno,
@@ -310,6 +317,10 @@ class _PyFns(ast.NodeVisitor):
                     attrs.setdefault(tg.attr, cur["vars"][node.value.id])
         if not self.fn and isinstance(node.value, ast.Call):
             self._module_register(node.value, node.lineno)
+            fnm = (_dotted(node.value.func) or "").split(".")[-1]
+            deps = apy._kw(node.value, "dependencies")
+            if deps is not None and fnm:
+                self.rguards += [g for g in _dep_names(deps) if _GUARD.search(g) and g not in self.rguards]
         if not self.fn:
             for tg in node.targets:          # REGISTRY["x"] = Stage()
                 if isinstance(tg, ast.Subscript) and _type_of(node.value):
@@ -391,7 +402,7 @@ class _PyFns(ast.NodeVisitor):
                 spawn = _ref(tgt) if tgt is not None else None
                 if spawn:
                     label = apy._const_str(apy._kw(node, "name"))
-                    self.entries.append({"k": "worker", "fn": spawn, "line": node.lineno, "label": label,
+                    self.entries.append({"k": "worker", "fn": spawn, "line": node.lineno, "label": label, "via": "thread",
                                          "ctx": ".".join(self.stack), "cls": self.cls[-1] if self.cls else None})
             elif last in _SPAWN_ARG0 and node.args:
                 spawn = _ref(node.args[0])
@@ -465,6 +476,53 @@ class _PyFns(ast.NodeVisitor):
         self.generic_visit(node)
 
 
+def _guard_name(node) -> str | None:
+    """`require_admin`, `deps.api_user`, `require_role("admin")` -> "require_role:admin"."""
+    if isinstance(node, ast.Call):
+        nm = _dotted(node.func)
+        arg = next((apy._const_str(a) for a in node.args if apy._const_str(a)), None)
+        return f"{nm}:{arg}" if nm and arg else nm
+    return _dotted(node)
+
+
+def _dep_names(node) -> list[str]:
+    """Guards in `Depends(x)` / `Security(x)` / `dependencies=[Depends(x), ...]` anywhere under a node."""
+    out = []
+    for n in ast.walk(node):
+        if isinstance(n, ast.Call) and (_dotted(n.func) or "").split(".")[-1] in _GUARD_WRAP and n.args:
+            nm = _guard_name(n.args[0])
+            if nm and nm not in out:
+                out.append(nm)
+    return out
+
+
+def _guards(node) -> list[str]:
+    """Who may call a function, as the code says: its decorators and the dependencies of its parameters."""
+    out = []
+    a = node.args
+    for d in list(a.defaults) + [x for x in a.kw_defaults if x is not None]:
+        out += _dep_names(d)
+    for arg in a.posonlyargs + a.args + a.kwonlyargs:        # Annotated[User, Depends(x)]
+        if arg.annotation is not None:
+            out += _dep_names(arg.annotation)
+    for d in node.decorator_list:
+        out += _dep_names(d)
+        nm = _dotted(d.func if isinstance(d, ast.Call) else d)
+        if nm and _GUARD.search(nm.split(".")[-1]) and nm not in out:
+            out.append(nm)
+        if isinstance(d, ast.Call):                           # @requires_role("admin")
+            for x in d.args:
+                v = apy._const_str(x)
+                if v and _GUARD.search(nm or "") and len(v) < 40:
+                    out.append(f"{nm}:{v}")
+    seen, uniq = set(), []
+    for x in out:
+        if x not in seen and _GUARD.search(x):
+            seen.add(x)
+            uniq.append(x)
+    return uniq[:8]
+
+
 def _short_kw(call) -> str | None:
     if call is None:
         return None
@@ -503,6 +561,8 @@ def py_facts(source: str) -> dict:
     out = {"fns": v.fns, "classes": v.classes, "entries": v.entries[:120], "imports": names}
     if v.routes:
         out["routes"] = v.routes[:400]
+    if v.rguards:
+        out["rguards"] = v.rguards[:8]
     if mod["calls"]:
         out["module"] = {"calls": mod["calls"][:MAX_CALLS]}
     for f in v.fns.values():
@@ -522,10 +582,14 @@ _FN_DECL = re.compile(rf"(?<![\w$.])(?:export\s+)?(?:default\s+)?(?:async\s+)?fu
 _VAR_DECL = re.compile(rf"(?<![\w$.])(?:const|let|var)\s+({_IDENT})\s*(?::\s*[^=]{{1,160}}?)?=(?![=>])\s*")
 _DESTRUCT = re.compile(rf"(?<![\w$.])(?:const|let|var)\s+\{{([^{{}}=]{{1,300}})\}}\s*(?::\s*[^=]{{1,120}}?)?=(?![=>])\s*"
                        rf"(?:await\s+)?({_IDENT}(?:\.{_IDENT})*)\s*(?:<[^()]*?>)?\s*\(")
-_ARROW = re.compile(rf"(?:async\s+)?(?:<[^>()]*>\s*)?(\([^)]*?\)|{_IDENT})\s*(?::\s*[^=]{{1,120}}?)?=>\s*")
 _DEFERRED = {"useCallback", "useMutation", "useSWRMutation", "useEvent", "useEffectEvent", "useDebouncedCallback",
              "debounce", "throttle"}
 _MUT = {"useMutation", "useSWRMutation"}
+# a project's own mutation hook: `const remove = useAdminMutation((base, id) => api.delete(...))`
+_MUT_HOOK = re.compile(r"^use\w*Mutation$")
+# calls that wrap a handler given inline and return it: `const submit = form.handleSubmit(async (v) => {...})`
+_WRAPS = re.compile(r"^(handleSubmit|debounce|throttle|once|memoize|useDebounced\w*|useThrottled\w*|useLatest\w*|"
+                    r"useStable\w*|useMemoizedFn|useEvent\w*|useCallbackRef|withLoading|withToast|withConfirm)$")
 _CLASS = re.compile(rf"(?<![\w$.])class\s+({_IDENT})[^{{]*\{{")
 _METHOD = re.compile(rf"(?m)^[ \t]*(?:(?:public|private|protected|static|async|override|readonly)\s+)*({_IDENT})\s*"
                      rf"(?:<[^>()]*>)?\s*\(")
@@ -542,7 +606,7 @@ _LAZY_ROUTE = re.compile(r"""\b(?:lazy|page|component|Component|element|screen|v
 _LAZY_CONST = re.compile(rf"""(?<![\w$.])(?:const|let)\s+({_IDENT})\s*=\s*(?:React\.)?lazy\(\s*(?:async\s*)?\(\s*\)\s*=>\s*"""
                          rf"""import\(\s*["']([^"']+)["']\s*\)""")
 _IMPORT_CLAUSE = re.compile(r"""\bimport\s+(?:type\s+)?([^;'"`]*?)\s*from\s*['"]([^'"]+)['"]""")
-_KEYWORDS = {"if", "for", "while", "switch", "return", "function", "catch", "typeof", "await", "new", "super",
+_KEYWORDS = {"if", "for", "while", "switch", "return", "function", "catch", "typeof", "await", "new", "super", "async",
              "import", "export", "delete", "void", "yield", "in", "of", "case", "throw", "do", "else", "with"}
 _TRIGGERS = {"mutate", "mutateAsync", "trigger", "call", "apply", "execute", "run"}
 
@@ -572,6 +636,34 @@ def _expr_end(src: str, i: int) -> int:
                 return j
         j += 1
     return n
+
+
+_MUTATION_FN = re.compile(rf"\b(?:mutationFn|fetcher|fn)\s*:\s*({_IDENT}(?:\.{_IDENT})*)\s*(?=[,}}\n])")
+_ARROW_HEAD = re.compile(rf"(?:async\s+)?(?:<[^>()]*>\s*)?(?=\(|{_IDENT}\s*=>)")
+_RET_TYPE = re.compile(r":\s*[^;]{1,200}?(?==>)")
+
+
+def _arrow_body(src: str, i: int) -> int | None:
+    """Start of the body of an arrow function at `i` (`(a: () => void) => {`, `async x => x`), else None. The
+    parameters are matched by brackets, so a parameter typed as a function does not end them."""
+    m = _ARROW_HEAD.match(src, i)
+    if not m:
+        return None
+    k = m.end()
+    if src[k:k + 1] == "(":
+        close = ats._matching_paren(src, k, limit=4000)
+        if close <= k:
+            return None
+        j = ats._skip_ws(src, close + 1)
+        rt = _RET_TYPE.match(src, j)
+        if rt:
+            j = rt.end()
+    else:
+        im = re.compile(_IDENT).match(src, k)
+        j = ats._skip_ws(src, im.end()) if im else k
+    if not src.startswith("=>", j):
+        return None
+    return ats._skip_ws(src, j + 2)
 
 
 def _text_of(children: str) -> str:
@@ -623,10 +715,18 @@ def ts_facts(source: str) -> dict:
     for m in _VAR_DECL.finditer(src):
         name, i = m.group(1), m.end()
         w = re.compile(rf"(?:React\.)?({_IDENT})\s*(?:<(?:[^<>]|<[^<>]*>)*>)?\s*\(").match(src, i)
-        if w and w.group(1) in _DEFERRED | {"memo", "forwardRef", "observer"}:
+        dw = re.compile(rf"(?:await\s+)?{_IDENT}(?:\.{_IDENT})*\.({_IDENT})\s*(?:<(?:[^<>]|<[^<>]*>)*>)?\s*\(").match(src, i)
+        wrap = (w and _WRAPS.match(w.group(1))) or (dw and _WRAPS.match(dw.group(1)))
+        if wrap:
+            open_idx = (w or dw).end() - 1
+            close = ats._matching_paren(src, open_idx, limit=200000)
+            add(name, m.start(), open_idx + 1, close)
+            name_pos.add(m.start(1))
+            continue
+        if w and (w.group(1) in _DEFERRED | {"memo", "forwardRef", "observer"} or _MUT_HOOK.match(w.group(1))):
             open_idx = w.end() - 1
             close = ats._matching_paren(src, open_idx, limit=200000)
-            add(name, m.start(), open_idx + 1, close, "fn", w.group(1) in _MUT)
+            add(name, m.start(), open_idx + 1, close, "fn", w.group(1) in _MUT or bool(_MUT_HOOK.match(w.group(1))))
             name_pos.add(m.start(1))
             continue
         f = re.compile(rf"(?:async\s+)?function\*?\s*(?:{_IDENT})?\s*(?:<[^(]*?>)?\s*\(").match(src, i)
@@ -634,9 +734,8 @@ def ts_facts(source: str) -> dict:
             b0, b1 = body_after_params(f.end() - 1)
             add(name, m.start(), b0, b1)
             continue
-        a = _ARROW.match(src, i)
-        if a:
-            k = a.end()
+        k = _arrow_body(src, i)
+        if k is not None:
             if k < n and src[k] == "{":
                 add(name, m.start(), k, ats._matching_paren(src, k, limit=200000))
             else:
@@ -758,6 +857,7 @@ def ts_facts(source: str) -> dict:
                "fn": owner["q"] if owner else None, "calls": [], "refs": []}
         if re.fullmatch(rf"{_IDENT}(?:\.{_IDENT})*", expr):
             rec["refs"].append(expr)
+            rec["h"] = expr                                  # the handler named in the attribute: `onClick={save}`
         else:
             for am in re.finditer(rf"\(\s*({_IDENT}(?:\.{_IDENT})*)\s*[,)]", expr):
                 rec["refs"].append(am.group(1))
@@ -806,7 +906,9 @@ def ts_facts(source: str) -> dict:
     vars_: dict[str, dict] = {}
     for m in _VAR_DECL.finditer(src):
         w = re.compile(rf"(?:await\s+)?({_IDENT}(?:\.{_IDENT})*)\s*(?:<(?:[^<>]|<[^<>]*>)*>)?\s*\(").match(src, m.end())
-        if w and w.group(1).split(".")[-1] not in _DEFERRED | {"memo", "forwardRef", "observer", "lazy"}:
+        if w and w.group(1).split(".")[-1] not in _DEFERRED | {"memo", "forwardRef", "observer", "lazy"} and \
+                not _MUT_HOOK.match(w.group(1)) and \
+                not _WRAPS.match(w.group(1).split(".")[-1]):
             owner = inner(m.start())
             vars_.setdefault(owner["q"] if owner else "", {})[m.group(1)] = [w.group(1), line(m.end())]
     for m in _DESTRUCT.finditer(src):
@@ -850,6 +952,12 @@ def ts_facts(source: str) -> dict:
             f["calls"].append(rec)
         if callee.split(".")[-1] in _MUT and not owner["mut"]:
             f["mut"] = True
+    for dd in defs:          # `useMutation({ mutationFn: downloadArchive })`: the function it runs is a call of it
+        if not dd["mut"]:
+            continue
+        for mm in _MUTATION_FN.finditer(src, dd["b0"], dd["b1"]):
+            if inner(mm.start()) is dd and len(fns[dd["q"]]["calls"]) < MAX_CALLS:
+                fns[dd["q"]]["calls"].append([mm.group(1), line(mm.start())])
     for m in _JSX_COMP.finditer(src):
         prev = src[:m.start()].rstrip()[-1:] if m.start() else ""
         if prev and (prev.isalnum() or prev in "_$)]."):

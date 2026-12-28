@@ -671,7 +671,8 @@ export function bubbleItems(app: App): BubbleData[] {
 /** Attention markers: ranked estates by level, owner decisions, construction sites. Hidden while a turn is played or the chronicle is open. */
 export function attentionItems(app: App): Marker[] {
   const ins = app.insights.data, idx = app.idx!;
-  if (!ins || app.turnCtl.turn || app.prefab.open || app.chronicle.open) return [];
+  // a process on the map keeps its own numbered stops alone (the insight markers carry numbers too)
+  if (!ins || app.turnCtl.turn || app.prefab.open || app.chronicle.open || app.usecases?.shown) return [];
   const out: Marker[] = [];
   // the biggest group of the buildings, by district, so a marker does not land between two cities
   const ptOf = (bids: string[]) => clusterPoint(bids.map((id) => idx.building(id)).filter((b): b is NonNullable<typeof b> => !!b),
