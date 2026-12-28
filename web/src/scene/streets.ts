@@ -6,7 +6,7 @@
 import * as THREE from 'three';
 import type { Rect, Segment } from '../types';
 import type { Theme } from './theme';
-import { bandLine, bandRuns, bandTris, lanePath, laneBands, runChevrons, type Band, type BandNet } from '../logic/bands';
+import { bandLine, bandRuns, bandTris, headLine, laneBands, runChevrons, type Band, type BandNet } from '../logic/bands';
 import { arrowHead, dashRuns } from '../logic/deps';
 import { ribbon } from '../logic/polyline';
 import { roadScale } from '../logic/network';
@@ -27,12 +27,18 @@ export interface StreetItem {
   roadIds: string[];
   count: number;
   cargo: string[];
+  /** false: no arrowhead at its end (a bundle that goes on in its tails, logic/streetTails.ts) */
+  head?: boolean;
+  /** the last stretch of the bundle with the same id, from the far estate's entrance to one file's door */
+  tail?: boolean;
 }
 
 const Y = FLOW_Y + 0.08;
 const KINDS: StreetKind[] = ['flow', 'cargo', 'out', 'in', 'internal'];
 /** Street band width by the number of imports it bundles (the road cap has the last word). */
 export const streetWidth = (count: number): number => Math.min(0.9, 0.3 + 0.16 * Math.log2(1 + Math.max(1, count)));
+/** Opacity of a selection's arrow where something stands in front of it. */
+export const XRAY_OPACITY = 0.5;
 export const STREET_COL = { flow: 0x8e5bd8, cargo: 0xc77dd6, internal: 0x8a8f99 };
 
 /** Bands of the streets: thin, and a thin line inside the selected estate (`inside`). */
@@ -55,6 +61,8 @@ export class StreetLayer {
   private mats: Record<StreetKind | 'hover' | 'sel' | 'pick' | 'marks', THREE.MeshBasicMaterial>;
   /** inside the selected estate the lanes are context, the buildings the subject: a calm, desaturated tint */
   private calm: Record<StreetKind, THREE.MeshBasicMaterial>;
+  /** the selection's arrows where a building stands in front of them (no depth test, fainter): never hidden */
+  private xray: Record<'out' | 'in', THREE.MeshBasicMaterial>;
   private sig = '';
   private scale = 1;
   private inside: Rect | null = null;
@@ -68,6 +76,8 @@ export class StreetLayer {
     const ground = theme.name === 'night' ? 0x5c6270 : 0x9c958a;
     const c = (color: number) => m(calmTint(color, ground), -9, 0.75);
     this.calm = { out: c(theme.street[0]), in: c(theme.street[1]), internal: c(STREET_COL.internal), cargo: c(STREET_COL.cargo), flow: c(STREET_COL.flow) };
+    const x = (color: number) => new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, transparent: true, opacity: XRAY_OPACITY, depthTest: false, depthWrite: false });
+    this.xray = { out: x(theme.street[0]), in: x(theme.street[1]) };
   }
 
   get drawn(): readonly Band[] { return this.bands; }
@@ -101,8 +111,9 @@ export class StreetLayer {
     const byKey = new Map(this.bands.map((b) => [b.key, b]));
     const heads: Partial<Record<StreetKind, XZ[]>> = {};
     for (const it of this.items) {
-      if (it.kind !== 'out' && it.kind !== 'in') continue;
-      const line = lanePath({ id: it.id, kind: it.kind, weight: it.count, segments: it.segments, points: it.points }, byKey, this.net);
+      if ((it.kind !== 'out' && it.kind !== 'in') || it.head === false) continue;
+      // at a door the head points along the drive into the lot
+      const line = headLine({ id: it.id, kind: it.kind, weight: it.count, segments: it.segments, points: it.points }, byKey, this.net);
       (heads[it.kind] ??= []).push(...arrowHead(line, 2.4 * s, 1.1 * s));
     }
     for (const kind of KINDS) {
@@ -115,6 +126,9 @@ export class StreetLayer {
       }
       tris.push(...(heads[kind] ?? []));
       if (tris.length) this.add(new THREE.Mesh(flatGeometry(tris, Y), this.mats[kind]), 7);
+      // the same band once more over whatever stands in front of it (a house between the camera and a lane inside an
+      // estate): fainter, but the arrow never vanishes on its way to the door
+      if (tris.length && (kind === 'out' || kind === 'in')) this.add(new THREE.Mesh(flatGeometry(tris, Y), this.xray[kind]), 6);
       if (quiet.length) this.add(new THREE.Mesh(flatGeometry(quiet, Y), this.calm[kind]), 7);
     }
     const marks: XZ[] = [];
@@ -190,7 +204,7 @@ export class StreetLayer {
 
   dispose(): void {
     this.clear();
-    for (const m of [...Object.values(this.mats), ...Object.values(this.calm)]) m.dispose();
+    for (const m of [...Object.values(this.mats), ...Object.values(this.calm), ...Object.values(this.xray)]) m.dispose();
   }
 }
 

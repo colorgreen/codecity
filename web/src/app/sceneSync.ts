@@ -9,6 +9,7 @@ import type { Flow, PlanChanges, Shape, Street, StreetQuery, Turn } from '../typ
 import { modelTop } from '../logic/kinds';
 import { shapeTraffic } from '../logic/cargo';
 import type { StreetItem } from '../scene/streets';
+import { withTails } from '../logic/streetTails';
 import { dirShown, streetDir, type DepContext } from '../logic/deps';
 import { implLinks, implSelection, styleColor, withoutImplRoads } from '../logic/abstractions';
 import { insideRect, type FlowState } from '../scene/flows';
@@ -100,7 +101,8 @@ export function streetItems(app: App, ctx: { t: string; id: string } | null, str
     }
     out.push({ id: s.id, kind, points: s.points, segments: s.segments ?? [], roadIds: s.roadIds, count: s.count, cargo: s.cargo });
   }
-  return out;
+  // a building's bundles end at the far estate's entrance: their tails go on over its lanes to each file's door
+  return dctx?.t === 'b' ? withTails(out, app.world!.network, road, dctx.id) : out;
 }
 
 /** The "implementuje" links the map draws: a single selected building's, with the group on (none otherwise). */

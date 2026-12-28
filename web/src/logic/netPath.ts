@@ -91,7 +91,14 @@ export function doorNodes(net: Network): Map<string, string> {
  * Returns the points from `from` to each reachable target.
  */
 export function netPathsFrom(net: Network, from: string, targets: Iterable<string>): Map<string, XZ[]> {
-  const adj = adjacency(net), want = new Set(targets), out = new Map<string, XZ[]>();
+  const out = new Map<string, XZ[]>();
+  for (const [t, r] of netRoutesFrom(net, from, targets)) out.set(t, r.points);
+  return out;
+}
+
+/** As `netPathsFrom`, with the segment ids each path rides, in travel order. */
+export function netRoutesFrom(net: Network, from: string, targets: Iterable<string>): Map<string, { points: XZ[]; segments: string[] }> {
+  const adj = adjacency(net), want = new Set(targets), out = new Map<string, { points: XZ[]; segments: string[] }>();
   want.delete(from);
   if (!want.size || !adj.has(from)) return out;
   const dist = new Map<string, number>([[from, 0]]), prev = new Map<string, { node: string; seg: number }>(), done = new Set<string>();
@@ -139,7 +146,7 @@ export function netPathsFrom(net: Network, from: string, targets: Iterable<strin
       const pts = s.points.length >= 2 ? (s.a === a ? s.points : [...s.points].reverse()) : [];
       for (const p of pts) { const l = points[points.length - 1]; if (!l || Math.hypot(l[0] - p[0], l[1] - p[1]) > 1e-6) points.push([p[0], p[1]]); }
     }
-    if (points.length >= 2) out.set(t, points);
+    if (points.length >= 2) out.set(t, { points, segments: segs.map((x) => net.segments[x.seg].id) });
   }
   return out;
 }
