@@ -15,6 +15,7 @@ import { toast } from '../ui/dom';
 import { readUrl, writeUrl, type Sel } from './state';
 import { syncScene } from './sceneSync';
 import { TurnController } from './turn';
+import { ChangeController } from './change';
 import { showCard } from '../ui/cards/router';
 import { CameraInput } from '../camera/input';
 import { installShortcuts } from './shortcuts';
@@ -49,6 +50,8 @@ export class App {
   hud: Hud;
   turnbar: TurnBar;
   turnCtl: TurnController;
+  /** the change card: what a change of one file does, its diff and the walk through the turn's changes */
+  changeCtl: ChangeController;
   input: CameraInput;
   projects: ProjectSummary[] = [];
   key = '';
@@ -119,6 +122,7 @@ export class App {
     this.hud = new Hud(root, this);
     this.turnbar = new TurnBar(root, this);
     this.turnCtl = new TurnController(this);
+    this.changeCtl = new ChangeController(this);
     this.selbar = new SelBar(root, this);
     this.prefab = new PrefabController(root, this);
     this.where = new WherePanel(root, this);
@@ -207,6 +211,7 @@ export class App {
     this.hud.setLoading('Wczytuję mapę…');
     this.key = key;
     this.turnCtl.clear();
+    this.changeCtl.clear();
     this.sel = null;
     this.boundaryFocus = null;
     this.streetContext = null;
@@ -382,6 +387,7 @@ export class App {
       case 'dec': return this.insights.decisions.has(s.id);
       case 'site': return this.insights.sites.has(s.id);
       case 'pd': return !!this.turnCtl.turn?.plan?.dependencies[Number(s.id)];
+      case 'ch': return !!this.changeCtl.change(s.id);
       default: return true;
     }
   }
@@ -427,6 +433,8 @@ export class App {
     if (this.move.active) { this.move.click(x, y); return; }
     const p = this.stage.pick(x, y);
     if (!p) return;
+    // a change icon, a ghost building or a tinted annex: the change card (a double click on it changes nothing more)
+    if (p.type === 'change') { this.changeCtl.select(p.path, dbl); return; }
     if (p.type === 'building') {
       if (dbl) { void this.prefab.enter(p.building.id); return; }
       this.select({ t: 'b', id: p.building.id }, false);
@@ -477,10 +485,10 @@ export class App {
       const rid = h?.type === 'segment' ? this.routeOnSegment(h.id, true) : null;
       const r = rid ? this.idx!.route(rid) : undefined;
       const b = this.stage.network.setHover(r ? r.id : null, r ? this.stage.netIdx.routeSegments(r) : []);
-      if (a || b || c || d) {
-        this.stage.renderer.domElement.style.cursor = h && (h.type !== 'segment' || r) ? 'pointer' : '';
-        this.stage.wake();
-      }
+      const cursor = h && (h.type !== 'segment' || r) ? 'pointer' : '';
+      const el = this.stage.renderer.domElement;
+      if (el.style.cursor !== cursor) el.style.cursor = cursor;
+      if (a || b || c || d) this.stage.wake();
     }, 70);
   }
 

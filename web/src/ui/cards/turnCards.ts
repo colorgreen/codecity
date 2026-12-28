@@ -16,11 +16,10 @@ import { splitEvents } from '../../logic/turnRules';
 const LAYER: Record<string, string> = { data: 'dane', logic: 'logika', api: 'API', ui: 'interfejs', tests: 'testy', other: 'inne' };
 const DEC: Record<string, string> = { fix: 'ekipa', defer: 'remont', accept: 'przyjęte' };
 
-/** A change as one short line: colour badge, file name (full path on hover) and the size. */
+/** A change as one short line: colour badge, file name (full path on hover; opens the change card) and the size. */
 function changeLine(app: App, c: Change): HTMLElement {
-  const b = buildingOf(app, c);
   const name = c.path.slice(c.path.lastIndexOf('/') + 1);
-  return h('span', null, changeDot(c.status), ' ', b ? link(name, () => app.select({ t: 'b', id: b.id }), c.path, 'path') : h('span', { class: 'mono', title: c.path }, name),
+  return h('span', null, changeDot(c.status), ' ', link(name, () => app.changeCtl.select(c.path), 'Co robi ta zmiana: ' + c.path, 'path'),
     h('span', { class: 'muted small' }, ` +${c.additions ?? 0} −${c.deletions ?? 0}`));
 }
 

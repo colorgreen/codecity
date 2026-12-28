@@ -13,6 +13,7 @@ import { buildingBrief, toneWord } from '../../logic/brief';
 import { ANNEX_INFO, annexOfChange, annexSummary, annexWords } from '../../logic/homestead';
 import { previewSection } from './preview';
 import { count } from '../../logic/plural';
+import { statusWord } from '../../logic/changes';
 
 
 export function buildingCard(app: App, id: string): boolean {
@@ -30,9 +31,15 @@ export function buildingCard(app: App, id: string): boolean {
   const brief = buildingBrief(b, app.world!.buildings);
   const sevRank = (x: { severity: string }) => (x.severity === 'bad' ? 2 : x.severity === 'warn' ? 1 : 0);
   // in a turn the change and its findings come first: that is why the owner opened the card
-  const change = changes.length ? h('span', null, `W tym PR: ${changes[changes.length - 1].status}${annexChange ? ' (' + ANNEX_INFO[annexChange.kind].name + ')' : ''} `,
+  // the change line opens the change card (what the change of this file does), also in "Po" (matched by path)
+  const last = changes[changes.length - 1];
+  // an anchor, not a button: the line wraps as text on a narrow card (a button would wrap as one box)
+  const change = last ? h('a', { class: 'ch-line', href: '#', role: 'button', title: 'Karta zmiany: co robi ta zmiana, diff i powody',
+    onclick: (e: Event) => { e.preventDefault(); e.stopPropagation(); app.changeCtl.select(last.path, false); } },
+    `W tym PR: ${statusWord(last.status)}${annexChange ? ' (' + ANNEX_INFO[annexChange.kind].name + ')' : ''} · `,
     h('span', { class: 'add' }, '+' + changes.reduce((n, c) => n + (c.additions ?? 0), 0)), ' ',
-    h('span', { class: 'del' }, '−' + changes.reduce((n, c) => n + (c.deletions ?? 0), 0))) : null;
+    h('span', { class: 'del' }, '−' + changes.reduce((n, c) => n + (c.deletions ?? 0), 0)), ' · ',
+    h('span', { class: 'ch-go' }, 'Co się zmienia ›')) : null;
   const gates = idx.gateByBuilding.get(id) ?? [];
   const routes = idx.routesOfBuilding(id);
   const routeRow = (ri: number) => {

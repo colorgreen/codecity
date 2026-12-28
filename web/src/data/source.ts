@@ -1,7 +1,7 @@
 // Data source: the real HTTP API or the built-in fixture. Both speak the contract shapes.
-import { normalizeDetail, normalizePr, normalizeStreets, normalizeTurn, normalizeWorld, normalizeMove } from './normalize';
+import { normalizeChangeDetail, normalizeDetail, normalizePr, normalizeStreets, normalizeTurn, normalizeWorld, normalizeMove } from './normalize';
 import { normalizeChronicle, normalizeDraft, normalizeInsights, normalizePlan } from './normalizeInsights';
-import type { Action, BuildingDetail, Chronicle, Insights, IssueDraft, Phase, Plan, ProjectSummary, PrSort, PrSummary, RescanResult, SourceExcerpt, Street, StreetQuery, Turn, World, MoveResult } from '../types';
+import type { Action, BuildingDetail, ChangeDetail, Chronicle, Insights, IssueDraft, Phase, Plan, ProjectSummary, PrSort, PrSummary, RescanResult, SourceExcerpt, Street, StreetQuery, Turn, World, MoveResult } from '../types';
 
 export class ApiError extends Error {
   constructor(public code: string, message: string, public status = 0) { super(message); }
@@ -41,6 +41,8 @@ export interface DataSource {
   resetMove?(key: string, areaId: string): Promise<MoveResult>;
   /** the town after a pull request whose turn has `after` (a refactor proposal); 404 `no_after_world` otherwise */
   afterWorld?(key: string, prId: string): Promise<World>;
+  /** what the change of one file in a PR does (the change card); a server without it answers 404 */
+  change?(key: string, prId: string, path: string): Promise<ChangeDetail>;
   /** where a story of the project's component previews is shown (a URL of the Storybook build, or a page of its own) */
   preview?(key: string, storyId: string): PreviewFrame;
 }
@@ -134,6 +136,9 @@ export class HttpSource implements DataSource {
   async deleteRule(key: string, id: string) { return normalizePlan(await call<unknown>('DELETE', `${this.p(key)}/plan/rules/${enc(id)}`)); }
   async chronicle(key: string, weeks: number): Promise<Chronicle | null> {
     try { return normalizeChronicle(await call<unknown>('GET', `${this.p(key)}/chronicle?weeks=${weeks}`)); } catch (e) { if (isMissingEndpoint(e)) return null; throw e; }
+  }
+  async change(key: string, prId: string, path: string) {
+    return normalizeChangeDetail(await call<unknown>('GET', `${this.p(key)}/prs/${enc(prId)}/change?path=${enc(path)}`), path);
   }
   async afterWorld(key: string, prId: string) { return normalizeWorld(await call<World>('GET', `${this.p(key)}/prs/${enc(prId)}/world`)); }
   preview(key: string, storyId: string): PreviewFrame { return { src: previewSrc(key, storyId, this.base.replace(/api\/?$/, '')) }; }

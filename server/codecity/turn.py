@@ -10,6 +10,7 @@ from .sites import plan_sites
 from .gitrepo import Change, GitError, GitRepo
 from .world import BuiltWorld, is_test_path
 
+SIDES_KEPT = 2             # PRs whose two semantic passes (base and head) stay in memory
 PHASES = ("build", "inspect", "result", "accepted")
 ACTIONS = ("fix", "defer", "accept")
 TROUBLE_RANK = {"trouble": 0, "rework": 1, "clean": 2}
@@ -63,7 +64,9 @@ class TurnService:
         self._changes: dict[tuple, list[Change]] = {}
         self._pr_commits: dict[tuple, dict[int, str]] = {}
         self._plans: dict[tuple, dict | str] = {}         # diff inputs of a friday PR, or the note why there are none
+        self._sides: dict[tuple, tuple] = {}              # semantic passes of both ends of the latest PRs (SIDES_KEPT)
         self._lock = threading.Lock()
+        self._lock_sides = threading.Lock()
         self.afters = refactor.AfterWorlds(store)          # towns after refactor proposals (in memory)
 
     # -- pr list ----------------------------------------------------------------------------------------------------
@@ -280,7 +283,8 @@ class TurnService:
                 got = planchanges.NOTE_NO_COMMITS if bh is None else planchanges.NOTE_NO_FILES
             else:
                 try:
-                    got = planchanges.diff_inputs(project, self.store, git, bh[0], bh[1], changes, sc)
+                    got = planchanges.diff_inputs(project, self.store, git, bh[0], bh[1], changes, sc,
+                                                  self.sides_of(project, git, sc, bh, changes))
                 except GitError:
                     got = planchanges.NOTE_NO_COMMITS
             self._plans[key] = got
@@ -288,6 +292,22 @@ class TurnService:
         if isinstance(got, str):
             return planchanges.empty("unavailable", got)
         return planchanges.plan(built, project, got, self.store.flow_rules(project.key), "diff", None, kinds)
+
+    def sides_of(self, project, git: GitRepo, sc, bh: tuple[str, str], changes: list[Change]) -> tuple:
+        """Both ends of a friday PR (`planchanges.sides`), kept in memory for the SIDES_KEPT latest PRs: the plan and
+        the change cards of one turn share them. GitError passes through."""
+        key = (project.key, bh[0], bh[1], sc.sha)
+        with self._lock_sides:
+            got = self._sides.pop(key, None)
+            if got is not None:
+                self._sides[key] = got                    # most recently used last
+                return got
+        got = planchanges.sides(project, self.store, git, bh[0], bh[1], changes, sc)
+        with self._lock_sides:
+            self._sides[key] = got
+            while len(self._sides) > SIDES_KEPT:
+                self._sides.pop(next(iter(self._sides)))
+        return got
 
     def _friday_changes(self, project, git: GitRepo, ref_sha: str, pr: dict) -> list[Change]:
         key = (project.key, pr["number"], pr.get("headSha"), ref_sha)

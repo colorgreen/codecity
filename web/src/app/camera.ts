@@ -179,6 +179,11 @@ export function anchorsOf(app: App, sel: Sel): { x: number; z: number }[] {
     case 'fl': { const f = app.world!.flows.find((x) => x.id === sel.id); return f ? f.points.map(([x, z]) => ({ x, z })) : []; }
     case 'tr': { const t = app.world!.traffic.find((x) => x.id === sel.id); return t ? t.points.map(([x, z]) => ({ x, z })) : []; }
     case 'pd': { const d = app.turnCtl.turn?.plan?.dependencies[Number(sel.id)]; return d ? d.points.map(([x, z]) => ({ x, z })) : []; }
+    case 'ch': {
+      const w = app.changeCtl.where(sel.id);
+      if (w?.building) return bpts([w.building.id]);
+      return w?.site ? [{ x: w.site.x - 6, z: w.site.z - 6 }, { x: w.site.x + w.site.w + 6, z: w.site.z + w.site.d + 6 }] : [];
+    }
     case 'ev': {
       const e = app.turnCtl.turn?.events.find((x) => x.id === sel.id);
       if (!e) return [];
@@ -216,10 +221,10 @@ export function flyToSel(app: App, sel: Sel): void {
   const yaw = gate ? gateYaw(gate.angle) : undefined;
     // buildings are at most a few metres tall now: a building fly-to only needs a close view that still shows its
   // neighbours; a tall landmark asks for a bit more distance
-  const b = sel.t === 'b' ? app.idx!.building(sel.id) : null;
+  const b = sel.t === 'b' ? app.idx!.building(sel.id) : sel.t === 'ch' ? app.changeCtl.where(sel.id)?.building ?? null : null;
   const near = b ? Math.max(42, modelTop(b) * 4.5) : 52;
   const tangle = sel.t === 'sm' && !app.world!.smells.find((x) => x.id === sel.id)?.buildingIds.length;
-  flyToBox(app, ...box, (sel.t === 'b' || sel.t === 'ev' || sel.t === 'sm') && !tangle ? near : sel.t === 'a' || tangle ? 40 : sel.t === 'dec' || sel.t === 'site' ? 80 : 85, yaw);
+  flyToBox(app, ...box, (sel.t === 'b' || sel.t === 'ch' || sel.t === 'ev' || sel.t === 'sm') && !tangle ? near : sel.t === 'a' || tangle ? 40 : sel.t === 'dec' || sel.t === 'site' ? 80 : 85, yaw);
 }
 
 export const PRESETS = {

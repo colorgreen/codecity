@@ -176,6 +176,12 @@ export function syncScene(app: App): void {
   if (sel?.t === 'b' && bi(sel.id) !== undefined) {
     accent.set(bi(sel.id)!, COL.sel);
     stage.markers.select(bi(sel.id)!);
+  } else if (sel?.t === 'ch') {
+    // a change keeps its colour: only the selection marker stands at its building or ghost
+    const w = app.changeCtl.where(sel.id);
+    const i = bi(w?.building?.id);
+    if (i !== undefined) stage.markers.select(i);
+    else if (w?.site) stage.markers.select(null, { x: w.site.x + w.site.w / 2, z: w.site.z + w.site.d / 2, r: Math.max(w.site.w, w.site.d) / 2 + 3 });
   } else if (sel?.t === 'a' && idx.area(sel.id)) {
     stage.areas.select(sel.id);
     focus = new Set(idx.tree.buildingsIn(sel.id).map((id) => bi(id)!).filter((i) => i !== undefined));
@@ -299,6 +305,9 @@ export function syncScene(app: App): void {
     // far away, the changes of one estate stand as one badge with the counts (ui/changeClusters.ts)
     app.clusters.set(changeClusters(marks, (m) => {
       const b = m.buildingId ? idx.building(m.buildingId) : undefined;
+      // a satellite's change stands on its annex, not on the house: two changes of one homestead are two places
+      const an = b && m.annex ? (b.annexes ?? []).find((x) => x.kind === m.annex && x.w > 0) : undefined;
+      if (b && an) return { areaId: b.areaId, x: an.x + an.w / 2, z: an.z + an.d / 2 };
       if (b) return { areaId: b.areaId, x: b.x + b.w / 2, z: b.z + b.d / 2 };
       return m.ghost ? { areaId: m.ghost.areaId, x: m.ghost.x + m.ghost.w / 2, z: m.ghost.z + m.ghost.d / 2 } : null;
     }, (areaId) => { const ch = idx.tree.chain(areaId); const e = ch[Math.min(1, ch.length - 1)]; return e ? { id: e.id, rect: e.rect } : null; }));

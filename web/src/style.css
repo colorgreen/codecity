@@ -1166,3 +1166,27 @@ body.compact .turnbar.slim.tb-proposal .tb-row { flex-wrap: wrap; row-gap: 4px; 
 body.compact .turnbar.slim.tb-proposal .tb-counts { flex: 1 1 0; }
 body.compact .turnbar.slim.tb-proposal .ctrls { flex: 1 1 100%; }
 body.compact .turnbar.slim.tb-proposal .ctrls:empty { display: none; }
+
+/* change card (what a change of one file does) */
+.ch-line { color: var(--ink); text-decoration: none; cursor: pointer; } .ch-line .ch-go { color: var(--accent); font-weight: 600; white-space: nowrap; }
+.ch-line:hover .ch-go { text-decoration: underline; }
+.ch-reason::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; background: var(--muted); }
+.ch-reason.t-bad::before { background: var(--bad); } .ch-reason.t-warn::before { background: var(--warn); } .ch-reason.t-ok::before { background: var(--ok); }
+.ch-role { margin: 4px 0 8px; }
+.ch-walk { display: flex; align-items: center; gap: 8px; margin: 6px 0 4px; }
+.ch-walk .ch-pos { flex: 1; text-align: center; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.ch-fns .chip { font-size: 11px; }
+.diff-wrap { margin: 8px 0 10px; }
+.diff { overflow: auto; max-height: min(60vh, 520px); border: 1px solid var(--line); border-radius: 6px; background: var(--card-solid); -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+.diff-in { display: inline-block; min-width: 100%; font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; font-size: 12px; line-height: 1.5; }
+.dl { display: flex; white-space: pre; }
+.dl .dn { flex: none; width: 3.4em; padding-right: 6px; text-align: right; color: var(--muted); user-select: none; }
+.dl .ds { flex: none; width: 1.1em; text-align: center; font-weight: 700; user-select: none; }
+.dl .dt { padding-right: 10px; }
+.dl-add { background: rgba(47, 168, 79, 0.17); } .dl-add .ds { color: var(--add); }
+.dl-del { background: rgba(217, 67, 58, 0.17); } .dl-del .ds { color: var(--del); }
+.dl-hunk { padding: 3px 8px; color: var(--muted); background: rgba(47, 127, 224, 0.12); border-block: 1px solid var(--line); }
+.dl-hunk:first-child { border-top: 0; }
+.dl-meta { color: var(--muted); padding-left: 4.5em; font-style: italic; }
+body.compact .diff-in { font-size: 12.5px; }
+ul.reasons:has(> li > .ch-reason) { list-style: none; padding-left: 2px; }

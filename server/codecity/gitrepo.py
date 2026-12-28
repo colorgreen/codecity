@@ -116,6 +116,36 @@ class GitRepo:
                 pos += size + 1
         return result
 
+    def read_at(self, specs: list[tuple[str, str]]) -> dict[tuple[str, str], tuple[str, bytes]]:
+        """(commit, path) -> (blob sha, contents) with one `git cat-file --batch` of `<commit>:<path>` names; missing
+        paths and sensitive ones (never read) are left out."""
+        ok = [(c, p) for c, p in dict.fromkeys(specs)
+              if _SHA.match(c or "") and p and "\n" not in p and not is_sensitive(p)]
+        if not ok:
+            return {}
+        out = self._run(["cat-file", "--batch"], input=("\n".join(f"{c}:{p}" for c, p in ok) + "\n").encode())
+        result: dict[tuple[str, str], tuple[str, bytes]] = {}
+        pos = 0
+        for spec in ok:
+            nl = out.index(b"\n", pos)
+            header = out[pos:nl].split()
+            pos = nl + 1
+            if len(header) < 3 or header[-1] == b"missing" or header[1] != b"blob":
+                if len(header) >= 3 and header[-1] != b"missing":
+                    pos += int(header[2]) + 1            # not a blob (a tree): skip its contents
+                continue
+            size = int(header[2])
+            result[spec] = (header[0].decode(), out[pos:pos + size])
+            pos += size + 1
+        return result
+
+    def diff_text(self, a: str, b: str, paths: list[str]) -> str:
+        """Unified diff of some paths between two commits (renames detected among them); sensitive paths never."""
+        paths = [p for p in dict.fromkeys(paths) if p and not is_sensitive(p)]
+        if not paths or not _SHA.match(a or "") or not _SHA.match(b or ""):
+            return ""
+        return self._text(["diff", "--no-color", "--no-ext-diff", "--no-textconv", "-M", "-U3", a, b, "--", *paths])
+
     def show_file(self, sha: str, path: str) -> bytes:
         if is_sensitive(path):
             raise GitError("sensitive path")

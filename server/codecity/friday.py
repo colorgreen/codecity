@@ -1,7 +1,7 @@
 """Adapter for Friday's SQLite database: the only module that knows its schema.
 
 The database is opened read-only (`file:<path>?mode=ro`, plus `PRAGMA query_only`); nothing is ever written.
-Tables read: items, reviews, finding_checks, model_runs, work, decisions, risks, classifications.
+Tables read: items, reviews, finding_checks, model_runs, work, decisions, risks, classifications, code_maps.
 """
 from __future__ import annotations
 
@@ -97,6 +97,38 @@ class FridayDB:
         return {"id": chosen["id"], "createdAt": chosen["created_at"], "verdict": chosen["verdict"],
                 "summary": chosen["summary"], "headSha": chosen["head_sha"], "findings": _findings(chosen["findings"]),
                 "checks": checks}
+
+    # -- code maps --------------------------------------------------------------------------------------------------
+    def code_map_roles(self, repo: str, number: int, head_sha: str | None = None) -> dict[str, str]:
+        """File path -> its role in the PR from the newest finished code map of the PR (`code_maps`, state `done`;
+        one built for `head_sha` is preferred). For a file named by several nodes the module node wins, else the
+        first node. {} without a code map (or an older database without the table)."""
+        try:
+            with closing(self.connect()) as c:
+                rows = c.execute("SELECT head_sha, map FROM code_maps WHERE repo=? AND number=? AND state='done' "
+                                 "AND map IS NOT NULL ORDER BY finished_at DESC, id DESC", (repo, number)).fetchall()
+        except sqlite3.OperationalError:
+            return {}
+        if not rows:
+            return {}
+        row = next((r for r in rows if head_sha and r["head_sha"] == head_sha), rows[0])
+        try:
+            data = json.loads(row["map"])
+        except (TypeError, ValueError):
+            return {}
+        nodes = data.get("nodes") if isinstance(data, dict) else None
+        out: dict[str, tuple[bool, str]] = {}
+        for n in nodes if isinstance(nodes, list) else []:
+            if not isinstance(n, dict) or not isinstance(n.get("file"), str) or not isinstance(n.get("role"), str):
+                continue
+            role = n["role"].strip()
+            if not role:
+                continue
+            module = n.get("kind") in ("module", "file")
+            cur = out.get(n["file"])
+            if cur is None or (module and not cur[0]):
+                out[n["file"]] = (module, role)
+        return {f: r for f, (_m, r) in out.items()}
 
     # -- costs ------------------------------------------------------------------------------------------------------
     def avg_fixup_cost(self, repo: str) -> float | None:

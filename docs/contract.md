@@ -199,7 +199,7 @@ The same town is read in two ways, and the client shows them as two modes of one
 | `POST /api/projects/{key}/prs/{prId}/phase` body `{phase}` | `Turn` |
 | `POST /api/projects/{key}/prs/{prId}/reset` | `Turn` |
 | `GET /api/projects/{key}/prs/{prId}/world` | `World` after the PR (`project.hypothetical` true); 404 `no_after_world` when `Turn.after` is false |
-| `GET /api/projects/{key}/prs/{prId}/change?path=` | `ChangeDetail` of one changed file of the turn (see "What a change does"); 404 `not_found` when the path is not a change of the turn, 403 for a sensitive path |
+| `GET /api/projects/{key}/prs/{prId}/change?path=` | `ChangeDetail` of one changed file of the turn (see "What a change does"); 404 `not_found` when the path is not a change of the turn, 403 `sensitive` for a sensitive path |
 | `POST /api/projects/{key}/rescan` | `{sha, changed}` |
 | `POST /api/projects/{key}/areas/{areaId}/move` body `{x, z}` (new minimum corner of the area) | `{area: Area, previous: {x, z}}`; the world must be fetched again. Errors: 404 `not_found`, 409 `overlap` (too close to another area or building), 409 `outside` (outside its parent or off its bank), 400 `bad_request` |
 | `DELETE /api/projects/{key}/areas/{areaId}/move` | `{area: Area, previous: {x, z}}`: forgets the manual position (idempotent: an area that was not moved is returned unchanged); the world must be fetched again. Errors: 404 `not_found`, 409 `overlap` (another estate has since been moved onto its planned place; nothing changes) |
@@ -579,6 +579,38 @@ The verdict tone is the worst reason's tone (ok without reasons). The verdict te
 
 `role` comes from the newest finished code map of this PR in Friday's database (`code_maps`, read-only) whose node
 names this file; without a code map it is null. Code City never calls a model for this card.
+
+Details the server pins down:
+- Functions are those of the scan's metrics (lizard, else the fallback) with their last line; Python methods and
+  nested functions are qualified (`Class.method`, `outer.inner`); two functions of one name in a file are paired by
+  their order; anonymous functions (callbacks) are left out, a change in one counts for the named function around
+  it. `line` is the head line (the base line for `removed`); the list is changed, then added, then removed.
+- `cosmetic`: Python: equal syntax trees once docstrings are dropped (a docstring-only change is cosmetic; the token
+  stream without comments and layout when a side does not parse); TS/JS: equal token streams without comments, `;`
+  and trailing commas; any other file: equal words. A `modified` file with an unchanged blob is cosmetic.
+- `finding`: events with source `review`, `scenario` or `codemap` whose `file` is the path (or the old path);
+  `refuted` ones are no reason; tone from the severity (`info` is `ok`). Smell events and the agent's observations
+  are not reasons of the card (`complexity` covers what the change does to the metrics).
+- `endpoint`: several added endpoints of the file make one reason ("5 nowych endpointów: ..."). `resource`: a new use
+  without `bypass` is `ok`. `shape` also names a new shape other buildings use (`ok`) and a removed one (`warn`).
+- `complexity` and `tests` never apply to test files; `tests` applies to the main file only (`annex` null), with
+  `nature` `code` or `new`, and also not to `infra`; `additions` is the numstat of the file.
+- `outlier`: the district of a change is that of its building or its site; changes with neither (tests, data-only
+  files, documents) count for no district. No outlier for a moved file or a refactor proposal.
+- `tests.changed`: changed files of the PR in the building's `tests` annex, named after its main file (the stem rule
+  of the `hasTests` matcher) or paired with it by the matcher at either end of the PR (imports). `hasTests` is the
+  building's; for a new file true when a test at the head pairs with it, else null.
+- `scenario`: imports, endpoints and resource uses are the scenario's `plan` inputs naming this file; `nature` is
+  `new`/`deleted` from the status, else `unknown`. `refactor`: moves are `moved`, an add carries its `imports`, a rewire
+  its dropped and added import (`nature: code`). `unavailable`: `additions`/`deletions` as the turn knows them
+  (usually null), no functions, no diff.
+- Verdict texts: "Nowy plik: 6 funkcji" (or its lines when it has no function), "Usunięty plik (3 budynki go
+  importowały)", "Przeniesiony bez zmian treści", "Tylko komentarze i formatowanie", "Zmienia 2 funkcje, dodaje 1,
+  usuwa 1" (then the shapes, "zmienia importy" or "zmienia kod poza funkcjami (+a/-d)" when no function changes),
+  followed by the endpoints ("5 nowych endpointów", "usuwa 1 endpoint"); a renamed file with changes starts with
+  "Przeniesiony i zmieniony: "; `unknown`: "Zmiana pliku: szczegóły niedostępne".
+- Errors: 400 `bad_path` (no path), 403 `sensitive` (the path or the old path of the change), 404 `not_found`, 502
+  `git_error`. When a code map names a file with several nodes, the module node's role wins.
 
 Client. The change icon above a changed building, a ghost building on a provisional site and the tinted annex of a
 satellite change are clickable and select the change (`sel=ch:<path>`, URL-encoded); the building card in a turn

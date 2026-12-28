@@ -16,11 +16,11 @@ const LINES: [string, string][] = [
   ['Obchód', '(klawisz O) prowadzi po miejscach, które dziś potrzebują człowieka; „Pull requesty” otwierają budowę PR-a krok po kroku.'],
 ];
 const TOUCH: [string, string][] = [
-  ['Plan | Ruch', 'przełącznik w lewym dolnym rogu'], ['Jeden palec', 'przesuwa mapę'], ['Dwa palce', 'rozsunięcie przybliża, przesunięcie obraca i pochyla, skręt obraca'], ['Stuknięcie', 'wybiera budynek, osiedle albo znak'],
+  ['Plan | Ruch', 'przełącznik w lewym dolnym rogu'], ['Jeden palec', 'przesuwa mapę'], ['Dwa palce', 'rozsunięcie przybliża, przesunięcie obraca i pochyla, skręt obraca'], ['Stuknięcie', 'wybiera budynek, osiedle, znak albo ikonę zmiany'],
   ['Obchód', 'przycisk na dole: przystanek po przystanku'], ['Na karcie obchodu', 'przesuń w lewo: dalej, w prawo: wstecz'], ['⋯', 'menu: soczewka, PR-y, macierz, kronika'],
 ];
 const KEYS: [string, string][] = [
-  ['T', 'plan albo ruch'], ['O', 'obchód'], ['G', 'lista „Gdzie patrzeć”'], ['M', 'macierz zależności'], ['K', 'kronika tygodni'], ['1–9', 'osiedla z rankingu'], ['/', 'szukaj'],
+  ['T', 'plan albo ruch'], ['O', 'obchód'], ['G', 'lista „Gdzie patrzeć”'], ['M', 'macierz zależności'], ['K', 'kronika tygodni'], ['1–9', 'osiedla z rankingu'], ['[ ]', 'poprzednia, następna zmiana PR (w karcie zmiany)'], ['/', 'szukaj'],
 ];
 
 export class HelpOverlay {
