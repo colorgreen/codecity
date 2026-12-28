@@ -3,6 +3,56 @@ import { h } from './dom';
 import { dropPreviews as dropFrames } from './cards/preview';
 import { icon } from './icons';
 import { dragToClose } from './sheet';
+import { clampPanelW, dragPanelW, panelWidth, savePanelW } from '../logic/panelWidth';
+
+const store = (): Storage | null => { try { return globalThis.localStorage ?? null; } catch { return null; } };
+
+/** Put the panel width into `--panel-w` (everything docked next to the panel follows it); phones keep their sheet. */
+export function applyPanelWidth(w = panelWidth(store(), window.innerWidth)): number {
+  document.documentElement.style.setProperty('--panel-w', w + 'px');
+  return w;
+}
+
+/**
+ * A drag handle on the left edge of a right-docked box (the panel, the code of a building): drag to resize, double
+ * click for the default width, arrow keys by 24 px. The width is remembered.
+ */
+export function panelResizer(box: HTMLElement, onChange: () => void = () => {}): HTMLElement {
+  const grip = h('div', { class: 'p-resize', role: 'separator', 'aria-orientation': 'vertical', tabindex: '0',
+    'aria-label': 'Szerokość panelu: przeciągnij, dwuklik przywraca domyślną', title: 'Przeciągnij, żeby zmienić szerokość (dwuklik: domyślna)' });
+  let drag: { id: number; right: number } | null = null;
+  grip.addEventListener('pointerdown', (e) => {
+    if (document.body.classList.contains('compact') || e.button !== 0) return;
+    e.preventDefault();
+    drag = { id: e.pointerId, right: box.getBoundingClientRect().right };
+    grip.setPointerCapture(e.pointerId);
+    document.body.classList.add('panel-resizing');
+  });
+  grip.addEventListener('pointermove', (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    applyPanelWidth(dragPanelW(drag.right, e.clientX, window.innerWidth));
+  });
+  const end = (e: PointerEvent) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    drag = null;
+    document.body.classList.remove('panel-resizing');
+    savePanelW(store(), box.getBoundingClientRect().width);
+    onChange();
+  };
+  grip.addEventListener('pointerup', end);
+  grip.addEventListener('pointercancel', end);
+  grip.addEventListener('dblclick', () => { savePanelW(store(), null); applyPanelWidth(); onChange(); });
+  grip.addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();
+    e.stopPropagation();
+    const w = clampPanelW(box.getBoundingClientRect().width + (e.key === 'ArrowLeft' ? 24 : -24), window.innerWidth);
+    applyPanelWidth(w);
+    savePanelW(store(), w);
+    onChange();
+  });
+  return grip;
+}
 
 export class Panel {
   el: HTMLElement;
@@ -11,6 +61,8 @@ export class Panel {
   private kicker: HTMLElement;
   body: HTMLElement;
   onClose: () => void = () => {};
+  /** the owner changed the width */
+  onResize: () => void = () => {};
   private sheetToggle: HTMLButtonElement;
 
   constructor(host: HTMLElement) {
@@ -22,7 +74,10 @@ export class Panel {
     this.head = h('div', { class: 'p-head' }, this.sheetToggle, h('div', { class: 'p-titles' }, this.kicker, this.titleEl), closeBtn);
     this.body = h('div', { class: 'p-body' });
     this.el = h('aside', { class: 'panel', 'aria-labelledby': 'panel-title', hidden: true }, this.head, this.body);
+    this.el.append(panelResizer(this.el, () => this.onResize()));
     host.append(this.el);
+    applyPanelWidth();
+    window.addEventListener('resize', () => applyPanelWidth());
     // phones: dragging the handle down folds the sheet to its title; the title of a folded sheet opens it again
     dragToClose(this.el, this.sheetToggle, () => this.el.classList.add('min'));
     this.head.addEventListener('click', (e) => {

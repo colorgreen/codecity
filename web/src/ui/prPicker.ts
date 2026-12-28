@@ -6,6 +6,7 @@ import { dateShort, h, num, toast } from './dom';
 import { outcomeChip } from './cards/agent';
 import { usdShort } from './where';
 import { norm } from '../logic/search';
+import { escStack } from '../logic/escape';
 
 const VERDICT: Record<string, string> = {
   approved: 'zatwierdzony', changes_requested: 'do poprawy', commented: 'skomentowany',
@@ -19,8 +20,9 @@ export function openPrPicker(app: App): void {
   const only = h('input', { type: 'checkbox', id: 'pr-only' });
   const trouble = h('input', { type: 'checkbox', id: 'pr-trouble' });
   const list = h('ul', { class: 'pr-list' }, h('li', { class: 'muted' }, 'Wczytuję…'));
-  const close = () => { back.remove(); document.removeEventListener('keydown', esc); };
-  const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+  // a layer of the Escape stack while open (logic/escape.ts)
+  let unEsc = () => {};
+  const close = () => { back.remove(); unEsc(); };
   const render = () => {
     const t = norm(q.value.trim());
     const rows = all.filter((p) => (!only.checked || p.findings > 0) &&
@@ -56,10 +58,10 @@ export function openPrPicker(app: App): void {
     h('div', { class: 'm-tools' }, q, h('label', { class: 'check', for: 'pr-only' }, only, ' tylko ze zgłoszeniami'),
       h('label', { class: 'check', for: 'pr-trouble', title: 'kłopoty, potem poprawki, każde od najnowszych' }, trouble, ' najpierw kłopoty')),
     list,
-    app.turnCtl.turn ? h('div', { class: 'm-foot' }, h('button', { class: 'btn', type: 'button', onclick: () => { close(); app.turnCtl.close(); } }, 'Zakończ grę i wróć do mapy')) : null);
+    app.turnCtl.turn ? h('div', { class: 'm-foot' }, h('button', { class: 'btn', type: 'button', onclick: () => { close(); app.turnCtl.leave(); } }, 'Zakończ przegląd i wróć do mapy')) : null);
   const back = h('div', { class: 'modal-back', onclick: (e: Event) => { if (e.target === back) close(); } }, box);
   document.body.append(back);
-  document.addEventListener('keydown', esc);
+  unEsc = escStack.push('pr-picker', () => { if (!back.isConnected) return false; back.remove(); });
   q.focus();
   void load();
 }

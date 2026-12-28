@@ -6,6 +6,7 @@ import { h } from './dom';
 import { icon } from './icons';
 import { copyText } from '../logic/clipboard';
 import { escapeHtml } from './bubbles';
+import { escStack } from '../logic/escape';
 
 /** Small, safe markdown preview: headings, bullet lists, paragraphs, `code` and **bold** (text is escaped first). */
 export function mdToHtml(md: string): string {
@@ -36,9 +37,9 @@ export async function openRefactorDialog(app: App, areaId: string, onCopied?: ()
     h('p', { class: 'rf-note' }, h('span', { class: 'ico-wrap', html: icon('accept') }), 'Nic nie zostało wysłane. Wklej to jako nowe zgłoszenie.'),
     body, foot, status);
   const back = h('div', { class: 'modal-back', onclick: (e: Event) => { if (e.target === back) close(); } }, modal);
-  const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); close(); } };
-  function close() { back.remove(); document.removeEventListener('keydown', esc, true); }
-  document.addEventListener('keydown', esc, true);
+  // a layer of the Escape stack while open (logic/escape.ts)
+  const unEsc = escStack.push('refactor-dialog', () => { if (!back.isConnected) return false; back.remove(); });
+  function close() { back.remove(); unEsc(); }
   document.body.append(back);
   closeBtn.focus();
   if (!app.source.refactorDraft) { body.replaceChildren(h('p', { class: 'err' }, 'Ten serwer nie przygotowuje szkiców refaktoru.')); return; }

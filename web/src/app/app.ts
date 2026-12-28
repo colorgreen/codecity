@@ -22,7 +22,7 @@ import { installShortcuts } from './shortcuts';
 import { flyToSel, flyToBox, homeView, PRESETS } from './camera';
 import { SelBar } from '../ui/selbar';
 import { PrefabController } from './prefab';
-import { closePopovers } from '../ui/popovers';
+import { installEscape } from './escape';
 import { Latest } from '../logic/latest';
 import { streetRequest } from './sceneSync';
 import { InsightsController } from './insights';
@@ -41,6 +41,7 @@ import { ClusterOverlay } from '../ui/changeClusters';
 import { layoutMode, type Layout } from '../logic/layout';
 import type { TurnView } from '../logic/after';
 import { MODE_INFO, shownMode, type MapMode } from '../logic/mode';
+import { DEP_SHOW_DEFAULT, type DepGroup, type DepShow } from '../logic/deps';
 
 export class App {
   stage: Stage;
@@ -87,6 +88,9 @@ export class App {
   get shown(): MapMode { return shownMode(this.mode, !!this.turnCtl?.turn); }
   /** map layers that can be switched off */
   layers = { flows: true };
+  /** the dependency groups of a selected building or estate drawn on the map (checkboxes on its card) */
+  depShow: DepShow = { ...DEP_SHOW_DEFAULT };
+  setDepShown(g: DepGroup, on: boolean): void { if (this.depShow[g] === on) return; this.depShow = { ...this.depShow, [g]: on }; this.sync(); }
   /** routes highlighted now (indices into world.routes) */
   focusRoutes: number[] = [];
   /** the estate whose entrances from outside are lit (the boundary line of its card) */
@@ -136,6 +140,7 @@ export class App {
     this.attention.onMore = (ms) => this.flyToMarkers(ms);
     this.attention.onHover = (m) => this.hoverMarker(m ? m.sel : null);
     this.panel.onClose = () => this.closePanel();
+    this.panel.onResize = () => this.stage.wake();
     this.labels.onPick = (id) => this.select({ t: 'a', id });
     this.labels.onPickResource = (id) => this.select({ t: 'rs', id });
     this.bubbles.onPick = (b) => this.select({ t: b.ref.type === 'event' ? 'ev' : 'sm', id: b.ref.id });
@@ -158,21 +163,13 @@ export class App {
       click: (x, y) => this.clickAt(x, y, false),
       dblclick: (x, y) => this.clickAt(x, y, true),
       home: () => this.preset('land'),
-      escape: () => {
-        if (this.move.active) { this.move.cancel(); return; }
-        if (closePopovers()) return;
-        if (this.prefab.open) { this.prefab.exit(); return; }
-        if (this.sel) { this.deselect(); return; }
-        if (this.matrix.open && !this.matrix.min) { this.matrix.close(); return; }
-        if (this.chronicle.open) { this.chronicle.close(); return; }
-        this.closePanel();
-      },
       manual: () => { if (this.follow !== null) { this.follow = null; this.hud.render(); } },
       wake: () => this.stage.wake(),
       hover: (x, y) => this.hoverAt(x, y),
     });
     this.stage.onTick.push((dt) => { this.input.update(dt); return this.input.active; });
     installShortcuts(this);
+    installEscape(this);
     window.addEventListener('resize', () => {
       const next = layoutMode(window.innerWidth, window.innerHeight);
       if (next === this.layout) return;
@@ -205,6 +202,7 @@ export class App {
 
   async loadProject(key: string, sel: Sel | null = null, pr: string | null = null, inside: string | null = null, view: TurnView = 'przed'): Promise<void> {
     if (this.prefab.open) this.prefab.exit();
+    this.prefab.clear();
     this.tour.leave();
     this.chronicle.reset();
     this.matrix.close();
@@ -356,6 +354,7 @@ export class App {
       this.idx = new WorldIndex(world);
       this.searchIndex = buildIndex(world);
       this.details.clear();
+      this.prefab.clear();
       this.streetLoader.reset();
       this.rebuildScene();
       if (sel && !this.exists(sel)) this.deselect();

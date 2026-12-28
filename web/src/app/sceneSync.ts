@@ -9,6 +9,7 @@ import type { Flow, PlanChanges, Shape, Street, StreetQuery, Turn } from '../typ
 import { modelTop } from '../logic/kinds';
 import { shapeTraffic } from '../logic/cargo';
 import type { StreetItem } from '../scene/streets';
+import { dirShown, streetDir, type DepContext } from '../logic/deps';
 import { insideRect, type FlowState } from '../scene/flows';
 import { isStrongShared } from '../logic/shared';
 import { flowsBetween, flowsOfArea, onSide, routesOfFlow, streetsOfFlow } from '../logic/flows';
@@ -82,14 +83,27 @@ export function streetItems(app: App, ctx: { t: string; id: string } | null, str
     const f = app.world!.flows.find((x) => x.id === ctx.id);
     list = f ? streetsOfFlow(streets, f, idx.tree, (id) => idx.roads.get(id), flowSide(app)) : [];
   }
-  const inside = ctx.t === 'a' ? idx.tree.subtree(ctx.id) : null;
-  return list.map((s) => {
-    let kind: StreetItem['kind'] = 'cargo';
-    if (ctx.t === 'b') kind = s.fromBuildingId === ctx.id || s.roadIds.some((r) => idx.roads.get(r)?.from === ctx.id) ? 'out' : 'in';
-    else if (inside) kind = inside.has(s.fromAreaId ?? '') || s.roadIds.some((r) => inside.has(idx.areaOf(idx.roads.get(r)?.from ?? '') ?? '')) ? 'out' : 'in';
-    else if (ctx.t === 'fl') kind = 'flow';
-    return { id: s.id, kind, points: s.points, segments: s.segments ?? [], roadIds: s.roadIds, count: s.count, cargo: s.cargo };
-  });
+  const dctx = depContext(app, ctx);
+  const road = (id: string) => idx.roads.get(id);
+  const out: StreetItem[] = [];
+  for (const s of list) {
+    let kind: StreetItem['kind'] = ctx.t === 'fl' ? 'flow' : 'cargo';
+    if (dctx) {
+      // a building or an estate: "Zależy od" and "Używają go", each switched on and off on its card
+      const d = streetDir(dctx, s, road, idx.areaOf);
+      if (!dirShown(d, app.depShow)) continue;
+      kind = d;
+    }
+    out.push({ id: s.id, kind, points: s.points, segments: s.segments ?? [], roadIds: s.roadIds, count: s.count, cargo: s.cargo });
+  }
+  return out;
+}
+
+/** The dependency context of a selection: a building, or an estate with its whole subtree. */
+export function depContext(app: App, ctx: { t: string; id: string } | null): DepContext | null {
+  if (ctx?.t === 'b') return { t: 'b', id: ctx.id };
+  if (ctx?.t === 'a') return { t: 'a', id: ctx.id, inside: app.idx!.tree.subtree(ctx.id) };
+  return null;
 }
 
 /** How each flow is drawn for the selection: the selected flow, an estate's flows or a tangle's flows stand out. */

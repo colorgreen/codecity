@@ -2,6 +2,7 @@
 import type { Action, Phase, Turn, World } from '../types';
 import type { TurnView } from '../logic/after';
 import type { App } from './app';
+import { selAfterTurn } from './state';
 import { toast } from '../ui/dom';
 import { canFinish, crewsLeft, needsDecision } from '../logic/turnRules';
 import { ApiError } from '../data/source';
@@ -177,11 +178,24 @@ export class TurnController {
     if (view === 'po' && t.after) await this.setView('po');
   }
 
-  close(): void {
+  close(): void { this.leave(); }
+
+  /**
+   * "Zakończ przegląd" (the turn bar's button, Esc twice, the PR picker): back to the town without a turn. The camera
+   * stays where it is; a plain place of the map stays selected, the turn's own selections go (see `selAfterTurn`).
+   */
+  leave(): void {
+    if (!this.turn) return;
+    const app = this.app;
+    const keep = selAfterTurn(app.sel, this.view === 'po');
     this.clear();
-    this.app.sel = null;
-    this.app.sync();
-    this.app.tour.onTurnClosed();
+    app.changeCtl.clear();
+    app.sel = keep && app.idx && (keep.t !== 'b' || app.idx.building(keep.id)) ? keep : null;
+    app.streetContext = app.sel && (app.sel.t === 'b' || app.sel.t === 'a' || app.sel.t === 'sh') ? app.sel : null;
+    app.flowStreets = null;
+    this.panelDismissed = false;
+    app.sync();
+    app.tour.onTurnClosed();
   }
 
   setStep(i: number): void {

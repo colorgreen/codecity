@@ -14,6 +14,7 @@ import { ANNEX_INFO, annexOfChange, annexSummary, annexWords } from '../../logic
 import { previewSection } from './preview';
 import { count } from '../../logic/plural';
 import { statusWord } from '../../logic/changes';
+import { depBlock } from './deps';
 
 
 export function buildingCard(app: App, id: string): boolean {
@@ -57,7 +58,8 @@ export function buildingCard(app: App, id: string): boolean {
     reasons([change, ...brief.reasons].slice(0, 3)),
     events.length ? topList('Zgłoszenia', events, (e) => link(e.title, () => app.select({ t: 'ev', id: e.id }), e.title, 'sev-' + e.severity), { score: sevRank, which: 'najpoważniejsze' }) : null,
     po ? h('p', { class: 'small muted' }, 'Miasto po zmianie (propozycja): szczegóły pliku są w widoku „Przed”.')
-      : actions(button('Wejdź do środka', () => void app.prefab.enter(id), { primary: true, title: 'Właściwości, eksporty, funkcje i kod pliku' })),
+      : actions(button('Wejdź do środka', () => void app.prefab.enter(id), { primary: true, title: 'Cały kod pliku, jego funkcje i metryki' })),
+    depBlock(app, { t: 'b', id }),
     more(
       h('p', { class: 'mono path-line' }, b.path),
       estateChip(app, b.id),

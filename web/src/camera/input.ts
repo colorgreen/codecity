@@ -8,7 +8,6 @@ export interface InputHooks {
   click(x: number, y: number): void;
   dblclick(x: number, y: number): void;
   home(): void;
-  escape(): void;
   /** called on any user camera manipulation (e.g. to stop follow mode) */
   manual(): void;
   wake(): void;
@@ -222,7 +221,7 @@ export class CameraInput {
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const k = e.key.toLowerCase();
-    if (k === 'escape') { this.hooks.escape(); return; }
+    // Escape is the app's Escape stack (app/escape.ts), not a camera key
     if (!this.enabled) return;
     if (k === 'home') { e.preventDefault(); this.hooks.home(); return; }
     if (['w', 'a', 's', 'd', 'q', 'e', 'r', 'f', '+', '=', '-', '_', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'pageup', 'pagedown'].includes(k)) {

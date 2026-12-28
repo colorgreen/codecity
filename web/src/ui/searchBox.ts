@@ -3,6 +3,7 @@ import type { App } from '../app/app';
 import { search, typeLabel, type SearchHit } from '../logic/search';
 import { h } from './dom';
 import type { SelType } from '../app/state';
+import { escStack } from '../logic/escape';
 
 const SEL_OF: Record<SearchHit['type'], SelType> = { building: 'b', area: 'a', gate: 'g', endpoint: 'ep', shape: 'sh', resource: 'rs' };
 
@@ -11,6 +12,7 @@ export class SearchBox {
   private input: HTMLInputElement;
   private list: HTMLUListElement;
   private hits: SearchHit[] = [];
+  private unEsc: () => void = () => {};
   private active = 0;
   /** a hit was chosen or the search was given up (phones fold the field away) */
   onDone: () => void = () => {};
@@ -19,7 +21,10 @@ export class SearchBox {
     this.input = h('input', {
       type: 'search', class: 'search-in', placeholder: 'Szukaj: plik, osiedle, endpoint, ładunek…  ( / )', 'aria-label': 'Szukaj na mapie',
       autocomplete: 'off', role: 'combobox', 'aria-expanded': 'false', 'aria-controls': 'search-list',
-      oninput: () => this.run(), onkeydown: (e: Event) => this.key(e as KeyboardEvent), onfocus: () => this.run(),
+      oninput: () => this.run(), onkeydown: (e: Event) => this.key(e as KeyboardEvent),
+      // while the field has the focus it is the top of the Escape stack: Esc gives the search up
+      onfocus: () => { this.run(); this.unEsc(); this.unEsc = escStack.push('search', () => { this.close(); this.input.blur(); this.onDone(); }); },
+      onblur: () => { this.unEsc(); this.unEsc = () => {}; },
     });
     this.list = h('ul', { class: 'search-list', id: 'search-list', role: 'listbox', hidden: true });
     this.el = h('div', { class: 'search' }, this.input, this.list);
@@ -50,7 +55,6 @@ export class SearchBox {
     if (e.key === 'ArrowDown') { e.preventDefault(); this.active = Math.min(this.hits.length - 1, this.active + 1); this.renderList(); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); this.active = Math.max(0, this.active - 1); this.renderList(); }
     else if (e.key === 'Enter') { e.preventDefault(); const hit = this.hits[this.active]; if (hit) this.choose(hit); }
-    else if (e.key === 'Escape') { this.close(); this.input.blur(); this.onDone(); }
   }
 
   private choose(hit: SearchHit): void {

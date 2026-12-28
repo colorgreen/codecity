@@ -16,7 +16,8 @@ export interface DataSource {
   streets(key: string, q: StreetQuery): Promise<Street[]>;
   /** fixture sources cannot rescan */
   rescan?(key: string): Promise<RescanResult>;
-  source(key: string, path: string, line: number, context?: number): Promise<SourceExcerpt>;
+  /** a window of `context` lines around `line`; `line` null: the file from its first line (the server caps it) */
+  source(key: string, path: string, line: number | null, context?: number): Promise<SourceExcerpt>;
   /** newest first, or with `sort = 'trouble'` trouble first, then rework */
   prs(key: string, withFindings: boolean, sort?: PrSort): Promise<PrSummary[]>;
   turn(key: string, prId: string): Promise<Turn>;
@@ -103,8 +104,8 @@ export class HttpSource implements DataSource {
     const r = await call<Partial<RescanResult> | null>('POST', `${this.p(key)}/rescan`);
     return { sha: typeof r?.sha === 'string' ? r.sha : '', changed: r?.changed !== false };
   }
-  source(key: string, path: string, line: number, context = 8) {
-    return call<SourceExcerpt>('GET', `${this.p(key)}/source?path=${enc(path)}&line=${line}&context=${context}`);
+  source(key: string, path: string, line: number | null, context = 8) {
+    return call<SourceExcerpt>('GET', `${this.p(key)}/source?path=${enc(path)}${line === null ? '' : `&line=${line}&context=${context}`}`);
   }
   async prs(key: string, withFindings: boolean, sort: PrSort = 'new') {
     const list = await call<unknown>('GET', `${this.p(key)}/prs?limit=200${withFindings ? '&withFindings=1' : ''}${sort === 'trouble' ? '&sort=trouble' : ''}`);

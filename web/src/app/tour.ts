@@ -64,6 +64,14 @@ export class TourController {
   get hidesCards(): boolean { return this.walking && !this.panelWanted; }
   get stop(): Stop | null { return this.m.walking ? this.m.current : null; }
 
+  /** The walk takes Escape (app/escape.ts) while it speaks; a paused walk (a look around, a PR) leaves it to the map. */
+  get escOpen(): boolean { return this.active && !this.m.paused; }
+  /** Escape in the walk: the card the owner asked for closes first, then the walk ends. */
+  escape(): void {
+    if (this.panelWanted) { this.panelWanted = false; this.app.sync(); return; }
+    this.leave();
+  }
+
   noteRule(flowId: string, verdict: 'allow' | 'forbid' | 'undo'): void { if (this.active) { this.m.noteRule(flowId, verdict); this.render(); } }
   noteDraft(areaId: string): void { if (this.active) this.m.noteDraft(areaId); }
 
@@ -285,12 +293,9 @@ export class TourController {
       if (k === 'o' && !typing) { e.preventDefault(); e.stopImmediatePropagation(); this.back2walk(); }
       return;
     }
-    if (typing) { if (k === 'escape') (t as HTMLElement).blur(); return; }
+    if (typing) return;
     const stop = () => { e.preventDefault(); e.stopImmediatePropagation(); };
-    if (k === 'escape') {
-      if (this.panelWanted) { stop(); this.panelWanted = false; this.app.sync(); return; }
-      stop(); this.leave(); return;
-    }
+    // Escape belongs to the app's Escape stack (app/escape.ts): the card over a stop first, then the walk
     if (this.m.phase === 'end') {
       if (k === 'arrowleft') { stop(); this.m.back(); this.enter(); }
       else if (k === 'enter' || k === 'o') { stop(); this.leave(); }
