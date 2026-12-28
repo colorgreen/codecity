@@ -211,6 +211,7 @@ The same town is read in two ways, and the client shows them as two modes of one
 | `POST /api/projects/{key}/prs/{prId}/reset` | `Turn` |
 | `GET /api/projects/{key}/prs/{prId}/world` | `World` after the PR (`project.hypothetical` true); 404 `no_after_world` when `Turn.after` is false |
 | `GET /api/projects/{key}/prs/{prId}/change?path=` | `ChangeDetail` of one changed file of the turn (see "What a change does"); 404 `not_found` when the path is not a change of the turn, 403 `sensitive` for a sensitive path |
+| `GET /api/projects/{key}/symbols` | `Symbols`: classes, interfaces, functions and methods of the map for the search (see "Symbols"); ETag per (sha, world, version) |
 | `GET /api/projects/{key}/usecases` | `[UseCase]` without `points` and `segments` in the steps (see "Use cases"), sorted by kind and name; ETag per (sha, world, analyser) |
 | `GET /api/projects/{key}/usecases/{id}` | `UseCase` with the roads of every step; 404 `unknown_usecase` when the id is not in the current map |
 | `POST /api/projects/{key}/rescan` | `{sha, changed}` |
@@ -855,6 +856,29 @@ The client opens them from **Procesy**: a list grouped as Ekrany i akcje, API, Z
 searchable, each row with the number of stops, estates crossed and resources touched. Choosing one draws the journey
 (roads in order with a moving cart, numbered stops on buildings, resources at the end, the rest dimmed) and lists the
 steps; previous/next fly the camera stop by stop, play walks them like the tour. URL `uc=<id>`; Esc closes.
+
+## Symbols: the search over classes and functions
+
+```
+Symbols {sha, files: [[path, buildingId]], symbols: [[name, kind, fileIndex, line]], truncated: bool}
+kind: "class"|"interface"|"function"|"method"
+```
+
+- Compact on purpose (rows, not objects; served gzipped): `fileIndex` points into `files`; `buildingId` is the building
+  the file is (or the building whose annex it is, see "Homesteads"). Files are sorted by path, symbols by line.
+- Built from the per-file analysis of the same scan as the world (cached by blob): no file is read again, the world JSON
+  does not change. Kept in memory per (sha, world stamp, version) and dropped when a new world is served.
+- Python: top-level classes (`class`), their methods with the class name (`StackPack.detect`, `method`), functions and
+  nested functions qualified by what encloses them (`detect.inner` in a class: `StackPack.detect.inner`, `function`).
+  TypeScript/JavaScript: interfaces, classes, the public methods of a class (`Store.load`), named functions and arrow
+  functions; anonymous callbacks are left out. Other languages and test files have no symbols. Sensitive paths never.
+- Limits: 400 symbols per file, 80 000 per project; past that `truncated` is true.
+
+The client fetches them on the first focus of the search field (not with the world). The search lists them with
+the buildings, estates, gates, endpoints, data shapes, resources, abstractions and use cases (Polish type labels:
+klasa, interfejs, funkcja, metoda, abstrakcja, proces), exact and prefix name matches first; picking any result
+selects it and flies the camera to it. A class or a function selects its building, and the card offers to open the
+building's code at that line.
 
 ## Owner's view: attention, decisions, agents
 

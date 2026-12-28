@@ -52,6 +52,8 @@ export function buildingCard(app: App, id: string): boolean {
   const bRow = (bid: string) => bLink(app, bid);
   // a homestead: one line naming its annexes ("ogródek: 6 historyjek · strażnica: 12 testów")
   const annexLine = b.annexes.length ? h('p', { class: 'annex-line' }, annexSummary(b.annexes)) : null;
+  // a class or function picked in the search: its code is one click away
+  const at = app.codeAt?.buildingId === id ? app.codeAt : null;
   const content: (Node | null)[] = [
     verdict(`${info.name}${brief.tone !== 'ok' || !changes.length ? ' · ' + toneWord(brief.tone) : ''}`, brief.tone),
     annexLine,
@@ -60,7 +62,8 @@ export function buildingCard(app: App, id: string): boolean {
     reasons([change, ...brief.reasons].slice(0, 3)),
     events.length ? topList('Zgłoszenia', events, (e) => link(e.title, () => app.select({ t: 'ev', id: e.id }), e.title, 'sev-' + e.severity), { score: sevRank, which: 'najpoważniejsze' }) : null,
     po ? h('p', { class: 'small muted' }, 'Miasto po zmianie (propozycja): szczegóły pliku są w widoku „Przed”.')
-      : actions(button('Wejdź do środka', () => void app.prefab.enter(id), { primary: true, title: 'Cały kod pliku, jego funkcje i metryki' })),
+      : actions(at ? button(`Kod: ${at.name} :${at.line}`, () => void app.prefab.openAt(id, at.line), { primary: true, title: `Wejdź do środka i pokaż kod w linii ${at.line}` }) : null,
+        button('Wejdź do środka', () => void app.prefab.enter(id), { primary: !at, title: 'Cały kod pliku, jego funkcje i metryki' })),
     depBlock(app, { t: 'b', id }),
     more(
       h('p', { class: 'mono path-line' }, b.path),

@@ -28,6 +28,7 @@ from .sensitive import is_sensitive
 from .store import Store
 from .turn import TurnError, TurnService
 from .usecases import UseCaseService
+from .symbols import SymbolService
 from .world import WORLD_VERSION, WorldService
 
 MAX_BODY = 64 * 1024
@@ -74,6 +75,7 @@ class App:
         self.freshness = Freshness(conf, self.worlds, self.friday, self.turns.has_friday,
                                    on_friday_change=self._friday_changed, on_fetched=self._fetched)
         self.usecases = UseCaseService(self.store, self.worlds)
+        self.symbols = SymbolService(self.worlds)
         self.routes = [
             ("GET", r"/api/health", self.health),
             ("GET", r"/api/projects", self.projects),
@@ -99,6 +101,7 @@ class App:
             ("DELETE", r"/api/projects/([^/]+)/plan/rules/([^/]+)", self.delete_rule),
             ("GET", r"/api/projects/([^/]+)/areas/([^/]+)/refactor-draft", self.refactor_draft),
             ("GET", r"/api/projects/([^/]+)/chronicle", self.chronicle),
+            ("GET", r"/api/projects/([^/]+)/symbols", self.symbol_index),
             ("GET", r"/api/projects/([^/]+)/usecases", self.use_cases),
             ("GET", r"/api/projects/([^/]+)/usecases/([^/]+)", self.use_case),
             ("GET", r"/api/projects/([^/]+)/friday/actions", self.prod_status),
@@ -114,6 +117,7 @@ class App:
         cur = self.worlds.cached(key)
         self.owner.invalidate(key)
         self.turns.forget(key, cur[0] if cur else None)
+        self.symbols.forget(key)
 
     def _friday_changed(self, key):
         self.owner.invalidate(key)
@@ -350,6 +354,14 @@ class App:
         if weeks is None or not 1 <= weeks <= 52:
             raise ApiError(400, "bad_query", "weeks musi być liczbą od 1 do 52.")
         return self._owner_call(self.owner.chronicle, self._project(key), weeks)
+
+    def symbol_index(self, req, key):
+        """`GET .../symbols`: classes, interfaces, functions and methods of the map for the search."""
+        try:
+            data = self.symbols.get(self._project(key))
+        except GitError as e:
+            raise ApiError(502, "git_error", f"Nie udało się odczytać repozytorium: {e}") from None
+        return RawJson(data["raw"], data["gz"], etag=data["etag"])
 
     def _use_cases(self, key):
         try:

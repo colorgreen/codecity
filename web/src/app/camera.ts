@@ -168,7 +168,9 @@ export function anchorsOf(app: App, sel: Sel): { x: number; z: number }[] {
       if (!s) return [];
       // Ruch: the lineage includes the resources the shape is kept in
       const res = app.shown === 'ruch' ? lineageOf(app.world!.traffic, sel.id).resources.map((id) => app.world!.resources.find((r) => r.id === id)).filter((r) => !!r) : [];
-      return [...bpts([...s.users, ...s.writers, ...s.readers]), ...res.flatMap((r) => [{ x: r!.x, z: r!.z }, { x: r!.x + r!.w, z: r!.z + r!.d }])];
+      const pts = [...bpts([...s.users, ...s.writers, ...s.readers]), ...res.flatMap((r) => [{ x: r!.x, z: r!.z }, { x: r!.x + r!.w, z: r!.z + r!.d }])];
+      // a shape nobody uses yet: the file that declares it
+      return pts.length ? pts : bpts([app.world!.buildings.find((b) => b.path === s.file)?.id]);
     }
     case 'sm': {
       const s = app.world!.smells.find((x) => x.id === sel.id);
