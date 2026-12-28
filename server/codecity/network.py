@@ -4,18 +4,20 @@ Boxes. Every island and every area is a *box*: its own ground with obstacles. Bo
 a path between two ports climbs the box tree to their lowest common box and descends again; each leg is a shortest
 path inside one box.
 
-- Inside an area (lanes): the obstacles are its child areas and its own building footprints. The lanes are the
-  centre lines of the free ground: a ring at half the border gap inside the border and, for every obstacle side, the
-  centre line of the gap to the nearest obstacle facing it; lines closer than LANE_MERGE are merged (ring lines
-  win), every line is cut where it would come closer than CLEAR to an obstacle, nodes stand at every crossing, only
-  the connected part holding most nodes is kept. Of this grid only a tree reaching the area's terminals (its
-  entrance, its child areas' entrances, its doors) is kept, Takahashi-Matsuyama from the entrance with turn costs;
-  a loop is closed only for the area's traffic (imports through it, trips to its entrance) where weight x saved way x
-  (1 / straight distance + 1 / LOOP_SCALE) exceeds LANE_PRICE x the added lane (a length-versus-travel trade-off after
-  Gastner & Newman, Phys. Rev. E 74, 016117, 2006, with travel counted as detour factor and metres). A child
-  area's entrance is a node on its border with a stub out to the parent's nearest line and a stub in to its own ring
-  lane; a building's door is a node on its footprint with a drive to the nearest lane (the side facing its area's
-  entrance); a homestead's house is then set against that side (`homestead.arrange`).
+- Inside an area (lanes): the obstacles are its child areas and its own building footprints. The candidate lanes
+  are the centre lines of the free ground: a ring at half the border gap inside the border and, for every obstacle
+  side, the centre line of the gap to the nearest obstacle facing it; lines closer than LANE_MERGE are merged (ring
+  lines win; else the middle, moved into the range that keeps CLEAR in every merged gap), every line is cut where it
+  would come closer than CLEAR to an obstacle, nodes stand at every crossing, only the connected part holding most
+  nodes is kept. On this grid the estate is planned like a town quarter (`_streets`): the lots stand in rows
+  (`layout._shelf`), so the fewest horizontal lines that every lot fronts become the streets (two rows back to back
+  share one, doors on the north or south side, a short straight drive), the vertical line crossing most of them near
+  the entrance is the spine, and a far spine may close long streets into a ladder. Of the grid only a tree reaching
+  the area's terminals (its entrance, its child areas' entrances, its doors) is kept, Takahashi-Matsuyama from the
+  entrance with turn costs where streets and spines cost their length, the ring LANE_RING and every other line
+  LANE_OFF times it, plus the ladder's rungs. A child area's entrance is a node on its border with a stub out to the
+  parent's nearest line and a stub in to its own ring lane; a homestead's house is then set against its door's side
+  (`homestead.arrange`).
 - On an island (avenues): the districts' entrances face the traffic of the district (the weighted centre of its
   partners and bridges) and their stubs reach the free ground; the avenues between entrances, gate nodes,
   bridgeheads, ferry landings and resources (a node on the footprint's border facing its users) are planned by
@@ -28,8 +30,8 @@ broken by node index; results are cached per (box, source). A route climbs from 
 crosses its gate's bridge and descends from the gate node to the handler's door; an import between islands crosses
 on its ferry.
 
-Output. The world gets the avenues, bridges and ferries, the lanes used by routes, flows and import bundles, and the
-path from every door up to its district (every building is reachable). Chains of segments through plain junctions
+Output. The world gets the avenues, bridges and ferries and the planned lanes and drives of every estate (so every
+building is reachable). Chains of segments through plain junctions
 of degree two with equal level and load are joined into one segment; their joints are rounded where cheap (lanes:
 fillets up to LANE_FILLET keeping CLEAR from buildings; avenues: as `roads.fillet`). `Route.points` and the other
 polylines are the concatenated points of the segments they ride, so they lie on the network exactly.
@@ -52,9 +54,14 @@ LANE_MERGE = 3.0     # parallel lane lines of an area closer than this become on
 LANE_FILLET = 1.5
 TURN = 2.0           # cost of a right-angle turn, in metres of road
 BRIDGE_STUB = 11.0   # straight approach of a bridge (and its gate) before it joins the avenues
-LANE_PRICE = 0.11    # a lane loop pays where weight x saving x (1/straight + 1/LOOP_SCALE) > this x its new lane
-LOOP_SCALE = 100.0   # metres of saved way that weigh as much as a detour factor of 1
-LOOP_MIN = 1.0       # straight distances below this count as this
+LANE_RING = 1.4     # cost factor of a ring line (along the area's border) in the lane tree; streets and spine: 1
+FRONT_SLACK = 2.0   # a street counts as a lot's frontage when its drive is at most this longer than the shortest
+STREET_GAP = 8.0    # two parallel streets closer than this read as a doubled street: avoided where the plan can
+LADDER_MIN = 12.0   # the far spine (closing the streets into a ladder) stands at least this far from the spine,
+LADDER_STREETS = 3  # joins at least this many streets
+LADDER_REACH = 6.0  # each ending at most this far from it
+STUB_COST = 4.0     # a spine between the doors of a street leaves a stub of street beyond it: this much + 2 x its length
+LANE_OFF = 3.0      # cost factor of any other lane line (a gap between two lots that is no street)
 HAIRPIN = 40.0       # extra cost of a turn sharper than 120 degrees (allowed: a dead end may need it)
 EPS = 1e-6
 WATER = "water"      # box of bridges and ferries
@@ -111,6 +118,17 @@ class _Box:
     uf: _UF = field(default_factory=_UF)
     main: int = -1
     stubs: list[tuple[float, float, float, float]] = field(default_factory=list)
+    pref: dict[tuple[bool, float, int], float] = field(default_factory=dict)   # line key -> cost factor of the tree
+    ladder: tuple | None = None               # (spine key, far spine key, street keys joining them) or None
+
+
+@dataclass
+class _Door:
+    side: str
+    x: float
+    z: float
+    key: tuple[bool, float, int]      # (horizontal, coordinate, interval) of the line the drive meets
+    drive: float
 
 
 @dataclass
@@ -150,22 +168,29 @@ def _free(lo: float, hi: float, blocked: list[tuple[float, float]]) -> list[tupl
     return [(a, b) for a, b in out if b - a > EPS]
 
 
-def _cluster(vals: list[tuple[float, bool]], lo: float, hi: float, merge: float) -> list[float]:
-    """Merge values closer than `merge`: a fixed (ring) value wins, else the middle of the group."""
+def _cluster(vals: list[tuple[float, bool, float, float]], lo: float, hi: float, merge: float) -> list[float]:
+    """Merge values closer than `merge`: a fixed (ring) value wins, else the middle of the group moved into the
+    range every member allows (value, fixed, lowest, highest), when there is one, so the merged line still passes
+    through every gap it stands for."""
     vals = sorted(vals)
     out, grp = [], []
 
     def flush():
         if not grp:
             return
-        fixed = [v for v, f in grp if f]
-        out.append(fixed[0] if fixed else (grp[0][0] + grp[-1][0]) / 2)
+        fixed = [v for v, f, _l, _h in grp if f]
+        if fixed:
+            out.append(fixed[0])
+            return
+        mid = (grp[0][0] + grp[-1][0]) / 2
+        a, b = max(g[2] for g in grp), min(g[3] for g in grp)
+        out.append(min(max(mid, a), b) if a <= b + EPS else mid)
 
-    for v, f in vals:
-        if grp and v - grp[0][0] > merge:
+    for v in vals:
+        if grp and v[0] - grp[0][0] > merge:
             flush()
             grp = []
-        grp.append((v, f))
+        grp.append(v)
     flush()
     return sorted({round(v, 4) for v in out if lo - EPS <= v <= hi + EPS})
 
@@ -192,7 +217,6 @@ class Network:
                  targets: dict[str, tuple[float, float]], bridges: list[BridgeIn], ferries: list[FerryIn],
                  demands: dict[str, list[tuple[str, str, float]]], plan_cache: dict | None = None,
                  resources: list[tuple[str, str, Rect, tuple[float, float]]] | None = None,
-                 lane_demands: list[tuple[str, str | None, float]] | None = None,
                  houses: dict[str, float] | None = None):
         self.lock = threading.RLock()
         self.cities, self.areas, self.buildings, self.fields = cities, areas, buildings, fields
@@ -227,7 +251,8 @@ class Network:
         self._sp: dict[tuple[str, int], tuple[dict, dict]] = {}
         self._paths: dict[tuple, Path | None] = {}
         self.plan_cache = plan_cache if plan_cache is not None else {}
-        self.lane_demands = lane_demands or []
+        self.sfac: dict[int, float] = {}          # lane segment -> cost factor of its line in the lane tree
+        self.sline: dict[int, tuple] = {}          # lane segment -> (line key, from, to along the line)
         self.houses = houses or {}                 # building id -> house edge of a homestead with annexes
         self._build(targets, bridges, ferries, demands)
 
@@ -308,15 +333,16 @@ class Network:
                     ports[cid].append(p)
             else:
                 self._entrance(aid)
-        for bid in sorted(self.buildings):
-            self._door(bid)
+        for b in self.boxes.values():
+            if b.level == "lane":
+                self._streets(b, own.get(b.id, []))
+        self.unattached += [bid for bid in sorted(self.buildings) if bid not in self.door]
         for b in self.boxes.values():
             if b.level == "lane":
                 self._finalize(b)
-        box_demands = self._box_demands()
         for b in self.boxes.values():
             if b.level == "lane":
-                self._prune(b, kids.get(b.id, []), own.get(b.id, []), box_demands.get(b.id, {}))
+                self._prune(b, kids.get(b.id, []), own.get(b.id, []))
         # bridges and piers
         for br in sorted(bridges, key=lambda b: b.id):
             g = br.geo
@@ -412,23 +438,24 @@ class Network:
         r, ins = box.rect, box.inset
         x_lo, x_hi, z_lo, z_hi = r.x + ins, r.x2 - ins, r.z + ins, r.z2 - ins
         obs = [o for o, _ in box.obstacles]
-        xs = [(x_lo, True), (x_hi, True)]
-        zs = [(z_lo, True), (z_hi, True)]
+        xs = [(x_lo, True, x_lo, x_lo), (x_hi, True, x_hi, x_hi)]
+        zs = [(z_lo, True, z_lo, z_lo), (z_hi, True, z_hi, z_hi)]
+        g = CLEAR + 0.01                # a line keeps CLEAR from both sides of its gap (with room for rounding)
         for o in obs:                 # centre line of the gap to the nearest facing obstacle (the ring faces the border)
             ov_z = [p for p in obs if p.z < o.z2 - EPS and o.z < p.z2 - EPS]
             ov_x = [p for p in obs if p.x < o.x2 - EPS and o.x < p.x2 - EPS]
             e = min((p.x for p in ov_z if p.x >= o.x2 - EPS), default=None)
             if e is not None and e - o.x2 > 2 * CLEAR:
-                xs.append(((o.x2 + e) / 2, False))
+                xs.append(((o.x2 + e) / 2, False, o.x2 + g, e - g))
             w = max((p.x2 for p in ov_z if p.x2 <= o.x + EPS), default=None)
             if w is not None and o.x - w > 2 * CLEAR:
-                xs.append(((o.x + w) / 2, False))
+                xs.append(((o.x + w) / 2, False, w + g, o.x - g))
             s = min((p.z for p in ov_x if p.z >= o.z2 - EPS), default=None)
             if s is not None and s - o.z2 > 2 * CLEAR:
-                zs.append(((o.z2 + s) / 2, False))
+                zs.append(((o.z2 + s) / 2, False, o.z2 + g, s - g))
             n = max((p.z2 for p in ov_x if p.z2 <= o.z + EPS), default=None)
             if n is not None and o.z - n > 2 * CLEAR:
-                zs.append(((o.z + n) / 2, False))
+                zs.append(((o.z + n) / 2, False, n + g, o.z - g))
         xv, zv = _cluster(xs, x_lo, x_hi, LANE_MERGE), _cluster(zs, z_lo, z_hi, LANE_MERGE)
         uf = box.uf
         box.hl = [_Line(z, True, _free(x_lo, x_hi, [(o.x - CLEAR, o.x2 + CLEAR) for o in obs
@@ -471,8 +498,9 @@ class Network:
                 return True
         return False
 
-    def _attach(self, box: _Box, px: float, pz: float, side: str, src: str | None, commit: bool):
-        """Ray from (px, pz) towards `side` to the first line of the box's main network that it meets."""
+    def _ray(self, box: _Box, px: float, pz: float, side: str, src: str | None):
+        """Ray from (px, pz) towards `side` to the first line of the box's main network that it meets:
+        (line, interval, x, z) or None when an obstacle (or a drive or stub already built) is in the way."""
         dx, dz = _SIDES[side]
         horiz = dz != 0
         lines = box.hl if horiz else box.vl
@@ -487,14 +515,24 @@ class Network:
             i = ln.find(along)
             if i is None or not ln.pos[i] or box.uf.find(ln.uf[i]) != box.main:
                 continue
-            if commit:
-                p = ln.pos[i]
-                k = bisect.bisect_left(p, along - EPS)
-                if not (k < len(p) and abs(p[k] - along) < EPS):
-                    p.insert(k, along)
-                box.stubs.append((px, pz, ex, ez))
-            return ex, ez
+            return ln, i, ex, ez
         return None
+
+    def _attach(self, box: _Box, px: float, pz: float, side: str, src: str | None, commit: bool):
+        """Ray from (px, pz) towards `side` to the first line of the box's main network that it meets (`_ray`); with
+        `commit` a node is put on the line there and the ray is kept as a stub (later rays may not cross it)."""
+        hit = self._ray(box, px, pz, side, src)
+        if hit is None:
+            return None
+        ln, i, ex, ez = hit
+        if commit:
+            along = px if ln.horiz else pz
+            p = ln.pos[i]
+            k = bisect.bisect_left(p, along - EPS)
+            if not (k < len(p) and abs(p[k] - along) < EPS):
+                p.insert(k, along)
+            box.stubs.append((px, pz, ex, ez))
+        return ex, ez
 
     @staticmethod
     def _side_order(r: Rect, ax: float, az: float, ts=(0.5, 0.25, 0.75)) -> list[tuple[str, float, float]]:
@@ -562,27 +600,129 @@ class Network:
                 return
         self.unattached.append(aid)
 
-    def _door(self, bid: str):
-        cid, aid, r = self.buildings[bid]
-        box = self.boxes.get(aid)
-        if box is None:
-            self.unattached.append(bid)
-            return
+    def _door_options(self, box: _Box, bid: str) -> list[_Door]:
+        """Where the building's door can be: per side of its footprint the first of the middle, a quarter and three
+        quarters whose drive reaches a lane line (a homestead's door only on its house: `homestead.door_ok`)."""
+        _cid, _aid, r = self.buildings[bid]
         h = self.houses.get(bid)
-        order = self._side_order(r, *self._anchor(aid))
-        if h is not None:                        # a homestead: a door on an end first (the annexes fill the other),
-            order = [c for c in order if c[0] in "NS"] + [c for c in order if c[0] in "WE"]   # on the house only
-        for side, x, z in order:
-            if h is not None and not homestead.door_ok((r.x, r.z, r.w, r.d), h, side, x, z):
-                continue
-            hit = self._attach(box, x, z, side, bid, True)
-            if hit:
-                n = self._node(x, z, "door", cid, bid)
-                self._seg(n, self._node(*hit, city=cid), "drive", cid, aid)
-                self.door[bid] = n
-                self.door_side[bid] = side
-                return
-        self.unattached.append(bid)
+        out = []
+        for side in "NSWE":
+            for t in (0.5, 0.25, 0.75):
+                if side in "NS":
+                    x, z = r.x + t * r.w, (r.z if side == "N" else r.z2)
+                else:
+                    x, z = (r.x if side == "W" else r.x2), r.z + t * r.d
+                if h is not None and not homestead.door_ok((r.x, r.z, r.w, r.d), h, side, x, z):
+                    continue
+                hit = self._ray(box, x, z, side, bid)
+                if hit is None:
+                    continue
+                ln, i, ex, ez = hit
+                out.append(_Door(side, x, z, (ln.horiz, ln.c, i), abs(ex - x) + abs(ez - z)))
+                break
+        return out
+
+    def _streets(self, box: _Box, own: list[str]):
+        """Street plan of an area's own lots (they stand in rows, `layout._shelf`), so that the estate reads like a
+        planned quarter: streets along the rows, one spine across them, short straight drives.
+
+        Streets: the fewest horizontal lane lines that every lot fronts (a drive at most FRONT_SLACK longer than its
+        shortest) with a door on its north or south side, so that two rows back to back share the street between
+        them. Chosen by a sweep over the rows: the uncovered lot whose last street option comes first takes that
+        street (the greedy that is optimal for covering intervals by points), run from both ends; the plan with fewer
+        streets, then fewer pairs closer than STREET_GAP, then shorter drives wins.
+        Spine: the vertical line crossing most streets, with the least way from the doors of its streets (for a line
+        between the doors: STUB_COST + twice the shorter piece of street beyond it) and from the area's entrance. Far spine: the vertical line at least LADDER_MIN away crossing most of the spine's streets;
+        with LADDER_STREETS of them it may close the streets into a ladder (`_prune`).
+        Lots that front no horizontal line get a door on a west or east side. The doors are built (a drive to the
+        street) and the line costs of the lane tree are set: streets and spines 1, ring LANE_RING, other lines
+        LANE_OFF."""
+        r, ins = box.rect, box.inset
+        ring = {(True, round(r.z + ins, 4)), (True, round(r.z2 - ins, 4)),
+                (False, round(r.x + ins, 4)), (False, round(r.x2 - ins, 4))}
+        opts = {bid: self._door_options(box, bid) for bid in own}
+        ns = {}
+        for bid in own:                      # a street option only where the lot fronts it (not a long drive)
+            got = [o for o in opts[bid] if o.side in "NS"]
+            near = min((o.drive for o in got), default=0.0) + FRONT_SLACK
+            ns[bid] = [o for o in got if o.drive <= near]
+        todo = sorted(b for b in own if ns[b])
+
+        def sweep(down: bool) -> list[tuple[bool, float, int]]:
+            chosen, left = [], set(todo)
+            while left:
+                if down:
+                    b = min(left, key=lambda b: (max(o.key[1] for o in ns[b]), b))
+                    o = max(ns[b], key=lambda o: o.key[1])
+                else:
+                    b = min(left, key=lambda b: (-min(o.key[1] for o in ns[b]), b))
+                    o = min(ns[b], key=lambda o: o.key[1])
+                chosen.append(o.key)
+                left = {x for x in left if all(p.key != o.key for p in ns[x])}
+            return chosen
+
+        hiv = {(True, ln.c, i): iv for ln in box.hl for i, iv in enumerate(ln.iv)}
+
+        def cost(chosen):                    # fewest streets, then fewest pairs closer than STREET_GAP, then drives
+            ks = sorted(set(chosen))
+            close = sum(1 for i, a in enumerate(ks) for b in ks[i + 1:] if abs(a[1] - b[1]) < STREET_GAP and
+                        min(hiv[a][1], hiv[b][1]) > max(hiv[a][0], hiv[b][0]))
+            return (len(ks), close, round(sum(min(o.drive for o in ns[b] if o.key in ks) for b in todo), 3))
+
+        plans = [sweep(True), sweep(False)]
+        streets = set(min(plans, key=cost))
+        span: dict[tuple, list[float]] = {}  # street -> x of the doors on it
+        for b in todo:
+            o = min((o for o in ns[b] if o.key in streets), key=lambda o: o.drive)
+            span.setdefault(o.key, []).append(o.x)
+        # the spine: the vertical line crossing most streets, nearest to the entrance
+        n = self.entrance.get(box.id)
+        ex, ez = self.xy[n] if n is not None else (r.x + r.w / 2, r.z + r.d / 2)
+        best, spines = None, []
+        for ln in box.vl:
+            for i, (lo, hi) in enumerate(ln.iv):
+                if not ln.pos[i] or box.uf.find(ln.uf[i]) != box.main:
+                    continue
+                zs = [k[1] for k in streets if lo - EPS <= k[1] <= hi + EPS and
+                      hiv[k][0] - EPS <= ln.c <= hiv[k][1] + EPS]
+                if not zs:
+                    continue
+                dz = max(min(zs) - ez, 0.0, ez - max(zs))
+                reach = 0.0                  # way from the doors to the spine, or the stub of street beyond it
+                for k in streets:
+                    if k[1] in zs and k in span:
+                        lo, hi = min(span[k]), max(span[k])
+                        inner = min(ln.c - lo, hi - ln.c)
+                        reach += 2.0 * inner + STUB_COST if inner > EPS else max(lo - ln.c, ln.c - hi, 0.0)
+                cand = (-len(zs), round(reach + math.hypot(ln.c - ex, dz), 3), ln.c, (False, ln.c, i))
+                best = cand if best is None or cand < best else best
+                spines.append((cand[3], set(zs)))
+        main = set(streets) | ({best[3]} if best else set())
+        if best is not None:                 # the far spine: closes the streets that both cross into a ladder
+            sz = next(z for k, z in spines if k == best[3])
+            far = max(((len(z & sz), abs(k[1] - best[3][1]), -k[1], k, z & sz) for k, z in spines
+                       if abs(k[1] - best[3][1]) >= LADDER_MIN), default=None)
+            if far is not None and far[0] >= LADDER_STREETS:
+                main.add(far[3])
+                box.ladder = (best[3], far[3], sorted(k for k in streets if k[1] in far[4]))
+        for ln in box.hl + box.vl:
+            for i in range(len(ln.iv)):
+                k = (ln.horiz, ln.c, i)
+                box.pref[k] = 1.0 if k in main else LANE_RING if (ln.horiz, round(ln.c, 4)) in ring else LANE_OFF
+        # build the doors: a door on a street (or the spine) first, the shortest drive; else the shortest drive
+        for bid in sorted(own):
+            order = sorted(opts[bid], key=lambda o: (o.key not in main, o.side not in "NS", o.drive, "NSWE".index(o.side)))
+            for o in order:
+                hit = self._ray(box, o.x, o.z, o.side, bid)
+                if hit is None or (hit[0].horiz, hit[0].c, hit[1]) != o.key:
+                    continue
+                hx, hz = self._attach(box, o.x, o.z, o.side, bid, True)
+                cid = self.buildings[bid][0]
+                d = self._node(o.x, o.z, "door", cid, bid)
+                self._seg(d, self._node(hx, hz, city=cid), "drive", cid, box.id)
+                self.door[bid] = d
+                self.door_side[bid] = o.side
+                break
 
     def _finalize(self, box: _Box):
         for ln in box.hl + box.vl:
@@ -590,62 +730,23 @@ class Network:
                 if len(p) < 2 or box.uf.find(ln.uf[k]) != box.main:
                     continue
                 prev = None
+                fac = box.pref.get((ln.horiz, ln.c, k), LANE_OFF)
+                pv = None
                 for v in p:
                     n = self._node(v, ln.c, city=box.city) if ln.horiz else self._node(ln.c, v, city=box.city)
                     if prev is not None:
-                        self._seg(prev, n, box.level, box.city, box.id)
-                    prev = n
+                        sg = self._seg(prev, n, box.level, box.city, box.id)
+                        self.sfac[sg] = min(self.sfac.get(sg, fac), fac)
+                        self.sline[sg] = ((ln.horiz, ln.c, k), pv, v)
+                    prev, pv = n, v
         box.hl = box.vl = []
         box.stubs = []
 
-    def _box_demands(self) -> dict[str, dict[tuple[int, int], float]]:
-        """Lane traffic per box: an import between two buildings runs in their lowest common box between the two
-        terminals there (a door, or the entrance of the child area on the way); a building with traffic leaving its
-        district (None) runs up every box to the entrance. {box: {(node, node): weight}}."""
-        out: dict[str, dict[tuple[int, int], float]] = {}
-
-        def chain(bid):
-            aid = self.buildings[bid][1]
-            return self._chain(aid) if aid in self.boxes else []
-
-        def add(box, na, nb, w):
-            if na is not None and nb is not None and na != nb:
-                k = (min(na, nb), max(na, nb))
-                dd = out.setdefault(box, {})
-                dd[k] = dd.get(k, 0.0) + w
-
-        for a, b, w in self.lane_demands:
-            if a not in self.buildings or (b is not None and b not in self.buildings):
-                continue
-            ca = chain(a)
-            if b is None:
-                cur = self.door.get(a)
-                for box in ca:
-                    if self.boxes[box].level != "lane":
-                        break
-                    add(box, cur, self.entrance.get(box), w)
-                    cur = self.entrance.get(box)
-                continue
-            cb = chain(b)
-            sb = set(cb)
-            lca = next((c for c in ca if c in sb), None)
-            if lca is None or self.boxes[lca].level != "lane":
-                continue
-            ia, ib = ca.index(lca), cb.index(lca)
-            ta = self.door.get(a) if ia == 0 else self.entrance.get(ca[ia - 1])
-            tb = self.door.get(b) if ib == 0 else self.entrance.get(cb[ib - 1])
-            add(lca, ta, tb, w)
-        return out
-
-    def _prune(self, box: _Box, kids: list[str], own: list[str], demands: dict[tuple[int, int], float]):
+    def _prune(self, box: _Box, kids: list[str], own: list[str]):
         """Keep of the box's lane grid only a tree reaching its terminals (own entrance, child entrances, doors):
-        Takahashi-Matsuyama on the grid from the entrance, with TURN per right-angle turn so the tree runs straight.
-        Then close loops for the box's traffic (`_box_demands`, plus one trip from every terminal to the entrance),
-        greedily lowering LANE_PRICE x lane length + sum over trips of weight x (way / straight + way / LOOP_SCALE),
-        a trade-off between road length and travel in the spirit of Gastner & Newman (Phys. Rev. E 74, 016117, 2006)
-        where travel counts both as a detour factor (short trips between neighbours matter, not only long ones) and
-        in metres: the shortest grid path of a trip is added where weight x (tree way - grid way) x (1 / straight +
-        1 / LOOP_SCALE) exceeds LANE_PRICE x the lane it adds, best gain first, until no trip pays for its loop."""
+        Takahashi-Matsuyama on the grid from the entrance, each lane costing its length x the factor of its line
+        (`_streets`: streets and spine 1, ring LANE_RING, other lines LANE_OFF) plus TURN per right-angle turn, so the
+        tree runs along the planned streets, straight. No loops are closed: inside an estate every trip is short."""
         adj = self.adj.get(box.id)
         if not adj:
             return
@@ -667,47 +768,26 @@ class Network:
             keep.update(segs)
             tree.update(nodes)
             left -= tree
-        want = dict(demands)
-        for t in terms:                                   # every terminal also travels to the entrance
-            k = (min(root, t), max(root, t))
-            want[k] = want.get(k, 0.0) + 1.0
-        full: dict[int, tuple[dict, dict]] = {}
-        mine: dict[int, dict] = {}                        # over the kept lanes; cleared when a loop is added
-
-        def gain(a, b, w):
-            if a not in full:
-                full[a] = self._dists(adj, a, None)
-            df = full[a][0].get(b, math.inf)
-            if df < math.inf and a not in mine:
-                mine[a] = self._dists(adj, a, keep)[0]
-            dt = mine[a].get(b, math.inf) if df < math.inf else math.inf
-            if df == math.inf or dt - df < EPS:
-                return 0.0, []
-            segs, n = [], b
-            while n != a:
-                pn, ps = full[a][1][n]
-                segs.append(ps)
-                n = pn
-            add = sum(self.slen[x] for x in segs if x not in keep)
-            e = max(math.dist(self.xy[a], self.xy[b]), LOOP_MIN)
-            return w * (dt - df) * (1.0 / e + 1.0 / LOOP_SCALE) - LANE_PRICE * add, segs
-
-        heap = []                                         # lazy greedy: gains only shrink as loops are added
-        for (a, b), w in sorted(want.items()):
-            g, _segs = gain(a, b, w)
-            if g > 0:
-                heap.append((-g, a, b, w))
-        heapq.heapify(heap)
-        while heap:                                       # ends: a pair once served gains nothing more
-            _g, a, b, w = heapq.heappop(heap)
-            g, segs = gain(a, b, w)
-            if g <= 0:
-                continue
-            if heap and g < -heap[0][0] - EPS:
-                heapq.heappush(heap, (-g, a, b, w))
-                continue
-            keep.update(segs)
-            mine.clear()
+        if box.ladder is not None:           # close the streets that end near the far spine into a ladder
+            sp, far, sts = box.ladder
+            ext: dict[tuple, list[float]] = {}
+            for sg in keep:
+                got = self.sline.get(sg)
+                if got is not None and got[0] in sts:
+                    ext.setdefault(got[0], []).extend(got[1:])
+            near = [k for k in sts if k in ext and min(abs(v - far[1]) for v in ext[k]) <= LADDER_REACH and
+                    min(abs(v - sp[1]) for v in ext[k]) <= LADDER_REACH]
+            if len(near) >= LADDER_STREETS:
+                z0, z1 = min(k[1] for k in near), max(k[1] for k in near)
+                want = {k: sorted((sp[1], far[1])) for k in near}
+                want[far] = want[sp] = (z0, z1)
+                for nb in adj.values():
+                    for _m, sg in nb:
+                        got = self.sline.get(sg)
+                        if got is not None and got[0] in want:
+                            lo, hi = want[got[0]]
+                            if lo - EPS <= min(got[1], got[2]) and max(got[1], got[2]) <= hi + EPS:
+                                keep.add(sg)
         self.adj[box.id] = {n: [(m, x) for m, x in nb if x in keep] for n, nb in adj.items()}
         self.adj[box.id] = {n: nb for n, nb in self.adj[box.id].items() if nb}
 
@@ -738,31 +818,12 @@ class Network:
                 if din is not None:
                     dout = self._dir_out(sg, n)
                     turn = TURN * (1.0 - (din[0] * dout[0] + din[1] * dout[1]))
-                nd = d + self.slen[sg] + turn
+                nd = d + self.slen[sg] * self.sfac.get(sg, 1.0) + turn
                 if nd < dist.get(m, math.inf) - EPS:
                     dist[m] = nd
                     prev[m] = (n, sg)
                     heapq.heappush(heap, (nd, m))
         return None
-
-    def _dists(self, adj, src: int, only: set[int] | None):
-        """Lengths of the shortest paths from src over the box (restricted to the segments `only`): (dist, prev)."""
-        dist = {src: 0.0}
-        prev: dict[int, tuple[int, int]] = {}
-        heap = [(0.0, src)]
-        while heap:
-            d, n = heapq.heappop(heap)
-            if d > dist[n] + EPS:
-                continue
-            for m, sg in adj.get(n, ()):
-                if only is not None and sg not in only:
-                    continue
-                nd = d + self.slen[sg]
-                if nd < dist.get(m, math.inf) - EPS:
-                    dist[m] = nd
-                    prev[m] = (n, sg)
-                    heapq.heappush(heap, (nd, m))
-        return dist, prev
 
     # ----------------------------------------------------------------------------------------------- routing
     def _dir_out(self, s: int, n: int) -> tuple[float, float]:
@@ -1002,8 +1063,13 @@ class Network:
 
     # ------------------------------------------------------------------------------------------------ output
     def skeleton(self) -> set[int]:
-        """Segments shown even where nothing drives: avenues (with the stubs of resources), bridges, piers, ferries."""
-        return {s for s in range(len(self.sa)) if self.slevel[s] in ("avenue", "bridge", "ferry")}
+        """Segments shown even where nothing drives: avenues (with the stubs of resources), bridges, piers, ferries,
+        and the planned lanes and drives of every estate."""
+        out = {s for s in range(len(self.sa)) if self.slevel[s] in ("avenue", "bridge", "ferry")}
+        for bid, adj in self.adj.items():
+            if bid in self.areas:
+                out.update(sg for nb in adj.values() for _m, sg in nb)
+        return out
 
     def emit(self, used: set[int], load_routes: dict[int, int], load_imports: dict[int, int],
              keep_nodes: set[int]) -> tuple[dict, dict[int, str], dict[int, str]]:

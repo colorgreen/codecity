@@ -189,7 +189,7 @@ class TownTest(unittest.TestCase):
             p = net.path(("building", b["id"]), ("area", district["id"]))
             self.assertIsNotNone(p, b["path"])
             self.assertTrue(p.segs or b["areaId"] == district["id"])
-        # lanes form trees: in every area, at most a few loops (closed only where they save a long way round)
+        # lanes form trees: in every area, at most a few loops (a ladder closing long streets)
         lane_segs = [s for s in range(len(net.sa)) if net.slevel[s] == "lane"]
         for box, adj in net.adj.items():
             if box not in self.area_ids:

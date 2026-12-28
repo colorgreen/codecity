@@ -31,7 +31,7 @@ from .network import FerryIn, Network, Path, BridgeIn
 from .terrain import bridge_geo, make_field, outline, strip_rect
 from .store import Store
 
-WORLD_VERSION = 13         # format of the served world (part of its ETag); bump when the world changes for one sha
+WORLD_VERSION = 14         # format of the served world (part of its ETag); bump when the world changes for one sha
 RIVER_RUN_OUT = 120.0      # the published river reaches at least this far beyond the land on both sides
 CC_LIMIT = 10
 SIZE_LIMIT = 400
@@ -1048,8 +1048,6 @@ class WorldBuilder:
                       {c: [(a, b2, w) for (a, b2), w in sorted(dd.items())] for c, dd in demand.items()},
                       plan_cache=cache.setdefault("plans", {}),
                       resources=[(r["id"], "c-" + r["city"], res_rect[r["id"]], res_target[r["id"]]) for r in res_live],
-                      lane_demands=[(r["from"], r["to"], 1.0) for r in roads] +
-                      [(x, None, 1.0) for r in routes_raw for x in (r["fromBuildingId"], r["toBuildingId"])],
                       houses={b["id"]: lots[path_by_id[b["id"]]].house for b in buildings if b["annexes"]})
         for b in buildings:                               # the house on the door side, the annexes behind it
             if not b["annexes"]:
@@ -1094,11 +1092,6 @@ class WorldBuilder:
             for sgm in set(sp.segs):
                 load_i[sgm] = load_i.get(sgm, 0) + st["count"]
             used.update(sp.segs)
-        for b in buildings:                               # every building is reachable: its path up to its district
-            top = idx.bchain(b["id"])[0]
-            up = net.path(("building", b["id"]), ("area", top))
-            if up is not None:
-                used.update(up.segs)
         flows, tangles = build_flows(idx, roads, routes, {"c-" + n: c.role for n, c in cities.items()})
         flow_paths = []
         for f in flows:
