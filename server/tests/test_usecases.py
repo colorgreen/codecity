@@ -17,10 +17,12 @@ FILES = {
     "backend/app/__init__.py": "",
     "backend/app/main.py": '''from fastapi import FastAPI
 
-from app.api import orders
+from app.api import admin, hooks, orders
 
 app = FastAPI()
 app.include_router(orders.router, prefix="/api")
+app.include_router(hooks.router, prefix="/api")
+app.include_router(admin.router, prefix="/api")
 ''',
     "backend/app/api/__init__.py": "",
     "backend/app/api/orders.py": '''from fastapi import APIRouter
@@ -40,6 +42,44 @@ def list_orders(db: Session):
 def create_order(body: dict, db: Session):
     return svc.place(db, body)
 ''',
+    "backend/app/api/hooks.py": '''from fastapi import APIRouter
+
+from app.services import order_service as svc
+
+router = APIRouter()
+
+
+@router.post("/webhooks/github")
+def github_push(body: dict):
+    return svc.place(None, body)
+
+
+@router.get("/health")
+def health():
+    return {"ok": True}
+
+
+@router.get("/export")
+def export_all():
+    return svc.list_orders(None)
+''',
+    "backend/app/api/admin.py": '''from fastapi import APIRouter, Depends
+
+from app.api.deps import require_superadmin
+from app.services import order_service as svc
+
+router = APIRouter(prefix="/admin", dependencies=[Depends(require_superadmin)])
+
+
+@router.post("/limits")
+def save_limit(body: dict):
+    return svc.place(None, body)
+''',
+    "backend/app/api/deps.py": '''def require_superadmin():
+    return True
+''',
+    "ops/demo-expire.timer": "[Timer]\nOnCalendar=daily\nUnit=demo-expire.service\n",
+    "ops/demo-expire.service": "[Service]\nExecStart=/usr/bin/python3 -m app.cli expire\n",
     "backend/app/models.py": '''from sqlalchemy import Column, Integer
 from sqlalchemy.orm import DeclarativeBase
 
@@ -173,9 +213,11 @@ createRoot(document.getElementById("root")!).render(<App />)
 ''',
     "frontend/src/App.tsx": '''import { createBrowserRouter, RouterProvider } from "react-router-dom"
 import { OrdersPage } from "./pages/OrdersPage"
+import { LimitsPage } from "./pages/LimitsPage"
 
 const router = createBrowserRouter([
   { path: "/orders", element: <OrdersPage /> },
+  { path: "/admin/limits", element: <LimitsPage /> },
 ])
 
 export function App() {
@@ -190,6 +232,30 @@ export function App() {
 export const api = {
   get: <T>(path: string) => request<T>("GET", path),
   post: <T>(path: string, body?: unknown) => request<T>("POST", path, body),
+}
+''',
+    "frontend/src/pages/LimitsPage.tsx": '''import { useForm } from "react-hook-form"
+import { api } from "../lib/api"
+import { useAdminMutation } from "../lib/mutation"
+
+export function LimitsPage() {
+  const form = useForm()
+  const m = useAdminMutation((v: unknown, done: () => void) => api.post("/admin/limits", v))
+  const submit = form.handleSubmit(async (v) => {
+    await m.mutateAsync(v)
+  })
+  return (
+    <form onSubmit={submit}>
+      <input aria-label="Limit" />
+      <button type="submit">Zapisz kryterium</button>
+    </form>
+  )
+}
+''',
+    "frontend/src/lib/mutation.ts": '''import { useMutation } from "@tanstack/react-query"
+
+export function useAdminMutation(fn: (v: unknown, done: () => void) => Promise<unknown>) {
+  return useMutation({ mutationFn: (v: unknown) => fn(v, () => {}) })
 }
 ''',
     "frontend/src/pages/OrdersPage.tsx": '''import { useEffect } from "react"
@@ -235,13 +301,58 @@ class UseCasesTest(unittest.TestCase):
 
     def test_every_entry_kind(self):
         kinds = {u["kind"] for u in self.ucs.values()}
-        self.assertEqual(kinds, {"screen", "action", "endpoint", "job", "worker", "cli"})
+        self.assertEqual(kinds, {"screen", "action", "endpoint", "webhook", "job", "worker", "cli"})
         self.assertEqual(sorted(self.ucs), sorted([
-            "Otwarcie ekranu Orders", "„Złóż zamówienie” na ekranie Orders", "GET /api/orders", "POST /api/orders",
-            "Zadanie nightly", "Wątek loop", "Polecenie cycle", "Polecenie deep", "Polecenie expire"]))
+            "Osoba na froncie otwiera ekran Orders", "Osoba na froncie klika „Złóż zamówienie” na ekranie Orders",
+            "Osoba na froncie wywołuje GET /api/orders", "Osoba na froncie wywołuje POST /api/orders",
+            "Superadministrator klika „Zapisz kryterium” na ekranie Limits",
+            "Superadministrator wywołuje POST /api/admin/limits", "GitHub wysyła webhook POST /api/webhooks/github",
+            "Monitoring wywołuje GET /api/health", "System zewnętrzny wywołuje GET /api/export",
+            "Zegar uruchamia zadanie nightly", "Zegar uruchamia demo-expire.timer: expire", "Wątek w tle wykonuje loop",
+            "Operator uruchamia polecenie cycle", "Operator uruchamia polecenie deep",
+            "Operator uruchamia polecenie expire"]))
+
+    def test_actors(self):
+        def who(name):
+            a = self.ucs[name]["actor"]
+            self.assertTrue(a["guess"])
+            self.assertTrue(a["reason"])
+            return a["kind"], a["label"]
+        self.assertEqual(who("Osoba na froncie otwiera ekran Orders"), ("person", "Osoba na froncie"))
+        self.assertEqual(who("Osoba na froncie wywołuje POST /api/orders"), ("person", "Osoba na froncie"))
+        # the guard of the router the form posts to names the role
+        self.assertEqual(who("Superadministrator klika „Zapisz kryterium” na ekranie Limits"),
+                         ("admin", "Superadministrator"))
+        self.assertIn("require_superadmin", self.ucs["Superadministrator wywołuje POST /api/admin/limits"]["actor"]["reason"])
+        self.assertEqual(who("GitHub wysyła webhook POST /api/webhooks/github"), ("webhook", "GitHub"))
+        self.assertEqual(who("Monitoring wywołuje GET /api/health"), ("system", "Monitoring"))
+        self.assertEqual(who("System zewnętrzny wywołuje GET /api/export"), ("system", "System zewnętrzny"))
+        self.assertEqual(who("Zegar uruchamia zadanie nightly"), ("clock", "Zegar (harmonogram)"))
+        self.assertEqual(self.ucs["Zegar uruchamia demo-expire.timer: expire"]["actor"]["reason"],
+                         "systemd OnCalendar=daily")
+        self.assertEqual(who("Wątek w tle wykonuje loop"), ("queue", "Wątek w tle"))
+        self.assertEqual(who("Operator uruchamia polecenie expire"), ("cli", "Operator (CLI)"))
+
+    def test_form_submit_through_wrappers_reaches_the_database(self):
+        # onSubmit={submit}, submit = form.handleSubmit(async ...), m = useAdminMutation(... api.post ...)
+        u = self.ucs["Superadministrator klika „Zapisz kryterium” na ekranie Limits"]
+        self.assertEqual(u["entry"]["trigger"], {"event": "onSubmit", "element": "form", "label": "Zapisz kryterium",
+                                                 "handler": "submit", "verb": "klika"})
+        self.assertEqual(u["steps"][0]["call"], "onSubmit na <form> „Zapisz kryterium” → submit")
+        self.assertEqual([(s["kind"], s["function"]) for s in u["steps"]], [
+            ("call", "LimitsPage"), ("http", "save_limit"), ("call", "place"), ("write", "OrderService._save")])
+        self.assertEqual(u["steps"][1]["call"], "POST /api/admin/limits")
+
+    def test_outside_caller_comes_in_at_the_gate(self):
+        u = self.ucs["GitHub wysyła webhook POST /api/webhooks/github"]
+        first = u["steps"][0]
+        self.assertEqual(first["kind"], "http")
+        if first["gateId"]:
+            self.assertGreaterEqual(len(first["points"]), 2)
+            self.assertEqual(u["crosses"]["bridges"], [])     # an outside system starts at the gate
 
     def test_button_goes_through_api_to_the_database(self):
-        u = self.ucs["„Złóż zamówienie” na ekranie Orders"]
+        u = self.ucs["Osoba na froncie klika „Złóż zamówienie” na ekranie Orders"]
         self.assertEqual(u["entry"]["path"], "frontend/src/pages/OrdersPage.tsx")
         self.assertEqual(self.steps(u["name"]), [("call", "OrdersPage", None), ("http", "create_order", None),
                                                  ("call", "place", None), ("write", "OrderService._save", "alt")])
@@ -259,30 +370,30 @@ class UseCasesTest(unittest.TestCase):
         self.assertGreaterEqual(len(u["buildings"]), 3)
 
     def test_screen_opening_reads_but_does_not_post(self):
-        self.assertEqual(self.steps("Otwarcie ekranu Orders"), [
+        self.assertEqual(self.steps("Osoba na froncie otwiera ekran Orders"), [
             ("call", "OrdersPage", None), ("http", "list_orders", None), ("call", "list_orders", None),
             ("read", "list_orders", None)])
 
     def test_endpoint_resolves_import_alias(self):
         # `from app.services import order_service as svc` then `svc.place(...)`
-        self.assertEqual(self.steps("POST /api/orders"), [
+        self.assertEqual(self.steps("Osoba na froncie wywołuje POST /api/orders"), [
             ("http", "create_order", None), ("call", "place", None), ("write", "OrderService._save", "alt")])
 
     def test_job_worker_and_cli(self):
-        self.assertEqual(self.ucs["Zadanie nightly"]["steps"][0]["call"], "harmonogram: cron")
-        self.assertEqual([k for k, _, _ in self.steps("Zadanie nightly")], ["call", "call", "read", "write"])
-        self.assertEqual(self.steps("Wątek loop"), [
+        self.assertEqual(self.ucs["Zegar uruchamia zadanie nightly"]["steps"][0]["call"], "harmonogram: cron")
+        self.assertEqual([k for k, _, _ in self.steps("Zegar uruchamia zadanie nightly")], ["call", "call", "read", "write"])
+        self.assertEqual(self.steps("Wątek w tle wykonuje loop"), [
             ("call", "loop", None), ("call", "send_all", "loop"), ("external", "send_all", "loop")])
-        self.assertEqual(self.ucs["Polecenie expire"]["entry"]["path"], "backend/app/cli.py")
-        self.assertEqual([k for k, _, _ in self.steps("Polecenie expire")], ["call", "call", "read", "write"])
+        self.assertEqual(self.ucs["Operator uruchamia polecenie expire"]["entry"]["path"], "backend/app/cli.py")
+        self.assertEqual([k for k, _, _ in self.steps("Operator uruchamia polecenie expire")], ["call", "call", "read", "write"])
 
     def test_cycle_stops(self):
-        self.assertEqual(self.steps("Polecenie cycle"), [
+        self.assertEqual(self.steps("Operator uruchamia polecenie cycle"), [
             ("call", "cmd_cycle", None), ("call", "fa", None), ("call", "fb", None)])
-        self.assertEqual(self.ucs["Polecenie cycle"]["confidence"], "exact")
+        self.assertEqual(self.ucs["Operator uruchamia polecenie cycle"]["confidence"], "exact")
 
     def test_depth_limit(self):
-        u = self.ucs["Polecenie deep"]
+        u = self.ucs["Operator uruchamia polecenie deep"]
         self.assertTrue(u["truncated"])
         self.assertEqual(u["confidence"], "partial")
         self.assertEqual(len(u["steps"]), 2)
@@ -375,6 +486,56 @@ const routes = [{ path: "/p", element: <P /> }]
         self.assertEqual((a["ev"], a["tag"], a["label"]), ("onSubmit", "form", "Wyślij"))
         self.assertEqual(f["screens"][0]["path"], "/p")
         self.assertIn("P.go", f["fns"])
+
+    def test_python_guards(self):
+        f = flowfacts.py_facts('''from fastapi import APIRouter, Depends
+router = APIRouter(prefix="/admin", dependencies=[Depends(api_superadmin)])
+
+
+@router.get("/x", dependencies=[Depends(deps.require_role("owner"))])
+@login_required
+def x(u: User = Depends(api_user), r: Annotated[R, Depends(api_entity_admin)] = None, n: int = 1):
+    pass
+''')
+        self.assertEqual(f["rguards"], ["api_superadmin"])
+        self.assertEqual(f["fns"]["x"]["g"], ["api_user", "api_entity_admin", "deps.require_role:owner", "login_required"])
+
+    def test_ts_wrapped_handlers_and_mutation_hooks(self):
+        f = flowfacts.ts_facts('''async function download(app: string): Promise<void> { await apiDownload(`/api/a/${app}`) }
+export function P() {
+  const d = useMutation<void, Error, string>({ mutationFn: download })
+  const remove = useAdminMutation((base, id: number) => api.delete(`${base}/x/${id}`))
+  const submit = form.handleSubmit(async (v) => { await remove.mutateAsync(v) })
+  const send = async (option: string, done: () => void) => { await apiPost("/api/s", {}); done() }
+  return <form onSubmit={submit}><DecisionAnswer onAnswer={send} /><button type="submit">Zapisz</button></form>
+}
+''')
+        fns = f["fns"]
+        self.assertEqual([c[0] for c in fns["P.d"]["calls"]], ["download"])     # the function a mutation runs
+        self.assertTrue(fns["P.remove"].get("mut"))
+        self.assertIn("api.delete", [c[0] for c in fns["P.remove"]["calls"]])
+        self.assertIn("remove.mutateAsync", [c[0] for c in fns["P.submit"]["calls"]])
+        self.assertEqual([c[0] for c in fns["P.send"]["calls"]], ["apiPost", "done"])   # a parameter typed `() => void`
+        a = f["actions"][0]
+        self.assertEqual((a["ev"], a["h"], a["label"]), ("onSubmit", "submit", "Zapisz"))
+
+
+class ActorsTest(unittest.TestCase):
+    def test_verbs_and_roles(self):
+        from codecity import actors
+        self.assertEqual(actors.verb_of("onClick"), "klika")
+        self.assertEqual(actors.verb_of("onSubmit"), "klika")
+        self.assertEqual(actors.verb_of("onValueChange"), "zmienia")
+        self.assertEqual(actors.verb_of("onSave"), "klika")
+        self.assertEqual(actors.element_of("Button"), "przycisk")
+        self.assertIsNone(actors.element_of("OrderRow"))
+        self.assertEqual(actors.role_of([("/entity/:id/admin", "a")])[:2], ("admin", "Administrator"))
+        self.assertEqual(actors.role_of([("features/superadmin/x.tsx", "a")])[:2], ("superadmin", "Superadministrator"))
+        self.assertIsNone(actors.role_of([("/orders", "a"), ("api_user", "b")]))
+        p = actors.person([], ["/login"], "x")
+        self.assertEqual(p["kind"], "guest")
+        self.assertEqual(actors.sender_of("/hooks/tg", imports=["telegram.ext"]), "Telegram")
+        self.assertIsNone(actors.sender_of("/api/orders"))
 
 
 if __name__ == "__main__":
