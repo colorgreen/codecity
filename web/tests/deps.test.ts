@@ -47,7 +47,7 @@ describe('dependencies of a selection, in two groups', () => {
     expect(g.internal.imports).toBe(0);
   });
 
-  it('switches the groups independently; both are on by default and the third slot is reserved and hidden', () => {
+  it('switches the groups independently; both are on by default, and so is "Implementuje / Implementacje"', () => {
     expect(DEP_SHOW_DEFAULT.out && DEP_SHOW_DEFAULT.in).toBe(true);
     expect(dirShown('out', { ...DEP_SHOW_DEFAULT, out: false })).toBe(false);
     expect(dirShown('in', { ...DEP_SHOW_DEFAULT, out: false })).toBe(true);
@@ -58,9 +58,10 @@ describe('dependencies of a selection, in two groups', () => {
     expect(dirShown('internal', { ...DEP_SHOW_DEFAULT, internal: true })).toBe(true);
     expect(dirShown('out', { ...DEP_SHOW_DEFAULT, internal: true, out: false })).toBe(false);
     const impl = DEP_GROUPS.find((g) => g.id === 'impl')!;
-    expect(impl.hidden).toBe(true);
+    expect(impl.hidden).toBe(false);
     expect(impl.label).toBe('Implementuje / Implementacje');
-    expect(DEP_GROUPS.filter((g) => !g.hidden).map((g) => g.label)).toEqual(['Zależy od', 'Używają go', 'Wewnątrz osiedla']);
+    expect(DEP_SHOW_DEFAULT.impl).toBe(true);
+    expect(DEP_GROUPS.filter((g) => !g.hidden).map((g) => g.label)).toEqual(['Zależy od', 'Używają go', 'Wewnątrz osiedla', 'Implementuje / Implementacje']);
   });
 });
 

@@ -66,7 +66,7 @@ class ServerTest(unittest.TestCase):
                     "routes", "smells", "network", "flows", "terrain", "resources", "stats"):
             self.assertIn(key, w)
         self.assertEqual(set(w["terrain"]), {"islands", "river", "bridges"})
-        self.assertIn("-v12-", headers.get("ETag"))
+        self.assertIn("-v13-", headers.get("ETag"))
         bid = w["buildings"][0]["id"]
         st, d, _ = self.call(f"/api/projects/demo/building?id={bid}")
         self.assertEqual(st, 200)

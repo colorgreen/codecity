@@ -1,7 +1,7 @@
 // Make whatever a server sends conform to the current contract, in place. A server that is mid-change may omit the
 // new optional parts (areas, shapes, cargo, shared, props...) or still send the old ones (districts, entities,
 // schemas, data-only building kinds): nothing missing may crash the client.
-import type { ChangeDetail, ChangeReason, ChangeRef, ChangeTone, AgentSummary, Outcome, PrSummary, Area, Bridge, Building, BuildingDetail, BuildingKind, Change, ChangeSite, City, Flow, FlowFlag, Gate, Island, MoveResult, NetNode, Network, Rect, River, Road, Segment, SegmentLevel, Shape, ShapeField, Smell, Street, Terrain, Turn, TurnEvent, World, Resource, ResourceKind, Traffic, TrafficKind, TrafficMeasured, PlanChanges, PlanDependency, PlanEndpoint, PlanResource, PlanStatus, PlanFlag } from '../types';
+import type { Abstraction, AbstractionKind, AbstractionRole, ChangeDetail, ChangeReason, ChangeRef, ChangeTone, AgentSummary, Outcome, PrSummary, Area, Bridge, Building, BuildingDetail, BuildingKind, Change, ChangeSite, City, Flow, FlowFlag, Gate, Island, MoveResult, NetNode, Network, Rect, River, Road, Segment, SegmentLevel, Shape, ShapeField, Smell, Street, Terrain, Turn, TurnEvent, World, Resource, ResourceKind, Traffic, TrafficKind, TrafficMeasured, PlanChanges, PlanDependency, PlanEndpoint, PlanResource, PlanStatus, PlanFlag } from '../types';
 import { KINDS, normalizeBuilding } from '../logic/kinds';
 import { roundedRect } from '../logic/coast';
 import { isAnnexKind, normalizeHomestead } from '../logic/homestead';
@@ -314,6 +314,7 @@ export function normalizeWorld(input: World): World {
     network: normalizeNetwork(w.network), flows: arr<Loose>(w.flows).map(normalizeFlow), terrain,
     resources: arr<Loose>(w.resources).map(normalizeResource).filter((r): r is Resource => !!r),
     traffic: arr<Loose>(w.traffic).map(normalizeTraffic).filter((t): t is Traffic => !!t),
+    abstractions: arr<Loose>(w.abstractions).map(normalizeAbstraction).filter((a): a is Abstraction => !!a),
     stats: {
       files: st.files ?? buildings.length, nloc: st.nloc ?? 0, functions: st.functions ?? 0, endpoints: st.endpoints ?? 0,
       shapes: st.shapes ?? shapes.length, entities: st.entities ?? shapes.filter((s) => s.kind === 'entity').length,
@@ -321,6 +322,23 @@ export function normalizeWorld(input: World): World {
     },
   };
   return out;
+}
+
+const ABS_KINDS: AbstractionKind[] = ['interface', 'abstract', 'protocol', 'family', 'facade'];
+const ABS_ROLES: AbstractionRole[] = ['port', 'strategy', 'base'];
+
+/** One abstraction; dropped (null) without an id or a known kind. An unknown role is a `base`. */
+export function normalizeAbstraction(a: Loose): Abstraction | null {
+  const kind = ABS_KINDS.find((k) => k === a.kind);
+  if (typeof a.id !== 'string' || !kind) return null;
+  return {
+    id: a.id, name: str(a.name), kind, role: ABS_ROLES.find((r) => r === a.role) ?? 'base',
+    buildingId: strOrNull(a.buildingId), path: str(a.path), line: typeof a.line === 'number' ? a.line : null,
+    methods: arr<string>(a.methods).filter((m) => typeof m === 'string'),
+    implementations: arr<Loose>(a.implementations).map((i) => ({ buildingId: strOrNull(i.buildingId), name: str(i.name), path: str(i.path), structural: i.structural === true })),
+    users: arr<string>(a.users).filter((u) => typeof u === 'string'),
+    registryBuildingId: strOrNull(a.registryBuildingId),
+  };
 }
 
 /** The project block: the Storybook build (null without one) and whether this is the town after a PR. */

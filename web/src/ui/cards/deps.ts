@@ -1,7 +1,7 @@
 // "Zależności" on the card of a building or an estate: two groups switched on and off with checkboxes, each drawn on
 // the map in its own colour and pattern with arrows (scene/streets.ts): "Zależy od" (what it imports, solid) and
-// "Używają go" (who imports it, dashed). The slot of the third group, "Implementuje / Implementacje", is reserved
-// (DEP_GROUPS marks it hidden) until the server reports interfaces and implementations.
+// "Używają go" (who imports it, dashed); "Implementuje / Implementacje" (ui/cards/abstraction.ts) only where the
+// selection declares or implements an abstraction (an implementation's import of it is no "Używają go").
 import type { App } from '../../app/app';
 import { h, plural } from '../dom';
 import { link } from '../panel';
@@ -9,6 +9,8 @@ import { toCss } from '../../logic/lens';
 import { STREET_COL } from '../../scene/streets';
 import { DEP_GROUPS, depGroups, type DepGroup } from '../../logic/deps';
 import { depContext, streetRequest } from '../../app/sceneSync';
+import { withoutImplRoads } from '../../logic/abstractions';
+import { implRow } from './abstraction';
 
 const SHOWN_NAMES = 3;
 
@@ -24,9 +26,10 @@ export function depBlock(app: App, ctx: { t: 'b' | 'a'; id: string }): HTMLEleme
   const idx = app.idx!, dctx = depContext(app, ctx)!;
   const req = streetRequest(app);
   const ready = !!req && app.streetContext?.t === ctx.t && app.streetContext.id === ctx.id && app.streetLoader.key === req.key && app.streetLoader.value !== null;
-  const groups = ready ? depGroups(dctx, app.streetLoader.value!, (id) => idx.roads.get(id), idx.areaOf) : null;
+  const road = (id: string) => idx.roads.get(id);
+  const groups = ready ? depGroups(dctx, withoutImplRoads(app.streetLoader.value!, road, idx.abs), road, idx.areaOf) : null;
   // "Wewnątrz osiedla" only for an estate: its count is of imports (both ends are its own files)
-  const rows = DEP_GROUPS.filter((g) => !g.hidden && (g.id !== 'internal' || ctx.t === 'a')).map((g) => {
+  const rows: HTMLElement[] = DEP_GROUPS.filter((g) => !g.hidden && g.id !== 'impl' && (g.id !== 'internal' || ctx.t === 'a')).map((g) => {
     const id = g.id as Exclude<DepGroup, 'impl'>;
     const sum = groups?.[id];
     const n = sum ? (id === 'internal' ? sum.imports : sum.buildings.length) : null;
@@ -47,6 +50,8 @@ export function depBlock(app: App, ctx: { t: 'b' | 'a'; id: string }): HTMLEleme
           ? ` ${sum.buildings.length} ${plural(sum.buildings.length, 'plik', 'pliki', 'plików')}` : ` ${sum.imports} ${plural(sum.imports, 'import', 'importy', 'importów')}`) : null),
       names);
   });
+  const impl = implRow(app, ctx);
+  if (impl) rows.push(impl);
   return h('section', { class: 'p-sec dep-block' }, h('h3', null, 'Zależności na mapie'), h('ul', { class: 'dep-list' }, ...rows),
     ready && !groups!.out.buildings.length && !groups!.in.buildings.length ? h('p', { class: 'muted small' }, ctx.t === 'a' ? 'Żadnych importów przez granicę osiedla.' : 'Nie importuje i nikt go nie importuje.') : null);
 }

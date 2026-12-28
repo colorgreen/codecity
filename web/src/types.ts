@@ -281,7 +281,25 @@ export interface World {
   resources: Resource[];
   /** data in motion (empty from an older server) */
   traffic: Traffic[];
+  /** interfaces, strategies and ports (docs/contract.md "Abstractions"); empty from an older server */
+  abstractions: Abstraction[];
   stats: WorldStats;
+}
+
+export type AbstractionKind = 'interface' | 'abstract' | 'protocol' | 'family' | 'facade';
+export type AbstractionRole = 'port' | 'strategy' | 'base';
+export interface AbstractionImpl { buildingId: string | null; name: string; path: string; structural: boolean }
+/** An abstraction the code depends on instead of a concrete file (docs/contract.md "Abstractions"). */
+export interface Abstraction {
+  id: string; name: string; kind: AbstractionKind; role: AbstractionRole;
+  /** where it is declared; null: a file that is no building (a TS file of types only) */
+  buildingId: string | null; path: string; line: number | null;
+  methods: string[];
+  implementations: AbstractionImpl[];
+  /** buildings importing it (never its implementations) */
+  users: string[];
+  /** the file that picks an implementation at runtime */
+  registryBuildingId: string | null;
 }
 
 /** Answer of `POST .../areas/{areaId}/move`. */

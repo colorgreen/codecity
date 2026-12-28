@@ -37,7 +37,7 @@ export function buildCatalogWorld(): World {
     project: { key: 'katalog', name: 'Katalog budynków', ref: 'main', sha: 'katalog', scannedAt: '2026-12-26T00:00:00Z', preview: null, hypothetical: false },
     bounds: { minX: -20, minZ: -20, maxX: maxX + 20, maxZ: maxZ + 20 },
     cities: [{ id: 'c-cat', name: 'Katalog', role: 'other', stack: '-', rect: { x: 0, z: 0, w: maxX, d: maxZ }, stats: { buildings: buildings.length, nloc: 0 } }],
-    areas: districts, buildings, gates: [], shapes: [], roads: [], routes: [], smells: [], network: { nodes: [], segments: [] }, flows: [], resources: [], traffic: [],
+    areas: districts, buildings, gates: [], shapes: [], roads: [], routes: [], smells: [], network: { nodes: [], segments: [] }, flows: [], resources: [], traffic: [], abstractions: [],
     terrain: { islands: [{ id: 'i-cat', cityId: 'c-cat', outline: roundedRect({ x: -12, z: -12, w: maxX + 24, d: maxZ + 24 }, 16) }], river: null, bridges: [] },
     stats: { files: buildings.length, nloc: 0, functions: 0, endpoints: 0, shapes: 0, entities: 0, routes: 0, overCc: 0 },
   };

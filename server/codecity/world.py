@@ -14,6 +14,7 @@ import traceback
 from dataclasses import dataclass, field
 from types import SimpleNamespace
 
+from . import abstractions as abstractions_mod
 from . import aliases as aliases_mod
 from . import analysis
 from . import flowfacts
@@ -30,7 +31,7 @@ from .network import FerryIn, Network, Path, BridgeIn
 from .terrain import bridge_geo, make_field, outline, strip_rect
 from .store import Store
 
-WORLD_VERSION = 12         # format of the served world (part of its ETag); bump when the world changes for one sha
+WORLD_VERSION = 13         # format of the served world (part of its ETag); bump when the world changes for one sha
 RIVER_RUN_OUT = 120.0      # the published river reaches at least this far beyond the land on both sides
 CC_LIMIT = 10
 SIZE_LIMIT = 400
@@ -1258,6 +1259,7 @@ class WorldBuilder:
 
         # ---- boundaries of the estates (docs/contract.md, "Boundaries") and previews of the components
         _boundaries(areas_out, buildings, roads, gates_out, idx)
+        abstractions = abstractions_mod.build(s, buildings, areas_out, self._ident)
         pv = previews.load(p.preview) if getattr(p, "preview", None) else None
         if pv is not None:
             pv.attach(buildings)
@@ -1301,6 +1303,7 @@ class WorldBuilder:
             "bounds": bounds, "cities": cities_out, "areas": areas_out, "buildings": buildings,
             "gates": gates_out, "shapes": shapes_out, "roads": roads, "routes": routes, "smells": smells,
             "network": network, "flows": flows, "terrain": terrain, "resources": resources_out, "traffic": traffic,
+            "abstractions": abstractions,
             "stats": {"files": len(buildings), "nloc": sum(b["nloc"] for b in buildings), "functions": len(all_funcs),
                       "endpoints": sum(len(g["endpoints"]) for g in gates_out), "shapes": len(shapes_out),
                       "entities": sum(1 for x in shapes_out if x["kind"] == "entity"),
@@ -1424,7 +1427,9 @@ class WorldBuilder:
                                 set(c["bases"]) & _DATA_BASES]
                     if data_cls and (own or any(c["name"] in bases_of_shapes for c in cls)):
                         outside = (py.get("topnloc") or 0) + sum(c.get("nloc", 0) for c in cls if c not in data_cls)
-                        if outside <= DATA_OUTSIDE_LINES or outside * 4 < f.get("nloc", 0):
+                        # a file declaring an interface (abstract methods, a Protocol) is a contract, not data
+                        if (outside <= DATA_OUTSIDE_LINES or outside * 4 < f.get("nloc", 0)) and \
+                                not abstractions_mod.declares_contract(cls):
                             out.add(path)
             elif ts and ts.get("only_types") and analysis.ext_of(path) not in (".vue", ".svelte"):
                 out.add(path)

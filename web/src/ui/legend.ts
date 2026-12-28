@@ -22,6 +22,7 @@ import { changeDot } from './cards/common';
 import { TRAFFIC_KINDS, TRAFFIC_STYLE } from '../logic/traffic';
 import { num, plural } from './dom';
 import { roadLength } from '../logic/roadStats';
+import { ABS_COL, ABS_STYLE_INFO, type AbsStyle } from '../logic/abstractions';
 
 export class Legend {
   el: HTMLElement;
@@ -128,9 +129,14 @@ export class Legend {
         h('li', null, depSwatch(this.app, 'out'), 'ulica „Zależy od”: pełne pasmo, strzałki od zaznaczonego budynku lub osiedla do tego, co importuje'),
         h('li', null, depSwatch(this.app, 'in'), 'ulica „Używają go”: pasmo przerywane, strzałki od tych, które go importują, do niego (obie grupy włączasz i wyłączasz na karcie)'),
         h('li', null, depSwatch(this.app, 'internal'), 'ulica „Wewnątrz osiedla”: cienka szara linia, importy między plikami zaznaczonego osiedla (domyślnie wyłączone)'),
+        h('li', null, h('span', { class: 'dep-sw dep-sw-impl', 'aria-hidden': 'true' }), 'łuk „implementuje”: od implementacji do interfejsu lub klasy bazowej, z pustym grotem; przerywany = pasuje metodami, bez dziedziczenia; nigdy do tych, którzy go używają'),
         sw(STREET_COL.cargo, 'ulica z wybranym kształtem danych', 'band'), sw(STREET_COL.flow, 'przyłącze tworzące wybraną zależność', 'band'),
         sw(LINK_COL.plain, 'przyłącze zasobu: osiedle używa bazy, plików, kolejki', 'band'), sw(LINK_COL.bypass, 'przyłącze na skróty (bypass): warstwa API/UI sięga do zasobu bezpośrednio', 'band')),
       h('p', { class: 'muted' }, 'Z daleka czyste zależności są cienkie i półprzezroczyste, najmniejsze znikają; podejrzane i zakazane zostają w pełnej sile. Flagi, plątaniny, Twoje reguły, macierz i „Zleć refaktor” należą do planu.'),
+      h('h3', null, 'Abstrakcje'),
+      h('p', { class: 'muted' }, 'Interfejsy, klasy abstrakcyjne, rodziny strategii i fasady osiedli. A używa B: strzałka A → B; C implementuje B: łuk C → B; C nie dostaje strzałki do A. Styl wybierasz w „Sterowanie” (domyślnie według roli).'),
+      h('ul', { class: 'lg-list' }, ...(['brama', 'krzyz', 'szkic'] as AbsStyle[]).map((st) => h('li', null,
+        h('span', { class: 'abs-sw abs-sw-' + st, 'aria-hidden': 'true', style: `--c:${toCss(ABS_COL[st])}` }), h('b', null, ABS_STYLE_INFO[st].name), ': ' + ABS_STYLE_INFO[st].what))),
       h('h3', null, 'Ruch: dane w drodze'),
       h('p', { class: 'muted' }, 'Linie ruchu jadą w stronę danych. Zapytanie wyjeżdża z osiedla, które woła API, przez most do osiedla, które je obsługuje; odpowiedź wraca tą samą drogą drugim pasem. Zapis to dostawa do zasobu, odczyt to urobek, który z niego wyjeżdża. Szerokość = liczba miejsc w kodzie.'),
       h('ul', { class: 'lg-list' }, ...TRAFFIC_KINDS.map((k) => sw(TRAFFIC_STYLE[k].color, `${TRAFFIC_STYLE[k].label}: ${TRAFFIC_STYLE[k].what}`, 'band'))),

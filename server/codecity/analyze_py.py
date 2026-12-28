@@ -91,6 +91,10 @@ class _Visitor(ast.NodeVisitor):
         self.main = False
         self._depth = 0          # function nesting depth (imports inside functions are lazy)
         self._type_checking = 0
+        self.registries: list[dict] = []     # collections of 2+ classes / modules / instances (abstractions.py)
+        self.typed: list[dict] = []          # `x: Proto = Cls()`: a value declared as an abstraction
+        self.dyn_imports: list[dict] = []    # importlib.import_module(f"pkg.{x}") prefixes
+        self.getattrs: set[str] = set()      # getattr(obj, "NAME") constant names
 
     # imports
     def visit_Import(self, node):
@@ -187,6 +191,8 @@ class _Visitor(ast.NodeVisitor):
             for t in node.targets:
                 if isinstance(t, ast.Name) and t.id.isupper() and not t.id.startswith("_"):
                     self.consts.append((t.id, node.lineno))
+            var = node.targets[0].id if isinstance(node.targets[0], ast.Name) else None
+            self._registry(var, node.value, node.lineno)
         if isinstance(node.value, ast.Call):
             ctor = _last(_name(node.value.func))
             if ctor in _ROUTER_CTORS:
@@ -198,8 +204,60 @@ class _Visitor(ast.NodeVisitor):
                             self.routers.append({"var": t.id, "prefix": prefix or "", "line": node.lineno})
         self.generic_visit(node)
 
+    def visit_AnnAssign(self, node):
+        if self._depth == 0 and isinstance(node.target, ast.Name) and node.value is not None:
+            self._registry(node.target.id, node.value, node.lineno)
+            ann = _last(_name(node.annotation)) if isinstance(node.annotation, (ast.Name, ast.Attribute)) else None
+            if ann and isinstance(node.value, ast.Call) and isinstance(node.value.func, (ast.Name, ast.Attribute)):
+                self.typed.append({"var": node.target.id, "type": ann, "cls": _last(_name(node.value.func)),
+                                   "line": node.lineno})
+        self.generic_visit(node)
+
+    def _registry(self, var, value, line):
+        """Collections (tuple, list, set, dict values; also inside a comprehension) of two or more names of classes,
+        modules or instances (`A()`) at module level: a registry the code dispatches through."""
+        for n in ast.walk(value):
+            elts = n.values if isinstance(n, ast.Dict) else n.elts if isinstance(n, (ast.Tuple, ast.List, ast.Set)) \
+                else None
+            if not elts or len(elts) < 2:
+                continue
+            names = []
+            for e in elts:
+                if isinstance(e, ast.Call) and isinstance(e.func, (ast.Name, ast.Attribute)):
+                    names.append(_name(e.func))
+                elif isinstance(e, (ast.Name, ast.Attribute)):
+                    names.append(_name(e))
+                else:
+                    names = []
+                    break
+            names = [x for x in names if x]
+            if len(names) >= 2 and len(set(names)) >= 2:
+                self.registries.append({"var": var, "line": line, "names": names[:40]})
+
     def visit_Call(self, node):
         fn = node.func
+        callee = _name(fn) or ""
+        if callee.endswith("import_module") and node.args:
+            a = node.args[0]
+            if isinstance(a, ast.JoinedStr):
+                head = ""
+                for v in a.values:
+                    if isinstance(v, ast.Constant):
+                        head += str(v.value)
+                    elif isinstance(v, ast.FormattedValue) and not head and _name(v.value) == "__name__":
+                        head = "{__name__}"
+                    else:
+                        break
+                if head and head != "{__name__}":
+                    self.dyn_imports.append({"prefix": head, "line": node.lineno})
+            elif isinstance(a, ast.BinOp) and isinstance(a.op, ast.Add):
+                left = _const_str(a.left) or ("{__name__}." if _name(a.left) == "__name__" else None)
+                if left:
+                    self.dyn_imports.append({"prefix": left, "line": node.lineno})
+        if callee == "getattr" and len(node.args) >= 2:
+            nm = _const_str(node.args[1])
+            if nm:
+                self.getattrs.add(nm)
         if isinstance(fn, ast.Attribute):
             if fn.attr in _INCLUDE and node.args:
                 pre = _const_str(_kw(node, _INCLUDE[fn.attr])) or _const_str(_kw(node, "prefix")) or ""
@@ -299,8 +357,23 @@ def _class_facts(node: ast.ClassDef) -> dict:
             fields.append({"name": name, "type": _mapped_type(ann), "optional":
                            st.value is not None or "Optional" in text or "None" in text,
                            "pk": False, "fk": None})
+    methods, abstract, notimpl = [], [], []
+    for st in node.body:
+        if not isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        if st.name.startswith("_") and st.name != "__call__":
+            continue
+        methods.append(st.name)
+        decs = {_last(_name(d)) for d in st.decorator_list}
+        if decs & {"abstractmethod", "abstractproperty"}:
+            abstract.append(st.name)
+        body = [b for b in st.body if not (isinstance(b, ast.Expr) and isinstance(b.value, ast.Constant))]
+        if len(body) == 1 and isinstance(body[0], ast.Raise) and \
+                _last(_name(body[0].exc)) == "NotImplementedError":
+            notimpl.append(st.name)
     return {"name": node.name, "line": node.lineno, "end": node.end_lineno or node.lineno, "bases": bases,
-            "decorators": decorators, "kwargs": kwargs, "table": table, "fields": fields}
+            "decorators": decorators, "kwargs": kwargs, "table": table, "fields": fields,
+            "methods": methods[:60], "abstract": abstract, "notimpl": notimpl}
 
 
 def _mapped_type(ann) -> str:
@@ -424,7 +497,8 @@ def analyze(source: str, name: str = "") -> dict:
     except (SyntaxError, ValueError):
         return {"parsed": False, "imports": [], "routers": [], "includes": [], "routes": [], "classes": [],
                 "names": [], "writes_orm": False, "main": False, "sql_writes": [], "sql_reads": [], "sql_tables": [],
-                "topfuncs": {}, "topnloc": 0, "exports": [], "params": [], "params_of": None}
+                "topfuncs": {}, "topnloc": 0, "exports": [], "params": [], "params_of": None,
+                "registries": [], "typed": [], "dyn_imports": [], "getattrs": [], "consts": []}
     v = _Visitor()
     v.visit(tree)
     code = [bool(x.strip()) and not x.strip().startswith("#") for x in source.splitlines()]
@@ -457,4 +531,6 @@ def analyze(source: str, name: str = "") -> dict:
             "classes": v.classes, "names": sorted(v.names), "writes_orm": v.writes_orm, "main": v.main,
             "sql_writes": writes, "sql_reads": reads, "sql_tables": tables, "topfuncs": v.functions,
             "topnloc": topnloc, "exports": exports[:60], "params": v.params.get(main["name"], []) if main else [],
-            "params_of": main["name"] if main else None}
+            "params_of": main["name"] if main else None, "registries": v.registries[:20], "typed": v.typed[:20],
+            "dyn_imports": v.dyn_imports[:10], "getattrs": sorted(v.getattrs)[:20],
+            "consts": [n for n, _ln in v.consts][:60]}

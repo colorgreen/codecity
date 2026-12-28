@@ -296,10 +296,144 @@ def analyze(source: str, name: str = "") -> dict:
     barrel = bool(any(i.get("reexport") for i in imports) and not runtime and not types)
     state = bool(_STATE.search(src))
     items, props, props_type, props_of = _exports_and_props(src, offsets, name, jsx)
-    return {"imports": imports, "bases": bases, "exported_bases": exported, "prop_bases": prop_bases, "calls": calls,
+    for m in _STAR_ALIAS.finditer(src):              # `import * as fx from "./x"`: the alias names the module
+        for im in imports:
+            if im.get("star") and im["spec"] == m.group(2) and not im.get("alias"):
+                im["alias"] = m.group(1)
+    abstr = abstraction_facts(src, offsets)
+    return {"abstr": abstr, "imports": imports, "bases": bases, "exported_bases": exported, "prop_bases": prop_bases, "calls": calls,
             "types": types, "main": main, "exports": exports[:40], "default_export": default_export, "jsx": jsx,
             "only_types": only_types, "barrel": barrel, "state": state, "export_items": items[:60],
             "props": props, "props_type": props_type, "props_of": props_of}
+
+
+# ----------------------------------------------------------------------------------------------- abstractions
+_STAR_ALIAS = re.compile(r"""\bimport\s+\*\s+as\s+([A-Za-z_$][\w$]*)\s+from\s*['"]([^'"]+)['"]""")
+_IFACE_HEAD = re.compile(rf"(?<![\w$.])(export\s+)?(?:declare\s+)?interface\s+({_IDENT})\s*(?:<[^{{]*?>)?\s*"
+                         rf"(?:extends\s+([^{{]+?))?\s*\{{")
+_CLASS_HEAD = re.compile(rf"(?<![\w$.])(export\s+)?(?:default\s+)?(abstract\s+)?class\s+({_IDENT})\s*(?:<[^{{]*?>)?"
+                         rf"(?:\s+extends\s+([\w$.]+)(?:\s*<[^{{]*?>)?)?(?:\s+implements\s+([^{{]+?))?\s*\{{")
+_TYPED_LIT = re.compile(rf"(?<![\w$.])(?:export\s+)?(?:const|let|var)\s+({_IDENT})\s*:\s*({_IDENT})\s*=\s*(?=\{{)")
+_LIT_HEAD = re.compile(rf"(?<![\w$.])(?:export\s+)?(?:const|let|var)\s+({_IDENT})\s*(?::[^=]{{1,120}}?)?=\s*(?=[{{\[])")
+_SATISFIES = re.compile(rf"\s*(?:as\s+const\s+)?satisfies\s+({_IDENT})\b")
+_MEMBER_METHOD = re.compile(rf"^\s*(?:readonly\s+)?(['\"]?{_IDENT}['\"]?)\s*\??\s*(?:<[^>]*>\s*)?\(")
+_MEMBER_FNPROP = re.compile(rf"^\s*(?:readonly\s+)?(['\"]?{_IDENT}['\"]?)\s*\??\s*:\s*(?:<[^>]*>\s*)?\([^)]*\)\s*=>")
+_MEMBER_FIELD = re.compile(rf"^\s*(?:readonly\s+)?(['\"]?{_IDENT}['\"]?)\s*\??\s*:")
+_CLASS_METHOD = re.compile(rf"^\s*(?:(?:public|private|protected|static|async|override|readonly|abstract|get|set)\s+)*"
+                           rf"(\#?{_IDENT})\s*(?:<[^>]*>\s*)?\(")
+_CLASS_ARROW = re.compile(rf"^\s*(?:(?:public|private|protected|readonly|override)\s+)*({_IDENT})\s*=\s*(?:async\s+)?"
+                          rf"(?:\([^)]*\)|{_IDENT})\s*(?::[^=]+)?=>")
+_FACTORY = re.compile(rf"(?<![\w$.])(?:export\s+)?(?:async\s+)?function\s+({_IDENT})\s*(?:<[^(]*?>)?\s*\(")
+_RETURNS = re.compile(rf"\s*:\s*(?:Promise\s*<\s*)?({_IDENT})\s*>?\s*\{{")
+_NOT_METHOD = {"if", "for", "while", "switch", "return", "catch", "function", "constructor", "super", "new"}
+
+
+def _top_parts(body: str) -> list[tuple[int, str]]:
+    """Top-level statements of a brace body (offset in the body, text), split at `;`, `,` and newlines outside
+    brackets."""
+    out, depth, start, i = [], 0, 0, 0
+    while i < len(body):
+        c = body[i]
+        if c in "'\"`":
+            _, i = read_literal(body, i)
+            continue
+        if c in "([{":
+            depth += 1
+        elif c in ")]}":
+            depth -= 1
+        elif depth == 0 and c in ";,\n":
+            out.append((start, body[start:i]))
+            start = i + 1
+        i += 1
+    out.append((start, body[start:]))
+    return [(o, t) for o, t in out if t.strip()]
+
+
+def _class_members(body: str) -> tuple[list[str], list[str]]:
+    """Public method names of a class body and those declared `abstract`."""
+    methods, abstract, depth, line_start = [], [], 0, True
+    i = 0
+    while i < len(body):
+        c = body[i]
+        if c in "'\"`":
+            _, i = read_literal(body, i)
+            continue
+        if c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+        elif depth == 0 and (i == 0 or body[i - 1] in "\n;}"):
+            seg = body[i:i + 300]
+            m = _CLASS_METHOD.match(seg) or _CLASS_ARROW.match(seg)
+            if m and m.group(1) not in _NOT_METHOD and not m.group(1).startswith(("#", "_")) and \
+                    not re.match(r"\s*(?:private|protected)\b", seg):
+                if m.group(1) not in methods:
+                    methods.append(m.group(1))
+                if re.match(r"\s*(?:(?:public|protected)\s+)?abstract\b", seg) and m.group(1) not in abstract:
+                    abstract.append(m.group(1))
+        i += 1
+    return methods[:60], abstract[:60]
+
+
+def abstraction_facts(src: str, offsets) -> dict:
+    """Interfaces (with their method members), classes (extends, implements, methods, abstract), object literals
+    declared as an interface (`const x: Foo = {...}`, `{...} satisfies Foo`) and registries (object or array literals of
+    two or more identifiers or `new X()`), for abstractions.py."""
+    line = lambda pos: _line_of(offsets, pos) + 1          # noqa: E731
+    ifaces, classes, typed, regs = [], [], [], []
+    for m in _IFACE_HEAD.finditer(src):
+        start = m.end() - 1
+        end = _matching_paren(src, start, limit=20000)
+        methods, members = [], 0
+        for _o, part in _top_parts(src[start + 1:end]):
+            members += 1
+            mm = _MEMBER_METHOD.match(part) or _MEMBER_FNPROP.match(part)
+            if mm:
+                methods.append(mm.group(1).strip("'\""))
+            elif not _MEMBER_FIELD.match(part):
+                members -= 1
+        ext = [x.strip().split("<")[0] for x in _split_top(m.group(3) or "", ",") if x.strip()]
+        ifaces.append({"name": m.group(2), "line": line(m.start()), "methods": methods[:60], "members": members,
+                       "extends": [x for x in ext if re.fullmatch(_IDENT, x)], "exported": bool(m.group(1))})
+    for m in _CLASS_HEAD.finditer(src):
+        start = m.end() - 1
+        end = _matching_paren(src, start, limit=60000)
+        methods, abstract = _class_members(src[start + 1:end])
+        impl = [x.strip().split("<")[0] for x in _split_top(m.group(5) or "", ",") if x.strip()]
+        classes.append({"name": m.group(3), "line": line(m.start()), "abstract": bool(m.group(2)),
+                        "extends": (m.group(4) or "").rsplit(".", 1)[-1] or None,
+                        "implements": [x.rsplit(".", 1)[-1] for x in impl if re.fullmatch(rf"{_IDENT}(?:\.{_IDENT})*", x)],
+                        "methods": methods, "abstractMethods": abstract})
+    for m in _TYPED_LIT.finditer(src):
+        typed.append({"var": m.group(1), "type": m.group(2), "line": line(m.start())})
+    for m in _FACTORY.finditer(src):                  # function make(): Foo { ... }: a factory of Foo values
+        close = _matching_paren(src, m.end() - 1, limit=4000)
+        r = _RETURNS.match(src, close + 1)
+        if r:
+            typed.append({"var": m.group(1), "type": r.group(1), "line": line(m.start()), "factory": True})
+    for m in _LIT_HEAD.finditer(src):
+        start = m.end()
+        end = _matching_paren(src, start, limit=20000)
+        sat = _SATISFIES.match(src, end + 1)
+        if sat:
+            typed.append({"var": m.group(1), "type": sat.group(1), "line": line(m.start())})
+        names = []
+        for _o, part in _top_parts(src[start + 1:end]):
+            p = part.strip()
+            if src[start] == "{":
+                kv = re.fullmatch(rf"(?:['\"]?[\w$-]+['\"]?|\[[^\]]+\])\s*:\s*(?:new\s+)?({_IDENT}(?:\.{_IDENT})*)\s*(?:\(\s*\))?", p)
+                short = re.fullmatch(_IDENT, p)
+                nm = kv.group(1) if kv else (p if short else None)
+            else:
+                el = re.fullmatch(rf"(?:new\s+)?({_IDENT}(?:\.{_IDENT})*)\s*(?:\(\s*\))?", p)
+                nm = el.group(1) if el else None
+            if nm is None or nm in ("true", "false", "null", "undefined"):
+                names = []
+                break
+            names.append(nm)
+        if len(names) >= 2 and len(set(names)) >= 2:
+            regs.append({"var": m.group(1), "line": line(m.start()), "names": names[:40]})
+    return {"interfaces": ifaces[:40], "classes": classes[:40], "typed": typed[:40], "registries": regs[:20]}
 
 
 # ----------------------------------------------------------------------------------------------- exports and props

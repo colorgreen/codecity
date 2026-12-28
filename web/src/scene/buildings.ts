@@ -96,6 +96,7 @@ export class BuildingLayer {
   private smoke: THREE.InstancedMesh | null = null;
   private smokeSrc: THREE.Vector3[] = [];
   private smokeScale: number[] = [];
+  private smokeOwner: number[] = [];
   private time = 0;
 
   constructor(private buildings: Building[], private theme: Theme) {
@@ -157,6 +158,7 @@ export class BuildingLayer {
       v.set(...src).applyMatrix4(this.matrices[bi]);
       this.smokeSrc.push(v.clone());
       this.smokeScale.push(modelScale(b));
+      this.smokeOwner.push(bi);
     });
     if (this.smokeSrc.length) {
       const mat = new THREE.MeshBasicMaterial({ color: this.theme.name === 'night' ? 0x8a8c96 : 0xf2efe9, transparent: true, opacity: 0.5, depthWrite: false });
@@ -198,6 +200,7 @@ export class BuildingLayer {
       local.makeRotationZ(this.sailAngle + (hashStr(this.buildings[bi].id) % 7));
       local.setPosition(MILL_HUB[0], MILL_HUB[1], MILL_HUB[2]);
       m.multiplyMatrices(this.matrices[bi], local);
+      if (this.hiddenSet.has(bi)) m.makeScale(0, 0, 0);
       this.sails!.setMatrixAt(i, m);
     });
     this.sails!.instanceMatrix.needsUpdate = true;
@@ -206,7 +209,7 @@ export class BuildingLayer {
   private layoutSmoke(): void {
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3();
     this.smokeSrc.forEach((src, k) => {
-      const sc = this.smokeScale[k];
+      const sc = this.hiddenSet.has(this.smokeOwner[k]) ? 0 : this.smokeScale[k];
       for (let j = 0; j < PUFFS; j++) {
         const t = (this.time * 0.35 + j / PUFFS + (k % 5) * 0.13) % 1;
         const size = sc * (0.05 + 0.12 * t) * (t > 0.75 ? (1 - t) / 0.25 : 1);
@@ -217,6 +220,27 @@ export class BuildingLayer {
       }
     });
     this.smoke!.instanceMatrix.needsUpdate = true;
+  }
+
+  private hiddenSet: ReadonlySet<number> = new Set();
+  /**
+   * Hide some buildings' models (drawn by another layer instead, e.g. as a blueprint): their instances shrink to
+   * nothing (so they are not picked either) and their sails and smoke go with them; the rest stand as built.
+   */
+  setHidden(hidden: ReadonlySet<number>): void {
+    const prev = this.hiddenSet;
+    this.hiddenSet = new Set(hidden);
+    const zero = new THREE.Matrix4().makeScale(0, 0, 0);
+    const touched = new Set<THREE.InstancedMesh>();
+    for (const bi of new Set([...prev, ...hidden])) {
+      const slot = this.slots[bi];
+      if (!slot) continue;
+      slot.mesh.setMatrixAt(slot.i, hidden.has(bi) ? zero : this.matrices[bi]);
+      touched.add(slot.mesh);
+    }
+    for (const m of touched) { m.instanceMatrix.needsUpdate = true; m.computeBoundingSphere(); }
+    if (this.sails) this.layoutSails();
+    if (this.smoke) this.layoutSmoke();
   }
 
   /** Index of the building hit by a raycast intersection, or -1. */

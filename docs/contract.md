@@ -288,6 +288,7 @@ World {
   network:   {nodes: [Node], segments: [Segment]}, flows: [Flow],
   terrain:   {islands: [Island], river: River, bridges: [Bridge]},
   resources: [Resource], traffic: [Traffic],
+  abstractions: [Abstraction],                 // interfaces, strategies, ports; see "Abstractions"
   stats: {files, nloc, functions, endpoints, shapes, entities, routes, overCc,
          roads: {lengthByLevel: {avenue, lane, drive, bridge, ferry}, meanDetour: number|null}}   // metres; see Planning
 }
@@ -478,6 +479,70 @@ relative, `references` inside that directory. A literal alias target is a string
 one relative string literal (`path.resolve(__dirname, "./src")`, `fileURLToPath(new URL("./src", import.meta.url))`,
 a local helper of them), relative to the config file. With `baseUrl`, a bare specifier that names a file under it is
 that file.
+
+### Abstractions: interfaces, strategies, ports
+
+`World.abstractions` lists the places where the code depends on an abstraction instead of a concrete file, found
+deterministically from the analysed files (no model, no configuration):
+
+```
+Abstraction {id, name, kind: "interface"|"abstract"|"protocol"|"family"|"facade", role: "port"|"strategy"|"base",
+             buildingId: id|null, path, line: int|null,      // where it is declared; null building: a file that is no building
+             methods: [string],                              // its contract (at most 30)
+             implementations: [{buildingId: id|null, name, path, structural: bool}],   // at most 60
+             users: [buildingId],                            // at most 80, never an implementation or itself
+             registryBuildingId: id|null}                    // the file that picks an implementation at runtime
+```
+
+Kinds, in this order of detection:
+- `abstract`: a Python class with `@abstractmethod` methods, a direct `ABC`/`ABCMeta` class with methods, or a class
+  with subclasses whose methods only `raise NotImplementedError`; a TS `abstract class`. Implementations: every
+  descendant class that declares no abstract method itself and is not a private (`_X`) step with subclasses of its own.
+- `protocol`: a Python `typing.Protocol` subclass with methods. Implementations: explicit subclasses, values declared as
+  it (`ENGINE: Proto = Impl()`) and, marked `structural`, the classes of the same component that define all its
+  methods (not for a protocol whose one or two methods all have generic names such as `run`, `get`, `close`).
+- `interface`: a TS `interface` with method members (`m(): T` or `m: (...) => T`) that is implemented: by a class
+  (`implements`), or, when at least half its members are methods, by an object literal declared as it
+  (`const x: Foo = {...}`, `{...} satisfies Foo`) or a function returning it (`function f(): Foo`, `Promise<Foo>`), one
+  per file, a literal before a factory. An interface implemented only in its own file and used by no other file is
+  none (a hook's return type).
+- `family`: a strategy family without an interface, dispatched through a registry. A registry is a module-level
+  collection (tuple, list, set, dict values, also inside a comprehension; a TS object or array literal) of two or
+  more names of classes, instances (`A()`, `new A()`) or modules, or a Python `importlib.import_module(f"pkg.{x}")`
+  (also `f"{__name__}.{x}"` in a package's `__init__`, which loads its sub-modules). A registry naming two or more
+  implementations of an abstraction above is that abstraction's `registryBuildingId`. Otherwise, classes of a
+  registry with a common base class that has a public method its subclasses override make the base a `family` (its
+  descendants the implementations); classes without a common base sharing two or more public methods make the
+  registry file the family; two or more sibling modules of a registry (the same directory; a package counts with its
+  `__init__`) sharing two or more public names (functions, classes, constants: names in 60% of them, a member has 60%
+  of those) make a family at the registry file, its `methods` the names all members share.
+- `facade`: the single entrance of a sealed estate (see Boundaries; the outermost when nested), or the `__init__.py` /
+  `index.*` of an open estate's own directory that imports two or more of its buildings and carries at least 60% of
+  the imports from outside into the estate; in both cases imported by two or more buildings outside the estate (one
+  importer is wiring, not a port). Implementations: the estate's buildings it imports; users: the outside importers;
+  `methods`: the names they import from it.
+
+Users of an abstraction are the buildings importing its name (from its file or through re-exports, type-only imports
+included; for `family` and the class-less registry, the buildings importing the registry file), without its
+implementations. A Python file that declares an abstraction (abstract or `NotImplementedError` methods, a Protocol
+with methods) is a building even when everything else in it is data shapes. Ids: `ab-` + a hash of kind, path (the
+path before a refactor move) and name (estate path for a facade), stable across scans.
+
+Role, first match: a `facade` is a `port`; two or more implementations and a registry (or kind `family`) is a
+`strategy`; two or more users of which at least half stand outside the estate of the abstraction's building (its
+deepest area, or the deepest area of its directory) while at least half of its implementations stand inside is a
+`port`; two or more implementations is a `strategy`; anything else is a `base`.
+
+On the map, a dependency is drawn the way the code reads: A uses B is the arrow A → B ("Zależy od" / "Używają go"); C
+implements B is the arrow C → B ("implementuje", a hollow, UML-like arrowhead, its own group "Implementuje /
+Implementacje" on the card); C never gets an arrow to A, although A reaches C at runtime (the card of A may name C
+folded as "w praktyce trafia do"). The import of B by C (usually needed to subclass it) is the implementation arrow,
+not a "Używają go" street. The client draws the abstraction's building in one of three styles, chosen in "Sterowanie"
+("Abstrakcje: Automatycznie / Brama / Krzyż targowy / Szkic"; automatically by role): `port` a gatehouse in a short
+wall at its estate's border, on the side of its users ("Brama"); `strategy` a small square with a market cross where it
+stands and its implementations as stalls of one colour linked by spokes ("Krzyż targowy"); `base` a translucent
+blueprint of the building with its implementations linked by hollow-arrow lines ("Szkic"). An abstraction without a
+building is listed on the cards of its implementations and users only.
 
 ### Previews: what a component looks like
 
