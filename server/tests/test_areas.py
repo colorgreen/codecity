@@ -148,6 +148,7 @@ class PackingTest(unittest.TestCase):
 
     def test_containment_density_and_spare_lots(self):
         store = Store(":memory:")
+        self.addCleanup(store.close)
         rels = synthetic()
         res = self.place(store, [(r, 30 + 37 * (i % 13)) for i, r in enumerate(rels)])
         w = self.as_world(res)
@@ -172,6 +173,7 @@ class PackingTest(unittest.TestCase):
 
     def test_central_quarter_in_the_middle(self):
         store = Store(":memory:")
+        self.addCleanup(store.close)
         rels = synthetic()
         res = self.place(store, [(r, 50) for r in rels], central={"lib"})
         city = next(iter(res.cities.values())).rect

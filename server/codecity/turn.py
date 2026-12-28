@@ -127,8 +127,8 @@ class TurnService:
             agent = None
             if rf is not None:                    # the town after a refactor proposal: the plan is the difference
                 after = self._after(project, built, sc, rf)
-                plan = planchanges.plan(built, project, refactor.plan_inputs(built.sem, after.sem),
-                                        self.store.flow_rules(project.key), "refactor", None, _site_kinds(steps))
+                plan = refactor.plan(built, after, project, rf, self.store.flow_rules(project.key),
+                                     _site_kinds(steps))
                 extra = {"after": True, "contexts": refactor.contexts(built.world, after.world)}
             else:
                 plan = planchanges.plan(built, project, s.get("plan") or {}, self.store.flow_rules(project.key),

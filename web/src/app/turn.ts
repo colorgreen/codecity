@@ -7,7 +7,7 @@ import { canFinish, crewsLeft, needsDecision } from '../logic/turnRules';
 import { ApiError } from '../data/source';
 import { flyToBox, flyToSel } from './camera';
 import { changeBox } from '../logic/changes';
-import { planBox, planLines, unionBox, withRules } from '../logic/planChanges';
+import { mapPlan, planBox, planLines, unionBox, withRules } from '../logic/planChanges';
 
 const AUTO_MS = 2600;
 
@@ -94,7 +94,7 @@ export class TurnController {
     if (!d) return;
     this.planFocus = 'd' + i;
     this.app.select({ t: 'pd', id: String(i) }, false);
-    const line = planLines(this.turn!.plan).find((l) => l.key === 'd' + i);
+    const line = planLines(this.mapPlan).find((l) => l.key === 'd' + i);
     const box = line ? planBox([line], false) : null;
     if (box) flyToBox(this.app, box[0], box[1], box[2], box[3], 40);
   }
@@ -112,6 +112,11 @@ export class TurnController {
       el.querySelector('.plan-more')?.scrollIntoView({ block: 'start' });
     });
   }
+
+  /** Whether the map shows the turn's plan: always, except a refactor's (told in terms of the town after) outside "Po". */
+  get planOnMap(): boolean { return !!this.turn && (!this.turn.after || this.view === 'po'); }
+  /** The plan as the map draws it (see `mapPlan`). */
+  get mapPlan() { return mapPlan(this.turn?.plan ?? null, this.planOnMap, (id) => !!this.app.idx?.area(id)); }
 
   /** The other world the turn compares with: in "Po" today's town, in "Przed" the town after the PR (when fetched). */
   get otherWorld(): World | null { return this.view === 'po' ? this.beforeWorld : this.afterWorld; }
@@ -312,7 +317,7 @@ export class TurnController {
   flyToSite(): void {
     if (!this.turn) return;
     // flagged new dependencies are framed too: they must not fall off the screen
-    const box = unionBox(changeBox(this.turn, (id) => this.app.idx?.building(id)), planBox(planLines(this.turn.plan)));
+    const box = unionBox(changeBox(this.turn, (id) => this.app.idx?.building(id)), planBox(planLines(this.mapPlan)));
     if (box) flyToBox(this.app, box[0], box[1], box[2], box[3], 75);
   }
 
@@ -321,7 +326,7 @@ export class TurnController {
     this.planFocus = key;
     this.app.sel = null;
     this.app.sync();
-    const line = key ? planLines(this.turn?.plan ?? null).find((l) => l.key === key) : undefined;
+    const line = key ? planLines(this.mapPlan).find((l) => l.key === key) : undefined;
     const box = line ? planBox([line], false) : null;
     if (box) flyToBox(this.app, box[0], box[1], box[2], box[3], 40);
   }

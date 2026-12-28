@@ -12,7 +12,8 @@ import { flatGeometry } from './flat';
 import { setTRS, unitBox } from './geometries';
 import { TILE_H } from './levels';
 
-const ICON = 3.2;
+/** the smallest half-size of an icon in metres (close up it keeps ~22 px and stands above the roof, never over the house) */
+const ICON = 0.55;
 
 export class ChangeLayer {
   group = new THREE.Group();
@@ -104,7 +105,7 @@ export class ChangeLayer {
         setTRS(this.pads, pads, r.x + r.w / 2, TILE_H - 0.06, r.z + r.d / 2, r.w + over, 0.14, r.d + over);
         this.pads.setColorAt(pads++, c.setHex(style.color));
         const top = annex ? Math.min(annex.w, annex.d) * 0.9 * Math.min(ANNEX_TOP[annex.kind], 2.3) : modelTop(b);
-        icon(r.x + r.w / 2, TILE_H + top + 2.6, r.z + r.d / 2);
+        icon(r.x + r.w / 2, TILE_H + top + 0.7, r.z + r.d / 2);
       }
       if (m.ghost) {
         const g = m.ghost, h = 1.6 + g.size * 1.3;
@@ -112,7 +113,7 @@ export class ChangeLayer {
         this.ghosts.setColorAt(ghosts++, c.setHex(style.color));
         setTRS(this.pads, pads, g.x + g.w / 2, TILE_H - 0.06, g.z + g.d / 2, g.w + 2.2, 0.14, g.d + 2.2);
         this.pads.setColorAt(pads++, c.setHex(style.color).lerp(new THREE.Color(0xffffff), 0.35));
-        if (bi === undefined) { icon(g.x + g.w / 2, TILE_H + h + 2.6, g.z + g.d / 2); halo(g.x + g.w / 2, g.z + g.d / 2, Math.max(g.w, g.d) * 0.75 + 1.5); }
+        if (bi === undefined) { icon(g.x + g.w / 2, TILE_H + h + 0.7, g.z + g.d / 2); halo(g.x + g.w / 2, g.z + g.d / 2, Math.max(g.w, g.d) * 0.75 + 1.5); }
       }
     }
     this.pads.count = pads; this.ghosts.count = ghosts; this.icons.count = icons; this.halos.count = halos;
@@ -188,8 +189,10 @@ function iconMaterial(): THREE.ShaderMaterial {
     vertexShader: `attribute float cell; varying vec2 vUv; uniform float size;
       void main() {
         vec4 mv = modelViewMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
-        float s = max(size, -mv.z * 0.026);
+        float s = max(size, -mv.z * 0.024);
+        // the badge's lower edge sits at its anchor (above the roof): it never covers the building it marks
         mv.xy += position.xy * s;
+        mv.y += s * 1.05;
         vUv = vec2((uv.x + cell) * 0.25, uv.y);
         gl_Position = projectionMatrix * mv;
       }`,

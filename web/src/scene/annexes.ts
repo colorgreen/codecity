@@ -1,7 +1,7 @@
 // Annexes of homesteads (docs/contract.md, "Homesteads"): one InstancedMesh per annex kind present (garden,
 // watchtower, dye vats, crates, notice board, signpost) and one for the garden beds, all with the buildings' material
 // so a change of a turn tints one annex the way it tints a building. A pick on an annex picks its building. Seen from
-// far away (where the buildings turn into boxes) the annexes are not drawn at all: the lot still shows the homestead.
+// far away (the overview of a town and beyond) the annexes are not drawn at all: the lot still shows the homestead.
 import * as THREE from 'three';
 import type { AnnexKind, Building } from '../types';
 import type { Theme } from './theme';
@@ -11,6 +11,9 @@ import { annexPlacement, gardenBeds, ANNEX_KINDS } from '../logic/homestead';
 import { houseRect } from '../logic/kinds';
 
 const UP = new THREE.Vector3(0, 1, 0);
+/** Annexes show from this many times the scene's detail threshold: never at the overview of a town (about 1.2-1.6 px/m on
+ * a desktop), from mid zoom on. */
+export const ANNEX_LOD = 3;
 /** Height of a bed above its plot (metres). */
 const BED_H = 0.26;
 
@@ -78,9 +81,9 @@ export class AnnexLayer {
   /** How many annex models stand (for checks). */
   get count(): number { let n = 0; for (const m of this.meshes) if (m.name !== 'annex-beds') n += m.count; return n; }
 
-  /** Hide the annexes below LOD_PPM pixels per metre; true when it changed. */
+  /** Hide the annexes below ANNEX_LOD x LOD_PPM pixels per metre; true when it changed. */
   setDetail(ppm: number): boolean {
-    const far = ppm < LOD_PPM;
+    const far = ppm < LOD_PPM * ANNEX_LOD;
     if (far === this.far) return false;
     this.far = far;
     this.group.visible = !far;

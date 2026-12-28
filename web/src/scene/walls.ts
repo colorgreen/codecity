@@ -1,7 +1,7 @@
 // Sealed estates behind a wall (docs/contract.md, "Boundaries"): a low stone wall just inside the plot's border with
 // merlons, one gatehouse at the estate's entrance (two squat towers and a lintel over the opening the lane comes in
-// through), and a darker outline on the ground that keeps a couple of pixels on screen, so a walled estate still reads
-// from the overview without shouting. Open estates keep their plain border. Four draw calls in all.
+// through), and a thin light stone line on the ground that keeps about a pixel on screen, so a walled estate still
+// reads from the overview without shouting (the wall itself only from mid zoom). Open estates keep their plain border. Four draw calls in all.
 import * as THREE from 'three';
 import type { Area, Network } from '../types';
 import type { Theme } from './theme';
@@ -14,8 +14,10 @@ import { LOD_PPM } from './buildings';
 /** Wall height and thickness, the opening of the gate (metres). */
 export const WALL = { h: 0.95, t: 0.5, gap: 3.4, inset: 0.95 };
 const MERLON_STEP = 1.5;
-/** merlons show from this many times the scene's detail threshold (pixels per metre) */
-const MERLON_LOD = 4;
+/** the wall and its gatehouse show from this many times the scene's detail threshold (pixels per metre): mid zoom, never
+ * at a town's overview; merlons from MERLON_LOD times */
+export const WALL_LOD = 3;
+const MERLON_LOD = 6;
 
 export interface SealedWall { areaId: string; path: XZ[]; ring: XZ[]; gate: { x: number; z: number; nx: number; nz: number }; y: number }
 
@@ -58,6 +60,8 @@ export class WallLayer {
   group = new THREE.Group();
   walls: SealedWall[];
   private merlons: THREE.InstancedMesh | null = null;
+  private body: THREE.Object3D[] = [];
+  private mid = true;
   private keep: { dispose(): void }[] = [];
   private far = false;
   private outlineMat: THREE.ShaderMaterial | null = null;
@@ -101,6 +105,7 @@ export class WallLayer {
     wall.name = 'walls';
     wall.raycast = () => {};
     this.group.add(wall);
+    this.body.push(wall);
     if (merl.length) {
       const box = this.k(new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0));
       this.merlons = new THREE.InstancedMesh(box, this.k(new THREE.MeshLambertMaterial({ color: theme.wallTop })), merl.length);
@@ -118,14 +123,15 @@ export class WallLayer {
     gh.raycast = () => {};
     gh.computeBoundingSphere();
     this.group.add(gh);
+    this.body.push(gh);
     this.group.add(this.outline(theme));
   }
 
   private k<T extends { dispose(): void }>(x: T): T { this.keep.push(x); return x; }
 
   /**
-   * The far outline: the whole outline (also across the opening) as a dark ground band that is never thinner than
-   * about two pixels, so a walled estate reads from the overview. Close up it hides under the wall.
+   * The far outline: the whole outline (also across the opening) as a thin light stone line that is never thinner than
+   * about a pixel, so a walled estate reads from the overview without a heavy edge. Close up it hides under the wall.
    */
   private outline(theme: Theme): THREE.Mesh {
     const pos: number[] = [], off: number[] = [];
@@ -146,12 +152,12 @@ export class WallLayer {
     if (g.boundingSphere) g.boundingSphere.radius += 30;
     this.outlineMat = this.k(new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3,
-      uniforms: { color: { value: new THREE.Color(theme.name === 'night' ? 0x23201b : 0x5a5142) }, opacity: { value: theme.name === 'night' ? 0.75 : 0.62 } },
+      uniforms: { color: { value: new THREE.Color(theme.name === 'night' ? 0x9a917f : 0xe2d9c3) }, opacity: { value: theme.name === 'night' ? 0.7 : 0.9 } },
       vertexShader: `attribute vec2 offset;
         void main() {
           vec4 c = modelMatrix * vec4(position, 1.0);
           float dist = length((viewMatrix * c).xyz);
-          float hw = max(0.42, dist * 0.0011);
+          float hw = max(0.21, dist * 0.00055);
           gl_Position = projectionMatrix * viewMatrix * vec4(c.x + offset.x * hw, c.y, c.z + offset.y * hw, 1.0);
         }`,
       fragmentShader: `uniform vec3 color; uniform float opacity;
@@ -166,15 +172,75 @@ export class WallLayer {
     return m;
   }
 
-  /** Merlons only close up (they would shimmer from afar); true when it changed. */
+  /** The overview keeps only the thin outline; the wall and its gatehouse from mid zoom, merlons close up. True when it changed. */
   setDetail(ppm: number): boolean {
     // the merlons are a close-up detail (more than half the wall's triangles, sub-pixel from afar)
-    const far = ppm < LOD_PPM * MERLON_LOD;
-    if (far === this.far) return false;
+    const far = ppm < LOD_PPM * MERLON_LOD, mid = ppm >= LOD_PPM * WALL_LOD;
+    if (far === this.far && mid === this.mid) return false;
     this.far = far;
+    this.mid = mid;
     if (this.merlons) this.merlons.visible = !far;
+    for (const o of this.body) o.visible = mid;
     return true;
   }
 
-  dispose(): void { for (const d of this.keep) d.dispose(); this.merlons?.dispose(); }
+  private links: THREE.Mesh | null = null;
+  private linkKey = '';
+  /**
+   * "One gate" of a selected estate: the road from its gatehouse to its gate at the river, and the bridge that gate
+   * guards, as clear lines in the estate's accent colour that keep a few pixels on screen (empty clears them).
+   */
+  setLinks(lines: { points: XZ[]; color: number; width: number }[], y: number): void {
+    const key = lines.map((l) => `${l.color}:${l.width}:${l.points.length}:${l.points[0]?.join(',')}:${l.points[l.points.length - 1]?.join(',')}`).join('|');
+    if (key === this.linkKey) return;
+    this.linkKey = key;
+    if (this.links) { this.group.remove(this.links); this.links.geometry.dispose(); (this.links.material as THREE.Material).dispose(); this.links = null; }
+    const pos: number[] = [], off: number[] = [], col: number[] = [];
+    const c = new THREE.Color();
+    for (const l of lines) {
+      if (l.points.length < 2) continue;
+      c.setHex(l.color);
+      const { left, right } = ribbonEdges(l.points, 2);
+      for (let i = 1; i < l.points.length; i++) {
+        const n0 = [(right[i - 1][0] - left[i - 1][0]) / 2, (right[i - 1][1] - left[i - 1][1]) / 2], n1 = [(right[i][0] - left[i][0]) / 2, (right[i][1] - left[i][1]) / 2];
+        const a = l.points[i - 1], b = l.points[i], w = l.width;
+        pos.push(a[0], y, a[1], b[0], y, b[1], b[0], y, b[1], a[0], y, a[1], b[0], y, b[1], a[0], y, a[1]);
+        off.push(-n0[0] * w, -n0[1] * w, -n1[0] * w, -n1[1] * w, n1[0] * w, n1[1] * w, -n0[0] * w, -n0[1] * w, n1[0] * w, n1[1] * w, n0[0] * w, n0[1] * w);
+        for (let k = 0; k < 6; k++) col.push(c.r, c.g, c.b);
+      }
+    }
+    if (!pos.length) return;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('offset', new THREE.Float32BufferAttribute(off, 2));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    g.computeBoundingSphere();
+    if (g.boundingSphere) g.boundingSphere.radius += 30;
+    const mat = new THREE.ShaderMaterial({
+      transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide,
+      vertexShader: `attribute vec2 offset; attribute vec3 color; varying vec3 vC;
+        void main() {
+          vC = color;
+          vec4 c = modelMatrix * vec4(position, 1.0);
+          float dist = length((viewMatrix * c).xyz);
+          float hw = max(0.5, dist * 0.0032);
+          gl_Position = projectionMatrix * viewMatrix * vec4(c.x + offset.x * hw, c.y, c.z + offset.y * hw, 1.0);
+        }`,
+      fragmentShader: `varying vec3 vC;
+        void main() { gl_FragColor = vec4(vC, 0.92);
+#include <colorspace_fragment>
+        }`,
+    });
+    this.links = new THREE.Mesh(g, mat);
+    this.links.name = 'gate-links';
+    this.links.renderOrder = 8;
+    this.links.raycast = () => {};
+    this.group.add(this.links);
+  }
+
+  dispose(): void {
+    for (const d of this.keep) d.dispose();
+    this.merlons?.dispose();
+    if (this.links) { this.links.geometry.dispose(); (this.links.material as THREE.Material).dispose(); }
+  }
 }

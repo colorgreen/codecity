@@ -116,6 +116,32 @@ class RefactorTest(unittest.TestCase):
         self.assertEqual((ctx[0]["path"], ctx[0]["status"], ctx[0]["areaIdBefore"]),
                          ("backend/app/people", "added", None))
         self.assertEqual(ctx[0]["after"], people["boundary"])
+        # the plan is told in terms of the town after: its ids, its network; the note of the refactor
+        pl = t["plan"]
+        self.assertEqual((pl["basis"], pl["note"]), ("refactor", "users -> people"))
+        seg_ids = {sg["id"] for sg in after["network"]["segments"]}
+        area_ids = {a["id"] for a in after["areas"]}
+        flow_ids = {f["id"] for f in after["flows"]}
+        # people/ found no room inside app/, so it is a district of its own (an annex of app): the import of the
+        # moved router and the wiring of main.py come from the district app
+        dep = next(d for d in pl["dependencies"] if d["toAreaId"] == people["id"])
+        self.assertEqual((dep["status"], dep["fromAreaId"], dep["importsBefore"], dep["importsAfter"]),
+                         ("added", aa["backend/app"]["id"], 0, 2))
+        self.assertIn(dep["flowId"], flow_ids)
+        self.assertEqual(dep["examples"], [{"from": "backend/app/api/__init__.py", "to": MOVED[1]},
+                                           {"from": "backend/app/main.py", "to": "backend/app/people/__init__.py"}])
+        for d in pl["dependencies"]:
+            self.assertTrue({d["fromAreaId"], d["toAreaId"]} <= area_ids | {None})
+            self.assertTrue(set(d["segments"]) <= seg_ids)
+            for ex in d["examples"]:          # an import of the new estate is never put on one of its ancestors
+                for end, aid in ((ex["from"], d["fromAreaId"]), (ex["to"], d["toAreaId"])):
+                    if end.startswith("backend/app/people/"):
+                        self.assertEqual(aid, people["id"])
+        # the new district stands as near to its gate's bridgehead as free room allows
+        from codecity import refactor
+        rf = refactor.parse(REFACTOR["refactor"])
+        built, _, _ = self.app.worlds.get(self.project)
+        self.assertEqual(refactor.anchors(rf, built), {"backend/app/people": (g0["x"], g0["z"])})
         # cached: the same world again
         st, again = self.call("/api/projects/demo/prs/s-people/world")
         self.assertEqual(again, after)

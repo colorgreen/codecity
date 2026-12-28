@@ -1157,3 +1157,12 @@ body.compact .pv-stage { height: 200px; }
 .tb-view .seg-btn { min-height: 30px; padding: 4px 12px; }
 body.compact .tb-view .seg-btn { min-height: 40px; min-width: 56px; }
 .sign.sg-plan.new-area { background: #2fa84f; height: 22px; padding: 0 9px 0 5px; font-weight: 700; white-space: nowrap; }
+/* "one gate": the tag at the gate of the estate in focus (yellow like the selection, green for a new estate of "Po") */
+.sign.sg-gate-tag { height: 20px; padding: 0 8px; border-radius: 999px; font: 700 12px/1 system-ui, sans-serif; color: #2b2410; background: #ffd21f;
+  white-space: nowrap; box-shadow: 0 1px 5px rgba(0, 0, 0, 0.35); z-index: 2; }
+.sign.sg-gate-tag.new { background: #2fa84f; color: #fff; }
+/* a refactor proposal on the phone: one row, "Przed | Po" and the counts (the step buttons only in "Przed", they wrap below) */
+body.compact .turnbar.slim.tb-proposal .tb-row { flex-wrap: wrap; row-gap: 4px; }
+body.compact .turnbar.slim.tb-proposal .tb-counts { flex: 1 1 0; }
+body.compact .turnbar.slim.tb-proposal .ctrls { flex: 1 1 100%; }
+body.compact .turnbar.slim.tb-proposal .ctrls:empty { display: none; }

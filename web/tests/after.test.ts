@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { afterMarks, contextTarget, latestChanges, viewOf } from '../src/logic/after';
 import { readUrl, urlQuery } from '../src/app/state';
 import { buildFixtureWorld } from '../src/data/fixtureWorld';
-import { NEW_AREA, refactorContexts, refactorSteps, refactorWorld } from '../src/data/fixtureRefactor';
+import { NEW_AREA, refactorContexts, refactorPlan, refactorSteps, refactorWorld } from '../src/data/fixtureRefactor';
+import { mapPlan, planLines } from '../src/logic/planChanges';
 import { FixtureSource } from '../src/data/fixtureSource';
 import { ApiError } from '../src/data/source';
 import type { Area, Building, Change } from '../src/types';
@@ -101,5 +102,46 @@ describe('the fixture refactor proposal', () => {
     expect((await src.afterWorld('kramik', 'pr-superadmin')).areas.some((a) => a.id === NEW_AREA)).toBe(true);
     await expect(src.afterWorld('kramik', 'pr-42')).rejects.toBeInstanceOf(ApiError);
     expect((await src.turn('kramik', 'pr-42')).after).toBe(false);
+  });
+});
+
+describe('a refactor\'s plan is told in terms of the town after', () => {
+  const before = buildFixtureWorld();
+  const after = refactorWorld(before);
+  const plan = refactorPlan(before, after);
+  const ids = new Set(after.areas.map((a) => a.id)), segs = new Set(after.network.segments.map((s) => s.id));
+  it('every dependency names after-world estates and rides after-world segments; the new estate gains flagged imports', () => {
+    expect(plan.basis).toBe('refactor');
+    expect(plan.note).toBeTruthy();
+    expect(plan.dependencies.length).toBeGreaterThan(0);
+    for (const d of plan.dependencies) {
+      expect(ids.has(d.fromAreaId) && ids.has(d.toAreaId)).toBe(true);
+      for (const s of d.segments) expect(segs.has(s)).toBe(true);
+    }
+    expect(plan.dependencies.some((d) => d.status === 'added' && d.toAreaId === NEW_AREA && d.flags.length > 0)).toBe(true);
+  });
+  it('on the drawn map: nothing when not shown; ids the world does not know keep their text but lose their line', () => {
+    expect(mapPlan(plan, false, () => true)).toBeNull();
+    expect(planLines(mapPlan(plan, true, (id) => ids.has(id))).length).toBe(planLines(plan).length);
+    const beforeIds = new Set(before.areas.map((a) => a.id));
+    const onBefore = mapPlan(plan, true, (id) => beforeIds.has(id))!;
+    expect(onBefore.dependencies).toHaveLength(plan.dependencies.length);
+    for (const d of onBefore.dependencies) if (d.fromAreaId === NEW_AREA || d.toAreaId === NEW_AREA) expect(d.points).toEqual([]);
+  });
+});
+
+describe('"one gate" of an estate', () => {
+  it('the new sealed estate of the town after: its gate, its bridge and one road from its entrance to the gate', async () => {
+    const { gateLinks } = await import('../src/logic/netPath');
+    const before = buildFixtureWorld();
+    const after = refactorWorld(before);
+    const na = after.areas.find((a) => a.id === NEW_AREA)!;
+    const inside = (id: string) => { for (let x: string | null | undefined = id; x; x = after.areas.find((a) => a.id === x)?.parentId) if (x === NEW_AREA) return true; return false; };
+    const links = gateLinks(after, na, inside);
+    expect(links).toHaveLength(1);
+    expect(links[0].bridge?.id).toBe(links[0].gate.bridgeId);
+    const ent = after.network.nodes.find((n) => n.kind === 'entrance' && n.refId === NEW_AREA)!;
+    expect(links[0].points.length).toBeGreaterThan(1);
+    expect(links[0].points[0]).toEqual([ent.x, ent.z]);
   });
 });

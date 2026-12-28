@@ -7,8 +7,8 @@ Naming. A file `X.<ext>` of code (Python, TS/JS, Vue, Svelte) is a *main file*; 
     tests     X.test.*, X.spec.*, X_test.*, test_X.*     (and the tests the `hasTests` matcher pairs with X)
     styles    X.module.css|scss|sass|less, X.styles.*, X.style.*, X.css|scss|sass|less
     fixtures  X.fixtures.*, X.fixture.*, X.mock.*, X.mocks.*
-    docs      X-rules.mdx, X.docs.*, X.mdx, X.md
-    index     index.* that only re-exports, in a directory with exactly one homestead
+    docs      X-rules.mdx, X.docs.*, X.mdx, X.md      (X compared loosely: any case, `-`/`_` ignored)
+    index     index.* that only re-exports, in a directory (with its sub-directories) of exactly one homestead
 
 A satellite without its main file stays what it is (a stories file is a building, a test is none). Two main files of
 one stem in one directory (`a.ts`, `a.py`): the first in path order is the main file, the others stand alone.
@@ -69,6 +69,12 @@ def satellite(path: str) -> tuple[str, str, str] | None:
     return None
 
 
+def loose(x: str) -> str:
+    """A name as docs refer to it: case-insensitive, `-`/`_` ignored (`button-rules` ~ `Button`, `date_picker` ~
+    `DatePicker`)."""
+    return re.sub(r"[-_]", "", x).lower()
+
+
 def main_key(path: str) -> tuple[str, str] | None:
     """(directory, X) of a file that can be a main file (code, not named as a satellite), else None."""
     d, name = posixpath.split(path)
@@ -100,6 +106,9 @@ def group(buildings: list[str], others: list[str], tests: list[str], test_pairs:
         if k is not None and k not in mains:
             mains[k] = p
     main_set = set(mains.values())
+    loose_mains: dict[tuple[str, str], str] = {}     # docs name their file loosely (`button-rules.mdx` ~ Button.tsx)
+    for (d, x), m in sorted(mains.items(), key=lambda kv: kv[1]):
+        loose_mains.setdefault((d, loose(x)), m)
 
     def attach(sat: str, main: str, kind: str):
         out.annexes.setdefault(main, {}).setdefault(kind, []).append(sat)
@@ -115,6 +124,8 @@ def group(buildings: list[str], others: list[str], tests: list[str], test_pairs:
         if kind == "tests":
             continue
         m = mains.get((d, x))
+        if m is None and kind == "docs":
+            m = loose_mains.get((d, loose(x)))
         if m is not None:
             attach(p, m, kind)
     # tests: by name in the directory first, then every building the matcher pairs with the test
@@ -134,15 +145,22 @@ def group(buildings: list[str], others: list[str], tests: list[str], test_pairs:
         for kind, paths in by_kind.items():
             if kind == "tests":
                 paths.sort(key=lambda t: (out.owner.get(t, ("", ""))[0] != m, not _named(t, m), t))
-    # index: a re-exporting index.* in a directory holding exactly one homestead and nothing else
+    # index: a re-exporting index.* in a directory holding exactly one homestead and nothing else (no building
+    # deeper in its subtree either)
     by_dir: dict[str, list[str]] = {}
     for p in buildings:
         if p not in out.owner:
             by_dir.setdefault(posixpath.dirname(p), []).append(p)
+    deep: set[str] = set()                                   # directories with building files further down
+    for d in list(by_dir):
+        while d:
+            d = posixpath.dirname(d)
+            deep.add(d)
     for d, ps in by_dir.items():
         idx = [p for p in ps if INDEX.match(posixpath.basename(p)) and p in barrels]
         rest = [p for p in ps if p not in idx]
-        if len(idx) == 1 and len(rest) == 1 and rest[0] in main_set:
+        # the whole subtree: an index re-exporting a sub-directory's files is the facade of an estate, not a signpost
+        if len(idx) == 1 and len(rest) == 1 and rest[0] in main_set and d not in deep:
             attach(idx[0], rest[0], "index")
             out.redirect[idx[0]] = rest[0]
     return out

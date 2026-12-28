@@ -919,7 +919,7 @@ def _import_lines(cx: Ctx, pairs: list[tuple[str, str]]) -> dict[tuple[str, str]
             roots.append(c.path)
             if not c.path.endswith("/src"):
                 roots.append(c.path + "/src")
-    ts = TsIndex([x for x in list(files) + list(cx.sc.tests) if analysis.lang_of(x) == "ts"], roots)
+    ts = TsIndex([x for x in list(files) + list(cx.sc.tests) if analysis.lang_of(x) == "ts"], roots, cx.sc.aliases)
     out = {}
     for a, b in pairs:
         facts = files.get(a) or {}

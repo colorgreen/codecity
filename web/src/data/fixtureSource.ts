@@ -2,7 +2,7 @@
 import type { Action, Building, BuildingDetail, Chronicle, FlowRule, Plan, PrSort, ExportInfo, FunctionInfo, Insights, IssueDraft, MoveResult, Phase, PropInfo, ProjectSummary, PrSummary, SourceExcerpt, Street, StreetQuery, Turn, World } from '../types';
 import { PROPS } from './fixtureCatalog';
 import { ApiError, type DataSource, type PreviewFrame } from './source';
-import { REFACTOR_PR, refactorContexts, refactorSteps, refactorWorld } from './fixtureRefactor';
+import { REFACTOR_PR, refactorContexts, refactorPlan, refactorSteps, refactorWorld } from './fixtureRefactor';
 import { fixturePreviewPage } from './fixtureHomesteads';
 import { buildFixtureWorld } from './fixtureWorld';
 import { Graph } from './fixtureNetwork';
@@ -179,7 +179,7 @@ export class FixtureSource implements DataSource {
     const t = fixtureTurn(REFACTOR_PR, this.worldData);
     if (!t) return null;
     const after = this.afterData;
-    return { ...t, steps: refactorSteps(after), after: true, contexts: refactorContexts(this.worldData, after) };
+    return { ...t, steps: refactorSteps(after), after: true, contexts: refactorContexts(this.worldData, after), plan: refactorPlan(this.worldData, after) };
   }
 
   async turn(key: string, prId: string): Promise<Turn> { this.check(key); return structuredClone(this.load(prId)); }

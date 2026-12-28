@@ -1,6 +1,6 @@
 // "Granice" of a PR card (docs/contract.md, "Pull requests and the turn": `Turn.contexts`): one line per estate whose
 // boundary the PR changes, new estates first, at most three in view and the rest in "Więcej"; a line flies to its
-// estate in the current view ("Przed" or "Po"). A refactor proposal says plainly that it is one, with its note.
+// estate in the current view ("Przed" or "Po") and lights its gate. A refactor proposal says plainly that it is one, with its note.
 import type { App } from '../../app/app';
 import type { Turn } from '../../types';
 import { h } from '../dom';
@@ -9,6 +9,7 @@ import { group } from './brief';
 import { contextOrder, contextSentence } from '../../logic/boundary';
 import { contextTarget } from '../../logic/after';
 import { flyToBox } from '../../app/camera';
+import { gateFocus } from '../../app/sceneSync';
 import { MAX_REASONS } from '../../logic/brief';
 
 /** The proposal line and the "Granice" lines (head: in view; more: for "Więcej"). */
@@ -17,10 +18,17 @@ export function boundsBlock(app: App, t: Turn): { head: HTMLElement | null; more
   const tc = app.turnCtl;
   const row = (c: (typeof ctx)[number]) => {
     const text = contextSentence(c);
-    return h('li', { class: 'ctx ctx-' + c.status }, link(text, () => {
+    return h('li', { class: 'ctx ctx-' + c.status }, link(text, async () => {
+      // a new estate stands only in the town after: its line opens "Po" (in "Przed" its place is empty land)
+      if (t.after && c.status === 'added' && tc.view === 'przed') await tc.setView('po');
       const tg = contextTarget(c, tc.view, (id) => app.idx!.area(id), tc.otherWorld);
-      if (tg.rect) flyToBox(app, tg.rect.x, tg.rect.z, tg.rect.x + tg.rect.w, tg.rect.z + tg.rect.d, 40);
-      if (tg.areaId) { app.stage.areas.select(tg.areaId); app.stage.wake(); }
+      // its estate outlined, its gate, bridge and the road to them lit (the card stays open); the view takes the gate in
+      if (tg.areaId) { app.boundaryFocus = tg.areaId; app.sync(); }
+      const gates = tg.areaId ? gateFocus(app)?.links.map((l) => l.gate) ?? [] : [];
+      if (tg.rect) {
+        const r = tg.rect, xs = [r.x, r.x + r.w, ...gates.map((g) => g.x)], zs = [r.z, r.z + r.d, ...gates.map((g) => g.z)];
+        flyToBox(app, Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs), 40);
+      }
     }, tg(c) ? 'Pokaż to osiedle na mapie' : text));
   };
   const tg = (c: (typeof ctx)[number]) => contextTarget(c, tc.view, (id) => app.idx!.area(id), tc.otherWorld).rect !== null;

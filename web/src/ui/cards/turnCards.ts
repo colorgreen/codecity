@@ -32,10 +32,10 @@ function buildingOf(app: App, c: Change) {
 
 const placedIn = (app: App) => (c: Change) => !!buildingOf(app, c) || (app.turnCtl.view !== 'po' && !!c.site);
 
-/** The plan block of a turn card: not in "Po" (the map draws the after-world's own dependencies), nor an empty one of a proposal. */
+/** The plan block of a turn card: a refactor's belongs to "Po" (it is told in terms of the town after); "Przed" shows
+ *  only its buildings, their moves and "Granice". */
 function planOf(app: App, t: Parameters<typeof planBlock>[1]) {
-  const p = t.plan;
-  if (app.turnCtl.view === 'po' || (t.after && p && !p.dependencies.length && !p.endpoints.length && !p.resources.length)) return { head: null, more: null };
+  if (t.after && app.turnCtl.view !== 'po') return { head: null, more: null };
   return planBlock(app, t);
 }
 

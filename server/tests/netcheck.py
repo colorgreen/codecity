@@ -31,7 +31,8 @@ Rules (key: what is counted):
 - annexPlots: homesteads (docs/contract.md, "Homesteads") whose house or annex plots are not inside the footprint, or
   whose plots overlap each other or the house; annexDoorSide: annex plots touching the side of the footprint that
   holds the door, and doors not on the border of their house.
-With `--after`, the worlds after the PRs whose turn says `after` (`GET .../prs/{id}/world`) are checked the same way.
+With `--after`, the worlds after the PRs whose turn says `after` (`GET .../prs/{id}/world`) are checked the same way,
+with the turn's plan (told on the town after) checked against that world's network.
 Resource footprints count as top-level areas for crossingArea, avenueArea, areaGaps and areaCoast; their links are
 checked like routes (offNetwork / unknownSegmentIds "links").
 """
@@ -583,12 +584,12 @@ if __name__ == "__main__":
         for i, pr in enumerate(prs):
             pid = urllib.parse.quote(pr["id"], safe="")
             t = _get(f"{base}/api/projects/{key}/prs/{pid}/turn")
-            if i < 12:
+            if i < 12 and not t.get("after"):
                 plans.append(t["plan"])
-            if after and t.get("after"):
-                afters.append((pr["id"], _get(f"{base}/api/projects/{key}/prs/{pid}/world")))
+            if after and t.get("after"):            # a refactor's plan is told on the town after (its network)
+                afters.append((pr["id"], _get(f"{base}/api/projects/{key}/prs/{pid}/world"), t["plan"]))
         res = check(w, streets, plans)
         print(key, violations(res), json.dumps(res, ensure_ascii=False))
-        for pid, aw in afters:
-            res = check(aw)
+        for pid, aw, pl in afters:
+            res = check(aw, None, [pl])
             print(f"{key} after {pid}", violations(res), json.dumps(res, ensure_ascii=False))

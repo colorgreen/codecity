@@ -133,6 +133,20 @@ export function planLines(p: PlanChanges | null): PlanLine[] {
   return out;
 }
 
+/**
+ * The plan as the map draws it: none at all where it does not belong (a refactor's plan is told in terms of the town
+ * after, so it is drawn only on "Po"), and without the lines whose estate the drawn world does not know (an id of the
+ * other world: the line is skipped, its text stays in the card). Indices are kept (`d3` stays the fourth dependency).
+ */
+export function mapPlan(p: PlanChanges | null, show: boolean, hasArea: (id: string) => boolean): PlanChanges | null {
+  if (!p || !show) return null;
+  return {
+    ...p,
+    dependencies: p.dependencies.map((d) => (hasArea(d.fromAreaId) && hasArea(d.toAreaId) ? d : { ...d, points: [], segments: [] })),
+    resources: p.resources.map((r) => (hasArea(r.areaId) ? r : { ...r, points: [], segments: [] })),
+  };
+}
+
 /** Ground box around lines of the plan (by default only the warnings: those the whole-PR view must frame). */
 export function planBox(lines: PlanLine[], onlyWarnings = true): [number, number, number, number] | null {
   let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;

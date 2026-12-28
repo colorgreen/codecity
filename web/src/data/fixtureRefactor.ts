@@ -2,11 +2,12 @@
 // daily report leave their estates for a new estate `superadmin` behind a wall with one gate and one entrance. The
 // fixture plays the server: the town after the PR is laid out by the same pipeline, the existing estates pinned
 // where they stand, the new one on the first free spot near the estate the admin panel leaves.
-import type { Boundary, Change, Context, Turn, World } from '../types';
+import type { Boundary, Change, Context, PlanChanges, PlanDependency, Turn, World } from '../types';
 import { buildFixtureWorld, idOf, type FixtureOptions, type FixtureRefactor } from './fixtureWorld';
 import { moveCheck } from '../logic/move';
 import { inRing, ringDist } from '../logic/coast';
 import { contextOrder } from '../logic/boundary';
+import { netPath } from './fixturePlan';
 
 export const REFACTOR_PR = 'pr-superadmin';
 export const NEW_AREA = 'a-c-api-api-app-superadmin';
@@ -90,4 +91,45 @@ export function refactorContexts(before: World, after: World): Context[] {
   }
   for (const b of before.areas) if (!afterPaths.has(b.path)) out.push({ path: b.path, name: b.name, status: 'removed', areaIdBefore: b.id, areaIdAfter: null, before: b.boundary ?? null, after: null });
   return contextOrder(out);
+}
+
+export const REFACTOR_NOTE = 'Propozycja przebudowy: panel administracyjny i raport dzienny w jednym osiedlu, z wejściem tylko przez fasadę superadmin/__init__.py.';
+
+/** The refactor's `Turn.plan`: the difference between the two worlds' dependencies, told in terms of the town after
+ * (its area ids, flow ids, flags, points and segments; an end that exists only before is its nearest ancestor there). */
+export function refactorPlan(before: World, after: World): PlanChanges {
+  const afterByPath = new Map(after.areas.map((a) => [a.path, a]));
+  const beforeById = new Map(before.areas.map((a) => [a.id, a]));
+  const lift = (areaId: string | null) => {
+    let a = areaId ? beforeById.get(areaId) : undefined;
+    while (a && !afterByPath.has(a.path)) a = a.parentId ? beforeById.get(a.parentId) : undefined;
+    return a ? afterByPath.get(a.path)! : null;
+  };
+  const was = new Map<string, number>();
+  for (const f of before.flows) {
+    const a = lift(f.fromAreaId), b = lift(f.toAreaId);
+    if (a && b && a.id !== b.id) was.set(a.id + '>' + b.id, (was.get(a.id + '>' + b.id) ?? 0) + f.imports);
+  }
+  const entrance = (id: string) => after.network.nodes.find((n) => n.kind === 'entrance' && n.refId === id)?.id ?? null;
+  const city = (id: string) => after.areas.find((a) => a.id === id)?.cityId ?? '';
+  const deps: PlanDependency[] = [];
+  const seen = new Set<string>();
+  for (const f of after.flows) {
+    if (!f.fromAreaId || !f.toAreaId) continue;
+    const k = f.fromAreaId + '>' + f.toAreaId, n0 = was.get(k) ?? 0;
+    seen.add(k);
+    if (n0 === f.imports) continue;
+    deps.push({ status: n0 ? 'modified' : 'added', fromAreaId: f.fromAreaId, toAreaId: f.toAreaId, fromCityId: f.fromCityId, toCityId: f.toCityId,
+      importsBefore: n0, importsAfter: f.imports, flowId: f.id, flags: f.imports > n0 ? [...f.flags] : [], examples: [],
+      points: f.points, segments: f.segments });
+  }
+  for (const [k, n0] of was) {
+    if (seen.has(k)) continue;
+    const [from, to] = k.split('>');
+    const a = entrance(from), b = entrance(to);
+    const path = a && b ? netPath(after.network, a, b) : null;
+    deps.push({ status: 'removed', fromAreaId: from, toAreaId: to, fromCityId: city(from), toCityId: city(to), importsBefore: n0, importsAfter: 0,
+      flowId: null, flags: [], examples: [], points: path?.points ?? [], segments: path?.segments ?? [] });
+  }
+  return { basis: 'refactor', note: REFACTOR_NOTE, dependencies: deps, endpoints: [], resources: [] };
 }

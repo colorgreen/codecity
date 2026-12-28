@@ -17,15 +17,17 @@ the PR's changes (`changes`) and into the world after the PR (`AfterWorlds.get`)
   placed by the usual rules for a new area, a moved building gets a lot in its new area, its old lot stays empty.
 - Cache. Per project: the current world's content stamp and the refactor's content (a few kept).
 
-The plan of such a turn (`plan_inputs`) compares the two worlds' semantic passes: imports between buildings by path
-(added = after - before, removed = before - after; a path the current world does not know counts in its nearest
-existing area), endpoints by method and full path, resource uses by resource and file; `planchanges.plan` then draws
-it on the current world's network. `contexts` lists the estates whose boundary differs.
+The plan of such a turn (`plan`) is told in terms of the town after: the imports of both worlds are aggregated over
+the after-world's areas (a building of the current world that is not there any more counts in the deepest
+after-world area holding its old directory), endpoints are compared by method and full path, resource uses by
+resource and file (`plan_inputs`), and everything is drawn on the after-world's network. `contexts` lists the
+estates whose boundary differs.
 """
 from __future__ import annotations
 
 import hashlib
 import json
+import posixpath
 import threading
 from dataclasses import dataclass, field, replace
 
@@ -65,6 +67,7 @@ class RefactorInput:
     prefixes: dict[tuple[str, str], str]         # (new file, router variable) -> full prefix it had
     alias: dict[str, str]                        # new path -> old path (ids of shapes, endpoints, gates)
     kinds: dict[str, str] = field(default_factory=dict)
+    anchors: dict[str, tuple[float, float]] = field(default_factory=dict)   # new directory -> its gate's bridgehead
 
 
 def _bad(msg: str) -> RefactorError:
@@ -256,6 +259,17 @@ def after_input(rf: Refactor, sc: Scan, sem) -> tuple[Scan, RefactorInput]:
     return out, RefactorInput(imports, py_symbols, prefixes, alias, kinds)
 
 
+def anchors(rf: Refactor, built: BuiltWorld) -> dict[str, tuple[float, float]]:
+    """Directory a gate's handler moves to -> where that gate stands in the current world (its bridgehead)."""
+    mv = dict(rf.moves)
+    out: dict[str, tuple[float, float]] = {}
+    for g in sorted(built.world["gates"], key=lambda g: (g["bridgeId"] is None, g["id"])):
+        path = built.paths.get(g["buildingId"])
+        if path in mv:
+            out.setdefault(posixpath.dirname(mv[path]), (g["x"], g["z"]))
+    return out
+
+
 def copy_geography(store: Store, project: str) -> Store:
     """An in-memory store holding a copy of the project's persisted geography (the original is never written)."""
     mem = Store(":memory:")
@@ -290,6 +304,7 @@ class AfterWorlds:
             t0 = time.time()
             validate(rf, sc)
             sc2, inp = after_input(rf, sc, built.sem)
+            inp.anchors = anchors(rf, built)
             mem = copy_geography(self.store, project.key)
             try:
                 after = WorldBuilder(sc2, mem, refactor=inp).build({})
@@ -332,6 +347,95 @@ def plan_inputs(before, after) -> dict:
                  for (rid, p), r in sorted(ub.items()) if (rid, p) not in ua]
     kinds = {p: k for p, k in after.kinds.items() if p not in before.kinds}
     return {"imports": imports, "endpoints": endpoints, "resources": resources, "kinds": kinds}
+
+
+def plan(before: BuiltWorld, after: BuiltWorld, project, rf: Refactor, rules: list[dict],
+         kinds: dict[str, str] | None = None) -> dict:
+    """`Turn.plan` of a refactor, told in terms of the town after (docs/contract.md): both sides' imports are
+    aggregated over the after-world's areas (`flows.build_flows`, deepest sibling areas); a building of the current
+    world stands there under its path when it still exists, else (moved away, deleted) in the deepest after-world area
+    holding its old directory, so a moved file counts where it was before and where it is after, and nothing lands
+    on an ancestor of a new estate. Ids, flags, points and segments are the after-world's; endpoints and resource
+    uses are compared as in `plan_inputs` and placed on the after-world; `note` is the refactor's note."""
+    from . import planchanges
+    from .flows import AreaIndex, _level_key, build_flows
+    from .layout import short_hash
+    inputs = plan_inputs(before.sem, after.sem)
+    old_kinds = {p: k for p, k in before.kinds.items() if p in {a for a, _b in rf.moves} | set(rf.deletes)}
+    out = planchanges.plan(after, project, {"endpoints": inputs["endpoints"], "resources": inputs["resources"],
+                                            "kinds": {**old_kinds, **inputs["kinds"]}}, rules, "refactor", rf.note,
+                           kinds)
+    w = after.world
+    moved_away = {a for a, _b in rf.moves} | set(rf.deletes)
+    by_city: dict[str, list[dict]] = {}
+    for a in w["areas"]:
+        by_city.setdefault(a["cityId"], []).append(a)
+    pseudo: dict[str, dict] = {}
+
+    def where(path: str, kind: str) -> str | None:
+        """Id in the after-world of a building of the current world (a pseudo building when it is not there)."""
+        if path not in moved_away and path in after.by_path:
+            return after.by_path[path]
+        if path in pseudo:
+            return pseudo[path]["id"]
+        comp = _component_of(path, project)
+        if comp is None:
+            return None
+        cid = "c-" + comp.name
+        d = posixpath.dirname(path)
+        cands = [a for a in by_city.get(cid, []) if d == a["path"] or d.startswith(a["path"] + "/")]
+        if not cands:
+            return None
+        area = max(cands, key=lambda a: len(a["path"]))
+        pseudo[path] = {"id": "was-" + short_hash(path), "areaId": area["id"], "cityId": cid, "kind": kind,
+                        "path": path}
+        return pseudo[path]["id"]
+
+    before_roads = []
+    for r in before.roads:
+        pu, pv = before.paths.get(r["from"]), before.paths.get(r["to"])
+        if pu is None or pv is None:
+            continue
+        u = where(pu, before.details.get(r["from"], {}).get("kind", "other"))
+        v = where(pv, before.details.get(r["to"], {}).get("kind", "other"))
+        if u is not None and v is not None and u != v:
+            before_roads.append({"from": u, "to": v, "cargo": r.get("cargo") or []})
+    idx = AreaIndex(w["areas"], w["buildings"] + list(pseudo.values()))
+    roles = {"c-" + c.name: c.role for c in project.components}
+
+    def key(f):
+        return (f["fromAreaId"] or f["fromCityId"], f["toAreaId"] or f["toCityId"])
+    fb = {key(f): f for f in build_flows(idx, before_roads, [], roles)[0]}
+    fa = {key(f): f for f in build_flows(idx, after.roads, [], roles)[0]}
+    world_flow = {key(f): f for f in w["flows"]}
+    forbid = {(r["fromAreaId"], r["toAreaId"]) for r in rules if r.get("verdict") == "forbid"}
+    path_of = {**after.paths, **{b["id"]: b["path"] for b in pseudo.values()}}
+    pairs_b = {(r["from"], r["to"]) for r in before_roads}
+    pairs_a = {(r["from"], r["to"]) for r in after.roads}
+    deps = []
+    for k in sorted(set(fb) | set(fa)):
+        b, a = fb.get(k), fa.get(k)
+        nb, na = (b["imports"] if b else 0), (a["imports"] if a else 0)
+        if nb == na:
+            continue
+        f = a or b
+        status = "added" if nb == 0 else "removed" if na == 0 else "modified"
+        flags = []
+        if na > nb:
+            flags = list((world_flow.get(k) or a)["flags"])
+            if f["fromAreaId"] and (f["fromAreaId"], f["toAreaId"]) in forbid:
+                flags.append("forbidden")
+        diff = (pairs_a - pairs_b) if na > nb else (pairs_b - pairs_a)
+        mine = sorted((path_of[u], path_of[v]) for u, v in diff if _level_key(idx, u, v) == planchanges._key_of(f))
+        pts, segs = planchanges._route(after, f)
+        deps.append({"status": status, "fromAreaId": f["fromAreaId"], "toAreaId": f["toAreaId"],
+                     "fromCityId": f["fromCityId"], "toCityId": f["toCityId"],
+                     "importsBefore": nb, "importsAfter": na,
+                     "flowId": world_flow[k]["id"] if k in world_flow else None,
+                     "flags": flags, "examples": [{"from": x, "to": y} for x, y in mine[:planchanges.EXAMPLES]],
+                     "points": pts, "segments": segs})
+    out["dependencies"] = deps
+    return out
 
 
 def _bkey(b: dict | None):

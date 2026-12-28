@@ -84,3 +84,17 @@ describe('the wall of a sealed estate', () => {
     expect(wallPlan([[0, 0], [1, 0], [1, 1]], [0, 0], [0.5, 0.5], 3)).toBeNull();
   });
 });
+
+describe('the fixture plays the contract\'s rule', () => {
+  it('an estate nobody reaches (no entrance, no gate) is not sealed; one reached through one facade is', async () => {
+    const { fixtureBoundaries } = await import('../src/data/fixtureHomesteads');
+    const area = (id: string) => ({ id, parentId: null, path: id, name: id }) as unknown as import('../src/types').Area;
+    const b = (id: string, areaId: string) => ({ id, areaId, path: `${areaId}/${id}.py`, kind: 'module' }) as unknown as import('../src/types').Building;
+    const areas = [area('lone'), area('kept'), area('out')];
+    const buildings = [b('l1', 'lone'), b('l2', 'lone'), b('k1', 'kept'), b('k2', 'kept'), b('o1', 'out')];
+    const roads = [{ id: 'r1', from: 'o1', to: 'k1', scope: 'city', cargo: [] }, { id: 'r2', from: 'l1', to: 'l2', scope: 'area', cargo: [] }] as unknown as import('../src/types').Road[];
+    fixtureBoundaries(areas, buildings, roads, []);
+    expect(areas[0].boundary!.sealed).toBe(false);
+    expect(areas[1].boundary!.sealed).toBe(true);
+  });
+});

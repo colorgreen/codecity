@@ -208,6 +208,7 @@ export class App {
     this.key = key;
     this.turnCtl.clear();
     this.sel = null;
+    this.boundaryFocus = null;
     this.streetContext = null;
     this.flowStreets = null;
     this.streetLoader.reset();
@@ -315,7 +316,8 @@ export class App {
 
   /** Fetch the streets of the selection context unless they are already there or on the way. */
   requestStreets(): void {
-    const req = streetRequest(this);
+    // the town after a proposal exists only on the client: the server's streets are of today's town
+    const req = this.hypothetical ? null : streetRequest(this);
     const key = this.key;
     this.streetLoader.want(req?.key ?? null,
       async () => {
@@ -386,6 +388,7 @@ export class App {
 
   deselect(): void {
     this.sel = null;
+    this.boundaryFocus = null;
     this.streetContext = null;
     this.follow = null;
     this.sync();
@@ -393,6 +396,7 @@ export class App {
 
   closePanel(): void {
     this.sel = null;
+    this.boundaryFocus = null;
     this.streetContext = null;
     this.follow = null;
     this.turnCtl.panelDismissed = true;

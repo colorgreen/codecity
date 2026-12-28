@@ -53,7 +53,7 @@ may be re-routed locally. A new file gets a free lot in its directory's area; a 
 parent, or new ground next to it (the island grows there); a deleted file leaves an empty lot. Changing the layout
 model itself (a new layout version) rebuilds the geography once, including manual moves.
 
-### The land: islands, the river, bridges (layout version 6)
+### The land: islands, the river, bridges (layout version 7)
 
 - **Sea and islands.** The land lies in a sea. Every component is one **island** with an organic, smooth coastline
   that follows the built-up ground with a green margin (`COAST_MARGIN`); it is not a rectangle and has no wall.
@@ -242,6 +242,7 @@ Area      {id, cityId, parentId: id|null, name, path, depth,      // depth 0 = d
            boundary: Boundary}                                    // how the estate meets the rest, see Boundaries
 Boundary  {buildings: int, gates: int, endpoints: int,            // of the whole subtree
            entrances: [buildingId],                               // its buildings imported from outside the estate
+           wired: [buildingId],                                   // its buildings imported by `entry` buildings (wiring)
            inbound: {imports: int, areas: int},                   // imports from outside into it (wiring of `entry` buildings not counted)
            outbound: {imports: int, areas: int},                  // imports from it to the outside
            internal: int,                                         // imports inside it
@@ -364,8 +365,8 @@ main file `X`) with annexes. Satellites are not buildings and never get a lot of
 | `tests` | `X.test.*`, `X.spec.*`, `X_test.*`, `test_X.*`, and the tests the `hasTests` matcher pairs with `X` | strażnica: a small watchtower with a flag |
 | `styles` | `X.css`, `X.scss`, `X.module.css`, `X.styles.*` | farbiarnia: dye vats |
 | `fixtures` | `X.fixtures.*`, `X.fixture.*`, `X.mock.*`, `X.mocks.*` | skrzynie: stacked crates |
-| `docs` | `X.mdx`, `X.md`, `X-rules.mdx`, `X.docs.*` | tablica: a notice board |
-| `index` | an `index.*` that only re-exports, in a directory with exactly one homestead | szyld: a signpost at the door |
+| `docs` | `X.mdx`, `X.md`, `X-rules.mdx`, `X.docs.*` (X in any case, `-`/`_` ignored: `button-rules.mdx` is of `Button.tsx`) | tablica: a notice board |
+| `index` | an `index.*` that only re-exports, in a directory with exactly one homestead (and no building in its sub-directories) | szyld: a signpost at the door |
 
 - A satellite without its main file in the directory stays what it is today (a stories file is a `component`
   building; tests are no building).
@@ -390,16 +391,23 @@ main file `X`) with annexes. Satellites are not buildings and never get a lot of
 Every area carries `boundary`, counted over its whole subtree from the imports and gates of the world. An estate is
 **sealed** when all of this holds: it holds at least two buildings; the outside reaches into it through at most one
 building (`entrances` has 0 or 1 element: its facade, for example a package `__init__`, an `index` or a routes
-file); it has at most one gate; and it IS reached: it has an entrance or a gate. An estate nobody reaches (no
-entrance, no gate) is not sealed, it is merely unused from outside, and gets no wall. Wiring imports made by `entry`
-buildings are not counted (registering a router in the startup file does not open the estate). Calls over a bridge
-come in through the gate, not through an import. The client draws a sealed estate with a wall and one gatehouse, and
+file); it has at most one gate; it IS reached: it has an entrance, or a gate, or an `entry` building imports one of
+its buildings (`wired`); and everything coming in lands on one building: `entrances` and `wired` together hold at
+most one building, unless the estate has a gate (registering a gate's handler in the startup file is how the gate
+is mounted, it never opens the estate). An estate nobody reaches is not sealed, it is merely unused from outside,
+and gets no wall. Wiring imports made by `entry` buildings are no entrance and do not count in `inbound`; they are
+listed in `wired`. Calls over a bridge come in through the gate, not through an import. The client draws a sealed estate with a wall and one gatehouse, and
 says in its card in one line how it meets the rest ("1 brama, 1 wejście, wychodzi do 4 osiedli").
 
 Imports are resolved the way the project's own tooling resolves them: besides relative paths and the common `@/`
 prefix, the path aliases of the component's `tsconfig*.json` (`compilerOptions.paths`, `baseUrl`) and of its
 `vite.config.*` (`resolve.alias`, when written as literals), read with git plumbing. An alias that cannot be resolved
-is not an import of the world (never a guess).
+is not an import of the world (never a guess). The configs are those of the component's project directory (the
+component path or its nearest ancestor holding a `tsconfig.json` or a Vite config); `extends` is followed when
+relative, `references` inside that directory. A literal alias target is a string literal or a call holding exactly
+one relative string literal (`path.resolve(__dirname, "./src")`, `fileURLToPath(new URL("./src", import.meta.url))`,
+a local helper of them), relative to the config file. With `baseUrl`, a bare specifier that names a file under it is
+that file.
 
 ### Previews: what a component looks like
 

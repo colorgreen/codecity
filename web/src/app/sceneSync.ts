@@ -20,6 +20,7 @@ import { agentWorkValues, clusterPoint, decisionGroupLabel, groupByPlace, levelM
 import { insightBuildingColor, insightGroundColor, isInsightLens } from '../logic/lens';
 import { lineageTint, selectedLineage, trafficLanes, trafficStyle } from './ruch';
 import { afterMarks } from '../logic/after';
+import { gateLinks, type GateLink } from '../logic/netPath';
 import { dependencySentence, endpointSentence, isForbidden, isWarning, moreWarningsText, PLAN_FLAG_TEXT, planLines, planShown, resourceSentence, WARN_PILLS, WARN_PILLS_SMALL, warningPills, worstFlags } from '../logic/planChanges';
 
 export const COL = {
@@ -103,7 +104,9 @@ export function flowStyle(app: App): { state: (f: Flow) => FlowState; selected: 
   }
   if (s && s.t !== 'grp') return { state: () => 'dim', selected: null };
   if (app.chronicle.open) return { state: () => 'dim', selected: null };
-  if (app.turnCtl.turn && !poBefore(app)) return { state: () => 'dim', selected: null };
+  // "Po" of a refactor: the after-world's own dependencies in full, unless the plan's changes are drawn over them (then
+  // they step back as in any PR)
+  if (app.turnCtl.turn && (!poBefore(app) || planLines(app.turnCtl.mapPlan).length)) return { state: () => 'dim', selected: null };
   return { state: () => 'normal', selected: null };
 }
 
@@ -117,6 +120,28 @@ export function turnMarks(app: App): ReturnType<typeof changeMarks> {
   const upto = turn.phase === 'build' && !app.turnCtl.whole ? app.turnCtl.step : Infinity;
   return changeMarks(turn.steps.filter((s) => s.index <= upto).flatMap((s) => s.changes), (id) => idx.building(id));
 }
+
+/**
+ * "One gate" of an estate on the map: a selected sealed estate, a new estate of "Po", one whose boundary line is lit,
+ * or the estate of a "Granice" line of the PR card (no selection). Its gates, bridges and the road to them.
+ */
+export function gateFocus(app: App): { areaId: string; isNew: boolean; links: GateLink[] } | null {
+  const idx = app.idx, world = app.world, sel = app.sel;
+  if (!idx || !world) return null;
+  const po = poBefore(app);
+  const isNew = (path: string) => !!po && !po.areas.some((a) => a.path === path);
+  let id: string | null = null;
+  if (sel?.t === 'a') {
+    const a = idx.area(sel.id);
+    if (a && (a.boundary?.sealed || isNew(a.path) || app.boundaryFocus === a.id)) id = a.id;
+  } else if (!sel || sel.t === 'grp') id = app.boundaryFocus && idx.area(app.boundaryFocus) ? app.boundaryFocus : null;
+  const a = id ? idx.area(id) : null;
+  if (!a) return null;
+  return { areaId: a.id, isNew: isNew(a.path), links: gateLinks(world, a, (x) => idx.tree.contains(a.id, x)) };
+}
+
+/** A gate's name for its tag: the path part ("superadmin /api/admin" → "/api/admin"), else the whole name. */
+export function gateLabel(name: string): string { const i = name.indexOf(' /'); return i > 0 ? name.slice(i + 1) : name; }
 
 /** Today's town while "Po" of a refactor proposal is shown (the scene shows the town after the PR), else null. */
 export function poBefore(app: App) { return app.turnCtl.turn && app.turnCtl.view === 'po' ? app.turnCtl.beforeWorld : null; }
@@ -155,7 +180,6 @@ export function syncScene(app: App): void {
     stage.areas.select(sel.id);
     focus = new Set(idx.tree.buildingsIn(sel.id).map((id) => bi(id)!).filter((i) => i !== undefined));
     // the boundary line of the card: its entrances from outside lit
-    if (app.boundaryFocus === sel.id) for (const id of idx.area(sel.id)?.boundary?.entrances ?? []) ring(id, COL.sel);
     for (const b of world.buildings) if (isStrongShared(b) && b.usedBy.some((u) => idx.tree.contains(sel.id, u))) { ring(b.id, COL.shared); focus.add(bi(b.id)!); }
   } else if (sel?.t === 'sh') {
     const s = idx.shapes.get(sel.id);
@@ -187,6 +211,16 @@ export function syncScene(app: App): void {
     if (!focus.size) focus = null;
     if (aids[0]) stage.areas.select(aids[0]);
   }
+  // "one gate": the estate's gates at the river and their bridges lit, the road from its gatehouse to each gate one line
+  // in the estate's accent colour; an estate reached only through an import entrance gets its entrance buildings ringed
+  const gf = gateFocus(app);
+  const gfColor = gf?.isNew ? CHANGE_STYLE.added.color : COL.sel;
+  if (gf && sel?.t !== 'a') stage.areas.select(gf.areaId);
+  if (gf) for (const id of idx.area(gf.areaId)?.boundary?.entrances ?? []) ring(id, gfColor);
+  const gfLines = (gf?.links ?? []).flatMap((l) => [{ points: l.points, color: gfColor, width: 1 },
+    ...(l.bridge ? [{ points: l.bridge.points, color: gfColor, width: 1.6 }] : [])]);
+  stage.walls.setLinks(gfLines, TILE_H + 0.35);
+  if (gf?.links.length) { for (const l of gf.links) ring(l.gate.buildingId, gfColor); }
   // the walk at a flow: both estates of the flow stay in colour
   const tourStop = app.tour.stop;
   if (tourStop && sel?.t === 'fl') {
@@ -239,7 +273,8 @@ export function syncScene(app: App): void {
   stage.traffic.style(ruch, ts.state, ts.selected);
   // the changes of a PR in the plan
   const po = poBefore(app);
-  stage.planChanges.set(turn && turn.phase !== 'accepted' && !po ? planLines(turn.plan) : [], app.turnCtl.planFocus);
+  // a refactor's plan is drawn only on "Po" (its ids are the after-world's); a line the drawn world cannot place is skipped
+  stage.planChanges.set(turn && turn.phase !== 'accepted' ? planLines(app.turnCtl.mapPlan) : [], app.turnCtl.planFocus);
   // "Po": new estates outlined green, the lots moved and deleted buildings leave as empty lots
   const after = po && turn ? afterMarks(turn, po, world) : null;
   stage.after.set(after?.newAreas ?? [], after?.empty ?? []);
@@ -375,14 +410,18 @@ export function signItems(app: App): { items: Sign[]; groups: SignGroup[] } {
     }
   }
   const po = poBefore(app);
-  if (turn && turn.phase !== 'accepted' && !po) { const pl = planSigns(app); out.push(...pl.items); groups.push(...pl.groups); }
+  if (turn && turn.phase !== 'accepted') { const pl = planSigns(app); out.push(...pl.items); groups.push(...pl.groups); }
   // "Po": a label on every estate that exists only after the PR
   if (turn && po) {
     const known = new Set(po.areas.map((a) => a.path));
     for (const a of world.areas) if (a.path && !known.has(a.path)) out.push({ id: 'na:' + a.id, x: a.rect.x + a.rect.w / 2, y: TILE_H + 1.2, z: a.rect.z - 1.5,
-      kind: 'plan pl-added new-area', icon: 'area', text: 'nowe osiedle', priority: 2,
+      kind: 'plan pl-added new-area', icon: 'area', text: `${a.name} · nowe osiedle`, priority: 2,
       title: `${a.name}: osiedle, które powstaje w tej propozycji`, onPick: () => app.select({ t: 'a', id: a.id }) });
   }
+  // "one gate": a small tag at each gate of the estate in focus
+  const gf = gateFocus(app);
+  for (const l of gf?.links ?? []) out.push({ id: 'gt:' + l.gate.id, x: l.gate.x, y: TILE_H + 1.6, z: l.gate.z, kind: 'gate-tag' + (gf!.isNew ? ' new' : ''), icon: '', priority: 1,
+    text: `brama: ${gateLabel(l.gate.name)}`, title: `Droga z zewnątrz przez rzekę do tego osiedla: brama ${l.gate.name}`, onPick: () => app.select({ t: 'g', id: l.gate.id }) });
   // Ruch, a bridge selected: at its bridgeheads the way requests and responses go, in their band colours
   if (app.shown === 'ruch' && app.sel?.t === 'br') {
     const br = idx.bridges.get(app.sel.id), traffic = app.stage.traffic;
@@ -424,7 +463,7 @@ const GLYPH = { added: '+', deleted: '−', modified: '✎', renamed: '↷' } as
  * at far zoom, resource uses close together too. A pick flies to the line (or opens the gate).
  */
 export function planSigns(app: App): { items: Sign[]; groups: SignGroup[] } {
-  const p: PlanChanges | null | undefined = app.turnCtl.turn?.plan;
+  const p: PlanChanges | null | undefined = app.turnCtl.mapPlan;
   if (!p || p.basis === 'unavailable') return { items: [], groups: [] };
   const idx = app.idx!, out: Sign[] = [], groups: SignGroup[] = [];
   const name = (id: string) => idx.area(id)?.name ?? id;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { KINDS, KIND_TOP } from '../src/logic/kinds';
-import { ANNEX_TOP, MILL_HUB, MILL_SAIL, annexGeometry, modelGeometry, sailsGeometry } from '../src/scene/models';
+import { ANNEX_TOP, MILL_HUB, MILL_SAIL, annexGeometry, bedGeometry, modelGeometry, sailsGeometry } from '../src/scene/models';
 import { ANNEX_KINDS } from '../src/logic/homestead';
 
 describe('procedural models', () => {
@@ -40,4 +40,8 @@ describe('annex models', () => {
       for (const a of ['position', 'normal', 'color', 'glow']) expect(g.getAttribute(a)).toBeTruthy();
     });
   }
+  it('stays cheap: under 120 triangles per annex model, a bed at most 20 (flat rails, no pickets)', () => {
+    for (const k of ANNEX_KINDS) expect(annexGeometry(k).getAttribute('position').count / 3).toBeLessThan(120);
+    expect(bedGeometry().getAttribute('position').count / 3).toBeLessThanOrEqual(20);
+  });
 });

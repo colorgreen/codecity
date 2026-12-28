@@ -4,6 +4,9 @@ import type { Building } from '../types';
 import { setTRS, unitBox, unitRing } from './geometries';
 import { TILE_H } from './levels';
 import { modelScale, modelTop } from '../logic/kinds';
+import { ribbon } from '../logic/polyline';
+import { roundedRect } from '../logic/coast';
+import { flatGeometry } from './flat';
 
 const CAP = 400;
 
@@ -28,9 +31,28 @@ export class MarkerLayer {
     this.group.add(this.sel, this.rings, this.poles, this.flags);
   }
 
+  private lot: THREE.Mesh | null = null;
+  private lotFor = -1;
   select(bi: number | null, at?: { x: number; z: number; r: number }): void {
-    if (bi === null && !at) { this.sel.visible = false; return; }
     const b = bi !== null ? this.buildings[bi] : null;
+    // a homestead (house with annexes): a light outline of its footprint, not a ring around its longest side
+    if (b && b.annexes.length) {
+      this.sel.visible = false;
+      if (this.lotFor !== bi) {
+        if (this.lot) { this.group.remove(this.lot); this.lot.geometry.dispose(); }
+        const pad = 0.35, r = { x: b.x - pad, z: b.z - pad, w: b.w + 2 * pad, d: b.d + 2 * pad };
+        const ring = roundedRect(r, 0.6, 3);
+        this.lot = new THREE.Mesh(flatGeometry(ribbon([...ring, ring[0], ring[1]], 0.22), TILE_H + 0.06), this.sel.material as THREE.Material);
+        this.lot.renderOrder = 5;
+        this.lot.raycast = () => {};
+        this.group.add(this.lot);
+        this.lotFor = bi!;
+      }
+      this.lot!.visible = true;
+      return;
+    }
+    if (this.lot) this.lot.visible = false;
+    if (bi === null && !at) { this.sel.visible = false; return; }
     const x = b ? b.x + b.w / 2 : at!.x, z = b ? b.z + b.d / 2 : at!.z;
     const r = b ? Math.max(b.w, b.d) : at!.r;
     this.sel.position.set(x, TILE_H + 0.06, z);

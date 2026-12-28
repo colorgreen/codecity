@@ -59,7 +59,7 @@ from . import homestead
 from .store import Store
 from .terrain import COAST_EXTRA, COAST_MARGIN, River, rect_gap
 
-LAYOUT_VERSION = 6
+LAYOUT_VERSION = 7
 BUILDING_GAP = 2.5   # contract: between neighbouring buildings at least 2.5 (lot edge = footprint + BUILDING_GAP)
 BORDER_GAP = 3.0     # contract: from a building to its area's border at least 3 (also a child area to its parent's)
 SIBLING_GAP = 7.0    # contract: between sibling sub-areas at least 7 (a lane with verges)
@@ -703,18 +703,22 @@ class Layout:
     def place(self, cities_files: list[tuple[str, str, str, list[tuple[str, int]]]],
               central_tops: dict[str, set[str]] | None = None,
               traffic: dict[str, dict[tuple[str, str], float]] | None = None,
-              bank_weight: dict[str, dict[str, float]] | None = None) -> LayoutResult:
+              bank_weight: dict[str, dict[str, float]] | None = None,
+              anchors: dict[str, tuple[float, float]] | None = None) -> LayoutResult:
         """`cities_files`: [(city name, role, component path, [(repo path, nloc, annex plots [(w, d)])])]: the house
         edge comes from the nloc, the footprint from the house and the annexes (`homestead.footprint`); a placed
         homestead whose annexes no longer fit its footprint takes a new lot like a new file. `central_tops`: per city, the
         component-relative paths of the top-level areas that form its central quarter; `traffic`: per city, imports and
         calls between pairs of top-level area paths; `bank_weight`: per city, how strongly a top-level area belongs
-        at the river (endpoint handlers or callers). All three are used only when an area is created."""
+        at the river (endpoint handlers or callers). All three are used only when an area is created. `anchors`
+        (the town after a refactor): repo directory -> the bridgehead of the gate of a file moving there; a new
+        district holding such a directory is placed nearest to it."""
         central_tops = central_tops or {}
         traffic = traffic or {}
         bank_weight = bank_weight or {}
         self._house: dict[str, float] = {}               # repo path -> house edge of a file being placed
         self._fp: dict[str, tuple[float, float]] = {}    # repo path -> its footprint (w, d)
+        self._anchors: dict[str, tuple[float, float]] = {}  # component-relative directory -> point (this city)
         with self.store.tx() as conn:
             rebuilt = self._ensure_version(conn)
             st = self._load(conn)
@@ -731,6 +735,9 @@ class Layout:
                 fp = {rel_of[p]: homestead.footprint(house[p], dims[p]) for p, _n, _a in files}
                 self._fp.update({repo_of[r]: v for r, v in fp.items()})
                 seen.update(rel_of)
+                pre = comp_path + "/" if comp_path else ""
+                self._anchors = {(d[len(pre):] if d != comp_path else ""): pt for d, pt in (anchors or {}).items()
+                                 if not comp_path or d == comp_path or d.startswith(pre)}
                 if city_name not in st.cities:
                     if not files:
                         continue
@@ -986,8 +993,9 @@ class Layout:
 
     def _new_block(self, conn, st, city: City, host: Area | None, node: Node, name: str, annex: bool, fp, repo_of,
                    now, traffic):
-        """Place a new area (with its sub-areas) in free room of `host`, else as a new district next to the
-        districts it exchanges traffic with (an annex when it belongs to an existing area)."""
+        """Place a new area (with its sub-areas) in free room of `host`, else as a new district nearest to the
+        bridgehead of its own gate (`anchors`, the town after a refactor), else next to the districts it exchanges
+        traffic with (an annex when it belongs to an existing area)."""
         block = pack_node(node, fp)
         if host is not None:
             spot = _free_spot(self._inner(host, BORDER_GAP), self._obstacles(st, host, LOT_CLEAR, SIBLING_GAP),
@@ -1005,7 +1013,10 @@ class Layout:
                 partners[pb] = partners.get(pb, 0.0) + w
             elif pb == top_path and pa != top_path:
                 partners[pa] = partners.get(pa, 0.0) + w
-        x, z = self._place_top(st, city, block.w, block.d, self._target(st, city, partners))
+        anchor = next((pt for d, pt in sorted(self._anchors.items())
+                       if node.path and (d == node.path or d.startswith(node.path + "/"))), None)
+        target = anchor if anchor is not None else self._target(st, city, partners)
+        x, z = self._place_top(st, city, block.w, block.d, target)
         full = node.path or ROOT_NAME
         # a new directory of the component root is a district of its own, not an annex of the root's files
         own = not annex and (host is None or (host.parent is None and host.path == "" and node.path != ""))

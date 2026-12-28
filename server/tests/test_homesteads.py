@@ -30,7 +30,7 @@ it("renders", () => { Button({ label: "x" }) })
 test("label", () => { Button({ label: "y" }) })
 ''',
     "frontend/src/ui/button/Button.module.css": ".b { color: red; }\n",
-    "frontend/src/ui/button/Button-rules.mdx": "# Button\n\nZasady.\n",
+    "frontend/src/ui/button/button-rules.mdx": "# Button\n\nZasady.\n",
     "frontend/src/ui/button/index.ts": 'export * from "./Button"\n',
     "frontend/src/ui/card/Card.tsx": '''export function Card() {
   return <div />
@@ -98,7 +98,7 @@ class HomesteadTest(unittest.TestCase):
 
     def test_satellites_are_annexes(self):
         b = self.by_path["frontend/src/ui/button/Button.tsx"]
-        for p in ("Button.stories.tsx", "Button.test.tsx", "Button.module.css", "Button-rules.mdx", "index.ts"):
+        for p in ("Button.stories.tsx", "Button.test.tsx", "Button.module.css", "button-rules.mdx", "index.ts"):
             self.assertNotIn("frontend/src/ui/button/" + p, self.by_path)
         ann = {a["kind"]: a for a in b["annexes"]}
         self.assertEqual(set(ann), {"stories", "tests", "styles", "docs", "index"})
@@ -151,7 +151,37 @@ class HomesteadTest(unittest.TestCase):
                 self.assertTrue(inside(p, (0, 0, w, d)))
                 self.assertFalse(overlap(p, house))
 
+    def test_index_annex_only_for_a_lone_homestead(self):
+        hs = homestead.group(["x/index.ts", "x/X.tsx", "a/index.ts", "a/cn.ts", "a/b/B.tsx"], [], [], {},
+                             {"x/index.ts", "a/index.ts"})
+        self.assertEqual(hs.owner.get("x/index.ts"), ("x/X.tsx", "index"))
+        self.assertNotIn("a/index.ts", hs.owner)     # it re-exports a sub-directory: the estate's facade
+
+    def test_unreached_estate_is_not_sealed(self):
+        from codecity.flows import AreaIndex
+        from codecity.world import _boundaries
+        names = ("lonely", "facade", "gated", "wired", "twodoors", "mounted")
+        areas = [{"id": a, "parentId": None, "cityId": "c", "buildings": 2} for a in names + ("boot",)]
+        bs = [{"id": f"{a}{i}", "areaId": a, "cityId": "c", "kind": "util", "path": f"{a}/{i}.ts"}
+              for a in names for i in (1, 2)]
+        bs += [{"id": "main", "areaId": "boot", "cityId": "c", "kind": "entry", "path": "boot/main.ts"},
+               {"id": "boot2", "areaId": "boot", "cityId": "c", "kind": "util", "path": "boot/x.ts"}]
+        roads = [{"from": "lonely1", "to": "lonely2"}, {"from": "lonely1", "to": "facade1"},
+                 {"from": "facade1", "to": "facade2"},
+                 {"from": "main", "to": "wired1"},                                   # reached by wiring only
+                 {"from": "main", "to": "twodoors1"}, {"from": "boot2", "to": "twodoors2"},   # two doors
+                 {"from": "main", "to": "mounted2"}]                                 # a gate's router registered
+        gates = [{"buildingId": "gated1", "endpoints": [{}]}, {"buildingId": "mounted1", "endpoints": [{}]}]
+        _boundaries(areas, bs, roads, gates, AreaIndex(areas, bs))
+        got = {a["id"]: a["boundary"]["sealed"] for a in areas if a["id"] != "boot"}
+        self.assertEqual(got, {"lonely": False, "facade": True, "gated": True, "wired": True, "twodoors": False,
+                               "mounted": True})
+        bd = next(a["boundary"] for a in areas if a["id"] == "wired")
+        self.assertEqual((bd["entrances"], bd["wired"], bd["inbound"]["imports"]), ([], ["wired1"], 0))
+
     def test_satellite_names(self):
+        self.assertEqual(homestead.loose("date_picker"), homestead.loose("DatePicker"))
+        self.assertEqual(homestead.loose("button"), homestead.loose("Button"))
         self.assertEqual(homestead.satellite("a/__tests__/X.test.ts"), ("tests", "a", "X"))
         self.assertEqual(homestead.satellite("a/x-rules.mdx"), ("docs", "a", "x"))
         self.assertEqual(homestead.satellite("a/test_x.py"), ("tests", "a", "x"))

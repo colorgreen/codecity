@@ -1,41 +1,10 @@
 // What the sample pull requests change in the plan of the town (`Turn.plan`), resolved and routed on the sample
 // network the way the server resolves a scenario's plan inputs: new and removed imports between estates, contracts
 // added or changed at the gates, and a new use of a resource.
-import type { Network, PlanChanges, PlanDependency, PlanResource, World } from '../types';
-import type { XZ } from '../logic/polyline';
+import type { PlanChanges, PlanDependency, PlanResource, World } from '../types';
 
-/** Shortest path on the road network between two nodes, as points and segment ids (null when not connected). */
-export function netPath(net: Network, from: string, to: string): { points: XZ[]; segments: string[] } | null {
-  const adj = new Map<string, { to: string; seg: number; len: number }[]>();
-  net.segments.forEach((s, i) => {
-    if (s.level === 'drive') return;
-    let len = 0;
-    for (let k = 1; k < s.points.length; k++) len += Math.hypot(s.points[k][0] - s.points[k - 1][0], s.points[k][1] - s.points[k - 1][1]);
-    for (const [a, b] of [[s.a, s.b], [s.b, s.a]]) { if (!adj.has(a)) adj.set(a, []); adj.get(a)!.push({ to: b, seg: i, len }); }
-  });
-  const dist = new Map<string, number>([[from, 0]]), prev = new Map<string, { node: string; seg: number }>();
-  const open = new Set([from]);
-  while (open.size) {
-    let u = '', best = Infinity;
-    for (const n of open) { const d = dist.get(n)!; if (d < best) { best = d; u = n; } }
-    open.delete(u);
-    if (u === to) break;
-    for (const e of adj.get(u) ?? []) {
-      const d = best + e.len;
-      if (d < (dist.get(e.to) ?? Infinity)) { dist.set(e.to, d); prev.set(e.to, { node: u, seg: e.seg }); open.add(e.to); }
-    }
-  }
-  if (!dist.has(to)) return null;
-  const segs: { seg: number; from: string }[] = [];
-  for (let n = to; n !== from;) { const p = prev.get(n)!; segs.unshift({ seg: p.seg, from: p.node }); n = p.node; }
-  const points: XZ[] = [];
-  for (const { seg, from: a } of segs) {
-    const s = net.segments[seg];
-    const pts = s.a === a ? s.points : [...s.points].reverse();
-    for (const p of pts) { const l = points[points.length - 1]; if (!l || Math.hypot(l[0] - p[0], l[1] - p[1]) > 1e-6) points.push([p[0], p[1]]); }
-  }
-  return { points, segments: segs.map((s) => net.segments[s.seg].id) };
-}
+export { netPath } from '../logic/netPath';
+import { netPath } from '../logic/netPath';
 
 type W = Pick<World, 'areas' | 'buildings' | 'flows' | 'network' | 'gates' | 'resources'>;
 

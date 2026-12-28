@@ -43,7 +43,7 @@ export class TurnBar {
       { title: 'Wszystkie zmiany PR naraz, w kolorach (C)', 'aria-pressed': String(t.phase === 'build' && tc.whole) });
     // a refactor proposal: "Przed | Po" (today's town with the changes, the town after the PR)
     const po = tc.view === 'po';
-    const NO_STEPS = 'W widoku „Po” nie ma kroków: to miasto po całej zmianie. Kroki są w „Przed” (P).';
+    const phases = t.events.length > 0 || t.phase !== 'build';
     const viewSwitch = t.after ? h('div', { class: 'mode-switch tb-view', role: 'group', 'aria-label': 'Przed albo po zmianie (P)' },
       ...(['przed', 'po'] as const).map((v) => h('button', { class: 'seg-btn' + (tc.view === v ? ' on' : ''), type: 'button', onclick: () => void tc.setView(v),
         'aria-pressed': String(tc.view === v), disabled: tc.viewLoading,
@@ -53,18 +53,19 @@ export class TurnBar {
       // one line: the counts in the four colours (and the plan's warnings) + the step buttons; the rest is in the card
       const st = tc.whole ? null : t.steps[tc.step];
       const upto = tc.whole ? t.steps.flatMap((x) => x.changes) : t.steps.filter((x) => x.index <= tc.step).flatMap((x) => x.changes);
-      const warn = planCounts(t.plan).warnings;
+      const warn = tc.planOnMap ? planCounts(t.plan).warnings : 0;
       row.push(
         h('div', { class: 'caption tb-counts' },
           st && !po ? h('strong', { title: st.title }, `Krok ${tc.step + 1}/${t.steps.length}`) : null,
           compactCounts(upto),
           warn ? h('span', { class: 'tb-warn', title: `Ostrzeżenia planu: ${warn} (lista w karcie)` }, h('span', { class: 'ico-wrap', html: icon('alert') }), String(warn)) : null),
         h('div', { class: 'ctrls' },
-          wholeBtn(),
-          btn('Wstecz', () => tc.prev(), '', { disabled: tc.whole || po, title: po ? NO_STEPS : t.after ? 'Poprzedni krok ([)' : 'Poprzedni krok (P)' }),
-          btn(tc.autoPlaying ? 'Pauza' : 'Auto', () => tc.toggleAuto(), '', { disabled: po, title: po ? NO_STEPS : 'Odtwarzaj kroki (Spacja)', 'aria-pressed': String(tc.autoPlaying) }),
-          btn(tc.whole ? 'Krok 1' : 'Dalej', () => tc.next(), '', { disabled: po || (!tc.whole && tc.step >= t.steps.length - 1), title: po ? NO_STEPS : 'Następny krok (N)' }),
-          btn('Do inspekcji', () => void tc.toPhase('inspect'), 'primary', { disabled: tc.busy })));
+          // "Po" is the town after the whole change: no steps there; a turn without findings has no phases to move through
+          po ? null : wholeBtn(),
+          po ? null : btn('Wstecz', () => tc.prev(), '', { disabled: tc.whole, title: t.after ? 'Poprzedni krok ([)' : 'Poprzedni krok (P)' }),
+          po ? null : btn(tc.autoPlaying ? 'Pauza' : 'Auto', () => tc.toggleAuto(), '', { title: 'Odtwarzaj kroki (Spacja)', 'aria-pressed': String(tc.autoPlaying) }),
+          po ? null : btn(tc.whole ? 'Krok 1' : 'Dalej', () => tc.next(), '', { disabled: !tc.whole && tc.step >= t.steps.length - 1, title: 'Następny krok (N)' }),
+          phases ? btn('Do inspekcji', () => void tc.toPhase('inspect'), 'primary', { disabled: tc.busy }) : null));
     } else if (t.phase === 'inspect') {
       const left = crewsLeft(t);
       const crews = h('span', { class: 'crews', title: 'Ekipy do poprawek w tej rundzie' },
@@ -93,16 +94,18 @@ export class TurnBar {
     // the build phase is one line: the PR's name and the phases are in the card above it
     const phaseTag = h('span', { class: 'tb-phase', title: PHASES.map((p) => PHASE_LABEL[p]).join(' › ') }, `${cur + 1}/${PHASES.length} ${PHASE_LABEL[t.phase]}`);
     let note: HTMLElement | null = null;
-    if (!localStorage.getItem(NOTE_KEY)) {
+    // a proposal has nothing to decide that could be mistaken for Friday's decisions
+    if (!localStorage.getItem(NOTE_KEY) && !t.after && phases) {
       note = h('p', { class: 'local-note' }, 'Decyzje zapisują się tylko tutaj, nie trafiają do Friday. ',
         h('button', { class: 'link', type: 'button', onclick: () => { localStorage.setItem(NOTE_KEY, '1'); this.render(); } }, 'Rozumiem'));
     }
     if (t.phase === 'build') {
       this.el.classList.add('slim');
-      this.el.replaceChildren(h('div', { class: 'tb-row' }, h('span', { class: 'pr-num' }, pr.number ? '#' + pr.number : 'hipot.'), phaseTag, ...row), note ?? '');
+      this.el.classList.toggle('tb-proposal', !!t.after);
+      this.el.replaceChildren(h('div', { class: 'tb-row' }, h('span', { class: 'pr-num' }, pr.number ? '#' + pr.number : 'hipot.'), phases ? phaseTag : null, ...row), note ?? '');
       return;
     }
-    this.el.classList.remove('slim');
+    this.el.classList.remove('slim', 'tb-proposal');
     this.el.replaceChildren(h('div', { class: 'tb-top' }, title, stepper), h('div', { class: 'tb-row' }, ...row), note ?? '');
   }
 }

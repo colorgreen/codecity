@@ -13,6 +13,7 @@ import time
 from dataclasses import dataclass, field
 from types import SimpleNamespace
 
+from . import aliases as aliases_mod
 from . import analysis
 from . import homestead
 from . import previews
@@ -27,7 +28,7 @@ from .network import FerryIn, Network, Path, BridgeIn
 from .terrain import bridge_geo, make_field, outline, strip_rect
 from .store import Store
 
-WORLD_VERSION = 10         # format of the served world (part of its ETag); bump when the world changes for one sha
+WORLD_VERSION = 12         # format of the served world (part of its ETag); bump when the world changes for one sha
 RIVER_RUN_OUT = 120.0      # the published river reaches at least this far beyond the land on both sides
 CC_LIMIT = 10
 SIZE_LIMIT = 400
@@ -86,6 +87,7 @@ class Scan:
     analyzed: int = 0
     sats: dict[str, dict] = field(default_factory=dict)          # documents accompanying a file (homestead docs)
     churn_sets: dict[str, set[int]] = field(default_factory=dict)  # path -> commits of the churn window
+    aliases: list = field(default_factory=list)                  # path aliases of the TS/JS components (aliases.py)
 
 
 def scan(project: Project, store: Store, git: GitRepo | None = None, sha: str | None = None) -> Scan:
@@ -108,11 +110,11 @@ def scan(project: Project, store: Store, git: GitRepo | None = None, sha: str | 
             buildings[e.path] = (e, comp)
         elif analysis.ext_of(e.path) in analysis.DOC_EXT:
             docs.append(e)
-    keys = {homestead.main_key(p) for p in buildings} - {None}
+    keys = {(k[0], homestead.loose(k[1])) for k in (homestead.main_key(p) for p in buildings) if k is not None}
     sats: dict[str, TreeEntry] = {}
     for e in docs:                       # documents named after a file of their directory: annexes, never buildings
         sat = homestead.satellite(e.path)
-        if sat is not None and sat[0] == "docs" and (sat[1], sat[2]) in keys:
+        if sat is not None and sat[0] == "docs" and (sat[1], homestead.loose(sat[2])) in keys:
             sats[e.path] = e
     blobs_b = [e.blob for e, _ in buildings.values()]
     blobs_t = [e.blob for e in tests.values()] + [e.blob for e in sats.values()]
@@ -148,12 +150,23 @@ def scan(project: Project, store: Store, git: GitRepo | None = None, sha: str | 
     except Exception:  # noqa: BLE001 - churn is optional
         churn_sets = {}
     churn = {p: len(c) for p, c in churn_sets.items()}
+    tracked = {e.path: e.blob for e in entries}
+
+    def read(path):
+        try:
+            return git.cat_blobs([tracked[path]]).get(tracked[path], b"").decode("utf-8", "replace")
+        except Exception:  # noqa: BLE001 - an unreadable config gives no aliases
+            return None
+    try:
+        rules = aliases_mod.load(project.components, tracked, read)
+    except Exception:  # noqa: BLE001 - aliases are optional
+        rules = []
     t_end = time.time()
     return Scan(project, sha, time.time(), files, test_facts, churn,
                 {"tree": t_tree - t0, "cache": t_cache - t_tree, "analyze": t_an - t_cache, "churn": t_end - t_an,
-                 "total": t_end - t0}, tracked={e.path: e.blob for e in entries},
+                 "total": t_end - t0}, tracked=tracked,
                 cached=len(buildings) + len(tests) + len(sats) - len(need_b) - len(need_t),
-                analyzed=len(need_b) + len(need_t), sats=sat_facts, churn_sets=churn_sets)
+                analyzed=len(need_b) + len(need_t), sats=sat_facts, churn_sets=churn_sets, aliases=rules)
 
 
 # --------------------------------------------------------------------------------------------------- import resolution
@@ -238,9 +251,22 @@ _TS_TRY = ("", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".mts", "/index.ts", "/inde
 
 
 class TsIndex:
-    def __init__(self, paths: list[str], roots: list[str]):
+    """Resolution of TS/JS import specifiers: relative paths, the project's path aliases (aliases.py: tsconfig
+    `paths`/`baseUrl`, Vite `resolve.alias`), then the common prefixes `@/`, `~/`, `#/` and `src/` against the
+    component roots. An aliased specifier that reaches no file is dropped and recorded in `missed`."""
+
+    def __init__(self, paths: list[str], roots: list[str], rules: list | None = None):
         self.paths = set(paths)
         self.roots = roots          # alias roots for "@/", "~/", "src/"
+        self.rules = sorted(rules or [], key=lambda r: -len(r.scope))
+        self.aliased: set[tuple[str, str]] = set()      # (importer, spec) resolved through an alias
+        self.missed: set[tuple[str, str]] = set()       # (importer, spec) matching an alias but no file
+
+    def _rules_for(self, importer: str):
+        for r in self.rules:
+            if not r.scope or importer.startswith(r.scope + "/"):
+                return r
+        return None
 
     def _try(self, base: str) -> str | None:
         base = posixpath.normpath(base)
@@ -254,6 +280,22 @@ class TsIndex:
     def resolve(self, importer: str, spec: str) -> str | None:
         if spec.startswith("."):
             return self._try(posixpath.join(posixpath.dirname(importer), spec))
+        rules = self._rules_for(importer)
+        if rules is not None:
+            cands = rules.match(spec)
+            if cands is not None:
+                for c in cands:
+                    f = self._try(c)
+                    if f:
+                        self.aliased.add((importer, spec))
+                        return f
+                self.missed.add((importer, spec))        # never a guess
+                return None
+            if rules.base_url is not None and not spec.startswith("@"):
+                f = self._try(posixpath.join(rules.base_url, spec))
+                if f:
+                    self.aliased.add((importer, spec))
+                    return f
         for pre in ("@/", "~/", "#/"):
             if spec.startswith(pre):
                 for r in self.roots:
@@ -382,6 +424,10 @@ class BuiltWorld:
         if sat is not None:
             for cand in self._mains.get((sat[1], sat[2]), ()):
                 return self.by_path[cand], sat[0]
+            if sat[0] == "docs":                  # docs name their file loosely (`button-rules.mdx` ~ Button.tsx)
+                for (d, x), cands in sorted(self._mains.items()):
+                    if d == sat[1] and homestead.loose(x) == homestead.loose(sat[2]):
+                        return self.by_path[cands[0]], "docs"
             if sat[0] == "tests":                 # a new test in a tests tree: the one building named after it
                 named = self._stems.get(_stem(path), [])
                 if len(named) == 1:
@@ -493,7 +539,8 @@ class WorldBuilder:
                 roots.append(c.path)
                 if not c.path.endswith("/src"):
                     roots.append(c.path + "/src")
-        tsidx = TsIndex(ts_paths, roots)
+        tsidx = TsIndex(ts_paths, roots, sc.aliases)
+        self.tsidx = tsidx
         py_symbols: dict[str, dict[str, str]] = {}     # file -> local alias -> target file (for router includes)
         resolved: dict[str, list[tuple[str, bool, set | None]]] = {}   # file -> its resolved imports
         rf = self.refactor
@@ -717,7 +764,8 @@ class WorldBuilder:
                     tr = traffic[city_of[a]]
                     tr[k] = tr.get(k, 0.0) + 1.0
         res_raw = resources_mod.aggregate(files, bfiles, city_of, entities, short_hash)
-        return SimpleNamespace(res_raw=res_raw, files=files, bfiles=bfiles, data_only=data_only, bid=bid, city_of=city_of,
+        return SimpleNamespace(tsidx=tsidx,
+                               res_raw=res_raw, files=files, bfiles=bfiles, data_only=data_only, bid=bid, city_of=city_of,
                                imports_in=imports_in, imports_out=imports_out, refs=refs, users=users, shapes=shapes,
                                of_file=of_file, shape_by_id=shape_by_id, tested=tested, city_has_tests=city_has_tests,
                                endpoints=endpoints, routes_raw=routes_raw, path_of_bid=path_of_bid, kinds=kinds,
@@ -734,7 +782,8 @@ class WorldBuilder:
         files, bid, city_of = s.files, s.bid, s.city_of
         endpoints, routes_raw, path_of_bid = s.endpoints, s.routes_raw, s.path_of_bid
         layout = Layout(self.store, p.key)
-        lay: LayoutResult = layout.place(s.cities_files, s.central, s.traffic, s.bank_w)
+        anchors = self.refactor.anchors if self.refactor is not None else None
+        lay: LayoutResult = layout.place(s.cities_files, s.central, s.traffic, s.bank_w, anchors)
         lots = lay.buildings
         area_of = {path: pb.area_id for path, pb in lots.items()}
         live = {c.name: c for c in p.components}
@@ -1687,15 +1736,21 @@ class WorldBuilder:
 
 def _boundaries(areas: list[dict], buildings: list[dict], roads: list[dict], gates: list[dict], idx: AreaIndex):
     """`Area.boundary` of every area, in place (docs/contract.md, "Boundaries"): counts over its whole subtree; imports
-    made by `entry` buildings (wiring) count nowhere; calls over a bridge come in through the gate, not as imports."""
+    made by `entry` buildings (wiring) are no entrance and no inbound import, but they reach the estate (`wired`);
+    calls over a bridge come in through the gate, not as imports."""
     anc = {b["id"]: set(idx.bchain(b["id"])) for b in buildings}
     area_of = {b["id"]: b["areaId"] for b in buildings}
     entry = {b["id"] for b in buildings if b["kind"] == "entry"}
     acc = {a["id"]: {"gates": 0, "endpoints": 0, "entrances": set(), "in": 0, "in_areas": set(), "out": 0,
-                     "out_areas": set(), "internal": 0} for a in areas}
+                     "out_areas": set(), "internal": 0, "wired": set()} for a in areas}
     for r in roads:
         u, v = r["from"], r["to"]
-        if u in entry or u not in anc or v not in anc:
+        if u not in anc or v not in anc:
+            continue
+        if u in entry:                                    # wiring: reaches the estate, opens nothing
+            for a in anc[v] - anc[u]:
+                if a in acc:
+                    acc[a]["wired"].add(v)
             continue
         au, av = anc[u], anc[v]
         for a in au & av:
@@ -1718,11 +1773,16 @@ def _boundaries(areas: list[dict], buildings: list[dict], roads: list[dict], gat
     for a in areas:
         c = acc[a["id"]]
         ent = sorted(c["entrances"])
+        wired = sorted(c["wired"])
+        reached = bool(ent or wired or c["gates"])
+        one_door = c["gates"] >= 1 or len(set(ent) | set(wired)) <= 1   # a gate is mounted by wiring its handler
         a["boundary"] = {"buildings": a["buildings"], "gates": c["gates"], "endpoints": c["endpoints"],
-                         "entrances": ent, "inbound": {"imports": c["in"], "areas": len(c["in_areas"])},
+                         "entrances": ent, "wired": wired,
+                         "inbound": {"imports": c["in"], "areas": len(c["in_areas"])},
                          "outbound": {"imports": c["out"], "areas": len(c["out_areas"])},
                          "internal": c["internal"],
-                         "sealed": len(ent) <= 1 and c["gates"] <= 1 and a["buildings"] >= 2}
+                         "sealed": len(ent) <= 1 and c["gates"] <= 1 and a["buildings"] >= 2 and reached and
+                                   one_door}
 
 
 def _size_lines(f: dict) -> int:

@@ -43,6 +43,20 @@ export class ModelBuilder {
     return this;
   }
 
+  /** A box without its bottom face (10 triangles): for small models that always stand on something. */
+  slab(x: number, y0: number, z: number, w: number, h: number, d: number, color: number, glow = 0): this {
+    const g = new THREE.BoxGeometry(w, h, d).toNonIndexed();
+    // BoxGeometry faces: +x, -x, +y, -y, +z, -z; drop -y (vertices 18..23)
+    for (const name of ['position', 'normal'] as const) {
+      const a = g.getAttribute(name) as THREE.BufferAttribute;
+      const arr = Array.from(a.array as Float32Array);
+      arr.splice(18 * 3, 6 * 3);
+      g.setAttribute(name, new THREE.Float32BufferAttribute(arr, 3));
+    }
+    this.add(g, color, tr([x, y0 + h / 2, z]), glow);
+    return this;
+  }
+
   /** Vertical cylinder or frustum with its base at y0. */
   cyl(x: number, y0: number, z: number, rBottom: number, rTop: number, h: number, color: number, seg = 10, glow = 0): this {
     this.add(new THREE.CylinderGeometry(rTop, rBottom, h, seg), color, tr([x, y0 + h / 2, z]), glow);
@@ -537,59 +551,45 @@ export function cargoGeometry(kind: ShapeKind): THREE.BufferGeometry {
 // Unit footprint like the buildings, front facing +z. The garden is stretched over its plot (long side along x); the
 // others are scaled uniformly (logic/homestead.ts, annexPlacement).
 
-/** stories: ogródek, a low picket fence with a little gate towards the house, grass inside, tufts in the corners. The beds are a separate instanced mesh (one per story). */
+/**
+ * stories: ogródek, grass inside a low fence of flat rails (one plank per side, an opening towards the house). The
+ * beds are a separate instanced mesh (one per story). Annex models stay small: about a hundred triangles each.
+ */
 function garden(m: ModelBuilder): void {
-  m.box(0, 0, 0, 0.98, 0.02, 0.96, 0x93b765);
-  const posts = (x0: number, z0: number, x1: number, z1: number, n: number, skip?: (t: number) => boolean) => {
-    for (let i = 0; i <= n; i++) {
-      const t = i / n;
-      if (skip?.(t)) continue;
-      m.box(x0 + (x1 - x0) * t, 0, z0 + (z1 - z0) * t, 0.022, 0.24, 0.03, 0xe8dcc0);
-    }
-  };
-  const rail = (x: number, z: number, w: number, d: number) => { for (const y of [0.08, 0.17]) m.box(x, y, z, w, 0.025, d, 0xd6c7a6); };
-  // south, east and west sides whole; the north side (towards the house) has a gate in the middle
-  posts(-0.48, 0.47, 0.48, 0.47, 12); rail(0, 0.47, 0.96, 0.012);
-  posts(-0.48, -0.47, -0.48, 0.47, 6); rail(-0.48, 0, 0.012, 0.94);
-  posts(0.48, -0.47, 0.48, 0.47, 6); rail(0.48, 0, 0.012, 0.94);
-  posts(-0.48, -0.47, 0.48, -0.47, 12, (t) => t > 0.4 && t < 0.6);
-  rail(-0.29, -0.47, 0.38, 0.012); rail(0.29, -0.47, 0.38, 0.012);
-  // tufts of green in the corners
-  for (const [x, z] of [[-0.42, -0.4], [0.42, 0.4], [0.42, -0.4], [-0.42, 0.4]] as const) {
-    m.add(new THREE.IcosahedronGeometry(0.05, 0), 0x4f8a3c, tr([x, 0.066, z], [0, 0, 0], [1, 1.3, 1]));
-  }
-  m.cone(-0.12, 0.02, -0.4, 0.035, 0.09, 0x5f9a3c, 5).cone(0.12, 0.02, -0.4, 0.035, 0.09, 0x5f9a3c, 5);
+  m.slab(0, 0, 0, 0.98, 0.02, 0.96, 0x93b765);
+  const c = 0xe2d5b6, h = 0.17, t = 0.024;
+  m.slab(0, 0.02, 0.47, 0.96, h, t, c);
+  m.slab(-0.47, 0.02, 0, t, h, 0.92, c).slab(0.47, 0.02, 0, t, h, 0.92, c);
+  // the north side (towards the house) has a gate in the middle
+  m.slab(-0.29, 0.02, -0.47, 0.38, h, t, c).slab(0.29, 0.02, -0.47, 0.38, h, t, c);
 }
 
-/** One garden bed (unit box): a dark soil mound with three rows of green on top. Scaled to the bed's rectangle. */
+/** One garden bed (unit box): a dark soil mound with a green top. Scaled to the bed's rectangle. */
 export function bedGeometry(): THREE.BufferGeometry {
   const m = new ModelBuilder();
-  m.box(0, 0, 0, 1, 0.55, 1, 0x7a5534);
-  for (const z of [-0.3, 0, 0.3]) m.box(0, 0.55, z, 0.86, 0.4, 0.17, 0x5c9a3a);
-  for (const x of [-0.3, 0.05, 0.36]) m.add(new THREE.IcosahedronGeometry(0.12, 0), 0x7cb848, tr([x, 0.95, 0.3 - Math.abs(x)], [0, 0, 0], [1, 0.8, 1]));
+  m.slab(0, 0, 0, 1, 0.55, 1, 0x7a5534);
+  m.slab(0, 0.55, 0, 0.86, 0.4, 0.8, 0x5c9a3a);
   return m.build();
 }
 
 /** tests: strażnica, a slim wooden watchtower on four stilts with a cabin, a pointed roof and a green flag. */
 function testTower(m: ModelBuilder): void {
-  m.box(0, 0, 0, 0.56, 0.06, 0.56, P.stoneD);
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) m.box(sx * 0.18, 0.06, sz * 0.18, 0.05, 1.08, 0.05, P.timber);
-  for (const y of [0.35, 0.75]) { m.box(0, y, 0.18, 0.36, 0.03, 0.03, P.wood); m.box(0, y, -0.18, 0.36, 0.03, 0.03, P.wood); m.box(0.18, y, 0, 0.03, 0.03, 0.36, P.wood); m.box(-0.18, y, 0, 0.03, 0.03, 0.36, P.wood); }
+  m.slab(0, 0, 0, 0.56, 0.06, 0.56, P.stoneD);
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) m.slab(sx * 0.18, 0.06, sz * 0.18, 0.05, 1.08, 0.05, P.timber);
   m.box(0, 1.12, 0, 0.5, 0.04, 0.5, P.woodL);
-  m.box(0, 1.16, 0, 0.4, 0.26, 0.4, P.woodG);
-  m.box(0, 1.24, 0.205, 0.2, 0.09, 0.01, P.win, 1);
+  m.slab(0, 1.16, 0, 0.4, 0.26, 0.4, P.woodG);
+  m.slab(0, 1.24, 0.205, 0.2, 0.09, 0.01, P.win, 1);
   m.pyramid(0, 1.42, 0, 0.52, 0.52, 0.3, P.terracotta);
-  m.cyl(0, 1.66, 0, 0.012, 0.012, 0.42, P.timber, 5);
-  m.box(0.1, 1.92, 0, 0.18, 0.12, 0.012, 0x2f9a4a);
+  m.slab(0, 1.66, 0, 0.02, 0.42, 0.02, P.timber);
+  m.slab(0.1, 1.92, 0, 0.18, 0.12, 0.012, 0x2f9a4a);
 }
 
 /** styles: farbiarnia, three open dye vats (red, blue, yellow) on a stone slab, a stirring paddle in one. */
 function dyeVats(m: ModelBuilder): void {
-  m.box(0, 0, 0, 0.9, 0.04, 0.8, P.stoneL);
+  m.slab(0, 0, 0, 0.9, 0.04, 0.8, P.stoneL);
   const vat = (x: number, z: number, c: number) => {
-    m.cyl(x, 0.04, z, 0.17, 0.19, 0.28, P.wood, 10);
-    m.cyl(x, 0.12, z, 0.195, 0.195, 0.025, P.iron, 10).cyl(x, 0.26, z, 0.183, 0.183, 0.025, P.iron, 10);
-    m.cyl(x, 0.318, z, 0.145, 0.145, 0.012, c, 10, 0.2);
+    m.add(new THREE.CylinderGeometry(0.19, 0.17, 0.28, 7, 1, true), P.wood, tr([x, 0.18, z]));
+    m.add(new THREE.CircleGeometry(0.17, 7).rotateX(-Math.PI / 2), c, tr([x, 0.3, z]), 0.2);
   };
   vat(-0.22, 0.12, 0xc0392b); vat(0.22, 0.12, 0x2f6fb0); vat(0, -0.22, 0xe0b020);
   m.add(new THREE.BoxGeometry(0.02, 0.4, 0.02), P.timber, tr([0.26, 0.42, 0.1], [0.3, 0, 0.35]));
@@ -597,31 +597,29 @@ function dyeVats(m: ModelBuilder): void {
 
 /** fixtures: skrzynie, crates stacked on a pallet, a tarp over the top one. */
 function crateStack(m: ModelBuilder): void {
-  m.box(0, 0, 0, 0.86, 0.05, 0.7, P.woodG);
+  m.slab(0, 0, 0, 0.86, 0.05, 0.7, P.woodG);
   const tones = [P.woodL, 0xa87b48, 0xc9a06a, 0x9c7040];
   const crate = (x: number, y: number, z: number, s: number, i: number) => {
-    m.box(x, y, z, s, s, s, tones[i % tones.length]);
-    m.box(x, y + s * 0.42, z, s * 1.02, s * 0.14, s * 1.02, P.wood);
+    m.slab(x, y, z, s, s, s, tones[i % tones.length]);
+    m.slab(x, y + s * 0.42, z, s * 1.02, s * 0.14, s * 1.02, P.wood);
   };
   crate(-0.2, 0.05, 0.05, 0.32, 0); crate(0.18, 0.05, 0.08, 0.3, 1); crate(-0.02, 0.37, 0.06, 0.28, 2); crate(0.22, 0.05, -0.22, 0.2, 3);
-  m.box(-0.02, 0.65, 0.06, 0.29, 0.012, 0.29, 0x3f6f9a);
+  m.slab(-0.02, 0.65, 0.06, 0.29, 0.012, 0.29, 0x3f6f9a);
 }
 
 /** docs: tablica, a notice board on two posts under a little roof, white sheets pinned to it. */
 function noticeBoard(m: ModelBuilder): void {
-  for (const x of [-0.3, 0.3]) m.box(x, 0, 0, 0.05, 0.72, 0.05, P.timber);
+  for (const x of [-0.3, 0.3]) m.slab(x, 0, 0, 0.05, 0.72, 0.05, P.timber);
   m.box(0, 0.26, 0, 0.66, 0.36, 0.04, P.wood);
   m.box(0, 0.28, 0.022, 0.6, 0.32, 0.01, 0xc9a06a);
-  for (const [x, y, w, hh] of [[-0.18, 0.4, 0.14, 0.16], [0.02, 0.36, 0.16, 0.2], [0.2, 0.42, 0.12, 0.12], [0.18, 0.3, 0.12, 0.1], [-0.16, 0.3, 0.12, 0.08]] as const) {
-    m.box(x, y - hh / 2, 0.03, w, hh, 0.006, 0xf6f2e6);
-  }
+  for (const [x, y, w, hh] of [[-0.14, 0.4, 0.2, 0.18], [0.14, 0.38, 0.18, 0.2]] as const) m.box(x, y - hh / 2, 0.03, w, hh, 0.006, 0xf6f2e6);
   m.gable(0, 0.7, 0, 0.78, 0.16, 0.1, P.slate, true);
 }
 
 /** index: szyld, a signpost by the door with two pointing boards. */
 function signpost(m: ModelBuilder): void {
-  m.box(0, 0, 0, 0.16, 0.04, 0.16, P.stoneD);
-  m.box(0, 0.04, 0, 0.05, 0.82, 0.05, P.timber);
+  m.slab(0, 0, 0, 0.16, 0.04, 0.16, P.stoneD);
+  m.slab(0, 0.04, 0, 0.05, 0.82, 0.05, P.timber);
   m.profile([[-0.02, 0], [0.3, 0], [0.38, 0.06], [0.3, 0.12], [-0.02, 0.12]], 0.025, 0xe2b13c, tr([0, 0.6, 0]));
   m.profile([[0.02, 0], [-0.3, 0], [-0.38, 0.06], [-0.3, 0.12], [0.02, 0.12]], 0.025, 0xd8ccb0, tr([0, 0.44, 0]));
   m.cone(0, 0.86, 0, 0.045, 0.06, P.timber, 5);
@@ -632,7 +630,7 @@ const ANNEX_BUILDERS: Record<AnnexKind, (m: ModelBuilder) => void> = {
 };
 
 /** Height of each annex model as a multiple of its vertical scale (kept in sync with the geometry by tests/models.test.ts). */
-export const ANNEX_TOP: Record<AnnexKind, number> = { stories: 0.25, tests: 2.08, styles: 0.6, fixtures: 0.66, docs: 0.8, index: 0.92 };
+export const ANNEX_TOP: Record<AnnexKind, number> = { stories: 0.19, tests: 2.08, styles: 0.6, fixtures: 0.66, docs: 0.8, index: 0.92 };
 
 /** Merged geometry of one annex kind's model in its unit footprint. */
 export function annexGeometry(kind: AnnexKind): THREE.BufferGeometry {

@@ -126,8 +126,8 @@ export function fixtureBoundaries(areas: Area[], buildings: Building[], roads: R
     const boundary: Boundary = {
       buildings: mine.length, gates: gs.length, endpoints: gs.reduce((s, g) => s + g.endpoints.length, 0),
       entrances: [...entrances], inbound: { imports: inbound, areas: inAreas.size }, outbound: { imports: outbound, areas: outAreas.size },
-      // the contract's rule: reached from outside through at most one building, at most one gate, two buildings or more
-      internal, sealed: entrances.size <= 1 && gs.length <= 1 && mine.length >= 2,
+      // the contract's rule: reached from outside (an entrance or a gate) through at most one building and at most one gate, two buildings or more
+      internal, sealed: entrances.size <= 1 && gs.length <= 1 && entrances.size + gs.length >= 1 && mine.length >= 2,
     };
     a.boundary = boundary;
   }
