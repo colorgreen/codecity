@@ -10,6 +10,7 @@ import { kindThumbnails } from '../scene/thumbs';
 import { trackPopover } from './popovers';
 import { FLOW_COL } from '../logic/flows';
 import { STREET_COL } from '../scene/streets';
+import { depSwatch } from './cards/deps';
 import { LEVEL_COLORS } from '../logic/lens';
 import { LEVEL_LABEL, SITE_STATUS } from '../logic/insights';
 import { levelBadge } from './where';
@@ -124,7 +125,9 @@ export class Legend {
         sw(FLOW_COL.bad, 'zła architektura: cykl osiedli albo import między miastami z pominięciem API', 'band'),
         h('li', null, h('span', { class: 'sign sg-seal static' }, h('span', { class: 'sg-ico', html: icon('seal') })), 'pieczęć: kierunek dopuszczony przez Ciebie (przewód spokojny)'),
         h('li', null, h('span', { class: 'sign sg-barrier static' }, h('span', { class: 'sg-ico', html: icon('barrier') })), 'szlaban: kierunek zakazany, który wciąż istnieje'),
-        sw(this.app.theme.street[0], 'ulica: wspólne kształty danych dwóch budynków (import, strzałka do importowanego)', 'band'), sw(this.app.theme.street[1], 'ulica: importowany przez', 'band'),
+        h('li', null, depSwatch(this.app, 'out'), 'ulica „Zależy od”: pełne pasmo, strzałki od zaznaczonego budynku lub osiedla do tego, co importuje'),
+        h('li', null, depSwatch(this.app, 'in'), 'ulica „Używają go”: pasmo przerywane, strzałki od tych, które go importują, do niego (obie grupy włączasz i wyłączasz na karcie)'),
+        h('li', null, depSwatch(this.app, 'internal'), 'ulica „Wewnątrz osiedla”: cienka szara linia, importy między plikami zaznaczonego osiedla (domyślnie wyłączone)'),
         sw(STREET_COL.cargo, 'ulica z wybranym kształtem danych', 'band'), sw(STREET_COL.flow, 'przyłącze tworzące wybraną zależność', 'band'),
         sw(LINK_COL.plain, 'przyłącze zasobu: osiedle używa bazy, plików, kolejki', 'band'), sw(LINK_COL.bypass, 'przyłącze na skróty (bypass): warstwa API/UI sięga do zasobu bezpośrednio', 'band')),
       h('p', { class: 'muted' }, 'Z daleka czyste zależności są cienkie i półprzezroczyste, najmniejsze znikają; podejrzane i zakazane zostają w pełnej sile. Flagi, plątaniny, Twoje reguły, macierz i „Zleć refaktor” należą do planu.'),
@@ -157,8 +160,8 @@ export class Legend {
       h('ul', { class: 'keys' },
         h('li', null, h('kbd', null, 'lewy'), ' obrót, ', h('kbd', null, 'prawy'), '/', h('kbd', null, 'Shift'), ' przesuwanie, ', h('kbd', null, 'kółko'), ' zoom do kursora'),
         h('li', null, h('kbd', null, 'W A S D'), '/strzałki przesuwanie, ', h('kbd', null, 'Q E'), ' obrót, ', h('kbd', null, 'R F'), ' pochylenie, ', h('kbd', null, '+ −'), ' zoom'),
-        h('li', null, h('kbd', null, 'Home'), ' cała kraina, ', h('kbd', null, 'Esc'), ' zamknij lub odznacz, ', h('kbd', null, '/'), ' szukaj, ', h('kbd', null, 'T'), ' plan albo ruch'),
-        h('li', null, 'Podwójne kliknięcie budynku: wejście do środka (prefabrykat); kierunki kamery: przycisk „Sterowanie”'),
+        h('li', null, h('kbd', null, 'Home'), ' cała kraina, ', h('kbd', null, 'Esc'), ' zamyka po kolei to, co na wierzchu (okno, diff, wnętrze budynku, kartę), w PR na końcu dwa razy: koniec przeglądu, ', h('kbd', null, '/'), ' szukaj, ', h('kbd', null, 'T'), ' plan albo ruch'),
+        h('li', null, 'Podwójne kliknięcie budynku: wejście do środka (cały kod pliku, funkcje, metryki); kierunki kamery: przycisk „Sterowanie”; lewa krawędź panelu: przeciągnij, żeby zmienić szerokość'),
         h('li', null, 'Dotyk: jeden palec przesuwa mapę; dwa palce: rozsunięcie przybliża, przesunięcie obraca i pochyla, skręt obraca'),
         h('li', null, h('kbd', null, '1'), '…', h('kbd', null, '9'), ' osiedla z rankingu, ', h('kbd', null, 'G'), ' lista „Gdzie patrzeć”'),
         h('li', null, h('kbd', null, 'O'), ' obchód (', h('kbd', null, '→'), '/', h('kbd', null, 'Spacja'), ' dalej, ', h('kbd', null, '←'), ' wstecz, ', h('kbd', null, 'U'), ' przydatne, ', h('kbd', null, 'N'), ' szum), ',

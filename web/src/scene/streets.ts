@@ -6,14 +6,16 @@
 import * as THREE from 'three';
 import type { Rect, Segment } from '../types';
 import type { Theme } from './theme';
-import { bandRuns, bandTris, laneBands, runChevrons, type Band, type BandNet } from '../logic/bands';
+import { bandLine, bandRuns, bandTris, lanePath, laneBands, runChevrons, type Band, type BandNet } from '../logic/bands';
+import { arrowHead, dashRuns } from '../logic/deps';
+import { ribbon } from '../logic/polyline';
 import { roadScale } from '../logic/network';
 import type { XZ } from '../logic/network';
 import { flatGeometry, polygonOffset } from './flat';
 import { FLOW_Y, insideRect, THIN_FILL } from './flows';
 
-/** out: imports of the selection, in: imported by it, cargo: carries the selected shape, flow: makes up the selected flow */
-export type StreetKind = 'out' | 'in' | 'cargo' | 'flow';
+/** out: imports of the selection ("Zależy od"), in: imported by it ("Używają go"), cargo: carries the selected shape, flow: makes up the selected flow */
+export type StreetKind = 'out' | 'in' | 'internal' | 'cargo' | 'flow';
 export interface StreetItem {
   /** the server's street id */
   id: string;
@@ -28,15 +30,15 @@ export interface StreetItem {
 }
 
 const Y = FLOW_Y + 0.08;
-const KINDS: StreetKind[] = ['flow', 'cargo', 'out', 'in'];
+const KINDS: StreetKind[] = ['flow', 'cargo', 'out', 'in', 'internal'];
 /** Street band width by the number of imports it bundles (the road cap has the last word). */
 export const streetWidth = (count: number): number => Math.min(0.9, 0.3 + 0.16 * Math.log2(1 + Math.max(1, count)));
-export const STREET_COL = { flow: 0x8e5bd8, cargo: 0xc77dd6 };
+export const STREET_COL = { flow: 0x8e5bd8, cargo: 0xc77dd6, internal: 0x8a8f99 };
 
 /** Bands of the streets: thin, and a thin line inside the selected estate (`inside`). */
 export function streetBands(items: StreetItem[], net: BandNet, roadWidth: (s: Segment) => number, scale: number, inside: Rect | null): Band[] {
   return laneBands(items.map((i) => ({ id: i.id, kind: i.kind, weight: i.count, segments: i.segments, points: i.points })), net,
-    { order: KINDS, roadWidth, want: (w) => streetWidth(w) * scale, fill: (s) => (insideRect(s, net.pts(s), inside) ? THIN_FILL : 0.7) });
+    { order: KINDS, roadWidth, want: (w, kind) => streetWidth(w) * scale * (kind === 'internal' ? 0.45 : 1), fill: (s) => (insideRect(s, net.pts(s), inside) ? THIN_FILL : 0.7) });
 }
 
 export class StreetLayer {
@@ -60,12 +62,12 @@ export class StreetLayer {
   constructor(theme: Theme, private net: BandNet, private roadWidth: (s: Segment, scale: number) => number) {
     const m = (color: number, f: number, opacity = 0.95) => new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, transparent: true, opacity, depthWrite: false, ...polygonOffset(f) });
     this.mats = {
-      out: m(theme.street[0], -9), in: m(theme.street[1], -9), cargo: m(STREET_COL.cargo, -9), flow: m(STREET_COL.flow, -9),
+      out: m(theme.street[0], -9), in: m(theme.street[1], -9), internal: m(STREET_COL.internal, -9, 0.8), cargo: m(STREET_COL.cargo, -9), flow: m(STREET_COL.flow, -9),
       hover: m(0xfff3c4, -11, 0.9), sel: m(0xffd21f, -10), pick: m(0, 0, 0), marks: m(0xffffff, -12, 0.9),
     };
     const ground = theme.name === 'night' ? 0x5c6270 : 0x9c958a;
     const c = (color: number) => m(calmTint(color, ground), -9, 0.75);
-    this.calm = { out: c(theme.street[0]), in: c(theme.street[1]), cargo: c(STREET_COL.cargo), flow: c(STREET_COL.flow) };
+    this.calm = { out: c(theme.street[0]), in: c(theme.street[1]), internal: c(STREET_COL.internal), cargo: c(STREET_COL.cargo), flow: c(STREET_COL.flow) };
   }
 
   get drawn(): readonly Band[] { return this.bands; }
@@ -94,15 +96,31 @@ export class StreetLayer {
     const s = this.scale;
     this.bands = streetBands(this.items, this.net, (seg) => this.roadWidth(seg, s), s, this.inside);
     const calm = new Set(this.bands.filter((b) => { const sg = this.net.segs.get(b.seg); return !!sg && insideRect(sg, this.net.pts(sg), this.inside); }).map((b) => b.key));
+    // the two directions of a selection differ in pattern, not only in colour: "Zależy od" (out) is a solid band,
+    // "Używają go" (in) a dashed one; both carry chevrons and an arrowhead at the end, pointing the way of the import
+    const byKey = new Map(this.bands.map((b) => [b.key, b]));
+    const heads: Partial<Record<StreetKind, XZ[]>> = {};
+    for (const it of this.items) {
+      if (it.kind !== 'out' && it.kind !== 'in') continue;
+      const line = lanePath({ id: it.id, kind: it.kind, weight: it.count, segments: it.segments, points: it.points }, byKey, this.net);
+      (heads[it.kind] ??= []).push(...arrowHead(line, 2.4 * s, 1.1 * s));
+    }
     for (const kind of KINDS) {
       const tris: XZ[] = [], quiet: XZ[] = [];
-      for (const b of this.bands) if (b.kind === kind) (calm.has(b.key) ? quiet : tris).push(...bandTris(b, this.net));
+      for (const b of this.bands) {
+        if (b.kind !== kind) continue;
+        const into = calm.has(b.key) ? quiet : tris;
+        if (kind === 'in') for (const d of dashRuns(bandLine(b, this.net), 3.2 * s, 2 * s)) into.push(...ribbon(d, b.width));
+        else into.push(...bandTris(b, this.net));
+      }
+      tris.push(...(heads[kind] ?? []));
       if (tris.length) this.add(new THREE.Mesh(flatGeometry(tris, Y), this.mats[kind]), 7);
       if (quiet.length) this.add(new THREE.Mesh(flatGeometry(quiet, Y), this.calm[kind]), 7);
     }
     const marks: XZ[] = [];
-    // no direction marks on the calm lanes inside the selected estate
-    for (const r of bandRuns(this.bands.filter((b) => !calm.has(b.key)), this.net)) if (r.width >= 0.25) marks.push(...runChevrons(r.line, r.width * 0.7, 26 * s, 8 * s));
+    // no direction marks on the calm lanes inside the selected estate; a selection's own streets get them closer
+    const dense = this.items.some((i) => i.kind === 'out' || i.kind === 'in');
+    for (const r of bandRuns(this.bands.filter((b) => !calm.has(b.key)), this.net)) if (r.width >= 0.25) marks.push(...runChevrons(r.line, r.width * 0.7, (dense ? 12 : 26) * s, 6 * s));
     if (marks.length) this.add(new THREE.Mesh(flatGeometry(marks, Y + 0.01), this.mats.marks), 8);
     const pick: XZ[] = [];
     this.bands.forEach((b, k) => {

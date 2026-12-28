@@ -32,6 +32,9 @@ export class TurnBar {
     this.el.hidden = !t;
     document.body.classList.toggle('in-turn', !!t);
     if (!t) return;
+    // the way out of the turn, in every phase and on phones too: back to the town, the camera stays
+    const exit = h('button', { class: 'tb-exit', type: 'button', title: 'Zakończ przegląd PR i wróć do mapy (Esc dwa razy)', 'aria-label': 'Zakończ przegląd PR',
+      onclick: () => tc.leave() }, h('span', { class: 'ico-wrap', html: icon('close') }), h('span', { class: 'tb-exit-l' }, 'Zakończ przegląd'));
     const cur = PHASES.indexOf(t.phase);
     const stepper = h('ol', { class: 'stepper' }, ...PHASES.map((p, i) =>
       h('li', { class: i < cur ? 'done' : i === cur ? 'on' : '', 'aria-current': i === cur ? 'step' : undefined }, h('span', { class: 'dot' }, String(i + 1)), PHASE_LABEL[p])));
@@ -102,10 +105,10 @@ export class TurnBar {
     if (t.phase === 'build') {
       this.el.classList.add('slim');
       this.el.classList.toggle('tb-proposal', !!t.after);
-      this.el.replaceChildren(h('div', { class: 'tb-row' }, h('span', { class: 'pr-num' }, pr.number ? '#' + pr.number : 'hipot.'), phases ? phaseTag : null, ...row), note ?? '');
+      this.el.replaceChildren(h('div', { class: 'tb-row' }, h('span', { class: 'pr-num' }, pr.number ? '#' + pr.number : 'hipot.'), phases ? phaseTag : null, ...row, exit), note ?? '');
       return;
     }
     this.el.classList.remove('slim', 'tb-proposal');
-    this.el.replaceChildren(h('div', { class: 'tb-top' }, title, stepper), h('div', { class: 'tb-row' }, ...row), note ?? '');
+    this.el.replaceChildren(h('div', { class: 'tb-top' }, title, stepper, exit), h('div', { class: 'tb-row' }, ...row), note ?? '');
   }
 }

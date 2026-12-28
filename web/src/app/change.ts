@@ -44,7 +44,10 @@ export class ChangeController {
     src.change(this.app.key, t.pr.id, path).then(
       (detail) => { this.cache.set(k, { state: 'ok', detail }); },
       (e) => { this.cache.set(k, { state: 'error', message: changeError(e) }); },
-    ).finally(() => { if (this.app.sel?.t === 'ch' && this.key(this.app.sel.id) === k) this.app.sync(); });
+    ).finally(() => {
+      // the change card waits for it, and so do the marked lines of the code inside the building
+      if ((this.app.sel?.t === 'ch' && this.key(this.app.sel.id) === k) || (this.app.prefab.path !== null && this.key(this.app.prefab.path) === k)) this.app.sync();
+    });
     return loading;
   }
 

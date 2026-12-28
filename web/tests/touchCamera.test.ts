@@ -86,7 +86,7 @@ function ours(v: View, hooks: Partial<InputHooks> = {}) {
   const cam = new THREE.PerspectiveCamera(FOV, W / H, 0.5, 5000);
   const rig = new CameraRig(cam, { minX: -5000, minZ: -5000, maxX: 5000, maxZ: 5000 });
   rig.cur = { ...v }; rig.goal = { ...v }; rig.apply();
-  const input = new CameraInput(el as unknown as HTMLElement, rig, { click() {}, dblclick() {}, home() {}, escape() {}, manual() {}, wake() {}, ...hooks });
+  const input = new CameraInput(el as unknown as HTMLElement, rig, { click() {}, dblclick() {}, home() {}, manual() {}, wake() {}, ...hooks });
   const pts = new Map<number, { x: number; y: number }>(), targets = new Map<number, unknown>();
   const send = (type: string, id: number, x: number, y: number) => {
     const target = el.cap.has(id) ? el : targets.get(id), e = { ...ev(type, id, x, y), target };

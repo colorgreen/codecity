@@ -119,11 +119,15 @@ export class FixtureSource implements DataSource {
     return structuredClone(fixtureStreets(w, this.graph, q));
   }
 
-  async source(key: string, path: string, line: number, context = 8): Promise<SourceExcerpt> {
+  async source(key: string, path: string, line: number | null, context = 8): Promise<SourceExcerpt> {
     this.check(key);
-    const start = Math.max(1, line - context);
     const py = path.endsWith('.py');
-    const lines = Array.from({ length: context * 2 + 1 }, (_, i) => {
+    // the invented file is as long as its building says (a little more for blank lines and comments)
+    const b = this.worldData.buildings.find((x) => x.path === path);
+    const total = Math.max(24, Math.round((b?.nloc ?? 120) * 1.15));
+    const start = line === null ? 1 : Math.max(1, line - context);
+    const end = line === null ? Math.min(total, 3000) : line + context;
+    const lines = Array.from({ length: Math.max(0, end - start + 1) }, (_, i) => {
       const n = start + i;
       if (n === line) return py ? '    total = apply_discount(cart.total, code)  # <- tutaj' : '  const percent = discount / total; // <- tutaj';
       if (n % 9 === 0) return py ? `def step_${n}(cart, code):` : `export function step${n}(cart: Cart) {`;

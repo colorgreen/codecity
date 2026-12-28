@@ -65,3 +65,13 @@ export function writeUrl(s: UrlState): void {
   const url = location.pathname + (qs ? '?' + qs : '') + location.hash;
   if (url !== location.pathname + location.search + location.hash) history.replaceState(null, '', url);
 }
+
+/**
+ * What stays selected when the owner leaves a PR turn ("Zakończ przegląd"): a plain place of the map (a building, an
+ * estate, a road...) stays; what belongs to the turn (its change card, an event, a plan dependency, a bubble group)
+ * goes, and so does everything of the town after a proposal ("Po": its ids are of the other world).
+ */
+export function selAfterTurn(sel: Sel | null, wasPo: boolean): Sel | null {
+  if (!sel || wasPo) return null;
+  return sel.t === 'ch' || sel.t === 'ev' || sel.t === 'pd' || sel.t === 'grp' ? null : sel;
+}

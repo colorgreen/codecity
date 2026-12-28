@@ -5,6 +5,7 @@ import type { App } from '../app/app';
 import { h } from './dom';
 import { icon } from './icons';
 import { RUCH_NOTE } from '../logic/mode';
+import { escStack } from '../logic/escape';
 
 const SEEN = 'codecity:help-seen';
 
@@ -17,9 +18,10 @@ const LINES: [string, string][] = [
 ];
 const TOUCH: [string, string][] = [
   ['Plan | Ruch', 'przełącznik w lewym dolnym rogu'], ['Jeden palec', 'przesuwa mapę'], ['Dwa palce', 'rozsunięcie przybliża, przesunięcie obraca i pochyla, skręt obraca'], ['Stuknięcie', 'wybiera budynek, osiedle, znak albo ikonę zmiany'],
-  ['Obchód', 'przycisk na dole: przystanek po przystanku'], ['Na karcie obchodu', 'przesuń w lewo: dalej, w prawo: wstecz'], ['⋯', 'menu: soczewka, PR-y, macierz, kronika'],
+  ['Obchód', 'przycisk na dole: przystanek po przystanku'], ['Na karcie obchodu', 'przesuń w lewo: dalej, w prawo: wstecz'], ['⋯', 'menu: soczewka, PR-y, macierz, kronika'], ['✕ na pasku PR', 'kończy przegląd i wraca do mapy'],
 ];
 const KEYS: [string, string][] = [
+  ['Esc', 'zamyka po kolei: okno, diff, wnętrze budynku, kartę; w PR jeszcze dwa razy kończy przegląd'],
   ['T', 'plan albo ruch'], ['O', 'obchód'], ['G', 'lista „Gdzie patrzeć”'], ['M', 'macierz zależności'], ['K', 'kronika tygodni'], ['1–9', 'osiedla z rankingu'], ['[ ]', 'poprzednia, następna zmiana PR (w karcie zmiany)'], ['/', 'szukaj'],
 ];
 
@@ -45,7 +47,6 @@ export class HelpOverlay {
         h('div', { class: 'help-foot' }, this.legendLink,
           h('button', { class: 'btn primary', type: 'button', onclick: () => this.hide() }, 'Rozumiem'))));
     root.append(this.el);
-    document.addEventListener('keydown', (e) => { if (!this.el.hidden && e.key === 'Escape') { e.stopImmediatePropagation(); this.hide(); } }, true);
   }
 
   get shown(): boolean { return !this.el.hidden; }
@@ -72,9 +73,14 @@ export class HelpOverlay {
     this.keys.replaceChildren(...(touch ? TOUCH.map(([k, t]) => h('li', null, h('b', null, k), ' ', t)) : KEYS.map(([k, t]) => h('li', null, h('kbd', null, k), ' ', t))));
     this.legendLink.textContent = touch ? 'Pełna legenda' : 'Pełna legenda i wszystkie klawisze (L)';
     this.el.hidden = false;
+    this.unEsc();
+    this.unEsc = escStack.push('help', () => this.hide());
     this.el.querySelector<HTMLElement>('.btn.primary')?.focus();
   }
+  private unEsc: () => void = () => {};
   hide(): void {
+    this.unEsc();
+    this.unEsc = () => {};
     this.el.hidden = true;
     try { localStorage.setItem(SEEN, '1'); } catch { /* private mode */ }
     this.app.where.render(true);
