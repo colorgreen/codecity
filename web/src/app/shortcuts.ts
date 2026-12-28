@@ -3,6 +3,7 @@ import type { App } from './app';
 import type { Action } from '../types';
 import { rankKey } from '../logic/insights';
 import { MODE_KEY, otherMode } from '../logic/mode';
+import { ASK_KEY } from '../logic/ask';
 
 const ACTIONS: Record<string, Action> = { '1': 'fix', '2': 'defer', '3': 'accept' };
 
@@ -17,6 +18,7 @@ export function installShortcuts(app: App): void {
     if (k === '?') { app.help.toggle(); return; }
     if (document.querySelector('.modal-back') || app.help.shown) return;
     if (k === 'l') { app.hud.toggleLegend(); return; }
+    if (k === ASK_KEY && app.world) { e.preventDefault(); app.ask.open(); return; }
     if (!app.prefab.open && app.world) {
       if (k === 'o' && app.insights.available) { app.tour.toggle(); return; }
       if (k === 'm') { app.matrix.toggle(); return; }

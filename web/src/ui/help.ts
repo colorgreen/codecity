@@ -22,7 +22,7 @@ const TOUCH: [string, string][] = [
 ];
 const KEYS: [string, string][] = [
   ['Esc', 'zamyka po kolei: okno, diff, wnętrze budynku, kartę; w PR jeszcze dwa razy kończy przegląd'],
-  ['T', 'plan albo ruch'], ['O', 'obchód'], ['G', 'lista „Gdzie patrzeć”'], ['M', 'macierz zależności'], ['K', 'kronika tygodni'], ['1–9', 'osiedla z rankingu'], ['[ ]', 'poprzednia, następna zmiana PR (w karcie zmiany)'], ['/', 'szukaj'],
+  ['T', 'plan albo ruch'], ['O', 'obchód'], ['G', 'lista „Gdzie patrzeć”'], ['M', 'macierz zależności'], ['K', 'kronika tygodni'], ['Z', 'zgłoś do Friday'], ['1–9', 'osiedla z rankingu'], ['[ ]', 'poprzednia, następna zmiana PR (w karcie zmiany)'], ['/', 'szukaj'],
 ];
 
 export class HelpOverlay {

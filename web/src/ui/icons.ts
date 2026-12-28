@@ -1,5 +1,6 @@
 // Inline SVG icons drawn as paths (no icon fonts, no assets).
 const P: Record<string, string> = {
+  mic: '<rect x="9" y="3" width="6" height="11" rx="3" fill="none"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7" fill="none"/>',
   bug: '<ellipse cx="12" cy="13" rx="5" ry="6.5"/><path d="M12 6.5V20M7 10l-3-2M17 10l3-2M7 14H3.5M17 14h3.5M7.5 18l-3 2M16.5 18l3 2M9.5 6.8 8 4M14.5 6.8 16 4" fill="none"/>',
   smell: '<path d="M6 19c0-4 4-4 4-8s-2-5-2-7M12 19c0-4 4-4 4-8s-2-5-2-7M18 19c0-3 2-3 2-6" fill="none"/>',
   architecture: '<path d="M3 20h18M5 20V10l7-5 7 5v10M9 20v-6h6v6" fill="none"/>',

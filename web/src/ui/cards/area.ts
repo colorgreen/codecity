@@ -13,7 +13,7 @@ import { flowsOfArea, flowTone, FLOW_COL } from '../../logic/flows';
 import { flowTitle } from './flow';
 import { shareCount, sharedUsedBy } from '../../logic/shared';
 import { estateInsight } from './insight';
-import { actions, allList, button, group, more, reasons, topList, verdict } from './brief';
+import { actions, allList, askButton, button, group, more, reasons, topList, verdict } from './brief';
 import { boundaryFacts, boundarySentence } from '../../logic/boundary';
 import { depBlock } from './deps';
 
@@ -58,7 +58,7 @@ export function areaCard(app: App, id: string): boolean {
   const head = ins ? [ins.head, bLine, ins.why] : [own![0], bLine, ...own!.slice(1)];
   const content: (Node | null)[] = [
     ...head,
-    actions(ins?.action, move),
+    actions(ins?.action, move, askButton(app)),
     depBlock(app, { t: 'a', id }),
     more(
       h('p', { class: 'crumbs' }, ...chain.slice(0, -1).flatMap((c) => [aLink(app, c.id, c.name), ' › ']), h('b', null, a.name), h('span', { class: 'muted mono' }, '  ' + (a.path || ''))),

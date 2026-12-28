@@ -26,6 +26,7 @@ crews = 3                         # how many events may be set to "fix" in one t
 # ref = "origin/main"
 # friday_repo = "owner/shop"      # optional: repo name in Friday's database
 # friday_app = "shop"             # optional, prod mode: Friday's project name (default: read from its database)
+# ask_friday = false              # optional: "Zgłoś do Friday" never sends for this project (discreet); default true
 # components = [
 #   { name = "api", role = "backend",  path = "api",    stack = "python" },
 #   { name = "ui",  role = "frontend", path = "ui/src", stack = "node-web" },

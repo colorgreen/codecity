@@ -8,6 +8,8 @@ export interface ProjectSummary {
   revision?: number;
   /** when the world was last scanned (not in the contract's list, used when a server sends it) */
   scannedAt?: string;
+  /** "Zgłoś do Friday" may send for this project (`ask_friday`, false for discreet projects); absent from older servers */
+  askFriday?: boolean;
 }
 
 export type CityRole = 'backend' | 'frontend' | 'infra' | 'other';

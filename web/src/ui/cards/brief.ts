@@ -1,5 +1,6 @@
 // The shared shape of a card: a one-line verdict, at most three reasons, the actions, and one collapsed "Więcej" at
 // the bottom with everything else. Lists show their top three by default; the full list lives in "Więcej".
+import type { App } from '../../app/app';
 import { h } from '../dom';
 import { MAX_REASONS, TOP, topN, type Tone } from '../../logic/brief';
 
@@ -18,6 +19,13 @@ export function reasons(list: (string | Node | null | undefined | false)[]): HTM
 export function actions(...btns: (Node | null | undefined | false)[]): HTMLElement | null {
   const items = btns.filter((x): x is Node => !!x);
   return items.length ? h('div', { class: 'row-btns card-actions' }, ...items) : null;
+}
+
+/** "Zgłoś do Friday" for what the card shows (the window takes the selection as its context). */
+export function askButton(app: App): HTMLButtonElement {
+  const b = button('Zgłoś do Friday', () => app.ask.open(), { title: 'Napisz albo podyktuj, co Friday ma zrobić z tym miejscem (Z)' });
+  b.classList.add('prod-act');
+  return b;
 }
 
 export function button(label: string, onclick: () => void, opts: { primary?: boolean; title?: string; disabled?: boolean; icon?: string } = {}): HTMLButtonElement {

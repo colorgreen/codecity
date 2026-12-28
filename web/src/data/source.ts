@@ -66,7 +66,11 @@ export interface DataSource {
   prodCheckToken?(key: string, token: string): Promise<{ ok: boolean; reason: string | null }>;
   /** one action carried out by Friday; the token goes in `X-Codecity-Token` */
   prodAct?(key: string, body: Record<string, unknown>, token: string): Promise<ProdResult>;
+  /** "Zgłoś do Friday": the owner's request goes to Friday's `POST /api/dictations` (prod mode, the token) */
+  prodAsk?(key: string, body: { transcript: string; source: 'speech' | 'text'; draft: boolean; target: string }, token: string): Promise<AskResult>;
 }
+
+export interface AskResult { ok: boolean; summary: string; guiUrl: string | null; item: { id: number | null; state: string | null } }
 
 export interface ProdResult { ok: boolean; fridayStatus: number; summary: string; guiUrl: string | null }
 
@@ -193,6 +197,13 @@ export class HttpSource implements DataSource {
   async prodAct(key: string, body: Record<string, unknown>, token: string): Promise<ProdResult> {
     const r = await call<Partial<ProdResult> | null>('POST', `${this.p(key)}/friday/actions`, body, undefined, { 'X-Codecity-Token': token });
     return { ok: r?.ok === true, fridayStatus: Number(r?.fridayStatus) || 0, summary: String(r?.summary ?? ''), guiUrl: r?.guiUrl ?? null };
+  }
+  async prodAsk(key: string, body: { transcript: string; source: 'speech' | 'text'; draft: boolean; target: string }, token: string): Promise<AskResult> {
+    const r = await call<{ ok?: boolean; summary?: string; guiUrl?: string | null; item?: { id?: unknown; state?: unknown } } | null>(
+      'POST', `${this.p(key)}/friday/dictation`, body, undefined, { 'X-Codecity-Token': token });
+    const id = Number(r?.item?.id);
+    return { ok: r?.ok === true, summary: String(r?.summary ?? ''), guiUrl: r?.guiUrl ?? null,
+      item: { id: Number.isFinite(id) && r?.item?.id !== null ? id : null, state: typeof r?.item?.state === 'string' ? r.item.state : null } };
   }
   async refactorDraft(key: string, areaId: string): Promise<IssueDraft> {
     const d = normalizeDraft(await call<unknown>('GET', `${this.p(key)}/areas/${enc(areaId)}/refactor-draft`), areaId);

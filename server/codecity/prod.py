@@ -24,11 +24,16 @@ ACTOR = "codecity"                   # `X-Forwarded-User`: Friday stores it as a
 TIMEOUT = 15                         # seconds per call to Friday
 MAX_FINDINGS = 20                    # Friday keeps at most 20 selected findings of a review answer
 HISTORY = 20
-KINDS = ("review-answer", "decision-answer", "codemap-reaction", "codemap-approve", "new-item")
+KINDS = ("review-answer", "decision-answer", "codemap-reaction", "codemap-approve", "new-item")   # `.../friday/actions`
+# "dictation" ("Zgłoś do Friday") has its own endpoint `.../friday/dictation` and shares the log
 CODEMAP_ACTIONS = ("fix", "ignore", "issue")
 REVIEW_EVENT = re.compile(r"^r(\d+)-(\d+)$")
 CODEMAP_EVENT = re.compile(r"^cm(\d+)-(.+)$")
 NOT_WAITING = "Friday nie czeka teraz na decyzję w tym PR."
+MAX_TRANSCRIPT = 16000               # Friday cuts a dictation at this length (pa_stages.issuedraft.MAX_TRANSCRIPT)
+ASK_SOURCES = ("speech", "text")
+ASK_BLOCKED = "Zgłoszenia do Friday są wyłączone dla tego projektu (ask_friday = false w konfiguracji)."
+NO_APP = "Nie wiem, jak ten projekt nazywa się w Friday: ustaw friday_app w konfiguracji."
 
 SCHEMA = """CREATE TABLE IF NOT EXISTS prod_actions (id INTEGER PRIMARY KEY AUTOINCREMENT, project TEXT, at REAL,
     kind TEXT, target TEXT, method TEXT, path TEXT, body TEXT, friday_status INTEGER, ok INTEGER, summary TEXT)"""
@@ -82,7 +87,11 @@ class ProdService:
             raise ProdError(403, "prod_token", "Zły token trybu prod. Wpisz go ponownie.")
 
     def _app(self, project) -> str | None:
-        return project.friday_app or self.friday.app_of(project.friday_repo)
+        if project.friday_app:
+            return project.friday_app
+        if not project.friday_repo or not self.friday or not self.friday.available():
+            return None
+        return self.friday.app_of(project.friday_repo)
 
     def _gui(self, project, path: str) -> str | None:
         app = self._app(project)
@@ -90,8 +99,9 @@ class ProdService:
 
     def status(self, project) -> dict:
         """`GET .../friday/actions`: availability, the link to Friday's GUI, average costs and the action history."""
-        why = self.reason(project)
-        out = {"available": why is None, "reason": why, "guiUrl": None, "costs": {}, "history": self.history(project)}
+        why, ask = self.reason(project), self.ask_reason(project)
+        out = {"available": why is None, "reason": why, "guiUrl": None, "costs": {}, "history": self.history(project),
+               "app": self._app(project), "ask": {"enabled": ask is None, "reason": ask, "blocked": not project.ask_friday}}
         if why is None:
             out["guiUrl"] = self._gui(project, "/decisions")
             out["costs"] = self.friday.stage_costs(project.friday_repo)
@@ -147,14 +157,62 @@ class ProdService:
             raise ProdError(400, "bad_request", "kind musi być jednym z: " + ", ".join(KINDS) + ".")
         with self._lock:
             method, path, payload, target, summarize = getattr(self, "_" + kind.replace("-", "_"))(project, body)
-            status, data = self._call(project, kind, target, method, path, payload)
-            summary = summarize(data)
-            aid = self._record(project, kind, target, method, path, payload, status, True, summary)
+            status, data, summary, aid = self._send(project, kind, target, method, path, payload, summarize)
         return {"ok": True, "fridayStatus": status, "summary": summary, "action": self._one(aid),
                 "guiUrl": self._target_link(project, kind, target)}
 
+    def _send(self, project, kind, target, method, path, payload, summarize):
+        status, data = self._call(project, kind, target, method, path, payload)
+        summary = summarize(data)
+        aid = self._record(project, kind, target, method, path, payload, status, True, summary)
+        return status, data, summary, aid
+
+    # -- "Zgłoś do Friday": a dictated or typed request becomes Friday's issue draft -----------------------------------
+    def ask_reason(self, project) -> str | None:
+        """Why "Zgłoś do Friday" cannot send for the project now (Polish), None when it can."""
+        if not project.ask_friday:
+            return ASK_BLOCKED
+        why = self.reason(project)
+        if why is not None:
+            return why
+        if not self._app(project):
+            return NO_APP
+        return None
+
+    def ask(self, project, body: dict, token: str | None) -> dict:
+        """`POST .../friday/dictation` {transcript, source: speech|text, draft, target?}: the owner's request (the
+        context preamble already in the transcript, exactly as previewed) goes to Friday's `POST /api/dictations`
+        {app, transcript, source, draft}; Friday keeps it as an issue draft (`new_items`) and its runner files it."""
+        self.check_token(token)
+        if not project.ask_friday:
+            raise ProdError(403, "ask_blocked", ASK_BLOCKED)
+        why = self.reason(project)
+        if why is not None:
+            raise ProdError(409, "prod_off", why)
+        text, source, draft = body.get("transcript"), body.get("source", "text"), body.get("draft", False)
+        if not isinstance(text, str) or not text.strip():
+            raise ProdError(400, "bad_request", "Napisz albo podyktuj, co Friday ma zrobić.")
+        if len(text) > MAX_TRANSCRIPT:
+            raise ProdError(400, "too_long", f"Zgłoszenie jest za długie: najwyżej {MAX_TRANSCRIPT} znaków.")
+        if source not in ASK_SOURCES:
+            raise ProdError(400, "bad_request", "source musi być jednym z: " + ", ".join(ASK_SOURCES) + ".")
+        if not isinstance(draft, bool):
+            raise ProdError(400, "bad_request", "draft musi być true albo false.")
+        target = body.get("target")
+        target = target[:120] if isinstance(target, str) and target else "project"
+        app = self._app(project)
+        if not app:
+            raise ProdError(409, "no_app", NO_APP)
+        payload = {"app": app, "transcript": text, "source": source, "draft": draft}
+        with self._lock:
+            status, data, summary, aid = self._send(project, "dictation", target, "POST", "/api/dictations", payload,
+                                                    _dictation_summary)
+        d = data if isinstance(data, dict) else {}
+        return {"ok": True, "fridayStatus": status, "summary": summary, "action": self._one(aid),
+                "item": {"id": d.get("id"), "state": d.get("state")}, "guiUrl": self._gui(project, "/items")}
+
     def _target_link(self, project, kind, target) -> str | None:
-        if kind == "new-item":
+        if kind in ("new-item", "dictation"):
             return self._gui(project, "/items")
         if kind.startswith("codemap"):
             return self._gui(project, f"/code-maps/{target.split('#')[0].split(':')[1]}")
@@ -323,7 +381,7 @@ class ProdService:
         d = self.owner.refactor_draft(project, area)
         app = self._app(project)
         if not app:
-            raise ProdError(409, "no_app", "Nie wiem, jak ten projekt nazywa się w Friday: ustaw friday_app w konfiguracji.")
+            raise ProdError(409, "no_app", NO_APP)
         payload = {"app": app, "repo": project.friday_repo, "title": d["title"], "body": d["body"],
                    "type": d.get("type") or "improvement", "components": list(d.get("components") or [])}
         return ("POST", "/api/new-items", payload, f"area:{area}",
@@ -355,6 +413,11 @@ def _answer_summary(did, option, n):
         what = f"„{option}”" + (f" z {n} {'uwagą' if n == 1 else 'uwagami'}" if n else "")
         return f"Odpowiedź {what} zapisana w decyzji #{did}; wykona ją runner Friday w najbliższym cyklu."
     return f
+
+
+def _dictation_summary(data):
+    d = data if isinstance(data, dict) else {}
+    return f"Friday analizuje zgłoszenie #{d.get('id', '?')}; issue na GitHubie założy runner."
 
 
 def _review_summary(mid):

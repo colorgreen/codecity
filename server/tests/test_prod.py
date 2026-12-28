@@ -314,6 +314,91 @@ class ProdTest(unittest.TestCase):
         self.assertEqual(b["components"], draft["components"])
         self.assertEqual(out["guiUrl"], "https://friday.example/demo/items")
 
+    # -- "Zgłoś do Friday" (POST .../friday/dictation -> Friday's POST /api/dictations) ------------------------------
+    def ask(self, body, token=TOKEN):
+        return self.call("/api/projects/demo/friday/dictation", body, token)
+
+    def test_dictation_forwards_body_exactly(self):
+        self.fake.replies[("POST", "/api/dictations")] = (202, {"id": 42, "state": "analyzing"})
+        text = "Kontekst z Code City: plik backend/app/api/items.py (osiedle api).\n\nPrzenieś to do services."
+        st, out = self.ask({"transcript": text, "source": "speech", "draft": True, "target": "b:backend/app/api/items.py",
+                            "app": "nie-to", "files": [{"name": "x", "text": "y"}]})
+        self.assertEqual(st, 200, out)
+        r = self.last()
+        self.assertEqual((r["method"], r["path"]), ("POST", "/api/dictations"))
+        self.assertEqual(r["body"], {"app": "demo", "transcript": text, "source": "speech", "draft": True})
+        self.assertEqual(r["headers"].get("content-type"), "application/json; charset=utf-8")
+        self.assertEqual(out["item"], {"id": 42, "state": "analyzing"})
+        self.assertEqual((out["fridayStatus"], out["guiUrl"]), (202, "https://friday.example/demo/items"))
+        self.assertIn("#42", out["summary"])
+        self.assertEqual((out["action"]["kind"], out["action"]["target"]), ("dictation", "b:backend/app/api/items.py"))
+        self.fake.requests.clear()
+        st, out = self.ask({"transcript": "Tylko tekst"})                 # defaults: typed text, no draft
+        self.assertEqual(st, 200, out)
+        self.assertEqual(self.last()["body"], {"app": "demo", "transcript": "Tylko tekst", "source": "text", "draft": False})
+
+    def test_dictation_token_and_validation(self):
+        for tok in (None, "", "wrong"):
+            st, e = self.ask({"transcript": "x"}, tok)
+            self.assertEqual((st, e["error"]["code"]), (403, "prod_token"), tok)
+        for body, code in (({"transcript": "  "}, "bad_request"), ({}, "bad_request"), ({"transcript": 5}, "bad_request"),
+                           ({"transcript": "x", "source": "voice"}, "bad_request"),
+                           ({"transcript": "x", "draft": "yes"}, "bad_request"),
+                           ({"transcript": "x" * (prod.MAX_TRANSCRIPT + 1)}, "too_long")):
+            st, e = self.ask(body)
+            self.assertEqual((st, e["error"]["code"]), (400, code), body)
+        self.assertEqual(self.fake.requests, [])
+
+    def test_dictation_blocked_and_prod_off(self):
+        p = self.conf.projects[0]
+        p.ask_friday = False
+        try:
+            _, s = self.call("/api/projects/demo/friday/actions", token=None)
+            self.assertEqual(s["ask"], {"enabled": False, "reason": prod.ASK_BLOCKED, "blocked": True})
+            st, e = self.ask({"transcript": "x"})
+            self.assertEqual((st, e["error"]["code"], e["error"]["message"]), (403, "ask_blocked", prod.ASK_BLOCKED))
+            st, e = self.ask({"transcript": "x"}, "wrong")              # a wrong token is still a wrong token
+            self.assertEqual((st, e["error"]["code"]), (403, "prod_token"))
+            _, projects = self.call("/api/projects", token=None)
+            self.assertEqual(projects[0]["askFriday"], False)
+        finally:
+            p.ask_friday = True
+        _, s = self.call("/api/projects/demo/friday/actions", token=None)
+        self.assertEqual((s["ask"], s["app"]), ({"enabled": True, "reason": None, "blocked": False}, "demo"))
+        repo = p.friday_repo
+        p.friday_repo = None                                          # prod mode not available for the project
+        try:
+            st, e = self.ask({"transcript": "x"})
+            self.assertEqual((st, e["error"]["code"]), (409, "prod_off"))
+        finally:
+            p.friday_repo = repo
+        f = self.conf.prod_token_file
+        self.conf.prod_token_file = None                              # prod mode off in the configuration
+        try:
+            st, e = self.ask({"transcript": "x"})
+            self.assertEqual((st, e["error"]["code"]), (403, "prod_off"))
+            _, s = self.call("/api/projects/demo/friday/actions", token=None)
+            self.assertEqual(s["ask"]["reason"], "Tryb prod wyłączony w konfiguracji")
+        finally:
+            self.conf.prod_token_file = f
+        self.assertEqual(self.fake.requests, [])
+
+    def test_dictation_friday_error_logged(self):
+        self.fake.replies[("POST", "/api/dictations")] = (422, {"error": "pusta transkrypcja"})
+        st, e = self.ask({"transcript": "x", "target": "a:backend/app"})
+        self.assertEqual((st, e["error"]["code"], e["error"]["fridayStatus"]), (502, "friday_rejected", 422))
+        self.assertIn("pusta transkrypcja", e["error"]["message"])
+        _, s = self.call("/api/projects/demo/friday/actions", token=None)
+        h = s["history"][0]
+        self.assertEqual((h["kind"], h["target"], h["ok"]), ("dictation", "a:backend/app", False))
+
+    def test_ask_friday_config(self):
+        base = {"key": "k", "repo": "r", "components": [{"name": "a", "path": "a"}]}
+        self.assertTrue(cfg.parse({"project": [base]}, app_root=self.root).projects[0].ask_friday)
+        self.assertFalse(cfg.parse({"project": [{**base, "ask_friday": False}]}, app_root=self.root).projects[0].ask_friday)
+        with self.assertRaises(cfg.ConfigError):
+            cfg.parse({"project": [{**base, "ask_friday": "no"}]}, app_root=self.root)
+
     # -- Friday's errors, timeouts, the log --------------------------------------------------------------------------
     def test_friday_errors_and_log(self):
         self.fake.replies[("POST", "/api/decisions/12/answers")] = (422, {"error": "decyzja nie czeka na odpowiedź"})

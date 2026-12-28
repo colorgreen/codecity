@@ -51,6 +51,7 @@ class Project:
     configured_ref: str | None = None  # with `mirror`: the ref as configured (`origin/main`); `ref` is the mirror's
     mirror_url: str | None = None      # with `mirror`: clone from this URL instead of the checkout's remote.origin.url
     friday_app: str | None = None      # Friday's project (app) name for prod mode; None: read from Friday's database
+    ask_friday: bool = True            # "Zgłoś do Friday" may send (prod mode); false for discreet projects: preview only
 
 
 def mirror_ref(ref: str) -> str:
@@ -138,6 +139,9 @@ def parse(data: dict, app_root: Path = APP_ROOT) -> Config:
         if not isinstance(mirror, bool):
             raise ConfigError(f"project {key!r}: mirror must be true or false")
         mirror_url = str(raw.get("mirror_url") or "").strip() or None
+        ask = raw.get("ask_friday", True)
+        if not isinstance(ask, bool):
+            raise ConfigError(f"project {key!r}: ask_friday must be true or false")
         projects.append(Project(key=key, name=str(raw.get("name") or key),
                                 repo=mirrors / f"{key}.git" if mirror else repo,
                                 ref=mirror_ref(ref) if mirror else ref, friday_repo=raw.get("friday_repo") or None,
@@ -145,7 +149,8 @@ def parse(data: dict, app_root: Path = APP_ROOT) -> Config:
                                 preview=_resolve(base, str(raw["preview"])) if raw.get("preview") else None,
                                 mirror=mirror, checkout=repo if mirror else None,
                                 configured_ref=ref if mirror else None, mirror_url=mirror_url if mirror else None,
-                                friday_app=str(raw["friday_app"]) if raw.get("friday_app") else None))
+                                friday_app=str(raw["friday_app"]) if raw.get("friday_app") else None,
+                                ask_friday=ask))
     crews = int(game.get("crews", server.get("crews", 3)))
     return Config(
         host=str(server.get("host") or "127.0.0.1"),
