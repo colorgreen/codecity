@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import os
+import re
 from concurrent.futures import ProcessPoolExecutor
 
 from . import analyze_py, analyze_ts, resources
@@ -15,7 +16,7 @@ except Exception:  # noqa: BLE001 - any import problem = fallback
     lizard = None
     HAVE_LIZARD = False
 
-ANALYZER_NUMBER = "18"
+ANALYZER_NUMBER = "19"
 ANALYZER_VERSION = f"{ANALYZER_NUMBER}{'L' if HAVE_LIZARD else 'F'}"
 ANALYZER_VERSIONS = [ANALYZER_NUMBER + "L", ANALYZER_NUMBER + "F"]     # current results (with / without lizard)
 
@@ -88,16 +89,39 @@ def _metrics(path: str, source: str) -> dict:
     return {"lines": lines, "nloc": nloc, "functions": funcs, "metrics": "fallback"}
 
 
+_TEST_CASE = re.compile(r"(?m)^\s*(?:async\s+)?def\s+test_\w*\s*\(|(?<![\w.$])(?:it|test)(?:\.(?:each\([^)]*\)|only|concurrent))?\s*\(")
+_STORY = re.compile(r"(?m)^export\s+(?:const|let|var|function)\s+([A-Za-z_$][\w$]*)")
+DOC_EXT = {".md", ".mdx"}
+
+
+def test_cases(source: str) -> int:
+    """Number of test cases of a test file: `def test_*`, `it(` and `test(` calls (an estimate, cheap)."""
+    return len(_TEST_CASE.findall(source))
+
+
+def story_count(source: str) -> int:
+    """Number of stories of a CSF stories file: its named exports (the default export is the meta)."""
+    return sum(1 for n in _STORY.findall(source) if n != "default")
+
+
 def analyze_blob(path: str, data: bytes, metrics: bool = True) -> dict:
-    """Facts of one file. `metrics=False` for test files (only imports needed)."""
+    """Facts of one file. `metrics=False` for test files (imports, lines of code and the number of test cases) and for
+    documents accompanying a file (lines of code only)."""
     if len(data) > MAX_ANALYZE_BYTES or b"\0" in data[:4096]:
         return {"lines": data.count(b"\n"), "nloc": 0, "functions": [], "metrics": "skipped", "lang": "other"}
     source = data.decode("utf-8", "replace")
-    res = _metrics(path, source) if metrics else {"lines": source.count("\n"), "nloc": 0, "functions": [],
-                                                  "metrics": "none"}
+    res = _metrics(path, source) if metrics else {"lines": source.count("\n"),
+                                                  "nloc": sum(1 for ln in source.splitlines() if ln.strip()),
+                                                  "functions": [], "metrics": "none"}
     lang = lang_of(path)
     res["lang"] = lang
     name = path.rsplit("/", 1)[-1]
+    if not metrics and lang != "other":
+        res["cases"] = test_cases(source)
+    if re.search(r"\.(stories|story)\.[^.]+$", name):
+        res["stories"] = story_count(source)
+    if ext_of(path) in DOC_EXT:
+        return res
     if lang == "py":
         res["py"] = analyze_py.analyze(source, name)
         res["res"] = resources.detect_py(source)

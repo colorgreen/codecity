@@ -42,6 +42,7 @@ class Project:
     friday_repo: str | None
     components: list[Component]
     roles: list[RoleRule] = field(default_factory=list)
+    preview: Path | None = None        # a static Storybook build of the project (Previews), None without one
 
 
 @dataclass
@@ -102,7 +103,8 @@ def parse(data: dict, app_root: Path = APP_ROOT) -> Config:
             roles.append(RoleRule(match=[str(m) for m in r.get("match") or []], kind=kind))
         projects.append(Project(key=key, name=str(raw.get("name") or key), repo=_resolve(app_root, str(raw["repo"])),
                                 ref=str(raw.get("ref") or "HEAD"), friday_repo=raw.get("friday_repo") or None,
-                                components=comps, roles=roles))
+                                components=comps, roles=roles,
+                                preview=_resolve(app_root, str(raw["preview"])) if raw.get("preview") else None))
     crews = int(game.get("crews", server.get("crews", 3)))
     return Config(
         host=str(server.get("host") or "127.0.0.1"),

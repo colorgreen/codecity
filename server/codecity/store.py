@@ -3,7 +3,7 @@
 Geography (islands, areas, lots, placements, bridges and the gates they carry) is versioned per project in
 `layout_meta` and discarded when the layout model changes (`layout.LAYOUT_VERSION`); the `districts`, `cities` and
 `gates` tables are leftovers of earlier layout versions (emptied, never read). `areas.moved` marks an area placed by
-hand and `areas.plan_x, plan_z` keep the corner the planner gave it before its first manual move (added to older files
+hand and `placements.size, depth` are a homestead's footprint (width, depth; depth NULL: square) and `house` the edge of its house (NULL: the footprint). `areas.plan_x, plan_z` keep the corner the planner gave it before its first manual move (added to older files
 by `ALTER TABLE`; NULL when never moved or moved before they existed). `parked_lots` keeps the empty lots (and the
 placements of deleted files on them) that a moved sub-area covered, so they come back when the ground is free again.
 Turns and decisions never depend on the geography and are kept."""
@@ -68,6 +68,10 @@ class Store:
         for col in ("plan_x", "plan_z"):
             if col not in cols:
                 self.conn.execute(f"ALTER TABLE areas ADD COLUMN {col} REAL")
+        pcols = {r[1] for r in self.conn.execute("PRAGMA table_info(placements)")}
+        for col in ("house", "depth"):
+            if col not in pcols:
+                self.conn.execute(f"ALTER TABLE placements ADD COLUMN {col} REAL")
 
     def close(self):
         with self.lock:

@@ -1,4 +1,5 @@
-"""HTTP server: JSON API from docs/contract.md plus the built web client from `web/dist`."""
+"""HTTP server: JSON API from docs/contract.md, the built web client from `web/dist` and the projects' Storybook
+builds under `/preview/{key}/` (Previews)."""
 from __future__ import annotations
 
 import gzip
@@ -27,6 +28,17 @@ from .world import WORLD_VERSION, WorldService
 
 MAX_BODY = 64 * 1024
 HASHED = re.compile(r"assets/[^/]+-[A-Za-z0-9_-]{8,}\.(?:js|css)")  # built by Vite: content hash in the name
+# content types of a static build (the module scripts of a sandboxed preview need an exact JavaScript type)
+TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+         ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+         ".json": "application/json; charset=utf-8", ".map": "application/json; charset=utf-8",
+         ".webmanifest": "application/manifest+json; charset=utf-8", ".svg": "image/svg+xml",
+         ".woff2": "font/woff2", ".woff": "font/woff", ".ttf": "font/ttf", ".otf": "font/otf", ".png": "image/png",
+         ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp",
+         ".avif": "image/avif", ".ico": "image/x-icon", ".txt": "text/plain; charset=utf-8",
+         ".mdx": "text/plain; charset=utf-8", ".md": "text/plain; charset=utf-8", ".wasm": "application/wasm"}
+COMPRESSIBLE = {".html", ".js", ".mjs", ".css", ".json", ".map", ".webmanifest", ".svg", ".txt", ".mdx", ".md"}
+PREVIEW = re.compile(r"^/preview/([^/]+)/(.*)$")
 PLACEHOLDER = """<!doctype html><html lang="pl"><meta charset="utf-8"><title>Code City</title>
 <body style="font-family:system-ui;background:#1d2330;color:#e8e2d0;display:grid;place-items:center;height:100vh;margin:0">
 <div style="max-width:36em;text-align:center"><h1>Code City</h1>
@@ -59,6 +71,7 @@ class App:
             ("GET", r"/api/projects/([^/]+)/source", self.source),
             ("GET", r"/api/projects/([^/]+)/prs", self.prs),
             ("GET", r"/api/projects/([^/]+)/prs/([^/]+)/turn", self.turn),
+            ("GET", r"/api/projects/([^/]+)/prs/([^/]+)/world", self.after_world),
             ("POST", r"/api/projects/([^/]+)/prs/([^/]+)/decisions", self.decision),
             ("POST", r"/api/projects/([^/]+)/prs/([^/]+)/phase", self.phase),
             ("POST", r"/api/projects/([^/]+)/prs/([^/]+)/reset", self.reset),
@@ -173,6 +186,13 @@ class App:
 
     def turn(self, req, key, pr):
         return self.turns.turn(self._project(key), pr)
+
+    def after_world(self, req, key, pr):
+        """The town after a pull request (docs/contract.md, "The town after a pull request")."""
+        project = self._project(key)
+        self._world(project)
+        built = self.turns.after_world(project, pr)
+        return RawJson(built.raw, built.gz, etag=f'"{key}-after-{built.stamp}-v{WORLD_VERSION}"')
 
     def decision(self, req, key, pr):
         body = req.json()
@@ -404,22 +424,73 @@ def make_handler(app: App, quiet: bool = False):
                 cache = "no-cache" if target.name == "index.html" else "public, max-age=3600"
                 return self._send(200, target.read_bytes(), ctype, {"Cache-Control": cache})
             headers = {"Cache-Control": "public, max-age=31536000, immutable", "Vary": "Accept-Encoding"}
-            st = target.stat()
-            key = (str(target), st.st_mtime_ns, st.st_size)
             if "gzip" not in (self.headers.get("Accept-Encoding") or ""):
                 return self._send(200, target.read_bytes(), ctype, headers)
+            headers["Content-Encoding"] = "gzip"
+            self._send(200, self._gzip(target), ctype, headers)
+
+        def _gzip(self, target: Path) -> bytes:
+            st = target.stat()
+            key = (str(target), st.st_mtime_ns, st.st_size)
             with gz_lock:
                 body = gz_cache.get(key)
             if body is None:                    # compressed once per file version, kept in memory
                 body = gzip.compress(target.read_bytes(), compresslevel=9, mtime=0)
                 with gz_lock:
+                    if len(gz_cache) > 2000:
+                        gz_cache.clear()
                     gz_cache[key] = body
-            headers["Content-Encoding"] = "gzip"
-            self._send(200, body, ctype, headers)
+            return body
+
+        def _preview(self):
+            """`GET /preview/{key}/<path>`: the files of the project's Storybook build (docs/contract.md, "Previews"):
+            never a path outside it, never a sensitive name; hashed assets immutable and gzipped, everything else
+            revalidated (ETag); `Access-Control-Allow-Origin: *`, so a sandboxed (opaque-origin) iframe can load its
+            module scripts."""
+            cors = {"Access-Control-Allow-Origin": "*", "Cross-Origin-Resource-Policy": "cross-origin"}
+            url = urllib.parse.urlsplit(self.path)
+            m = PREVIEW.match(url.path)
+            if not m:
+                return self._send(404, b"not found", "text/plain; charset=utf-8", cors)
+            key, rel = urllib.parse.unquote(m.group(1)), urllib.parse.unquote(m.group(2))
+            project = app.conf.project(key)
+            base = getattr(project, "preview", None) if project else None
+            parts = rel.split("/")
+            if base is None or not rel or "\0" in rel or "\\" in rel or rel.startswith("/") or \
+                    any(x in ("", ".", "..") for x in parts) or is_sensitive(rel):
+                return self._send(404, b"not found", "text/plain; charset=utf-8", cors)
+            root = Path(base).resolve()
+            target = (root / rel).resolve()
+            if root not in target.parents or not target.is_file():
+                return self._send(404, b"not found", "text/plain; charset=utf-8", cors)
+            ext = ("." + target.name.rsplit(".", 1)[-1].lower()) if "." in target.name else ""
+            ctype = TYPES.get(ext) or mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+            st = target.stat()
+            headers = dict(cors)
+            if HASHED.fullmatch(target.relative_to(root).as_posix()):
+                headers["Cache-Control"] = "public, max-age=31536000, immutable"
+            else:
+                etag = f'"{st.st_mtime_ns:x}-{st.st_size:x}"'
+                headers.update({"Cache-Control": "no-cache", "ETag": etag})
+                if self.headers.get("If-None-Match") == etag:
+                    self.send_response(304)
+                    for k, v in headers.items():
+                        self.send_header(k, v)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+            if ext in COMPRESSIBLE:
+                headers["Vary"] = "Accept-Encoding"
+                if "gzip" in (self.headers.get("Accept-Encoding") or ""):
+                    headers["Content-Encoding"] = "gzip"
+                    return self._send(200, self._gzip(target), ctype, headers)
+            self._send(200, target.read_bytes(), ctype, headers)
 
         def do_GET(self):
             if self.path.startswith("/api/") or self.path == "/api":
                 return self._api("GET")
+            if self.path.startswith("/preview/"):
+                return self._preview()
             self._static()
 
         def do_HEAD(self):

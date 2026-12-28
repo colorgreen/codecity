@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 import threading
 
-from . import planchanges, scenarios
+from . import planchanges, refactor, scenarios
 from .insights import InsightsService
 from .sites import plan_sites
 from .gitrepo import Change, GitError, GitRepo
@@ -64,6 +64,7 @@ class TurnService:
         self._pr_commits: dict[tuple, dict[int, str]] = {}
         self._plans: dict[tuple, dict | str] = {}         # diff inputs of a friday PR, or the note why there are none
         self._lock = threading.Lock()
+        self.afters = refactor.AfterWorlds(store)          # towns after refactor proposals (in memory)
 
     # -- pr list ----------------------------------------------------------------------------------------------------
     def has_friday(self, project) -> bool:
@@ -115,18 +116,27 @@ class TurnService:
             s = scenarios.find(self.conf.scenarios_dir, project.key, pr_id)
             if s is None:
                 raise TurnError(404, "not_found", f"Nie ma scenariusza {pr_id}.")
+            rf = self._refactor(s, sc)
             pr = _summary_scenario(s)
             pr.update(headSha=s["pr"].get("headSha"), baseRef=s["pr"].get("baseRef"))
             review = None
-            steps = self._scenario_steps(s, built, project)
+            steps = self._scenario_steps(s, built, project, rf)
             plan_sites(steps, built, project)
             events = [self._scenario_event(e, built) for e in s["events"]]
             # a hypothetical PR has exactly the events its author wrote: no smell events are mixed in
             agent = None
-            plan = planchanges.plan(built, project, s.get("plan") or {}, self.store.flow_rules(project.key),
-                                    "scenario", None, _site_kinds(steps))
+            if rf is not None:                    # the town after a refactor proposal: the plan is the difference
+                after = self._after(project, built, sc, rf)
+                plan = planchanges.plan(built, project, refactor.plan_inputs(built.sem, after.sem),
+                                        self.store.flow_rules(project.key), "refactor", None, _site_kinds(steps))
+                extra = {"after": True, "contexts": refactor.contexts(built.world, after.world)}
+            else:
+                plan = planchanges.plan(built, project, s.get("plan") or {}, self.store.flow_rules(project.key),
+                                        "scenario", None, _site_kinds(steps))
+                extra = {"after": False, "contexts": []}
         else:
             agent = None
+            extra = {"after": False, "contexts": []}
             if not pr_id.isdigit() or not self.has_friday(project):
                 raise TurnError(404, "not_found", f"Nie ma PR-a {pr_id}.")
             raw = self.friday.pr(project.friday_repo, int(pr_id))
@@ -157,7 +167,37 @@ class TurnService:
         avg = self.friday.avg_fixup_cost(project.friday_repo) if self.has_friday(project) else None
         return self._with_state(project, pr_id, {"pr": pr, "review": review, "steps": steps, "events": events,
                                                  "budget": {"crews": self.conf.crews, "avgFixupUsd": avg},
-                                                 "agent": agent, "plan": plan})
+                                                 "agent": agent, "plan": plan, **extra})
+
+    # -- the town after a pull request ----------------------------------------------------------------------------
+    @staticmethod
+    def _refactor(s: dict, sc) -> "refactor.Refactor | None":
+        """The scenario's refactor proposal, checked against the scan (TurnError 4xx with a Polish message)."""
+        if s.get("refactor") is None:
+            return None
+        try:
+            rf = refactor.parse(s["refactor"])
+            refactor.validate(rf, sc)
+        except refactor.RefactorError as e:
+            raise TurnError(e.status, e.code, f"Scenariusz {s['pr']['id']}: {e.message}") from None
+        return rf
+
+    def _after(self, project, built: BuiltWorld, sc, rf) -> BuiltWorld:
+        try:
+            return self.afters.get(project, built, sc, rf)
+        except refactor.RefactorError as e:
+            raise TurnError(e.status, e.code, e.message) from None
+
+    def after_world(self, project, pr_id: str) -> BuiltWorld:
+        """`GET .../prs/{prId}/world`: the town after the PR (404 `no_after_world` when the turn has none)."""
+        built, sc, _ = self.worlds.get(project)
+        s = scenarios.find(self.conf.scenarios_dir, project.key, pr_id) if pr_id.startswith("s-") else None
+        if s is None or s.get("refactor") is None:
+            if s is None and pr_id.startswith("s-"):
+                raise TurnError(404, "not_found", f"Nie ma scenariusza {pr_id}.")
+            raise TurnError(404, "no_after_world", "Ten PR nie ma miasta po zmianie (to nie jest propozycja "
+                                                   "refaktoru).")
+        return self._after(project, built, sc, self._refactor(s, sc))
 
     def _with_state(self, project, pr_id, t: dict) -> dict:
         ids = {e["id"] for e in t["events"] if not _observation(e)}
@@ -265,14 +305,17 @@ class TurnService:
         self._changes[key] = changes
         return changes
 
-    def _scenario_steps(self, s: dict, built: BuiltWorld, project) -> list[dict]:
+    def _scenario_steps(self, s: dict, built: BuiltWorld, project, rf=None) -> list[dict]:
         if isinstance(s.get("steps"), list):
             steps = []
             for i, st in enumerate(s["steps"]):
                 changes = []
                 for c in st.get("changes") or []:
                     path = c.get("path") or ""
-                    changes.append({"path": path, "buildingId": c.get("buildingId") or built.by_path.get(path),
+                    loc, annex = built.locate(path)
+                    if c.get("buildingId"):
+                        loc, annex = c["buildingId"], c.get("annex") if isinstance(c.get("annex"), str) else None
+                    changes.append({"path": path, "buildingId": loc, "annex": annex,
                                     "status": c.get("status") or "modified",
                                     "from": c.get("from") if isinstance(c.get("from"), str) else None,
                                     "additions": c.get("additions"),
@@ -286,9 +329,12 @@ class TurnService:
             changes = [Change(c.get("path", ""), c.get("status") or "modified", c.get("additions"), c.get("deletions"),
                               c.get("from") if isinstance(c.get("from"), str) else None)
                        for c in raw if isinstance(c, dict) and c.get("path")]
+        elif rf is not None:                        # derived from the refactor proposal
+            changes = refactor.changes(rf)
         else:
             paths = list(dict.fromkeys(e.get("file") for e in s["events"] if e.get("file")))
-            changes = [Change(p, "modified" if p in built.by_path else "added", None, None) for p in paths]
+            changes = [Change(p, "modified" if (p in built.by_path or p in built.annex_of) else "added", None, None)
+                       for p in paths]
         return build_steps(changes, built, project)
 
     # -- events -----------------------------------------------------------------------------------------------------
@@ -392,11 +438,18 @@ def layer_of(path: str, built: BuiltWorld, project) -> str:
 
 
 def build_steps(changes: list[Change], built: BuiltWorld, project) -> list[dict]:
+    """Steps of a turn from its changed files; a satellite's change is a change of its homestead's building
+    (`buildingId` and `annex`, docs/contract.md "Homesteads"), also for a satellite the PR adds."""
     groups: dict[str, list[dict]] = {}
     for c in changes:
+        bid, annex = built.locate(c.path)
+        if bid is None and c.status == "renamed" and c.old_path:
+            old_bid, old_annex = built.locate(c.old_path)
+            if old_annex is not None:
+                bid, annex = old_bid, old_annex
         groups.setdefault(layer_of(c.path, built, project), []).append(
-            {"path": c.path, "buildingId": built.by_path.get(c.path), "status": c.status, "from": c.old_path,
-             "additions": c.additions, "deletions": c.deletions,
+            {"path": c.path, "buildingId": bid if annex else built.by_path.get(c.path), "annex": annex,
+             "status": c.status, "from": c.old_path, "additions": c.additions, "deletions": c.deletions,
              "shapeIds": list(built.shapes_by_file.get(c.path, []))})
     steps = []
     for layer in LAYERS:
@@ -419,7 +472,13 @@ def _summary_scenario(s: dict) -> dict:
     if isinstance(files, list):
         files = len(files)
     elif not isinstance(files, int):
-        files = len(p.get("changes") or []) or len({e.get("file") for e in s["events"] if e.get("file")})
+        files = len(p.get("changes") or [])
+        if not files and s.get("refactor") is not None:
+            try:
+                files = len(refactor.changes(refactor.parse(s["refactor"])))
+            except refactor.RefactorError:
+                files = 0
+        files = files or len({e.get("file") for e in s["events"] if e.get("file")})
     return {"id": p["id"], "number": p.get("number") if isinstance(p.get("number"), int) else None,
             "title": p.get("title") or p["id"], "state": p.get("state") or "OPEN", "author": p.get("author") or "",
             "updatedAt": p.get("updatedAt"), "additions": p.get("additions"), "deletions": p.get("deletions"),

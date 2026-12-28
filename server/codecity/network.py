@@ -15,7 +15,7 @@ path inside one box.
   Gastner & Newman, Phys. Rev. E 74, 016117, 2006, with travel counted as detour factor and metres). A child
   area's entrance is a node on its border with a stub out to the parent's nearest line and a stub in to its own ring
   lane; a building's door is a node on its footprint with a drive to the nearest lane (the side facing its area's
-  entrance).
+  entrance); a homestead's house is then set against that side (`homestead.arrange`).
 - On an island (avenues): the districts' entrances face the traffic of the district (the weighted centre of its
   partners and bridges) and their stubs reach the free ground; the avenues between entrances, gate nodes,
   bridgeheads, ferry landings and resources (a node on the footprint's border facing its users) are planned by
@@ -42,6 +42,7 @@ import math
 import threading
 from dataclasses import dataclass, field
 
+from . import homestead
 from . import roads as roads_mod
 from .layout import BORDER_GAP, Rect, short_hash
 from .terrain import BridgeGeo, Field
@@ -191,7 +192,8 @@ class Network:
                  targets: dict[str, tuple[float, float]], bridges: list[BridgeIn], ferries: list[FerryIn],
                  demands: dict[str, list[tuple[str, str, float]]], plan_cache: dict | None = None,
                  resources: list[tuple[str, str, Rect, tuple[float, float]]] | None = None,
-                 lane_demands: list[tuple[str, str | None, float]] | None = None):
+                 lane_demands: list[tuple[str, str | None, float]] | None = None,
+                 houses: dict[str, float] | None = None):
         self.lock = threading.RLock()
         self.cities, self.areas, self.buildings, self.fields = cities, areas, buildings, fields
         self.xy: list[tuple[float, float]] = []
@@ -211,6 +213,7 @@ class Network:
         self.boxes: dict[str, _Box] = {}
         self.entrance: dict[str, int] = {}
         self.door: dict[str, int] = {}
+        self.door_side: dict[str, str] = {}        # building id -> side of its footprint with the door (N, S, W, E)
         self.gate_node: dict[str, int] = {}        # bridge id -> gate node (backend end)
         self.head_node: dict[str, int] = {}        # bridge id -> far end
         self.bridge_seg: dict[str, int] = {}
@@ -225,6 +228,7 @@ class Network:
         self._paths: dict[tuple, Path | None] = {}
         self.plan_cache = plan_cache if plan_cache is not None else {}
         self.lane_demands = lane_demands or []
+        self.houses = houses or {}                 # building id -> house edge of a homestead with annexes
         self._build(targets, bridges, ferries, demands)
 
     # ------------------------------------------------------------------------------------------------- graph
@@ -564,12 +568,19 @@ class Network:
         if box is None:
             self.unattached.append(bid)
             return
-        for side, x, z in self._side_order(r, *self._anchor(aid)):
+        h = self.houses.get(bid)
+        order = self._side_order(r, *self._anchor(aid))
+        if h is not None:                        # a homestead: a door on an end first (the annexes fill the other),
+            order = [c for c in order if c[0] in "NS"] + [c for c in order if c[0] in "WE"]   # on the house only
+        for side, x, z in order:
+            if h is not None and not homestead.door_ok((r.x, r.z, r.w, r.d), h, side, x, z):
+                continue
             hit = self._attach(box, x, z, side, bid, True)
             if hit:
                 n = self._node(x, z, "door", cid, bid)
                 self._seg(n, self._node(*hit, city=cid), "drive", cid, aid)
                 self.door[bid] = n
+                self.door_side[bid] = side
                 return
         self.unattached.append(bid)
 

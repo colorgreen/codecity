@@ -291,7 +291,8 @@ def make_repo(root: Path) -> Path:
     return repo
 
 
-def make_config(root: Path, repo: Path, friday_db: Path | None = None, crews: int = 3) -> cfg.Config:
+def make_config(root: Path, repo: Path, friday_db: Path | None = None, crews: int = 3,
+                preview: Path | None = None) -> cfg.Config:
     data = {
         "server": {"state_db": str(root / "state.db"), "scenarios": str(root / "scenarios"),
                    "web_dist": str(root / "dist")},
@@ -307,6 +308,8 @@ def make_config(root: Path, repo: Path, friday_db: Path | None = None, crews: in
     }
     if friday_db:
         data["friday"] = {"db": str(friday_db)}
+    if preview:
+        data["project"][0]["preview"] = str(preview)
     if not data["project"][0]["friday_repo"]:
         del data["project"][0]["friday_repo"]
     return cfg.parse(data, app_root=root)

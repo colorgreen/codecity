@@ -347,7 +347,8 @@ class LayoutVersionTest(unittest.TestCase):
                 conn.execute("UPDATE layout_meta SET version=1 WHERE project=?", (project.key,))
                 conn.execute("INSERT INTO districts VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                              (project.key, "d-old", "backend", "old", "{}", 0, 0, 1, 1, 1, 1, 0))
-                conn.execute("INSERT INTO placements VALUES (?,?,?,?,?,?,?,?)",
+                conn.execute("INSERT INTO placements (project, path, district, lot, size, present, created_at, "
+                             "removed_at) VALUES (?,?,?,?,?,?,?,?)",
                              (project.key, "backend/app/gone.py", "d-old", 0, 2.5, 1, 0, None))
             store.close()
             store = Store(conf.state_db)

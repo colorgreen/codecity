@@ -4,7 +4,10 @@ with their links, flows).
     PYTHONPATH=server python3 server/tools/svgmap.py --config local/config.dev.toml ksef /tmp/ksef.svg
     PYTHONPATH=server python3 server/tools/svgmap.py --world world.json /tmp/map.svg
 
-Options: --flows draws the flows on top, --no-labels hides the district names, --scale pixels per metre.
+Options: --flows draws the flows on top, --no-labels hides the district names, --scale pixels per metre,
+--focus AREA_PATH|CITY crops the map to that area or city (with a margin), --before WORLD_JSON marks what is new against that world
+(estates outlined green, new or moved buildings outlined). Homesteads are drawn as their footprint (light), the house
+(kind colour) and the annex plots (colour per annex kind); a sealed estate (`boundary.sealed`) gets a thick wall.
 """
 from __future__ import annotations
 
@@ -19,6 +22,8 @@ LEVEL_STYLE = {   # level -> (colour, width in metres)
 }
 RESOURCE_COLOUR = {"database": "#3d3d3d", "files": "#9c8f7a", "external": "#1f5f8b", "mail": "#c2185b",
                    "cache": "#7fd3e6", "queue": "#e67e22", "storage": "#8e6c3a"}
+ANNEX_COLOUR = {"stories": "#7cb342", "tests": "#5c6bc0", "styles": "#ec407a", "fixtures": "#8d6e63",
+                "docs": "#fdd835", "index": "#90a4ae"}
 KIND_COLOUR = {
     "controller": "#b5651d", "service": "#8a6d3b", "repository": "#6b6b6b", "integration": "#c0392b",
     "job": "#a77b2c", "security": "#555a7a", "config": "#9b59b6", "entry": "#7f1d1d", "util": "#8f8f6f",
@@ -31,12 +36,28 @@ def _pts(points, k: float, ox: float, oz: float) -> str:
     return " ".join(f"{(x - ox) * k:.1f},{(z - oz) * k:.1f}" for x, z in points)
 
 
-def render(w: dict, scale: float = 2.0, flows: bool = False, labels: bool = True, max_px: int = 1600) -> str:
+def _rect(o: dict, k: float, ox: float, oz: float) -> str:
+    return (f'x="{(o["x"] - ox) * k:.1f}" y="{(o["z"] - oz) * k:.1f}" width="{o["w"] * k:.1f}" '
+            f'height="{o["d"] * k:.1f}"')
+
+
+def render(w: dict, scale: float = 2.0, flows: bool = False, labels: bool = True, max_px: int = 1600,
+           focus: str | None = None, before: dict | None = None) -> str:
     b = w["bounds"]
-    ox, oz = b["minX"], b["minZ"]
-    span = max(b["maxX"] - b["minX"], b["maxZ"] - b["minZ"], 1.0)
-    k = min(scale, max_px / span)
-    W, H = (b["maxX"] - ox) * k, (b["maxZ"] - oz) * k
+    x0, z0, x1, z1 = b["minX"], b["minZ"], b["maxX"], b["maxZ"]
+    if focus:
+        fa = next((a for a in w["areas"] if a["path"] == focus), None) or \
+            next((c for c in w["cities"] if focus in (c["name"], c["id"])), None)
+        if fa is None:
+            raise SystemExit(f"no area or city {focus!r}")
+        r, m = fa["rect"], 6.0
+        x0, z0, x1, z1 = r["x"] - m, r["z"] - m, r["x"] + r["w"] + m, r["z"] + r["d"] + m
+    ox, oz = x0, z0
+    span = max(x1 - x0, z1 - z0, 1.0)
+    k = min(scale if not focus else max(scale, 8.0), max_px / span)
+    W, H = (x1 - ox) * k, (z1 - oz) * k
+    old_areas = {a["path"] for a in before["areas"]} if before else set()
+    old_b = {x["path"]: (x["x"], x["z"]) for x in before["buildings"]} if before else {}
     out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{W:.0f}" height="{H:.0f}" '
            f'viewBox="0 0 {W:.1f} {H:.1f}">', f'<rect width="100%" height="100%" fill="#9cc7e4"/>']
     t = w.get("terrain") or {}
@@ -56,6 +77,17 @@ def render(w: dict, scale: float = 2.0, flows: bool = False, labels: bool = True
         out.append(f'<rect x="{(r["x"] - ox) * k:.1f}" y="{(r["z"] - oz) * k:.1f}" width="{r["w"] * k:.1f}" '
                    f'height="{r["d"] * k:.1f}" rx="{1.5 * k:.1f}" fill="{fill}" stroke="#9aa77a" '
                    f'stroke-width="{0.3 * k:.2f}"' + (' stroke-dasharray="4 2"' if a.get("moved") else "") + '/>')
+    walls = []                                         # drawn over the roads: a sealed estate's wall, new estates
+    for a in w["areas"]:
+        r = a["rect"]
+        if (a.get("boundary") or {}).get("sealed"):
+            walls.append(f'<rect x="{(r["x"] - ox) * k:.1f}" y="{(r["z"] - oz) * k:.1f}" width="{r["w"] * k:.1f}" '
+                         f'height="{r["d"] * k:.1f}" rx="{1.5 * k:.1f}" fill="none" stroke="#6d4c41" '
+                         f'stroke-width="{max(2.0, 0.9 * k):.1f}" opacity="0.8"/>')
+        if before is not None and a["path"] not in old_areas:
+            walls.append(f'<rect x="{(r["x"] - ox) * k:.1f}" y="{(r["z"] - oz) * k:.1f}" width="{r["w"] * k:.1f}" '
+                         f'height="{r["d"] * k:.1f}" rx="{1.5 * k:.1f}" fill="none" stroke="#2e7d32" '
+                         f'stroke-width="{max(2.0, 0.6 * k):.1f}" stroke-dasharray="6 3"/>')
     segs = w["network"]["segments"]
     order = {"drive": 0, "lane": 1, "avenue": 2, "ferry": 3, "bridge": 4}
     bwidth = {br["segmentId"]: br["width"] for br in t.get("bridges", [])}
@@ -70,9 +102,24 @@ def render(w: dict, scale: float = 2.0, flows: bool = False, labels: bool = True
         out.append(f'<polyline points="{_pts(s["points"], k, ox, oz)}" fill="none" stroke="{col}" '
                    f'stroke-width="{wd * k:.1f}" stroke-linecap="{"butt" if s["level"] == "bridge" else "round"}" '
                    f'stroke-linejoin="round"{dash}/>')
+    out.extend(walls)
     for bd in w["buildings"]:
-        out.append(f'<rect x="{(bd["x"] - ox) * k:.1f}" y="{(bd["z"] - oz) * k:.1f}" width="{bd["w"] * k:.1f}" '
-                   f'height="{bd["d"] * k:.1f}" fill="{KIND_COLOUR.get(bd["kind"], "#999")}"/>')
+        col = KIND_COLOUR.get(bd["kind"], "#999")
+        if bd.get("annexes"):
+            out.append(f'<rect {_rect(bd, k, ox, oz)} fill="#f4f1e6" stroke="#c9c2a8" stroke-width="0.5"/>')
+            out.append(f'<rect {_rect(bd["house"], k, ox, oz)} fill="{col}"/>')
+            for an in bd["annexes"]:
+                out.append(f'<rect {_rect(an, k, ox, oz)} fill="{ANNEX_COLOUR.get(an["kind"], "#bbb")}" '
+                           f'stroke="#fff" stroke-width="0.4"/>')
+        else:
+            out.append(f'<rect {_rect(bd, k, ox, oz)} fill="{col}"/>')
+        if before is not None and old_b.get(bd["path"]) != (bd["x"], bd["z"]):
+            out.append(f'<rect {_rect(bd, k, ox, oz)} fill="none" stroke="#2e7d32" '
+                       f'stroke-width="{max(1.5, 0.4 * k):.1f}"/>')
+        if focus and labels:
+            out.append(f'<text x="{(bd["x"] + bd["w"] / 2 - ox) * k:.1f}" y="{(bd["z"] + bd["d"] - oz) * k + 9:.1f}" '
+                       f'font-family="sans-serif" font-size="8" text-anchor="middle" '
+                       f'fill="#333">{html.escape(bd["name"][:22])}</text>')
     for g in w["gates"]:
         s = g["width"] * k / 2
         out.append(f'<rect x="{(g["x"] - ox) * k - s:.1f}" y="{(g["z"] - oz) * k - s:.1f}" width="{2 * s:.1f}" '
@@ -100,7 +147,7 @@ def render(w: dict, scale: float = 2.0, flows: bool = False, labels: bool = True
                        f'stroke-width="{wd * k:.1f}" opacity="0.45" stroke-linejoin="round"/>')
     if labels:
         for a in w["areas"]:
-            if a["depth"] != 0:
+            if a["depth"] != 0 and not (focus and a["path"].startswith(focus)):
                 continue
             r = a["rect"]
             out.append(f'<text x="{(r["x"] + r["w"] / 2 - ox) * k:.1f}" y="{(r["z"] - oz) * k - 3:.1f}" '
@@ -117,6 +164,8 @@ def main(argv=None) -> int:
     ap.add_argument("--flows", action="store_true")
     ap.add_argument("--no-labels", action="store_true")
     ap.add_argument("--scale", type=float, default=2.0)
+    ap.add_argument("--focus")
+    ap.add_argument("--before")
     ap.add_argument("args", nargs="+")
     a = ap.parse_args(argv)
     if a.world:
@@ -135,7 +184,11 @@ def main(argv=None) -> int:
         w = WorldService(Store(conf.state_db)).get(project)[0].world
         dest = a.args[1]
     with open(dest, "w", encoding="utf-8") as fh:
-        fh.write(render(w, a.scale, a.flows, not a.no_labels))
+        before = None
+        if a.before:
+            with open(a.before, encoding="utf-8") as bf:
+                before = json.load(bf)
+        fh.write(render(w, a.scale, a.flows, not a.no_labels, focus=a.focus, before=before))
     return 0
 
 

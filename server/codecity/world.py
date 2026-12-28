@@ -14,6 +14,8 @@ from dataclasses import dataclass, field
 from types import SimpleNamespace
 
 from . import analysis
+from . import homestead
+from . import previews
 from . import resources as resources_mod
 from . import kinds as kinds_mod
 from .config import Project
@@ -25,7 +27,7 @@ from .network import FerryIn, Network, Path, BridgeIn
 from .terrain import bridge_geo, make_field, outline, strip_rect
 from .store import Store
 
-WORLD_VERSION = 9          # format of the served world (part of its ETag); bump when the world changes for one sha
+WORLD_VERSION = 10         # format of the served world (part of its ETag); bump when the world changes for one sha
 RIVER_RUN_OUT = 120.0      # the published river reaches at least this far beyond the land on both sides
 CC_LIMIT = 10
 SIZE_LIMIT = 400
@@ -82,6 +84,8 @@ class Scan:
     tracked: dict[str, str] = field(default_factory=dict)      # every non-sensitive path at sha -> blob
     cached: int = 0
     analyzed: int = 0
+    sats: dict[str, dict] = field(default_factory=dict)          # documents accompanying a file (homestead docs)
+    churn_sets: dict[str, set[int]] = field(default_factory=dict)  # path -> commits of the churn window
 
 
 def scan(project: Project, store: Store, git: GitRepo | None = None, sha: str | None = None) -> Scan:
@@ -92,21 +96,31 @@ def scan(project: Project, store: Store, git: GitRepo | None = None, sha: str | 
     t_tree = time.time()
     buildings: dict[str, tuple[TreeEntry, object]] = {}
     tests: dict[str, TreeEntry] = {}
+    docs: list[TreeEntry] = []
     for e in entries:
         comp = _component_of(e.path, project)
         if is_test_path(e.path):
             tests[e.path] = e
             continue
-        if comp is None or not _is_building_file(e.path, comp.stack, comp.role):
+        if comp is None:
             continue
-        buildings[e.path] = (e, comp)
+        if _is_building_file(e.path, comp.stack, comp.role):
+            buildings[e.path] = (e, comp)
+        elif analysis.ext_of(e.path) in analysis.DOC_EXT:
+            docs.append(e)
+    keys = {homestead.main_key(p) for p in buildings} - {None}
+    sats: dict[str, TreeEntry] = {}
+    for e in docs:                       # documents named after a file of their directory: annexes, never buildings
+        sat = homestead.satellite(e.path)
+        if sat is not None and sat[0] == "docs" and (sat[1], sat[2]) in keys:
+            sats[e.path] = e
     blobs_b = [e.blob for e, _ in buildings.values()]
-    blobs_t = [e.blob for e in tests.values()]
+    blobs_t = [e.blob for e in tests.values()] + [e.blob for e in sats.values()]
     ver = analysis.ANALYZER_VERSION
     cache_b = store.cache_get_many(list(set(blobs_b)), ver, "file")
     cache_t = store.cache_get_many(list(set(blobs_t)), ver, "test")
     need_b = {e.blob: e.path for e, _ in buildings.values() if e.blob not in cache_b}
-    need_t = {e.blob: e.path for e in tests.values() if e.blob not in cache_t}
+    need_t = {e.blob: e.path for e in list(tests.values()) + list(sats.values()) if e.blob not in cache_t}
     t_cache = time.time()
     if need_b or need_t:
         data = git.cat_blobs(list(need_b) + list(need_t))
@@ -127,16 +141,19 @@ def scan(project: Project, store: Store, git: GitRepo | None = None, sha: str | 
         facts.update(component=comp.name, blob=e.blob, size=e.size)
         files[path] = facts
     test_facts = {p: dict(cache_t.get(e.blob) or {}, blob=e.blob) for p, e in tests.items()}
+    sat_facts = {p: dict(cache_t.get(e.blob) or {}, blob=e.blob) for p, e in sats.items()}
     paths = [c.path for c in project.components if c.path]
     try:
-        churn = git.churn(sha, 60, paths or None)
+        churn_sets = git.churn_sets(sha, 60, paths or None)
     except Exception:  # noqa: BLE001 - churn is optional
-        churn = {}
+        churn_sets = {}
+    churn = {p: len(c) for p, c in churn_sets.items()}
     t_end = time.time()
     return Scan(project, sha, time.time(), files, test_facts, churn,
                 {"tree": t_tree - t0, "cache": t_cache - t_tree, "analyze": t_an - t_cache, "churn": t_end - t_an,
-                 "total": t_end - t0}, tracked={e.path: e.blob for e in entries}, cached=len(buildings) + len(tests) - len(need_b) - len(need_t),
-                analyzed=len(need_b) + len(need_t))
+                 "total": t_end - t0}, tracked={e.path: e.blob for e in entries},
+                cached=len(buildings) + len(tests) + len(sats) - len(need_b) - len(need_t),
+                analyzed=len(need_b) + len(need_t), sats=sat_facts, churn_sets=churn_sets)
 
 
 # --------------------------------------------------------------------------------------------------- import resolution
@@ -347,6 +364,51 @@ class BuiltWorld:
     comp_paths: dict[str, str] = field(default_factory=dict)             # city id -> component path
     kinds: dict[str, str] = field(default_factory=dict)                  # building path -> kind
     stamp: str = ""                                                      # content hash of `raw` (ETag)
+    annex_of: dict[str, tuple[str, str]] = field(default_factory=dict)   # satellite path -> (building id, annex kind)
+    sem: SimpleNamespace | None = None                                   # the semantic pass it was built from
+
+    def locate(self, path: str) -> tuple[str | None, str | None]:
+        """(building id, annex kind) of a path: its own building (annex None), the building whose annex it is, or,
+        for a file the world does not know, the building it would be an annex of by its name (Homesteads)."""
+        if not path:
+            return None, None
+        b = self.by_path.get(path)
+        if b is not None:
+            return b, None
+        got = self.annex_of.get(path)
+        if got is not None:
+            return got
+        sat = homestead.satellite(path)
+        if sat is not None:
+            for cand in self._mains.get((sat[1], sat[2]), ()):
+                return self.by_path[cand], sat[0]
+            if sat[0] == "tests":                 # a new test in a tests tree: the one building named after it
+                named = self._stems.get(_stem(path), [])
+                if len(named) == 1:
+                    return self.by_path[named[0]], "tests"
+        return None, None
+
+    @property
+    def _mains(self) -> dict[tuple[str, str], list[str]]:
+        got = self.__dict__.get("_mains_c")
+        if got is None:
+            got = {}
+            for p in sorted(self.by_path):
+                k = homestead.main_key(p)
+                if k is not None:
+                    got.setdefault(k, []).append(p)
+            self.__dict__["_mains_c"] = got
+        return got
+
+    @property
+    def _stems(self) -> dict[str, list[str]]:
+        got = self.__dict__.get("_stems_c")
+        if got is None:
+            got = {}
+            for p in sorted(self.by_path):
+                got.setdefault(_stem(p), []).append(p)
+            self.__dict__["_stems_c"] = got
+        return got
 
     def streets(self, building_id: str | None = None, area_id: str | None = None,
                 shape_id: str | None = None) -> list[dict]:
@@ -398,10 +460,18 @@ def _field(x: dict) -> dict:
 
 
 class WorldBuilder:
-    def __init__(self, scan: Scan, store: Store):
+    def __init__(self, scan: Scan, store: Store, refactor: "RefactorInput | None" = None):
         self.scan = scan
         self.store = store
         self.p = scan.project
+        self.refactor = refactor             # the world after a refactor proposal (refactor.py), else None
+        self.hypothetical = refactor is not None
+        self.router_full: dict[tuple[str, str], str] = {}     # (file, router variable) -> full path prefix
+
+    def _ident(self, path: str) -> str:
+        """The identity of a file for the ids of what it defines (shapes, endpoints, gates): its path, or the path
+        it had before a refactor moved it, so a moved router keeps its gate and bridge."""
+        return self.refactor.alias.get(path, path) if self.refactor is not None else path
 
     def build(self, cache: dict | None = None) -> BuiltWorld:
         return self.geography(self.semantic(), cache)
@@ -425,8 +495,15 @@ class WorldBuilder:
                     roots.append(c.path + "/src")
         tsidx = TsIndex(ts_paths, roots)
         py_symbols: dict[str, dict[str, str]] = {}     # file -> local alias -> target file (for router includes)
+        resolved: dict[str, list[tuple[str, bool, set | None]]] = {}   # file -> its resolved imports
+        rf = self.refactor
 
         def file_imports(path, facts) -> list[tuple[str, bool, set | None]]:
+            if rf is not None:                     # the town after a refactor: imports remapped (refactor.py)
+                py_symbols[path] = dict(rf.py_symbols.get(path, {}))
+                out = list(rf.imports.get(path, []))
+                resolved[path] = out
+                return out
             out = []
             if "py" in facts:
                 aliases = {}
@@ -449,6 +526,7 @@ class WorldBuilder:
                     if t:
                         nm = None if (imp.get("star") or not imp.get("names")) else set(imp["names"])
                         out.append((t, bool(imp.get("type")), nm))
+            resolved[path] = out
             return out
 
         imports_all: dict[str, dict[str, set | None]] = {x: {} for x in files}
@@ -468,16 +546,33 @@ class WorldBuilder:
 
         # ---- data-only files: shapes and nothing else, they are not buildings
         data_only = self._data_only(files, of_file, imports_all)
-        bfiles = [x for x in files if x not in data_only]
+        bfiles0 = [x for x in files if x not in data_only]
+
+        # ---- homesteads (homestead.py): tests paired by the hasTests matcher (imports and stems), satellites by name
+        is_b0 = set(bfiles0)
+        stems: dict[str, list[str]] = {}
+        for path in bfiles0:
+            stems.setdefault(_stem(path), []).append(path)
+        test_pairs: dict[str, set[str]] = {}
+        for tpath, facts in sc.tests.items():
+            pair = {t for t, _lazy, _names in file_imports(tpath, facts) if t in is_b0}
+            pair.update(stems.get(_stem(tpath), []))
+            test_pairs[tpath] = pair
+        barrels = {x for x in bfiles0 if (files[x].get("ts") or {}).get("barrel")}
+        hs = homestead.group(bfiles0, sorted(set(data_only) | set(sc.sats)), list(sc.tests), test_pairs, barrels)
+        bfiles = [x for x in bfiles0 if x not in hs.owner]
         is_b = set(bfiles)
         bid = {path: building_id(path) for path in files}
+        for x, (m, _k) in hs.owner.items():             # a satellite is located on its building
+            bid.setdefault(x, building_id(m))
         imports_out: dict[str, set[str]] = {x: set() for x in bfiles}
         strong_out: dict[str, set[str]] = {x: set() for x in bfiles}
         for a in bfiles:
-            for t in imports_all[a]:
-                if t in is_b:
+            for t0 in imports_all[a]:
+                t = hs.redirect.get(t0, t0)          # an import of an `index` annex is an import of its building
+                if t in is_b and t != a:
                     imports_out[a].add(t)
-                    if t in strong_all[a]:
+                    if t0 in strong_all[a]:
                         strong_out[a].add(t)
         imports_in: dict[str, set[str]] = {x: set() for x in bfiles}
         for a, outs in imports_out.items():
@@ -555,17 +650,10 @@ class WorldBuilder:
                     refs.setdefault(u, set()).add(s["id"])
 
         # ---- tests -> hasTests
-        tested: set[str] = set()
-        stems: dict[str, list[str]] = {}
-        for path in bfiles:
-            stems.setdefault(_stem(path), []).append(path)
-        for tpath, facts in sc.tests.items():
-            for t, _lazy, _names in file_imports(tpath, facts):
-                if t in is_b:
-                    tested.add(t)
-            for cand in stems.get(_stem(tpath), []):
-                tested.add(cand)
+        tested = {t for pair in test_pairs.values() for t in pair if t in is_b}
+        tested |= {m for m, by_kind in hs.annexes.items() if by_kind.get("tests")}
         city_has_tests = {city_of[t] for t in tested}
+        annexes = {m: self._annexes(m, by_kind) for m, by_kind in hs.annexes.items() if m in is_b}
 
         # ---- endpoints and frontend calls
         py_schema_by_name: dict[str, list[dict]] = {}
@@ -589,10 +677,12 @@ class WorldBuilder:
         kinds = {path: kinds_mod.classify(path, files[path], comps[files[path]["component"]], rules=p.roles,
                                           is_entity=path in ent_files, is_route=path in route_files,
                                           calls_endpoints=path in caller_files) for path in bfiles}
+        if rf is not None:                         # a moved file keeps its role; an added one may name it
+            kinds.update({x: k for x, k in rf.kinds.items() if x in kinds})
 
         # ---- smells (over every analysed file; buildingIds keep only buildings)
         entities = [s for s in shapes if s["kind"] == "entity"]
-        smells, flags = self._smells(files, bid, is_b, city_of, strong_all, imports_all, kinds, entities)
+        smells, flags = self._smells(files, bid, is_b, city_of, strong_all, imports_all, kinds, entities, hs.owner)
 
         # ---- layout inputs, used when an island or area is first created: the central quarter, the traffic between
         # top-level areas (imports) and how strongly each belongs at the river (endpoint handlers or callers)
@@ -605,10 +695,12 @@ class WorldBuilder:
         cities_files, central, traffic, bank_w = [], {}, {}, {}
         top_of: dict[str, str] = {}
         for c in p.components:
-            cfiles = [(path, _size_lines(files[path])) for path in bfiles if files[path]["component"] == c.name]
+            cfiles = [(path, _size_lines(files[path]),
+                       [homestead.plot_size(x["kind"], x["count"]) for x in annexes.get(path, [])])
+                      for path in bfiles if files[path]["component"] == c.name]
             cities_files.append((c.name, c.role, c.path, cfiles))
-            central[c.name] = self._central_tops(c.path, [x for x, _ in cfiles], imports_in)
-            rel = {x: (x[len(c.path) + 1:] if c.path else x) for x, _ in cfiles}
+            central[c.name] = self._central_tops(c.path, [x for x, _n, _a in cfiles], imports_in)
+            rel = {x: (x[len(c.path) + 1:] if c.path else x) for x, _n, _a in cfiles}
             ideal = ideal_assignment(list(rel.values()))
             bw: dict[str, float] = {}
             for x in rel:
@@ -630,7 +722,9 @@ class WorldBuilder:
                                of_file=of_file, shape_by_id=shape_by_id, tested=tested, city_has_tests=city_has_tests,
                                endpoints=endpoints, routes_raw=routes_raw, path_of_bid=path_of_bid, kinds=kinds,
                                smells=smells, flags=flags, cities_files=cities_files, central=central,
-                               traffic=traffic, bank_w=bank_w)
+                               traffic=traffic, bank_w=bank_w, hs=hs, annexes=annexes, strong_out=strong_out,
+                               test_pairs=test_pairs, resolved=resolved, py_symbols=py_symbols,
+                               router_full=dict(self.router_full))
 
     def geography(self, s: SimpleNamespace, cache: dict | None = None) -> BuiltWorld:
         """Everything placed: layout, bridges, terrain, the road network and what rides it. `cache` (kept by the
@@ -686,10 +780,22 @@ class WorldBuilder:
                 continue
             funcs = f.get("functions") or []
             used_by = sorted({area_of[x] for x in s.imports_in[path] if x in area_of} - {pb.area_id})
+            ann = [dict(a) for a in s.annexes.get(path, [])]
+            if ann:
+                x, z, w, d = pb.x, pb.z, pb.w, pb.d
+            else:                                     # no annexes: the footprint is the house, centred on its lot
+                w = d = pb.house
+                x, z = round(pb.lot.x + (pb.lot.w - w) / 2, 2), round(pb.lot.z + (pb.lot.d - d) / 2, 2)
+            paths_all = [path] + [y for a in ann for y in a["paths"]]
+            if sc.churn_sets:
+                churn = len(set().union(*(sc.churn_sets.get(y, ()) for y in paths_all)))
+            else:
+                churn = sc.churn.get(path, 0)
             b = {"id": pb.id, "cityId": pb.city_id, "areaId": pb.area_id, "path": path,
-                 "name": path.rsplit("/", 1)[-1], "kind": s.kinds[path], "size": SIZE_OF_FOOTPRINT.get(pb.w, 1),
-                 "x": pb.x, "z": pb.z, "w": pb.w, "d": pb.d, "nloc": f.get("nloc", 0), "functions": len(funcs),
-                 "maxCc": max((x["cc"] for x in funcs), default=0), "churn": sc.churn.get(path, 0),
+                 "name": path.rsplit("/", 1)[-1], "kind": s.kinds[path], "size": SIZE_OF_FOOTPRINT.get(pb.house, 1),
+                 "x": x, "z": z, "w": w, "d": d, "house": {"x": x, "z": z, "w": w, "d": d}, "annexes": ann,
+                 "preview": None, "nloc": f.get("nloc", 0), "functions": len(funcs),
+                 "maxCc": max((x["cc"] for x in funcs), default=0), "churn": churn,
                  "hasTests": (path in s.tested) if f["component"] in s.city_has_tests else None,
                  "flags": sorted(s.flags.get(path, set())), "shared": len(used_by) >= 2, "usedBy": used_by}
             buildings.append(b)
@@ -889,7 +995,19 @@ class WorldBuilder:
                       plan_cache=cache.setdefault("plans", {}),
                       resources=[(r["id"], "c-" + r["city"], res_rect[r["id"]], res_target[r["id"]]) for r in res_live],
                       lane_demands=[(r["from"], r["to"], 1.0) for r in roads] +
-                      [(x, None, 1.0) for r in routes_raw for x in (r["fromBuildingId"], r["toBuildingId"])])
+                      [(x, None, 1.0) for r in routes_raw for x in (r["fromBuildingId"], r["toBuildingId"])],
+                      houses={b["id"]: lots[path_by_id[b["id"]]].house for b in buildings if b["annexes"]})
+        for b in buildings:                               # the house on the door side, the annexes behind it
+            if not b["annexes"]:
+                continue
+            side, door = net.door_side.get(b["id"], "N"), net.door.get(b["id"])
+            dx, dz = net.xy[door] if door is not None else (b["x"] + b["w"] / 2, b["z"])
+            hr, plots = homestead.arrange(b["x"], b["z"], b["w"], b["d"], lots[path_by_id[b["id"]]].house,
+                                          [homestead.plot_size(a["kind"], a["count"]) for a in b["annexes"]],
+                                          side, (dx, dz))
+            b["house"].update(zip(("x", "z", "w", "d"), (round(v, 2) for v in hr)))
+            for a, pr in zip(b["annexes"], plots):
+                a.update(zip(("x", "z", "w", "d"), (round(v, 2) for v in pr)))
         load_r: dict[int, int] = {}
         load_i: dict[int, int] = {}
         used: set[int] = set()
@@ -1054,8 +1172,8 @@ class WorldBuilder:
                 continue
             bridges_out.append({"id": brid, "name": rec.name, "gateIds": list(rec.gates),
                                 "fromCityId": "c-" + rec.city, "toCityId": ("c-" + rec.to_city) if rec.to_city else None,
-                                "points": [[round(bg.gate[0], 2), round(bg.gate[1], 2)],
-                                           [round(bg.far[0], 2), round(bg.far[1], 2)]],
+                                "points": [[round(v, 2) for v in net.xy[net.gate_node[brid]]],   # as its segment's
+                                           [round(v, 2) for v in net.xy[net.head_node[brid]]]],
                                 "width": _bridge_width(bridge_routes.get(brid, 0)),
                                 "routes": bridge_routes.get(brid, 0), "segmentId": sid})
 
@@ -1084,6 +1202,12 @@ class WorldBuilder:
                                   "evidence": [{"buildingId": bid[p_], "line": ln, "what": what}
                                                for p_, ln, what in r["evidence"] if p_ in lots],
                                   "links": links})
+
+        # ---- boundaries of the estates (docs/contract.md, "Boundaries") and previews of the components
+        _boundaries(areas_out, buildings, roads, gates_out, idx)
+        pv = previews.load(p.preview) if getattr(p, "preview", None) else None
+        if pv is not None:
+            pv.attach(buildings)
 
         # ---- assemble
         cities_out = []
@@ -1118,7 +1242,8 @@ class WorldBuilder:
         all_funcs = [x for path in s.bfiles for x in (files[path].get("functions") or [])]
         world = {
             "project": {"key": p.key, "name": p.name, "ref": p.ref, "sha": sc.sha,
-                        "scannedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(sc.scanned_at))},
+                        "scannedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(sc.scanned_at)),
+                        "preview": pv.meta(sc.sha) if pv is not None else None, "hypothetical": self.hypothetical},
             "bounds": bounds, "cities": cities_out, "areas": areas_out, "buildings": buildings,
             "gates": gates_out, "shapes": shapes_out, "roads": roads, "routes": routes, "smells": smells,
             "network": network, "flows": flows, "terrain": terrain, "resources": resources_out, "traffic": traffic,
@@ -1137,7 +1262,30 @@ class WorldBuilder:
                           data_only=set(s.data_only), city_of_file={x: "c-" + c for x, c in city_of.items()},
                           rebuilt=lay.rebuilt, net=net, seg_of=seg_of, index=idx, roads=roads, layout=lay,
                           comp_paths={"c-" + c.name: c.path for c in p.components}, kinds=dict(s.kinds),
-                          stamp=hashlib.sha1(raw).hexdigest()[:12])
+                          stamp=hashlib.sha1(raw).hexdigest()[:12],
+                          annex_of={x: (bid[m], k) for x, (m, k) in s.hs.owner.items() if m in placed},
+                          sem=s)
+
+    def _annexes(self, main: str, by_kind: dict[str, list[str]]) -> list[dict]:
+        """`Annex` facts of a homestead (one per kind, without plots): its files (primary first), lines of code and
+        the number of stories or test cases."""
+        sc = self.scan
+        out = []
+        for kind in homestead.KINDS:
+            paths = by_kind.get(kind)
+            if not paths:
+                continue
+            facts = [sc.files.get(x) or sc.tests.get(x) or sc.sats.get(x) or {} for x in paths]
+            count = None
+            if kind == "stories":
+                got = [f.get("stories") for f in facts if f.get("stories") is not None]
+                count = sum(got) if got else None
+            elif kind == "tests":
+                got = [f.get("cases") for f in facts if f.get("cases") is not None]
+                count = sum(got) if got else None
+            out.append({"kind": kind, "path": paths[0], "paths": list(paths),
+                        "nloc": sum(int(f.get("nloc") or 0) for f in facts), "count": count})
+        return out
 
     # ---------------------------------------------------------------------------------------------------- shapes
     def _shapes(self, files) -> tuple[list[dict], dict[str, dict[str, dict]]]:
@@ -1159,7 +1307,8 @@ class WorldBuilder:
         shapes: list[dict] = []
 
         def add(path, name, kind, line, fields, table=None):
-            s = {"id": "sh-" + short_hash(f"{path}:{name}"), "name": name, "kind": kind, "file": path, "line": line,
+            s = {"id": "sh-" + short_hash(f"{self._ident(path)}:{name}"), "name": name, "kind": kind, "file": path,
+                 "line": line,
                  "fields": [_field(x) for x in fields][:80], "_table": table, "_w": set(), "_r": set()}
             shapes.append(s)
             return s
@@ -1305,9 +1454,13 @@ class WorldBuilder:
                     includes[ckey] = (pkey[0], pkey[1], inc.get("prefix") or "")
 
         memo: dict[tuple[str, str], str] = {}
+        frozen = self.refactor.prefixes if self.refactor is not None else {}
 
         def full(key, depth=0) -> str:
             if key in memo:
+                return memo[key]
+            if key in frozen:                      # a moved router keeps its full prefix
+                memo[key] = frozen[key]
                 return memo[key]
             own = routers.get(key, "")
             pre = ""
@@ -1331,22 +1484,24 @@ class WorldBuilder:
                     fullpath = re.sub(r"/+", "/", fullpath)
                     if r["path"].endswith("/") and len(fullpath) > 1:
                         fullpath = fullpath.rstrip("/")
-                    gkey = f"{key[0]}:{key[1]}"
-                    gname = _stem(path) if not prefix else f"{_stem(path)} {prefix}"
+                    gkey = f"{self._ident(key[0])}:{key[1]}"
+                    gname = _stem(self._ident(path)) if not prefix else f"{_stem(self._ident(path))} {prefix}"
                 else:
                     fullpath = r["path"]
                     segs = endpoint_segments(fullpath)
                     head = segs[1] if len(segs) > 1 and segs[0] == "api" else (segs[0] if segs else "")
-                    gkey = f"{path}:/{head}"
+                    gkey = f"{self._ident(path)}:/{head}"
                     gname = ("/api/" if segs[:1] == ["api"] else "/") + head
                 req = self._schema(path, r.get("request") or [], aliases, py_schema_by_name)
                 resp = self._schema(path, r.get("response") or [], aliases, py_schema_by_name)
-                endpoints.append({"id": "e-" + short_hash(f"{r['method']} {fullpath} {path}"), "method": r["method"],
+                endpoints.append({"id": "e-" + short_hash(f"{r['method']} {fullpath} {self._ident(path)}"),
+                                  "method": r["method"],
                                   "path": fullpath, "function": r.get("function"), "line": r.get("line"),
                                   "request": req, "response": resp, "_path": path,
                                   "_segs": endpoint_segments(fullpath),
                                   "_gate": "g-" + short_hash(gkey), "_gate_name": gname})
                 table_groups[gkey] = table_groups.get(gkey, 0) + 1
+        self.router_full = {k: full(k) for k in routers}
         # de-duplicate (same method + path in the same file)
         seen, out = set(), []
         for e in endpoints:
@@ -1454,16 +1609,23 @@ class WorldBuilder:
         return routes
 
     # ---------------------------------------------------------------------------------------------------- smells
-    def _smells(self, files, bid, is_b, city_of, strong_all, imports_all, kinds, entities):
-        """Smells over every analysed file; `buildingIds` keep only buildings (empty for data-only files)."""
+    def _smells(self, files, bid, is_b, city_of, strong_all, imports_all, kinds, entities, owner=None):
+        """Smells over every analysed file; `buildingIds` keep only buildings (empty for data-only files; a satellite's
+        smell stands on its homestead's building, which it does not flag)."""
         smells, flags = [], {}
+        owner = owner or {}
 
         def flag(path, f):
             if path in is_b:
                 flags.setdefault(path, set()).add(f)
 
         def ids(*paths):
-            return [bid[x] for x in paths if x in is_b]
+            out = []
+            for x in paths:
+                m = x if x in is_b else owner.get(x, (None,))[0]
+                if m in is_b and bid[m] not in out:
+                    out.append(bid[m])
+            return out
 
         for path in sorted(files):
             f = files[path]
@@ -1521,6 +1683,46 @@ class WorldBuilder:
                                    "buildingIds": ids(a, b), "areaIds": [], "file": a, "line": None, "function": None,
                                    "value": 1, "limit": 0})
         return smells, flags
+
+
+def _boundaries(areas: list[dict], buildings: list[dict], roads: list[dict], gates: list[dict], idx: AreaIndex):
+    """`Area.boundary` of every area, in place (docs/contract.md, "Boundaries"): counts over its whole subtree; imports
+    made by `entry` buildings (wiring) count nowhere; calls over a bridge come in through the gate, not as imports."""
+    anc = {b["id"]: set(idx.bchain(b["id"])) for b in buildings}
+    area_of = {b["id"]: b["areaId"] for b in buildings}
+    entry = {b["id"] for b in buildings if b["kind"] == "entry"}
+    acc = {a["id"]: {"gates": 0, "endpoints": 0, "entrances": set(), "in": 0, "in_areas": set(), "out": 0,
+                     "out_areas": set(), "internal": 0} for a in areas}
+    for r in roads:
+        u, v = r["from"], r["to"]
+        if u in entry or u not in anc or v not in anc:
+            continue
+        au, av = anc[u], anc[v]
+        for a in au & av:
+            if a in acc:
+                acc[a]["internal"] += 1
+        for a in av - au:
+            if a in acc:
+                acc[a]["in"] += 1
+                acc[a]["in_areas"].add(area_of[u])
+                acc[a]["entrances"].add(v)
+        for a in au - av:
+            if a in acc:
+                acc[a]["out"] += 1
+                acc[a]["out_areas"].add(area_of[v])
+    for g in gates:
+        for a in anc.get(g["buildingId"], ()):
+            if a in acc:
+                acc[a]["gates"] += 1
+                acc[a]["endpoints"] += len(g["endpoints"])
+    for a in areas:
+        c = acc[a["id"]]
+        ent = sorted(c["entrances"])
+        a["boundary"] = {"buildings": a["buildings"], "gates": c["gates"], "endpoints": c["endpoints"],
+                         "entrances": ent, "inbound": {"imports": c["in"], "areas": len(c["in_areas"])},
+                         "outbound": {"imports": c["out"], "areas": len(c["out_areas"])},
+                         "internal": c["internal"],
+                         "sealed": len(ent) <= 1 and c["gates"] <= 1 and a["buildings"] >= 2}
 
 
 def _size_lines(f: dict) -> int:
@@ -1634,6 +1836,7 @@ class WorldService:
         self._cache: dict[str, tuple[str, BuiltWorld, Scan]] = {}
         self._sem: dict[str, tuple[str, WorldBuilder, SimpleNamespace]] = {}
         self._geo: dict[str, dict] = {}
+        self._pstamp: dict[str, tuple | None] = {}       # the preview build a cached world was made with
         self._locks: dict[str, threading.Lock] = {}
         self._glock = threading.Lock()
 
@@ -1644,10 +1847,12 @@ class WorldService:
     def get(self, project: Project, force: bool = False) -> tuple[BuiltWorld, Scan, bool]:
         git = GitRepo(project.repo)
         sha = git.resolve(project.ref)
+        pst = previews.stamp(getattr(project, "preview", None))
         with self._lock(project.key):
             cur = self._cache.get(project.key)
-            if cur and cur[0] == sha and not force:
+            if cur and cur[0] == sha and not force and self._pstamp.get(project.key) == pst:
                 return cur[1], cur[2], False
+            self._pstamp[project.key] = pst
             sc = scan(project, self.store, git, sha)
             wb = WorldBuilder(sc, self.store)
             sem = wb.semantic()

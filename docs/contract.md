@@ -53,7 +53,7 @@ may be re-routed locally. A new file gets a free lot in its directory's area; a 
 parent, or new ground next to it (the island grows there); a deleted file leaves an empty lot. Changing the layout
 model itself (a new layout version) rebuilds the geography once, including manual moves.
 
-### The land: islands, the river, bridges (layout version 5)
+### The land: islands, the river, bridges (layout version 6)
 
 - **Sea and islands.** The land lies in a sea. Every component is one **island** with an organic, smooth coastline
   that follows the built-up ground with a green margin (`COAST_MARGIN`); it is not a rectangle and has no wall.
@@ -248,7 +248,7 @@ Boundary  {buildings: int, gates: int, endpoints: int,            // of the whol
            sealed: bool}                                          // a bounded context, see Boundaries
 Building  {id, cityId, areaId, path, name,                        // areaId = the deepest area containing it
            kind: BuildingKind,               // role of the file, see the table below
-           size: 1|2|3|4,                    // size class from nloc; the footprint w,d follows it
+           size: 1|2|3|4,                    // size class from nloc; the house's w,d follows it
            x, z, w, d,                       // footprint of the whole homestead (house and annexes), minimum corner;
                                              // every spacing and road rule applies to it. (`h` may still be sent; clients ignore it)
            house: {x, z, w, d},              // where the main building's model stands (equal to the footprint without annexes); the door is on it
@@ -258,6 +258,8 @@ Building  {id, cityId, areaId, path, name,                        // areaId = th
            hasTests: bool|null, flags: ["overCc"|"big"|"cycle"|"layer"],
            shared: bool, usedBy: [areaId]}   // usedBy = other areas (deepest) whose buildings import it; shared = 2+
 Annex     {kind: "stories"|"tests"|"styles"|"fixtures"|"docs"|"index", path, nloc,
+           paths: [path],                    // one annex per kind: all its files, `path` (the primary one) first;
+                                             // nloc and count are summed over them
            count: int|null,                  // stories: number of stories, tests: number of test cases, when known
            x, z, w, d}                       // its plot inside the homestead's footprint, never on the door side
 Gate      {id, cityId, name, x, z, angle, width, bridgeId: id|null, buildingId,  // buildingId = file with the handlers
@@ -377,6 +379,11 @@ main file `X`) with annexes. Satellites are not buildings and never get a lot of
 - A change of a satellite in a turn is a change of its building: `Step.changes[]` carries `buildingId` and
   `annex: kind` (null for the main file), and the client colours only that annex.
 - The search finds a building by the path of any of its annexes.
+- A test the matcher pairs with several main files is listed in the `tests` annex of each of them; its primary owner
+  (named after it, else the nearest by path) is the building a change of it lands on.
+- Plots. The footprint is a rectangle `w x d` (persisted like any lot): the house (edge = the size class) at the end
+  with the door, the annex plots in rows behind it, small and of a fixed size per kind (a garden grows a little with
+  its stories, up to 8). A homestead that no longer fits its lot (a new annex) takes a new lot as a new file would.
 
 ### Boundaries: which estates are bounded contexts
 
@@ -393,7 +400,8 @@ one gatehouse, and says in its card in one line how it meets the rest ("1 brama,
 offline by the owner's tooling, never by the server; an optional `codecity-preview.json {sha, ref, builtAt}` says what
 it was built from). At world build the server reads `index.json` and gives every building whose main file is a
 story's `componentPath`, or whose `stories` annex is its `importPath` (paths compared as suffixes of the repository
-path), `preview.stories` = its entries of type `story` in index order (at most 24). `World.project.preview.stale` is
+path; a stories file without its component, being a building itself, gets the stories it imports), `preview.stories`
+= its entries of type `story` in index order (at most 24). `World.project.preview.stale` is
 true when the build's sha is not the world's. `GET /preview/{key}/<path>` serves the files of that directory (never a
 path outside it, never a sensitive name; hashed assets cached as the client's own). The client shows the preview in
 the building's card, open by default, in a sandboxed `iframe` on `/preview/{key}/iframe.html?id=<storyId>&viewMode=story`,
@@ -515,7 +523,10 @@ with the refactor applied (moved files keep their content, endpoints, shapes and
 are remapped), run through the same world builder. Everything that exists keeps its place (the persisted geography is
 used and never written); a new directory becomes a new estate placed by the usual rules for a new area; a moved
 building gets a lot in its new area and leaves its old lot empty. `Turn.after` is true and
-`GET .../prs/{prId}/world` returns that world. For such a turn `Turn.plan` has `basis: "refactor"` and is the
+`GET .../prs/{prId}/world` returns that world (404 `no_after_world` for a PR without a refactor). A moved file keeps
+the ids derived from its old path (its gate, shapes and endpoints), so its gate keeps its bridge. A refactor that does
+not fit the scan fails the turn and the world with a Polish message: 400 `bad_refactor` (malformed, or a path that
+does not exist), 409 `refactor_conflict` (a move or an add onto an existing file). For such a turn `Turn.plan` has `basis: "refactor"` and is the
 difference between the two worlds' dependencies, endpoints and resource uses, drawn on the CURRENT world's network as
 for any turn (an area that does not exist yet counts as its nearest existing ancestor).
 

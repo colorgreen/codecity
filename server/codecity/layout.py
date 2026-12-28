@@ -55,10 +55,11 @@ import math
 import time
 from dataclasses import dataclass, field
 
+from . import homestead
 from .store import Store
 from .terrain import COAST_EXTRA, COAST_MARGIN, River, rect_gap
 
-LAYOUT_VERSION = 5
+LAYOUT_VERSION = 6
 BUILDING_GAP = 2.5   # contract: between neighbouring buildings at least 2.5 (lot edge = footprint + BUILDING_GAP)
 BORDER_GAP = 3.0     # contract: from a building to its area's border at least 3 (also a child area to its parent's)
 SIBLING_GAP = 7.0    # contract: between sibling sub-areas at least 7 (a lane with verges)
@@ -196,8 +197,10 @@ class Placement:
     path: str
     area: str
     lot: int
-    size: float
+    size: float               # width of the footprint (the homestead: house and annexes)
     present: bool
+    house: float | None = None   # edge of the house (None: the footprint)
+    depth: float | None = None   # depth of the footprint along z (None: = size)
 
 
 @dataclass
@@ -211,6 +214,7 @@ class PlacedBuilding:
     w: float
     d: float
     lot: Rect
+    house: float = 0.0        # edge of the house (the main file's model); w = d = the homestead's footprint
 
 
 @dataclass
@@ -339,26 +343,26 @@ class Block:
     kids: list[tuple[Node, "Block", float, float]]             # child node, its block, relative x, z
 
 
-def _shelf(edges: list[float]) -> tuple[float, float, list[Rect]]:
-    """Lots (squares of the given edges, sorted descending) in rows of a near-square block."""
-    if not edges:
+def _shelf(lots: list[tuple[float, float]]) -> tuple[float, float, list[Rect]]:
+    """Lots (w x d, in the given order, largest first) in rows of a near-square block; a lot is as deep as its row."""
+    if not lots:
         return 0.0, 0.0, []
-    target = math.sqrt(sum(e * e for e in edges))
+    target = max(max(w for w, _ in lots), math.sqrt(sum(w * d for w, d in lots)))
     rows, cur, cur_w = [], [], 0.0
-    for e in edges:
-        if cur and cur_w + e > target + EPS:
+    for w, d in lots:
+        if cur and cur_w + w > target + EPS:
             rows.append(cur)
             cur, cur_w = [], 0.0
-        cur.append(e)
-        cur_w += e
+        cur.append((w, d))
+        cur_w += w
     rows.append(cur)
     out, z, width = [], 0.0, 0.0
     for row in rows:
-        h = max(row)
+        h = max(d for _w, d in row)
         x = 0.0
-        for e in row:
-            out.append(Rect(x, z, e, h))
-            x += e
+        for w, _d in row:
+            out.append(Rect(x, z, w, h))
+            x += w
         width = max(width, x)
         z += h
     return width, z, out
@@ -413,25 +417,38 @@ def _pack(items: list[tuple[float, float]], gap: float) -> tuple[list[tuple[floa
     return [(r.x - bx0, r.z - bz0) for r in placed], bx1 - bx0, bz1 - bz0
 
 
-def _spares(sizes: list[float]) -> list[float]:
-    """Spare lots of a new area: about SPARE of its files (at least one), the first one fits its largest file."""
+def _fp(v) -> tuple[float, float]:
+    """A footprint as (w, d) (a plain edge is a square)."""
+    return (float(v), float(v)) if isinstance(v, (int, float)) else (float(v[0]), float(v[1]))
+
+
+def _rank(v) -> tuple[float, float]:
+    w, d = _fp(v)
+    return (-max(w, d), -w * d)
+
+
+def _spares(sizes: list) -> list[tuple[float, float]]:
+    """Spare lots of a new area: about SPARE of its files (at least one), the first one fits its largest house, the
+    others are the median house (homesteads with annexes need bigger lots: they take free room when they come)."""
     if not sizes:
-        return [FOOTPRINTS[0]]
+        return [(FOOTPRINTS[0], FOOTPRINTS[0])]
     k = max(1, round(SPARE * len(sizes)))
-    srt = sorted(sizes)
-    median = srt[len(srt) // 2]
-    return [max(sizes)] + [median] * (k - 1)
+    edges = sorted(min(_fp(v)) for v in sizes)
+    big = max(edges)
+    median = edges[len(edges) // 2]
+    return [(big, big)] + [(median, median)] * (k - 1)
 
 
-def pack_node(node: Node, fp: dict[str, float]) -> Block:
+def pack_node(node: Node, fp: dict) -> Block:
     """Block of an area: own lots (with spares) and child areas, SIBLING_GAP apart, BORDER_GAP inside the border
-    (lots carry half the building gap on each side, so buildings stand at least BORDER_GAP + 1.25 from it)."""
-    own = sorted(node.files, key=lambda f: (-fp[f], f))
-    sizes = [fp[f] for f in own]
-    entries: list[tuple[float, str | None]] = [(s, f) for s, f in zip(sizes, own)] + \
+    (lots carry half the building gap on each side, so buildings stand at least BORDER_GAP + 1.25 from it). `fp`:
+    footprint (w, d) or edge per file."""
+    own = sorted(node.files, key=lambda f: (_rank(fp[f]), f))
+    sizes = [_fp(fp[f]) for f in own]
+    entries: list[tuple[tuple[float, float], str | None]] = [(s, f) for s, f in zip(sizes, own)] + \
         [(s, None) for s in _spares(sizes)]
-    entries.sort(key=lambda e: (-e[0], e[1] is None, e[1] or ""))
-    lw, ld, lot_rects = _shelf([s + BUILDING_GAP for s, _ in entries])
+    entries.sort(key=lambda e: (_rank(e[0]), e[1] is None, e[1] or ""))
+    lw, ld, lot_rects = _shelf([(s[0] + BUILDING_GAP, s[1] + BUILDING_GAP) for s, _ in entries])
     kids = [(c, pack_node(c, fp)) for c in node.children]
     items = [(lw, ld)] + [(b.w, b.d) for _, b in kids]
     order = sorted(range(len(items)), key=lambda i: (-(items[i][0] * items[i][1]), i))
@@ -646,9 +663,10 @@ class Layout:
                                                   (self.project,)):
             lots.setdefault(area, {})[idx] = Lot(area, idx, Rect(x, z, w, d))
         placements = {}
-        for path, area, lot, size, present in conn.execute(
-                "SELECT path, district, lot, size, present FROM placements WHERE project=?", (self.project,)):
-            placements[path] = Placement(path, area, lot, size, bool(present))
+        for path, area, lot, size, present, house, depth in conn.execute(
+                "SELECT path, district, lot, size, present, house, depth FROM placements WHERE project=?",
+                (self.project,)):
+            placements[path] = Placement(path, area, lot, size, bool(present), house, depth)
         st = _State(cities, areas, lots, placements)
         for rid, city, x, z, w, d in conn.execute("SELECT id, city, x, z, w, d FROM resources WHERE project=?",
                                                   (self.project,)):
@@ -672,8 +690,9 @@ class Layout:
                      (self.project, lot.area, lot.idx, lot.rect.x, lot.rect.z, lot.rect.w, lot.rect.d))
 
     def _save_placement(self, conn, p: Placement, now: float):
-        conn.execute("INSERT OR REPLACE INTO placements VALUES (?,?,?,?,?,?,?,?)",
-                     (self.project, p.path, p.area, p.lot, p.size, int(p.present), now, None))
+        conn.execute("INSERT OR REPLACE INTO placements (project, path, district, lot, size, present, created_at, "
+                     "removed_at, house, depth) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                     (self.project, p.path, p.area, p.lot, p.size, int(p.present), now, None, p.house, p.depth))
 
     def load(self) -> LayoutResult:
         with self.store.lock:
@@ -685,13 +704,17 @@ class Layout:
               central_tops: dict[str, set[str]] | None = None,
               traffic: dict[str, dict[tuple[str, str], float]] | None = None,
               bank_weight: dict[str, dict[str, float]] | None = None) -> LayoutResult:
-        """`cities_files`: [(city name, role, component path, [(repo path, nloc)])]. `central_tops`: per city, the
+        """`cities_files`: [(city name, role, component path, [(repo path, nloc, annex plots [(w, d)])])]: the house
+        edge comes from the nloc, the footprint from the house and the annexes (`homestead.footprint`); a placed
+        homestead whose annexes no longer fit its footprint takes a new lot like a new file. `central_tops`: per city, the
         component-relative paths of the top-level areas that form its central quarter; `traffic`: per city, imports and
         calls between pairs of top-level area paths; `bank_weight`: per city, how strongly a top-level area belongs
         at the river (endpoint handlers or callers). All three are used only when an area is created."""
         central_tops = central_tops or {}
         traffic = traffic or {}
         bank_weight = bank_weight or {}
+        self._house: dict[str, float] = {}               # repo path -> house edge of a file being placed
+        self._fp: dict[str, tuple[float, float]] = {}    # repo path -> its footprint (w, d)
         with self.store.tx() as conn:
             rebuilt = self._ensure_version(conn)
             st = self._load(conn)
@@ -699,9 +722,14 @@ class Layout:
             seen: set[str] = set()
             todo = sorted(cities_files, key=lambda c: (0 if c[1] in ("backend", "frontend") else 1))
             for city_name, role, comp_path, files in todo:
-                rel_of = {p: (p[len(comp_path) + 1:] if comp_path else p) for p, _ in files}
+                files = [(f[0], f[1], list(f[2]) if len(f) > 2 else []) for f in files]
+                rel_of = {p: (p[len(comp_path) + 1:] if comp_path else p) for p, _n, _a in files}
                 repo_of = {r: p for p, r in rel_of.items()}
-                fp = {rel_of[p]: size_class(n) for p, n in files}
+                dims = {p: a for p, _n, a in files}
+                house = {p: size_class(n) for p, n, _a in files}
+                self._house.update(house)
+                fp = {rel_of[p]: homestead.footprint(house[p], dims[p]) for p, _n, _a in files}
+                self._fp.update({repo_of[r]: v for r, v in fp.items()})
                 seen.update(rel_of)
                 if city_name not in st.cities:
                     if not files:
@@ -714,7 +742,8 @@ class Layout:
                 unplaced = []
                 for path in sorted(rel_of):
                     pl = st.placements.get(path)
-                    if pl is not None and pl.area in st.areas and pl.lot in st.lots.get(pl.area, {}):
+                    if pl is not None and pl.area in st.areas and pl.lot in st.lots.get(pl.area, {}) and \
+                            homestead.fits(pl.size, pl.depth or pl.size, pl.house or pl.size, dims[path]):
                         if not pl.present:
                             pl.present = True
                             conn.execute("UPDATE placements SET present=1, removed_at=NULL WHERE project=? AND path=?",
@@ -745,9 +774,11 @@ class Layout:
                 continue
             a = st.areas[p.area]
             r = lot.rect
+            d = p.depth or p.size
             res.buildings[p.path] = PlacedBuilding(building_id(p.path), p.path, "c-" + a.city, a.id,
                                                    round(r.x + (r.w - p.size) / 2, 2),
-                                                   round(r.z + (r.d - p.size) / 2, 2), p.size, p.size, r)
+                                                   round(r.z + (r.d - d) / 2, 2), p.size, d, r,
+                                                   p.house or min(p.size, d))
         return res
 
     def _area_id(self, st: "_State", city: str, path: str) -> str:
@@ -770,7 +801,8 @@ class Layout:
                 old = st.placements.get(path)
                 if old is not None:
                     conn.execute("DELETE FROM placements WHERE project=? AND path=?", (self.project, path))
-                pl = Placement(path, a.id, i, lr.w - BUILDING_GAP, True)
+                w, d = self._fp.get(path, (lr.w - BUILDING_GAP, lr.w - BUILDING_GAP))
+                pl = Placement(path, a.id, i, w, True, self._house.get(path), d)
                 st.placements[path] = pl
                 self._save_placement(conn, pl, now)
         for cn, cb, cx, cz in block.kids:
@@ -975,9 +1007,10 @@ class Layout:
                 partners[pa] = partners.get(pa, 0.0) + w
         x, z = self._place_top(st, city, block.w, block.d, self._target(st, city, partners))
         full = node.path or ROOT_NAME
-        a = self._materialize(conn, st, city.name, node, block, x, z, None,
-                              (full + ANNEX_SUFFIX) if (annex or host is not None) else full,
-                              False, True, repo_of, now)
+        # a new directory of the component root is a district of its own, not an annex of the root's files
+        own = not annex and (host is None or (host.parent is None and host.path == "" and node.path != ""))
+        a = self._materialize(conn, st, city.name, node, block, x, z, None, full if own else full + ANNEX_SUFFIX,
+                              False, not own, repo_of, now)
         st.update_rects()
         return a
 
@@ -990,32 +1023,32 @@ class Layout:
                         if p.area == host.id and not p.present and p.path not in present_paths),
                        key=lambda p: (p.lot, p.path))
         rest = []
-        for f in sorted(files, key=lambda f: (-fp[f], f)):
-            s = fp[f]
+        for f in sorted(files, key=lambda f: (_rank(fp[f]), f)):
+            fw, fd = _fp(fp[f])
             fits = [lot for i, lot in sorted(lots.items()) if i not in used and
-                    min(lot.rect.w, lot.rect.d) >= s + BUILDING_GAP - EPS]
+                    lot.rect.w >= fw + BUILDING_GAP - EPS and lot.rect.d >= fd + BUILDING_GAP - EPS]
             lot = min(fits, key=lambda l: (l.rect.w * l.rect.d, l.idx)) if fits else None
             if lot is None:
                 for p in freed:
                     r = lots[p.lot].rect if p.lot in lots else None
-                    if r is not None and min(r.w, r.d) >= s + BUILDING_GAP - EPS:
+                    if r is not None and r.w >= fw + BUILDING_GAP - EPS and r.d >= fd + BUILDING_GAP - EPS:
                         freed.remove(p)
                         del st.placements[p.path]
                         conn.execute("DELETE FROM placements WHERE project=? AND path=?", (self.project, p.path))
                         lot = lots[p.lot]
                         break
             if lot is None:
-                e = s + BUILDING_GAP
-                spot = _free_spot(self._inner(host, LOT_CLEAR), self._obstacles(st, host, 0.0, LOT_CLEAR), e, e)
+                ew, ed = fw + BUILDING_GAP, fd + BUILDING_GAP
+                spot = _free_spot(self._inner(host, LOT_CLEAR), self._obstacles(st, host, 0.0, LOT_CLEAR), ew, ed)
                 if spot is not None:
-                    lot = Lot(host.id, max(lots, default=-1) + 1, Rect(spot[0], spot[1], e, e))
+                    lot = Lot(host.id, max(lots, default=-1) + 1, Rect(spot[0], spot[1], ew, ed))
                     lots[lot.idx] = lot
                     self._save_lot(conn, lot)
             if lot is None:
                 rest.append(f)
                 continue
             used.add(lot.idx)
-            pl = Placement(repo_of[f], host.id, lot.idx, s, True)
+            pl = Placement(repo_of[f], host.id, lot.idx, fw, True, self._house.get(repo_of[f]), fd)
             st.placements[pl.path] = pl
             self._save_placement(conn, pl, now)
         if rest:
@@ -1108,7 +1141,7 @@ class Layout:
         """Translate `a` with its subtree (lots, parked lots, planned corners of moved descendants) to `new`; park the
         doomed lots of the parent, then bring back every parked lot of the parent that nothing covers any more."""
         for lot in doomed:                                  # empty lots under the moved estate are parked
-            rows = conn.execute("SELECT path, size, created_at, removed_at FROM placements WHERE project=? AND "
+            rows = conn.execute("SELECT path, size, created_at, removed_at, house, depth FROM placements WHERE project=? AND "
                                 "district=? AND lot=?", (self.project, lot.area, lot.idx)).fetchall()
             conn.execute("INSERT OR REPLACE INTO parked_lots VALUES (?,?,?,?,?,?,?,?)",
                          (self.project, lot.area, lot.idx, lot.rect.x, lot.rect.z, lot.rect.w, lot.rect.d,
@@ -1166,12 +1199,15 @@ class Layout:
             lot = Lot(area_id, new_idx, r)
             lots[new_idx] = lot
             self._save_lot(conn, lot)
-            for path, size, created, removed in json.loads(pls or "[]"):
+            for path, size, created, removed, *more in json.loads(pls or "[]"):
                 if path in st.placements:                       # the file came back and stands elsewhere
                     continue
-                st.placements[path] = Placement(path, area_id, new_idx, size, False)
-                conn.execute("INSERT OR REPLACE INTO placements VALUES (?,?,?,?,?,?,?,?)",
-                             (self.project, path, area_id, new_idx, size, 0, created, removed))
+                house = more[0] if more else None
+                depth = more[1] if len(more) > 1 else None
+                st.placements[path] = Placement(path, area_id, new_idx, size, False, house, depth)
+                conn.execute("INSERT OR REPLACE INTO placements (project, path, district, lot, size, present, "
+                             "created_at, removed_at, house, depth) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                             (self.project, path, area_id, new_idx, size, 0, created, removed, house, depth))
 
     # -- resources ----------------------------------------------------------------------------------------------------
     def resources(self, wanted: list[tuple[str, str, float, float]], res: LayoutResult) -> dict[str, Rect]:

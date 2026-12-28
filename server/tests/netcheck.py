@@ -28,6 +28,10 @@ Rules (key: what is counted):
 - unreachable: buildings whose door is not connected to the entrance of their district.
 - flowsWithoutPath: flows with no points.
 - resourcesUnlinked: resources without their network node, and links without segments.
+- annexPlots: homesteads (docs/contract.md, "Homesteads") whose house or annex plots are not inside the footprint, or
+  whose plots overlap each other or the house; annexDoorSide: annex plots touching the side of the footprint that
+  holds the door, and doors not on the border of their house.
+With `--after`, the worlds after the PRs whose turn says `after` (`GET .../prs/{id}/world`) are checked the same way.
 Resource footprints count as top-level areas for crossingArea, avenueArea, areaGaps and areaCoast; their links are
 checked like routes (offNetwork / unknownSegmentIds "links").
 """
@@ -506,12 +510,47 @@ def check(world: dict, streets: list[dict] | None = None, plans: list[dict] | No
     rnodes = {n["refId"] for n in nodes.values() if n["kind"] == "resource"}
     res["resourcesUnlinked"] = sum(1 for r in world.get("resources", []) if r["id"] not in rnodes) + \
         sum(1 for r in world.get("resources", []) for ln in r["links"] if not ln["segments"])
+
+    # ---- homesteads: house and annex plots inside the footprint, apart, the door on the house, no annex at the door
+    plots_bad = side_bad = 0
+    door_node = {n["refId"]: n for n in nodes.values() if n["kind"] == "door"}
+    for b in blds:
+        foot = {"x": b["x"], "z": b["z"], "w": b["w"], "d": b["d"]}
+        house = b.get("house") or foot
+        ann = b.get("annexes") or []
+        rects = [house] + [{k: a[k] for k in ("x", "z", "w", "d")} for a in ann]
+        bad = any(not (_inside_rect(r["x"], r["z"], foot, 0.011) and
+                       _inside_rect(r["x"] + r["w"], r["z"] + r["d"], foot, 0.011)) for r in rects)
+        for i, r in enumerate(rects):
+            for o in rects[i + 1:]:
+                if min(r["x"] + r["w"], o["x"] + o["w"]) - max(r["x"], o["x"]) > 0.011 and \
+                        min(r["z"] + r["d"], o["z"] + o["d"]) - max(r["z"], o["z"]) > 0.011:
+                    bad = True
+        plots_bad += bad
+        dn = door_node.get(b["id"])
+        if dn is None:
+            continue
+        x, z = dn["x"], dn["z"]
+        on_house = (_inside_rect(x, z, house, 0.011) and
+                    min(abs(x - house["x"]), abs(x - house["x"] - house["w"]),
+                        abs(z - house["z"]), abs(z - house["z"] - house["d"])) <= 0.011)
+        sides = [k for k, v in (("N", abs(z - b["z"])), ("S", abs(z - b["z"] - b["d"])),
+                                ("W", abs(x - b["x"])), ("E", abs(x - b["x"] - b["w"]))) if v <= 0.011]
+        touch = 0
+        for a in ann:
+            for k in sides:
+                if (k == "N" and a["z"] - b["z"] <= 0.011) or (k == "S" and b["z"] + b["d"] - a["z"] - a["d"] <= 0.011) or \
+                        (k == "W" and a["x"] - b["x"] <= 0.011) or (k == "E" and b["x"] + b["w"] - a["x"] - a["w"] <= 0.011):
+                    touch += 1
+        side_bad += (not on_house) + touch
+    res["annexPlots"], res["annexDoorSide"] = plots_bad, side_bad
     return res
 
 
 KEYS = ("missingNodes", "nearBuilding", "crossingArea", "avenueArea", "avenueCoast", "areaGaps", "areaCoast", "banks",
         "bridgeLand", "bridgeEnds", "bridgeCrossings", "joinOffNode", "sharpCorners", "parallelClose",
-        "routesMissingGate", "unreachable", "flowsWithoutPath", "resourcesUnlinked", "plansWithoutPath")
+        "routesMissingGate", "unreachable", "flowsWithoutPath", "resourcesUnlinked", "plansWithoutPath", "annexPlots",
+        "annexDoorSide")
 
 
 def violations(res: dict) -> int:
@@ -524,8 +563,10 @@ def _get(url):
 
 
 if __name__ == "__main__":
-    base = sys.argv[1]
-    for key in sys.argv[2:]:
+    after = "--after" in sys.argv
+    argv = [a for a in sys.argv[1:] if a != "--after"]
+    base = argv[0]
+    for key in argv[1:]:
         w = _get(f"{base}/api/projects/{key}/world")
         streets = []
         for b in w["buildings"][:: max(1, len(w["buildings"]) // 12)]:
@@ -534,8 +575,20 @@ if __name__ == "__main__":
             streets += _get(f"{base}/api/projects/{key}/streets?areaId={a['id']}")
         for s in [s for s in w["shapes"] if s["users"]][:6]:
             streets += _get(f"{base}/api/projects/{key}/streets?shapeId={s['id']}")
-        plans = []
-        for pr in _get(f"{base}/api/projects/{key}/prs?limit=12"):
-            plans.append(_get(f"{base}/api/projects/{key}/prs/{urllib.parse.quote(pr['id'], safe='')}/turn")["plan"])
+        plans, afters = [], []
+        prs = _get(f"{base}/api/projects/{key}/prs?limit=12")
+        if after:                                   # every turn with a town after it, also beyond the first 12
+            prs += [p for p in _get(f"{base}/api/projects/{key}/prs?limit=1000") if p["source"] == "scenario"
+                    and p["id"] not in {q["id"] for q in prs}]
+        for i, pr in enumerate(prs):
+            pid = urllib.parse.quote(pr["id"], safe="")
+            t = _get(f"{base}/api/projects/{key}/prs/{pid}/turn")
+            if i < 12:
+                plans.append(t["plan"])
+            if after and t.get("after"):
+                afters.append((pr["id"], _get(f"{base}/api/projects/{key}/prs/{pid}/world")))
         res = check(w, streets, plans)
         print(key, violations(res), json.dumps(res, ensure_ascii=False))
+        for pid, aw in afters:
+            res = check(aw)
+            print(f"{key} after {pid}", violations(res), json.dumps(res, ensure_ascii=False))

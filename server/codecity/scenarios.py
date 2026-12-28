@@ -2,7 +2,9 @@
 
 Optional extra in `pr`: `changes: [{path, status?, from?, additions?, deletions?}]` (`from` = old path of a rename); without `steps` the steps are derived
 from `pr.changes`, or else from the files named by the events. Optional top-level `plan`: authored plan inputs
-`{imports: [{from, to, status}], endpoints: [...], resources: [...]}` resolved by `planchanges.from_scenario`."""
+`{imports: [{from, to, status}], endpoints: [...], resources: [...]}` resolved by `planchanges.plan`. Optional top-level
+`refactor: {moves, adds, deletes, rewires, note}`: a reorganisation of files; the turn then has the town after it
+(refactor.py), its changes are derived from it unless `pr.changes` or `steps` are authored."""
 from __future__ import annotations
 
 import json
@@ -35,7 +37,8 @@ def load(scenarios_dir: Path, project: str) -> list[dict]:
                 e["id"] = _sid(e.get("id"), f"{f.stem}-{i}")
                 events.append(e)
         out.append({"pr": pr, "steps": data.get("steps"), "events": events, "file": f.name,
-                    "plan": data.get("plan") if isinstance(data.get("plan"), dict) else None})
+                    "plan": data.get("plan") if isinstance(data.get("plan"), dict) else None,
+                    "refactor": data.get("refactor")})
     return out
 
 

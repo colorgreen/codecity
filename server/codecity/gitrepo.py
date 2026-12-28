@@ -124,17 +124,25 @@ class GitRepo:
     # -- history --------------------------------------------------------------------------------------------------
     def churn(self, sha: str, days: int = 60, paths: list[str] | None = None) -> dict[str, int]:
         """Number of commits touching each file in the `days` before the commit time of `sha`."""
+        return {p: len(c) for p, c in self.churn_sets(sha, days, paths).items()}
+
+    def churn_sets(self, sha: str, days: int = 60, paths: list[str] | None = None) -> dict[str, set[int]]:
+        """The commits (numbered in log order) touching each file in the `days` before the commit time of `sha`, so
+        that the commits of several files can be counted once (a homestead's churn)."""
         end = self.commit_time(sha)
         start = end - days * 86400
         args = ["log", "--no-renames", f"--since=@{start}", "--format=%x00", "--name-only", sha]
         if paths:
             args += ["--", *paths]
-        counts: dict[str, int] = {}
+        out: dict[str, set[int]] = {}
+        k = -1
         for line in self._text(args).splitlines():
+            if line.startswith("\0"):
+                k += 1
             line = line.strip("\0").strip()
             if line:
-                counts[line] = counts.get(line, 0) + 1
-        return counts
+                out.setdefault(line, set()).add(k)
+        return out
 
     def changed_lines(self, sha: str, since: int, paths: list[str] | None = None) -> dict[str, int]:
         """Changed lines (added + deleted, `git log --numstat`) per file in the commits reachable from `sha` with a
