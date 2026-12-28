@@ -1,10 +1,12 @@
-"""CLI: `python3 -m codecity serve --config <path>` and `python3 -m codecity scan --config <path> <project>`."""
+"""CLI: `python3 -m codecity serve --config <path>`, `python3 -m codecity scan --config <path> <project>` and
+`python3 -m codecity version`."""
 from __future__ import annotations
 
 import argparse
 import sys
 import time
 
+from . import VERSION
 from . import config as cfg
 from .store import Store
 
@@ -74,6 +76,11 @@ def _serve(args) -> int:
     return 0
 
 
+def _version(args) -> int:
+    print(VERSION)
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="codecity")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -86,6 +93,8 @@ def main(argv=None) -> int:
     c.add_argument("--config", required=True)
     c.add_argument("project")
     c.set_defaults(fn=_scan)
+    v = sub.add_parser("version", help="print the release version (`dev` outside a packaged release)")
+    v.set_defaults(fn=_version)
     args = ap.parse_args(argv)
     try:
         return args.fn(args)

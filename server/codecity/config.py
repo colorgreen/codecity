@@ -1,12 +1,15 @@
 """Configuration (`local/config.toml`, see docs/contract.md)."""
 from __future__ import annotations
 
+import os
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
-# Repository root of Code City itself: relative paths in the config are resolved against it.
+# Root of Code City itself (the directory holding `server/` and `web/`): relative paths in the config are resolved
+# against it, unless env `CODECITY_HOME` is set (an installed release keeps its state outside the release directory).
 APP_ROOT = Path(__file__).resolve().parents[2]
+HOME_ENV = "CODECITY_HOME"
 
 ROLES = ("backend", "frontend", "infra", "other")
 
@@ -65,6 +68,12 @@ def _resolve(base: Path, value: str) -> Path:
     return p if p.is_absolute() else (base / p)
 
 
+def home(app_root: Path = APP_ROOT) -> Path:
+    """Base of relative config paths: `CODECITY_HOME` when set (non-empty), else `app_root`."""
+    value = os.environ.get(HOME_ENV, "")
+    return Path(value).expanduser().absolute() if value else app_root
+
+
 def load(path: str | Path, app_root: Path = APP_ROOT) -> Config:
     path = Path(path)
     try:
@@ -75,6 +84,7 @@ def load(path: str | Path, app_root: Path = APP_ROOT) -> Config:
 
 
 def parse(data: dict, app_root: Path = APP_ROOT) -> Config:
+    base = home(app_root)
     server = data.get("server") or {}
     friday = data.get("friday") or {}
     game = data.get("game") or {}
@@ -101,18 +111,19 @@ def parse(data: dict, app_root: Path = APP_ROOT) -> Config:
             if kind not in BUILDING_KINDS:
                 raise ConfigError(f"project {key!r}: unknown role kind {kind!r}")
             roles.append(RoleRule(match=[str(m) for m in r.get("match") or []], kind=kind))
-        projects.append(Project(key=key, name=str(raw.get("name") or key), repo=_resolve(app_root, str(raw["repo"])),
+        projects.append(Project(key=key, name=str(raw.get("name") or key), repo=_resolve(base, str(raw["repo"])),
                                 ref=str(raw.get("ref") or "HEAD"), friday_repo=raw.get("friday_repo") or None,
                                 components=comps, roles=roles,
-                                preview=_resolve(app_root, str(raw["preview"])) if raw.get("preview") else None))
+                                preview=_resolve(base, str(raw["preview"])) if raw.get("preview") else None))
     crews = int(game.get("crews", server.get("crews", 3)))
     return Config(
         host=str(server.get("host") or "127.0.0.1"),
         port=int(server.get("port") or 8791),
-        state_db=_resolve(app_root, str(server.get("state_db") or "local/codecity.db")),
-        friday_db=_resolve(app_root, str(friday["db"])) if friday.get("db") else None,
+        state_db=_resolve(base, str(server.get("state_db") or "local/codecity.db")),
+        friday_db=_resolve(base, str(friday["db"])) if friday.get("db") else None,
         crews=max(0, crews),
-        scenarios_dir=_resolve(app_root, str(server.get("scenarios") or "local/scenarios")),
-        web_dist=_resolve(app_root, str(server.get("web_dist") or "web/dist")),
+        scenarios_dir=_resolve(base, str(server.get("scenarios") or "local/scenarios")),
+        # the default client is the one shipped next to the server; only an explicit path follows CODECITY_HOME
+        web_dist=_resolve(base, str(server["web_dist"])) if server.get("web_dist") else app_root / "web" / "dist",
         projects=projects,
     )

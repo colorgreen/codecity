@@ -24,7 +24,9 @@ The repository has two parts: `server/` (Python 3, standard library only, `lizar
 
 ## Configuration
 
-`local/config.toml` (git-ignored; relative paths are resolved against the repository root):
+`local/config.toml` (git-ignored; relative paths are resolved against the repository root, or against `CODECITY_HOME`
+when that environment variable is set, as in an installed release; the default `web_dist` is always the `web/dist`
+next to the server). A commented template is [config.example.toml](config.example.toml).
 
 ```toml
 [server]
@@ -62,6 +64,7 @@ extra; without `steps` the steps are derived from it, or else from the files nam
 ```sh
 PYTHONPATH=server python3 -m codecity serve --config local/config.toml [--host H] [--port P]
 PYTHONPATH=server python3 -m codecity scan  --config local/config.toml <project key>   # prints a summary
+PYTHONPATH=server python3 -m codecity version                                       # release version, `dev` in a checkout
 PYTHONPATH=server python3 -m unittest discover -s server/tests                        # tests (synthetic fixtures)
 ```
 
@@ -69,6 +72,40 @@ The server serves the JSON API under `/api/` and the built client from `web/dist
 `web/dist` it shows a placeholder page. The world is built on the first request for a project and cached in memory per
 (project, commit); the ref is re-resolved on every request, so a moved ref triggers a rescan. `world` is sent
 gzip-compressed when the client accepts it.
+
+## Install
+
+`install.sh` installs or upgrades a release next to Friday (no sudo, no package installs; Python 3.14 from
+`/usr/bin/python3`, `python3` on `PATH` or Friday's `.venv`). The payload comes from, in this order: `--zip FILE`; the
+unpacked release the script sits in; `gh release download` of the latest release (or `--version V`) of
+`colorgreen/codecity`, checked against its `.sha256`. `install.sh --help` lists the options.
+
+```
+<prefix>/releases/<version>/   unpacked releases (the three newest are kept)
+<prefix>/current               -> releases/<version>
+<prefix>/local/                config.toml, codecity.db, scenarios/, previews/ (never touched by an upgrade)
+```
+
+The prefix defaults to the one of an existing service, else `codecity/` next to the Friday directory, else
+`~/codecity`. The first install writes `local/config.toml` (add your `[[project]]` sections there) or, with
+`--from-local DIR`, copies the config, scenarios, previews and state database of another instance. The service is
+`~/.config/systemd/user/codecity.service` (`CODECITY_HOME=<prefix>`); the installer restarts it and waits for
+`/api/health`. `--no-service` prints the command to start it by hand. Host and port belong to the config; `--host` and
+`--port` on an existing config go into the unit's command line. `0.0.0.0` and `::` are refused: there is no login, so
+listen on loopback or a private/tailnet address.
+
+Upgrade: run `install.sh` again. Uninstall: `systemctl --user disable --now codecity`, remove
+`~/.config/systemd/user/codecity.service`, `systemctl --user daemon-reload`, remove the prefix.
+
+## CI and releases
+
+`.github/workflows/ci.yml` runs on pull requests, pushes to `main` and by hand: the server tests, the client checks,
+tests and build, then `tools/package.sh <version>` (the zip: server, built client, `install.sh`, docs, `VERSION`) and
+`tools/smoke.sh <zip>` (install with `--no-service` into a temp prefix, start, check `/api/health` and `/`). The
+version is `<VERSION_BASE>.<run number>`, with `-pr<number>` on pull requests and `-dev` for manual runs off `main`.
+Each run uploads the zip, its `.sha256` and `install.sh` as the artifact `codecity-<version>`; a push to `main` also
+publishes them as the GitHub release `v<version>`. `ci-ok` is the summary check. Runners are GitHub-hosted unless the
+repo variable `CI_RUNS_ON` names others (JSON, e.g. `["self-hosted"]`).
 
 ## How it works
 

@@ -41,7 +41,8 @@ repositories through read-only git commands and reads Friday's SQLite database r
 `[server] host, port, state_db` · `[friday] db` (optional) · `[[project]] key, name, repo, ref, friday_repo (optional),
 components = [{name, role, path, stack}]`, optional `roles = [{match = ["glob", ...], kind}]`, optional `preview = "dir"` (a
 static Storybook build of the project, see Previews). Areas always follow the
-directory tree (no configuration).
+directory tree (no configuration). Relative paths resolve against the app root (the directory holding `server/` and
+`web/`), or against env `CODECITY_HOME` when it is set; the default `web_dist` is always `<app root>/web/dist`.
 
 ## Coordinates
 
