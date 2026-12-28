@@ -33,6 +33,11 @@ export class ChangeLayer {
   private hidden = new Set<string>();
   /** positions of the icons (for tests and the camera: where a change stands) */
   spots: { path: string; x: number; z: number }[] = [];
+  /** the change each instance stands for: icons and ghosts by instance id, tinted annexes by `${buildingId}:${annex}` */
+  private iconPaths: string[] = [];
+  private iconAt: THREE.Vector3[] = [];
+  private ghostPaths: string[] = [];
+  private annexPaths = new Map<string, string>();
 
   constructor(private buildings: Building[], private cap = 400) {
     const box = this.k(unitBox());
@@ -46,7 +51,8 @@ export class ChangeLayer {
     for (const [m, name] of [[this.pads, 'change-pads'], [this.ghosts, 'change-ghosts'], [this.icons, 'change-icons'], [this.halos, 'change-halos']] as const) {
       m.count = 0;
       m.frustumCulled = false;
-      m.raycast = () => {};
+      // a ghost building is picked by a raycast (instanceId -> its change); icons are picked on screen (pickIcon)
+      if (m !== this.ghosts) m.raycast = () => {};
       m.name = name;
       this.group.add(m);
       this.k(m);
@@ -80,12 +86,15 @@ export class ChangeLayer {
     const c = new THREE.Color();
     let pads = 0, ghosts = 0, icons = 0, halos = 0;
     this.spots = [];
+    this.iconPaths = []; this.iconAt = []; this.ghostPaths = []; this.annexPaths = new Map();
     for (const m of marks.slice(0, Math.floor(this.cap / 2))) {
       const style = CHANGE_STYLE[m.status], cell = SHOWN.indexOf(m.status);
       const off = this.hidden.has(m.path);
       const icon = (x: number, y: number, z: number) => {
         if (off) return;
         setTRS(this.icons, icons, x, y, z, 1, 1, 1);
+        this.iconPaths[icons] = m.path;
+        this.iconAt[icons] = new THREE.Vector3(x, y, z);
         this.cells.setX(icons++, cell);
         this.spots.push({ path: m.path, x, z });
       };
@@ -100,6 +109,7 @@ export class ChangeLayer {
         halo(b.x + b.w / 2, b.z + b.d / 2, Math.max(b.w, b.d) * 0.75 + 1.5);
         // a homestead: a satellite's change sits on its annex, the main file's on the house (the garden stays as it is)
         const annex = m.annex ? (b.annexes ?? []).find((a) => a.kind === m.annex) : undefined;
+        if (annex) this.annexPaths.set(`${b.id}:${annex.kind}`, m.path);
         const homestead = (b.annexes ?? []).length > 0;
         const r = annex ?? (homestead ? houseRect(b) : b), over = annex || homestead ? 0.5 : 2.2;
         setTRS(this.pads, pads, r.x + r.w / 2, TILE_H - 0.06, r.z + r.d / 2, r.w + over, 0.14, r.d + over);
@@ -110,6 +120,7 @@ export class ChangeLayer {
       if (m.ghost) {
         const g = m.ghost, h = 1.6 + g.size * 1.3;
         setTRS(this.ghosts, ghosts, g.x + g.w / 2, TILE_H, g.z + g.d / 2, g.w, h, g.d);
+        this.ghostPaths[ghosts] = m.path;
         this.ghosts.setColorAt(ghosts++, c.setHex(style.color));
         setTRS(this.pads, pads, g.x + g.w / 2, TILE_H - 0.06, g.z + g.d / 2, g.w + 2.2, 0.14, g.d + 2.2);
         this.pads.setColorAt(pads++, c.setHex(style.color).lerp(new THREE.Color(0xffffff), 0.35));
@@ -123,6 +134,9 @@ export class ChangeLayer {
       m.visible = m.count > 0;
     }
     this.cells.needsUpdate = true;
+    // the raycast tests the bounding sphere first: it must follow the instances
+    this.ghosts.computeBoundingSphere();
+    this.ghosts.computeBoundingBox();
     if (this.arrows) { this.group.remove(this.arrows); this.arrows.geometry.dispose(); this.arrows = null; }
     const tris: XZ[] = [];
     for (const a of arrows) tris.push(...arrowTris(a.from, a.to));
@@ -132,6 +146,53 @@ export class ChangeLayer {
       this.arrows.raycast = () => {};
       this.group.add(this.arrows);
     }
+  }
+
+  /** The mesh of the ghost buildings (a pick target: `pathOfGhost` maps a hit to its change). */
+  get ghostMesh(): THREE.InstancedMesh { return this.ghosts; }
+
+  /** The change a ghost instance stands for. */
+  pathOfGhost(hit: THREE.Intersection): string | null {
+    return hit.object === this.ghosts && hit.instanceId !== undefined ? this.ghostPaths[hit.instanceId] ?? null : null;
+  }
+
+  /** The change of an icon instance (as drawn now; null past the drawn ones). */
+  pathOfIcon(instanceId: number): string | null { return instanceId < this.icons.count ? this.iconPaths[instanceId] ?? null : null; }
+
+  /** The change of a tinted annex (a satellite file changed by the turn), or null. */
+  pathOfAnnex(buildingId: string, kind: string): string | null { return this.annexPaths.get(`${buildingId}:${kind}`) ?? null; }
+
+  /**
+   * The icon under a canvas pixel, computed the way the icon shader places it (a billboard of half-size s/2 whose
+   * lower edge sits 0.55 s above its anchor, s = max(ICON, 0.024 x depth)), plus `slop` pixels for a finger. The
+   * icons are drawn over everything (no depth test), so a hit here wins over whatever stands behind. The closest
+   * to the pointer wins (relative to its size), then the nearer one.
+   */
+  pickIcon(camera: THREE.Camera, px: number, py: number, W: number, H: number, slop = 6): { path: string; instanceId: number } | null {
+    if (!this.group.visible || !this.icons.visible || !this.icons.count) return null;
+    camera.updateMatrixWorld();
+    const view = camera.matrixWorldInverse, proj = camera.projectionMatrix;
+    const world = this.group.matrixWorld;
+    const v = new THREE.Vector3();
+    let best: { path: string; instanceId: number } | null = null, score = Infinity;
+    for (let i = 0; i < this.icons.count; i++) {
+      const a = this.iconAt[i];
+      if (!a) continue;
+      v.copy(a).applyMatrix4(world).applyMatrix4(view);
+      if (v.z >= -0.01) continue;
+      const s = Math.max(ICON, -v.z * 0.024);
+      v.y += s * 1.05;
+      const depth = -v.z;
+      v.applyMatrix4(proj);
+      const sx = (v.x + 1) / 2 * W, sy = (1 - v.y) / 2 * H;
+      // half the billboard in pixels: (s/2) projected at this depth
+      const r = (s / 2) * proj.elements[5] / depth * (H / 2);
+      const d = Math.hypot(px - sx, py - sy);
+      if (d > r + slop) continue;
+      const k = d / Math.max(1, r) + depth * 1e-6;
+      if (k < score) { score = k; best = { path: this.iconPaths[i], instanceId: i }; }
+    }
+    return best;
   }
 
   dispose(): void {
@@ -185,7 +246,8 @@ function haloMaterial(): THREE.ShaderMaterial {
 function iconMaterial(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     transparent: true, depthTest: false, depthWrite: false,
-    uniforms: { map: { value: iconAtlas() }, size: { value: ICON } },
+    // no canvas outside a browser (tests): the icons are still placed and picked
+    uniforms: { map: { value: typeof document === 'undefined' ? null : iconAtlas() }, size: { value: ICON } },
     vertexShader: `attribute float cell; varying vec2 vUv; uniform float size;
       void main() {
         vec4 mv = modelViewMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);

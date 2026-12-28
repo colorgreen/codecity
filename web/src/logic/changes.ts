@@ -1,18 +1,21 @@
 // Changes of a pull request on the map: one colour per status (modified blue, added green, deleted red, renamed
 // yellow) with an icon so colour is never the only cue; marks on existing buildings, ghost buildings on the server's
 // provisional sites, and an arrow between the two ends of a rename that changes area. Pure, no three.js.
-import type { AnnexKind, Building, Change, ChangeSite, ChangeStatus, Turn } from '../types';
+import type { AnnexKind, Building, Change, ChangeDetail, ChangeReason, ChangeSite, ChangeStatus, ChangeTone, Turn } from '../types';
 import { annexOfChange } from './homestead';
 import type { XZ } from './polyline';
 
 export type ShownStatus = Exclude<ChangeStatus, 'unknown'>;
 
-export const CHANGE_STYLE: Record<ShownStatus, { color: number; css: string; icon: string; label: string; plural: string }> = {
-  modified: { color: 0x2f7fe0, css: '#2f7fe0', icon: '✎', label: 'zmieniony', plural: 'zmienione' },
-  added: { color: 0x2fa84f, css: '#2fa84f', icon: '＋', label: 'nowy', plural: 'nowe' },
-  deleted: { color: 0xd9433a, css: '#d9433a', icon: '−', label: 'usunięty', plural: 'usunięte' },
-  renamed: { color: 0xf2c230, css: '#e0b21e', icon: '↷', label: 'przeniesiony lub przemianowany', plural: 'przeniesione' },
+export const CHANGE_STYLE: Record<ShownStatus, { color: number; css: string; icon: string; label: string; word: string; plural: string }> = {
+  modified: { color: 0x2f7fe0, css: '#2f7fe0', icon: '✎', label: 'zmieniony', word: 'zmieniony', plural: 'zmienione' },
+  added: { color: 0x2fa84f, css: '#2fa84f', icon: '＋', label: 'nowy', word: 'nowy', plural: 'nowe' },
+  deleted: { color: 0xd9433a, css: '#d9433a', icon: '−', label: 'usunięty', word: 'usunięty', plural: 'usunięte' },
+  renamed: { color: 0xf2c230, css: '#e0b21e', icon: '↷', label: 'przeniesiony lub przemianowany', word: 'przeniesiony', plural: 'przeniesione' },
 };
+
+/** The status of a change in one Polish word (zmieniony, nowy, usunięty, przeniesiony). */
+export const statusWord = (s: ChangeStatus): string => CHANGE_STYLE[shownStatus(s)].word;
 export const SHOWN: ShownStatus[] = ['modified', 'added', 'deleted', 'renamed'];
 
 /** The status a change is drawn with: `unknown` reads as modified (something changed, we do not know what). */
@@ -113,3 +116,70 @@ export function changeClusters(marks: ChangeMark[], where: (m: ChangeMark) => { 
   }
   return [...by.values()].filter((c) => c.paths.length >= 2).map(({ sx, sz, ...c }) => ({ ...c, x: sx / c.paths.length, z: sz / c.paths.length }));
 }
+
+/** One change of the walk through a turn: its path and the step it first appears in. */
+export interface WalkItem { path: string; step: number }
+
+/**
+ * Every change of a turn in step order, once per path (where it first appears), including changes with no building
+ * and no site: the change card's "‹ Poprzednia · n z N · Następna ›" walks this list.
+ */
+export function changeWalk(turn: Pick<Turn, 'steps'> | null): WalkItem[] {
+  const seen = new Set<string>(), out: WalkItem[] = [];
+  for (const [k, s] of (turn?.steps ?? []).entries()) for (const c of s.changes) {
+    if (!c.path || seen.has(c.path)) continue;
+    seen.add(c.path);
+    out.push({ path: c.path, step: k });
+  }
+  return out;
+}
+
+/** The latest change of `path` in a turn (a path changed in two steps reads as its last change). */
+export function findChange(turn: Pick<Turn, 'steps'> | null, path: string): Change | null {
+  let hit: Change | null = null;
+  for (const s of turn?.steps ?? []) for (const c of s.changes) if (c.path === path) hit = c;
+  return hit;
+}
+
+/** Position of `path` in the walk and its neighbours (null at the ends: the walk does not wrap). */
+export function walkAt(walk: WalkItem[], path: string): { i: number; n: number; prev: WalkItem | null; next: WalkItem | null } {
+  const i = walk.findIndex((w) => w.path === path);
+  return { i, n: walk.length, prev: i > 0 ? walk[i - 1] : null, next: i >= 0 && i < walk.length - 1 ? walk[i + 1] : null };
+}
+
+const TONE_RANK: Record<ChangeTone, number> = { bad: 0, warn: 1, ok: 2 };
+
+/** The reasons the card shows: worst first (the server's order kept within a tone), at most `n`; `rest` waits in "Więcej". */
+export function topReasons(list: readonly ChangeReason[], n = 3): { top: ChangeReason[]; rest: ChangeReason[] } {
+  const sorted = list.map((r, i) => ({ r, i })).sort((a, b) => TONE_RANK[a.r.tone] - TONE_RANK[b.r.tone] || a.i - b.i).map((x) => x.r);
+  return { top: sorted.slice(0, n), rest: sorted.slice(n) };
+}
+
+export type DiffRowKind = 'hunk' | 'add' | 'del' | 'ctx' | 'meta';
+export interface DiffRow { kind: DiffRowKind; text: string; no: number | null }
+
+/**
+ * Rows of a unified diff for the card: a hunk header, then its lines with the line number on the new side (none for
+ * a removed line). `\ No newline at end of file` and similar are meta rows.
+ */
+export function diffRows(diff: ChangeDetail['diff']): DiffRow[] {
+  const out: DiffRow[] = [];
+  for (const h of diff?.hunks ?? []) {
+    out.push({ kind: 'hunk', text: h.header, no: null });
+    let n = h.newStart;
+    for (const l of h.lines) {
+      const c = l[0];
+      if (c === '+') out.push({ kind: 'add', text: l.slice(1), no: n++ });
+      // a removed line has no number on the new side (the gutter stays empty)
+      else if (c === '-') out.push({ kind: 'del', text: l.slice(1), no: null });
+      else if (c === '\\') out.push({ kind: 'meta', text: l, no: null });
+      else out.push({ kind: 'ctx', text: c === ' ' ? l.slice(1) : l, no: n++ });
+    }
+  }
+  return out;
+}
+
+/** CSS classes of the diff rows in the card: added lines green, removed red, the hunk header as a band. */
+export const DIFF_CLASS: Record<DiffRowKind, string> = { hunk: 'dl dl-hunk', add: 'dl dl-add', del: 'dl dl-del', ctx: 'dl dl-ctx', meta: 'dl dl-meta' };
+/** The sign in the gutter (colour is never the only cue). */
+export const DIFF_SIGN: Record<DiffRowKind, string> = { hunk: '', add: '+', del: '−', ctx: '', meta: '' };

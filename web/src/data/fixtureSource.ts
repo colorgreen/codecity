@@ -1,5 +1,5 @@
 // Fixture data source: same contract, same turn rules, decisions kept in localStorage.
-import type { Action, Building, BuildingDetail, Chronicle, FlowRule, Plan, PrSort, ExportInfo, FunctionInfo, Insights, IssueDraft, MoveResult, Phase, PropInfo, ProjectSummary, PrSummary, SourceExcerpt, Street, StreetQuery, Turn, World } from '../types';
+import type { Action, Building, BuildingDetail, ChangeDetail, Chronicle, FlowRule, Plan, PrSort, ExportInfo, FunctionInfo, Insights, IssueDraft, MoveResult, Phase, PropInfo, ProjectSummary, PrSummary, SourceExcerpt, Street, StreetQuery, Turn, World } from '../types';
 import { PROPS } from './fixtureCatalog';
 import { ApiError, type DataSource, type PreviewFrame } from './source';
 import { REFACTOR_PR, refactorContexts, refactorPlan, refactorSteps, refactorWorld } from './fixtureRefactor';
@@ -12,6 +12,7 @@ import { decide, reset, RuleError, setPhase, summarize } from '../logic/turnRule
 import { rng, hashStr } from '../logic/rng';
 import { moveCheck } from '../logic/move';
 import { buildFixtureInsights, fixtureDraft } from './fixtureInsights';
+import { fixtureChangeDetail } from './fixtureChange';
 import { fixtureChronicle, fixturePlan, type StopRating } from './fixtureOwner';
 
 /** The fixture's clock: its framework data is invented around this moment. */
@@ -182,6 +183,12 @@ export class FixtureSource implements DataSource {
     return { ...t, steps: refactorSteps(after), after: true, contexts: refactorContexts(this.worldData, after), plan: refactorPlan(this.worldData, after) };
   }
 
+  /** The change card of one file of a fixture PR (computed from the turn and the sample world). */
+  async change(key: string, prId: string, path: string): Promise<ChangeDetail> {
+    this.check(key);
+    if (this.custom) throw new ApiError('not_found', 'Nie ma takiego pull requesta.', 404);
+    return structuredClone(fixtureChangeDetail(this.load(prId), this.worldData, path));
+  }
   async turn(key: string, prId: string): Promise<Turn> { this.check(key); return structuredClone(this.load(prId)); }
   async decide(key: string, prId: string, eventId: string, action: Action | null): Promise<Turn> {
     this.check(key); return this.wrap(() => decide(this.load(prId), eventId, action));

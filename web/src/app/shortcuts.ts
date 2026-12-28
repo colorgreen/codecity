@@ -32,6 +32,8 @@ export function installShortcuts(app: App): void {
       if (area) { app.jumpToRank(area); return; }
     }
     if (!turn) return;
+    // the change card walks the PR's changes in step order: [ and ] go to the previous and next change (not the steps)
+    if (app.sel?.t === 'ch' && (k === '[' || k === ']')) { app.changeCtl.step(k === '[' ? -1 : 1); return; }
     // a refactor proposal: P switches "Przed | Po" ([ stays the previous step); in "Po" there are no steps
     if (k === 'p' && turn.after) { void app.turnCtl.toggleView(); return; }
     if (app.turnCtl.view === 'po' && (k === 'n' || k === ']' || k === '[' || k === ' ')) return;

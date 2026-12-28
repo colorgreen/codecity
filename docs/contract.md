@@ -199,6 +199,7 @@ The same town is read in two ways, and the client shows them as two modes of one
 | `POST /api/projects/{key}/prs/{prId}/phase` body `{phase}` | `Turn` |
 | `POST /api/projects/{key}/prs/{prId}/reset` | `Turn` |
 | `GET /api/projects/{key}/prs/{prId}/world` | `World` after the PR (`project.hypothetical` true); 404 `no_after_world` when `Turn.after` is false |
+| `GET /api/projects/{key}/prs/{prId}/change?path=` | `ChangeDetail` of one changed file of the turn (see "What a change does"); 404 `not_found` when the path is not a change of the turn, 403 `sensitive` for a sensitive path |
 | `POST /api/projects/{key}/rescan` | `{sha, changed}` |
 | `POST /api/projects/{key}/areas/{areaId}/move` body `{x, z}` (new minimum corner of the area) | `{area: Area, previous: {x, z}}`; the world must be fetched again. Errors: 404 `not_found`, 409 `overlap` (too close to another area or building), 409 `outside` (outside its parent or off its bank), 400 `bad_request` |
 | `DELETE /api/projects/{key}/areas/{areaId}/move` | `{area: Area, previous: {x, z}}`: forgets the manual position (idempotent: an area that was not moved is returned unchanged); the world must be fetched again. Errors: 404 `not_found`, 409 `overlap` (another estate has since been moved onto its planned place; nothing changes) |
@@ -518,6 +519,106 @@ Rules of the turn (enforced by the server). At most `budget.crews` events may be
 `phase` moves `build → inspect → result → accepted`; moving to `result` requires a decision for every event whose
 verdict is not `refuted`. `reset` clears decisions and returns to `build`. Decisions can change only in `build` and `inspect`. Errors of the turn
 (409): `crew_limit`, `undecided`, `phase_locked`, `phase_order`; the client shows its own Polish text per code.
+
+### What a change does (the change card)
+
+During a review the owner clicks a changed building, or the change icon floating above it, to judge whether the
+change of that file is justified. The answer is one card about the change, not about the building:
+
+```
+ChangeDetail {
+  path, from: path|null, status, buildingId: id|null, annex: string|null,     // as in Step.changes
+  basis: "diff"|"scenario"|"refactor"|"unavailable",   // diff = both blobs read from the clone (never fetched)
+  note: string|null,                                    // Polish, when the basis is not "diff" or the diff is partial
+  additions: int|null, deletions: int|null,
+  nature: "new"|"deleted"|"moved"|"cosmetic"|"code"|"unknown",
+          // moved = renamed or moved with identical content; cosmetic = only comments, whitespace or formatting differ
+          //   (token streams without comments are equal); code = anything else
+  verdict: {text, tone: "ok"|"warn"|"bad"},             // Polish, one line: what kind of change this is
+  reasons: [{kind, tone, text, ref: Ref|null}],         // every signal found, worst first; the client shows three
+  role: string|null,                                    // the file's role in this PR from Friday's code map, if any
+  functions: [{name, status: "added"|"removed"|"changed", line: int|null, ccBefore: int|null, ccAfter: int|null,
+               nlocBefore: int|null, nlocAfter: int|null}],
+  imports:   [{status: "added"|"removed", path, buildingId: id|null, areaId: id|null}],
+  endpoints: [{status: "added"|"removed"|"modified", method, path, endpointId: id|null, callers: int}],
+  shapes:    [{status: "added"|"removed"|"modified", name, shapeId: id|null, fields: {added: [string], removed: [string]}}],
+  tests:     {changed: [path], hasTests: bool|null},   // test files of this building changed in the same PR
+  diff: {hunks: [{header, oldStart, newStart, lines: [string]}], truncated: bool} | null   // unified diff of the file
+}
+Ref = {t: "ev"|"b"|"a"|"ep"|"sh"|"dep", id}            // what a reason points at (event, building, area, endpoint, shape,
+                                                        // plan dependency by its index in Turn.plan.dependencies)
+```
+
+Everything is computed without a model, from read-only git plumbing, the analysis of both blobs (cached per blob sha
+as the scan is) and the turn. `functions` compares the functions of both sides by name: `changed` when the name exists
+on both sides and a changed line of the diff falls inside it; `imports`, `endpoints` and `shapes` compare the analysis
+of both blobs (`callers` = routes of the world that call the endpoint today). `tests.changed`: files of the PR that are
+tests of this building (its tests annex, a test named after it or a test that imports it). `diff` is
+`git diff <base> <head> -- <path>` (with the rename's old path), capped at 600 lines (`truncated`); null for scenario
+changes and when the commits are not in the clone. For a `scenario` PR only what the scenario says is known (status,
+counts, events, plan); a `refactor` move has `nature: "moved"`. Sensitive paths are refused as for `/source`.
+
+Reasons (`kind`, in this order of weight; tone in brackets):
+- `finding`: a review event of the turn in this file (its severity; `ref` the event), each one its own reason;
+- `dependency`: a plan dependency that gains imports from this file and is flagged (`forbidden`/`cycle` bad,
+  `mutual`/`upward`/`cross-city` warn; `ref` the dependency);
+- `endpoint`: an endpoint removed or its contract changed while frontend routes call it (bad when removed, warn when
+  changed; text names the number of callers); an added endpoint is info (`ok`);
+- `resource`: a new resource use from this file, `bypass` warn;
+- `complexity`: a function whose cyclomatic complexity crosses the limit 10 in this PR or grows by 5 or more above
+  it (warn), or the file crossing 400 lines of code (warn);
+- `tests`: a logic file (not `component`, `page`, `layout`, `config`, `other`) with 20 or more added lines and no test
+  of it changed in the PR (warn: "Zmiana logiki bez zmiany testów");
+- `outlier`: the only changed file of the PR in its top-level district while the PR changes 4 or more files elsewhere
+  (warn: "Jedyny plik PR-a w tej dzielnicy: sprawdź, czy należy do tej zmiany");
+- `shape`: fields added to or removed from a shape that other buildings use (warn when removed, ok when added);
+- `cosmetic`: only comments or formatting (ok: "Tylko komentarze i formatowanie").
+The verdict tone is the worst reason's tone (ok without reasons). The verdict text says what the change does
+(Polish, short): for example "Nowy plik: 6 funkcji", "Zmienia 2 funkcje, dodaje 1", "Przeniesiony bez zmian treści",
+"Tylko komentarze i formatowanie", "Usunięty plik (3 budynki go importowały)".
+
+`role` comes from the newest finished code map of this PR in Friday's database (`code_maps`, read-only) whose node
+names this file; without a code map it is null. Code City never calls a model for this card.
+
+Details the server pins down:
+- Functions are those of the scan's metrics (lizard, else the fallback) with their last line; Python methods and
+  nested functions are qualified (`Class.method`, `outer.inner`); two functions of one name in a file are paired by
+  their order; anonymous functions (callbacks) are left out, a change in one counts for the named function around
+  it. `line` is the head line (the base line for `removed`); the list is changed, then added, then removed.
+- `cosmetic`: Python: equal syntax trees once docstrings are dropped (a docstring-only change is cosmetic; the token
+  stream without comments and layout when a side does not parse); TS/JS: equal token streams without comments, `;`
+  and trailing commas; any other file: equal words. A `modified` file with an unchanged blob is cosmetic.
+- `finding`: events with source `review`, `scenario` or `codemap` whose `file` is the path (or the old path);
+  `refuted` ones are no reason; tone from the severity (`info` is `ok`). Smell events and the agent's observations
+  are not reasons of the card (`complexity` covers what the change does to the metrics).
+- `endpoint`: several added endpoints of the file make one reason ("5 nowych endpointów: ..."). `resource`: a new use
+  without `bypass` is `ok`. `shape` also names a new shape other buildings use (`ok`) and a removed one (`warn`).
+- `complexity` and `tests` never apply to test files; `tests` applies to the main file only (`annex` null), with
+  `nature` `code` or `new`, and also not to `infra`; `additions` is the numstat of the file.
+- `outlier`: the district of a change is that of its building or its site; changes with neither (tests, data-only
+  files, documents) count for no district. No outlier for a moved file or a refactor proposal.
+- `tests.changed`: changed files of the PR in the building's `tests` annex, named after its main file (the stem rule
+  of the `hasTests` matcher) or paired with it by the matcher at either end of the PR (imports). `hasTests` is the
+  building's; for a new file true when a test at the head pairs with it, else null.
+- `scenario`: imports, endpoints and resource uses are the scenario's `plan` inputs naming this file; `nature` is
+  `new`/`deleted` from the status, else `unknown`. `refactor`: moves are `moved`, an add carries its `imports`, a rewire
+  its dropped and added import (`nature: code`). `unavailable`: `additions`/`deletions` as the turn knows them
+  (usually null), no functions, no diff.
+- Verdict texts: "Nowy plik: 6 funkcji" (or its lines when it has no function), "Usunięty plik (3 budynki go
+  importowały)", "Przeniesiony bez zmian treści", "Tylko komentarze i formatowanie", "Zmienia 2 funkcje, dodaje 1,
+  usuwa 1" (then the shapes, "zmienia importy" or "zmienia kod poza funkcjami (+a/-d)" when no function changes),
+  followed by the endpoints ("5 nowych endpointów", "usuwa 1 endpoint"); a renamed file with changes starts with
+  "Przeniesiony i zmieniony: "; `unknown`: "Zmiana pliku: szczegóły niedostępne".
+- Errors: 400 `bad_path` (no path), 403 `sensitive` (the path or the old path of the change), 404 `not_found`, 502
+  `git_error`. When a code map names a file with several nodes, the module node's role wins.
+
+Client. The change icon above a changed building, a ghost building on a provisional site and the tinted annex of a
+satellite change are clickable and select the change (`sel=ch:<path>`, URL-encoded); the building card in a turn
+starts with the change line, which opens the same card. The change card shows the verdict, three reasons (links to
+their `ref`), the code map role when known, and the actions "Pokaż zmiany" (the diff, coloured additions and deletions,
+hunk by hunk), "Budynek" (the building card) and "‹ Poprzednia · n z N · Następna ›" walking the changes of the turn in
+step order and flying to each. Functions, imports, endpoints, shapes, tests and the line counts wait in "Więcej". The
+card works in the "Przed" view of a refactor proposal; in "Po" the change line of a building opens it too.
 
 ### The town after a pull request (refactor proposals)
 

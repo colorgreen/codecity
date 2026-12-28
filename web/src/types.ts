@@ -330,6 +330,41 @@ export interface Change {
   annex?: AnnexKind | null;
 }
 export interface Step { index: number; title: string; layer: StepLayer; changes: Change[] }
+
+// What a change of one file does in a PR (docs/contract.md, "What a change does (the change card)").
+export type ChangeBasis = 'diff' | 'scenario' | 'refactor' | 'unavailable';
+export type ChangeNature = 'new' | 'deleted' | 'moved' | 'cosmetic' | 'code' | 'unknown';
+export type ChangeTone = 'ok' | 'warn' | 'bad';
+/** What a reason points at: event, building, area, endpoint, shape, or a plan dependency (its index in `Turn.plan.dependencies`). */
+export interface ChangeRef { t: 'ev' | 'b' | 'a' | 'ep' | 'sh' | 'dep'; id: string }
+export interface ChangeReason { kind: string; tone: ChangeTone; text: string; ref: ChangeRef | null }
+export interface ChangeFunction {
+  name: string; status: 'added' | 'removed' | 'changed'; line: number | null;
+  ccBefore: number | null; ccAfter: number | null; nlocBefore: number | null; nlocAfter: number | null;
+}
+export interface ChangeImport { status: 'added' | 'removed'; path: string; buildingId: string | null; areaId: string | null }
+export interface ChangeEndpoint { status: 'added' | 'removed' | 'modified'; method: string; path: string; endpointId: string | null; callers: number }
+export interface ChangeShape { status: 'added' | 'removed' | 'modified'; name: string; shapeId: string | null; fields: { added: string[]; removed: string[] } }
+export interface DiffHunk { header: string; oldStart: number; newStart: number; lines: string[] }
+export interface ChangeDetail {
+  path: string; from: string | null; status: ChangeStatus; buildingId: string | null; annex: AnnexKind | null;
+  basis: ChangeBasis;
+  /** Polish, when the basis is not "diff" or the diff is partial */
+  note: string | null;
+  additions: number | null; deletions: number | null;
+  nature: ChangeNature;
+  verdict: { text: string; tone: ChangeTone };
+  /** every signal found, worst first (the card shows three) */
+  reasons: ChangeReason[];
+  /** the file's role in this PR from Friday's code map */
+  role: string | null;
+  functions: ChangeFunction[];
+  imports: ChangeImport[];
+  endpoints: ChangeEndpoint[];
+  shapes: ChangeShape[];
+  tests: { changed: string[]; hasTests: boolean | null };
+  diff: { hunks: DiffHunk[]; truncated: boolean } | null;
+}
 export type EventKind = 'bug' | 'smell' | 'architecture' | 'tests' | 'security' | 'docs' | 'other';
 export type Severity = 'bad' | 'warn' | 'info';
 export interface TurnEvent {

@@ -14,6 +14,7 @@ import { eventCard, smellCard } from './event';
 import { groupCard, overviewCard, stepCard } from './turnCards';
 import { decisionCard, siteCard } from './insight';
 import { planDependencyCard } from './planDependency';
+import { changeCard } from './change';
 
 export function showCard(app: App): void {
   const s = app.sel, p = app.panel, t = app.turnCtl.turn;
@@ -36,6 +37,7 @@ export function showCard(app: App): void {
                   : s.t === 'dec' ? decisionCard(app, s.id)
                   : s.t === 'site' ? siteCard(app, s.id)
                   : s.t === 'pd' ? planDependencyCard(app, s.id)
+                  : s.t === 'ch' ? changeCard(app, s.id)
                     : groupCard(app, s.ids ?? []);
     if (!ok) { p.show('Brak', 'Nie znaleziono obiektu', null); }
     return;

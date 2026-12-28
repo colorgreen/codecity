@@ -163,6 +163,6 @@ export class Legend {
         h('li', null, h('kbd', null, '1'), '…', h('kbd', null, '9'), ' osiedla z rankingu, ', h('kbd', null, 'G'), ' lista „Gdzie patrzeć”'),
         h('li', null, h('kbd', null, 'O'), ' obchód (', h('kbd', null, '→'), '/', h('kbd', null, 'Spacja'), ' dalej, ', h('kbd', null, '←'), ' wstecz, ', h('kbd', null, 'U'), ' przydatne, ', h('kbd', null, 'N'), ' szum), ',
           h('kbd', null, 'M'), ' macierz, ', h('kbd', null, 'K'), ' kronika, ', h('kbd', null, '?'), ' pomoc, ', h('kbd', null, 'L'), ' legenda'),
-        h('li', null, 'Tura: ', h('kbd', null, 'C'), ' cały PR, ', h('kbd', null, 'N'), '/', h('kbd', null, 'P'), ' następny/poprzedni (w propozycji ', h('kbd', null, 'P'), ' to „Przed | Po”, wstecz ', h('kbd', null, '['), '), ', h('kbd', null, '1'), ' ekipa, ', h('kbd', null, '2'), ' remont, ', h('kbd', null, '3'), ' przyjmij, ', h('kbd', null, '0'), ' cofnij, ', h('kbd', null, 'Spacja'), ' auto')));
+        h('li', null, 'Tura: ', h('kbd', null, 'C'), ' cały PR, ', h('kbd', null, 'N'), '/', h('kbd', null, 'P'), ' następny/poprzedni (w propozycji ', h('kbd', null, 'P'), ' to „Przed | Po”, wstecz ', h('kbd', null, '['), '), ', h('kbd', null, '1'), ' ekipa, ', h('kbd', null, '2'), ' remont, ', h('kbd', null, '3'), ' przyjmij, ', h('kbd', null, '0'), ' cofnij, ', h('kbd', null, 'Spacja'), ' auto; w karcie zmiany ', h('kbd', null, '['), '/', h('kbd', null, ']'), ' poprzednia/następna zmiana')));
   }
 }

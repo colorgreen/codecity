@@ -38,10 +38,12 @@ export type Pick =
   | { type: 'traffic'; traffic: Traffic; point: THREE.Vector3 }
   | { type: 'segment'; segId: string; point: THREE.Vector3 }
   | { type: 'area'; areaId: string; point: THREE.Vector3 }
+  /** a change of the open PR: its icon, its ghost building or its tinted annex (path of the changed file) */
+  | { type: 'change'; path: string; point: THREE.Vector3 | null; via: 'icon' | 'ghost' | 'annex' }
   | { type: 'ground'; point: THREE.Vector3 };
 
 /** What the pointer hovers: a building (index), a street, a flow or a road segment. */
-export type Hover = { type: 'building'; bi: number } | { type: 'street'; id: string } | { type: 'flow'; id: string } | { type: 'traffic'; id: string } | { type: 'segment'; id: string } | null;
+export type Hover = { type: 'building'; bi: number } | { type: 'change'; path: string } | { type: 'street'; id: string } | { type: 'flow'; id: string } | { type: 'traffic'; id: string } | { type: 'segment'; id: string } | null;
 
 export class WebGLUnavailable extends Error {}
 
@@ -258,9 +260,13 @@ export class Stage {
    * streets over flows, flows over road segments and those over estate plots.
    */
   pick(x: number, y: number): Pick | null {
+    if (!this.buildings) return null;
+    // the change icons float over everything (drawn without depth test): one under the pointer wins at once
+    const icon = this.pickChangeIcon(x, y);
+    if (icon) return { type: 'change', path: icon, point: null, via: 'icon' };
     this.rayAt(x, y);
     const street = this.streets.pickMesh;
-    const targets: THREE.Object3D[] = [...this.gates.pickables, this.bridges.pick, ...this.resources.meshes, ...this.carts.meshes, ...this.buildings.meshes, ...this.annexes.meshes, this.network.pick, this.flows.pick,
+    const targets: THREE.Object3D[] = [...this.gates.pickables, this.bridges.pick, ...this.resources.meshes, ...this.carts.meshes, ...this.buildings.meshes, ...this.annexes.meshes, ...this.changeTargets(), this.network.pick, this.flows.pick,
       this.traffic.pick, this.areas.plots, ...(street ? [street] : [])];
     const hits = this.ray.intersectObjects(targets, false);
     let best: Pick | null = null;
@@ -281,6 +287,9 @@ export class Stage {
         if (route) { best = { type: 'route', route, point: hit.point, via: 'cart' }; bestRank = 1; continue; }
         if (item) { best = { type: 'street', item, point: hit.point }; bestRank = 1; continue; }
       }
+      // a ghost building and the tinted annex of a changed satellite stand for their change
+      const ch = this.changeOf(hit);
+      if (ch && bestRank > 2) { best = { type: 'change', path: ch.path, point: hit.point, via: ch.via }; bestRank = 2; continue; }
       const bi = Math.max(this.buildings.ownerOf(hit), this.annexes.ownerOf(hit));
       if (bi >= 0 && bestRank > 2) { best = { type: 'building', building: this.buildingList[bi], point: hit.point }; bestRank = 2; continue; }
       const it = this.streets.itemOf(hit);
@@ -303,11 +312,15 @@ export class Stage {
   /** Hover target under a canvas pixel: buildings first, then streets, flows and road segments. */
   pickHover(x: number, y: number): Hover {
     if (!this.buildings) return null;
+    const icon = this.pickChangeIcon(x, y);
+    if (icon) return { type: 'change', path: icon };
     this.rayAt(x, y);
     const street = this.streets.pickMesh;
-    const hits = this.ray.intersectObjects([...this.buildings.meshes, ...this.annexes.meshes, this.flows.pick, this.traffic.pick, this.network.pick, ...(street ? [street] : [])], false);
+    const hits = this.ray.intersectObjects([...this.buildings.meshes, ...this.annexes.meshes, ...this.changeTargets(), this.flows.pick, this.traffic.pick, this.network.pick, ...(street ? [street] : [])], false);
     let best: Hover = null, rank = 9;
     for (const hit of hits.slice(0, 12)) {
+      const ch = this.changeOf(hit);
+      if (ch) { if (rank > 0) { best = { type: 'change', path: ch.path }; rank = 0; } continue; }
       const bi = Math.max(this.buildings.ownerOf(hit), this.annexes.ownerOf(hit));
       if (bi >= 0) { if (rank > 0) { best = { type: 'building', bi }; rank = 0; } continue; }
       const it = this.streets.itemOf(hit);
@@ -324,6 +337,28 @@ export class Stage {
 
   buildingList: Building[] = [];
   trafficList: Traffic[] = [];
+
+  /** The change icon under a canvas pixel (path of its file), or null. */
+  pickChangeIcon(x: number, y: number): string | null {
+    if (!this.changes) return null;
+    return this.changes.pickIcon(this.camera, x, y, this.host.clientWidth || 1, this.host.clientHeight || 1)?.path ?? null;
+  }
+
+  /** Meshes standing for changes in a raycast: the ghost buildings (when any is drawn). */
+  private changeTargets(): THREE.Object3D[] {
+    const g = this.changes?.ghostMesh;
+    return g && g.visible && g.count ? [g] : [];
+  }
+
+  /** The change a raycast hit stands for: a ghost building, or a tinted annex of a changed satellite. */
+  private changeOf(hit: THREE.Intersection): { path: string; via: 'ghost' | 'annex' } | null {
+    const g = this.changes.pathOfGhost(hit);
+    if (g) return { path: g, via: 'ghost' };
+    const a = this.annexes.annexAt(hit);
+    const b = a ? this.buildingList[a.bi] : undefined;
+    const p = a && b ? this.changes.pathOfAnnex(b.id, a.kind) : null;
+    return p ? { path: p, via: 'annex' } : null;
+  }
 
   /** World point to canvas pixels. */
   project(x: number, y: number, z: number): { sx: number; sy: number; visible: boolean; depth: number } {

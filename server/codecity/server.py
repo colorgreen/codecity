@@ -16,6 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from . import VERSION
+from .change import ChangeCards
 from .config import Config
 from .friday import FridayDB
 from .gitrepo import GitError, GitRepo
@@ -62,6 +63,7 @@ class App:
         self.turns = TurnService(conf, self.store, self.worlds, self.friday)
         self.owner = InsightsService(self.store, self.worlds, self.friday, self.turns.has_friday)
         self.turns.owner = self.owner            # one cache for insights and the baselines of the turn
+        self.cards = ChangeCards(self.turns)
         self.routes = [
             ("GET", r"/api/health", self.health),
             ("GET", r"/api/projects", self.projects),
@@ -72,6 +74,7 @@ class App:
             ("GET", r"/api/projects/([^/]+)/prs", self.prs),
             ("GET", r"/api/projects/([^/]+)/prs/([^/]+)/turn", self.turn),
             ("GET", r"/api/projects/([^/]+)/prs/([^/]+)/world", self.after_world),
+            ("GET", r"/api/projects/([^/]+)/prs/([^/]+)/change", self.change),
             ("POST", r"/api/projects/([^/]+)/prs/([^/]+)/decisions", self.decision),
             ("POST", r"/api/projects/([^/]+)/prs/([^/]+)/phase", self.phase),
             ("POST", r"/api/projects/([^/]+)/prs/([^/]+)/reset", self.reset),
@@ -193,6 +196,15 @@ class App:
         self._world(project)
         built = self.turns.after_world(project, pr)
         return RawJson(built.raw, built.gz, etag=f'"{key}-after-{built.stamp}-v{WORLD_VERSION}"')
+
+    def change(self, req, key, pr):
+        """What one changed file of the turn does (docs/contract.md, "What a change does")."""
+        project = self._project(key)
+        self._world(project)
+        try:
+            return self.cards.detail(project, pr, req.q("path"))
+        except GitError as e:
+            raise ApiError(502, "git_error", f"Nie udało się odczytać repozytorium: {e}") from None
 
     def decision(self, req, key, pr):
         body = req.json()

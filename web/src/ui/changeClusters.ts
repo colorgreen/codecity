@@ -17,6 +17,20 @@ export function wouldMerge(pts: { sx: number; sy: number }[], px = MERGE_PX): bo
   return false;
 }
 
+/**
+ * Are the markers on screen a blob? Only the visible ones count, and only when more than half of them touch another:
+ * one pair of neighbours (a file and its test) must not hide the clickable icons of a whole estate close up.
+ */
+export function crowded(pts: { sx: number; sy: number; visible?: boolean }[], px = MERGE_PX): boolean {
+  const vis = pts.filter((p) => p.visible !== false);
+  if (vis.length < 2) return false;
+  let touching = 0;
+  for (let i = 0; i < vis.length; i++) {
+    if (vis.some((q, j) => j !== i && Math.hypot(vis[i].sx - q.sx, vis[i].sy - q.sy) < px)) touching++;
+  }
+  return touching * 2 > vis.length;
+}
+
 export interface Box { x0: number; y0: number; x1: number; y1: number }
 
 export class ClusterOverlay {
@@ -71,7 +85,7 @@ export class ClusterOverlay {
       const n = this.nodes.get(c.areaId);
       if (!n) continue;
       const p = this.stage.project(c.x, TILE_H + 6, c.z);
-      const far = p.visible && (this.stage.screenSize(c.rect) < CLUSTER_PX || wouldMerge(c.points.map(([x, z]) => this.stage.project(x, TILE_H + 4, z))));
+      const far = p.visible && (this.stage.screenSize(c.rect) < CLUSTER_PX || crowded(c.points.map(([x, z]) => this.stage.project(x, TILE_H + 4, z))));
       n.hidden = !far;
       if (!far) continue;
       for (const path of c.paths) hidden.add(path);

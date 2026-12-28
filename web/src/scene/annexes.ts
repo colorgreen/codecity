@@ -26,6 +26,8 @@ export class AnnexLayer {
   /** pickable meshes */
   meshes: THREE.InstancedMesh[] = [];
   private owners = new Map<THREE.InstancedMesh, number[]>();
+  /** the annex kind of each instance (a garden bed is its garden's) */
+  private kinds = new Map<THREE.InstancedMesh, AnnexKind[]>();
   private slots = new Map<string, Slot[]>();
   private tints = new Map<THREE.InstancedMesh, THREE.InstancedBufferAttribute>();
   private material: THREE.MeshLambertMaterial;
@@ -70,6 +72,7 @@ export class AnnexLayer {
       mesh.computeBoundingBox();
       mesh.computeBoundingSphere();
       this.owners.set(mesh, list.map((it) => it.bi));
+      this.kinds.set(mesh, list.map((it) => (buildings[it.bi].annexes ?? [])[it.ai].kind));
       this.tints.set(mesh, tint);
       this.meshes.push(mesh);
       this.group.add(mesh);
@@ -94,6 +97,13 @@ export class AnnexLayer {
   ownerOf(hit: THREE.Intersection): number {
     const list = this.owners.get(hit.object as THREE.InstancedMesh);
     return list && hit.instanceId !== undefined ? list[hit.instanceId] : -1;
+  }
+
+  /** Building index and annex kind of an annex hit by a raycast, or null. */
+  annexAt(hit: THREE.Intersection): { bi: number; kind: AnnexKind } | null {
+    const m = hit.object as THREE.InstancedMesh, bis = this.owners.get(m), ks = this.kinds.get(m);
+    if (!bis || !ks || hit.instanceId === undefined) return null;
+    return { bi: bis[hit.instanceId], kind: ks[hit.instanceId] };
   }
 
   /** World point above an annex (its model's top), for the change icons; null when the annex is not drawn. */

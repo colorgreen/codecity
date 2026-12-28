@@ -6,7 +6,6 @@ import { link } from '../panel';
 import type { Change, Shape, ShapeKind } from '../../types';
 import { LEVEL_NAME, areaLevel } from '../../logic/areas';
 import { CHANGE_STYLE, SHOWN, changeCounts, shownStatus } from '../../logic/changes';
-import { flyToBox } from '../../app/camera';
 
 export function bLink(app: App, id: string | null | undefined, label?: string): HTMLElement {
   const b = app.idx!.building(id);
@@ -86,15 +85,11 @@ export function changeLegend(changes: Change[]): HTMLElement {
 
 export function changeRow(app: App, c: Change): HTMLElement {
   const b = c.buildingId ? app.idx!.building(c.buildingId) : undefined;
-  const where = b ?? c.site;
-  // clicking a change flies to its building, or to its ghost on the provisional lot
-  const go = () => {
-    if (b) { app.select({ t: 'b', id: b.id }); return; }
-    if (c.site) flyToBox(app, c.site.x - 10, c.site.z - 10, c.site.x + c.site.w + 10, c.site.z + c.site.d + 10, 45);
-  };
+  // clicking a change opens its change card and flies to its building, or to its ghost on the provisional lot
+  const go = () => app.changeCtl.select(c.path);
   return h('li', { class: 'change st-' + c.status },
-    changeDot(c.status), ' ', h('span', { class: 'chip' }, CHANGE_STYLE[shownStatus(c.status)].label), ' ',
-    where ? link(c.path, go, b ? b.path : 'Pokaż miejsce na mapie', 'path') : h('span', { class: 'mono' }, c.path),
+    changeDot(c.status), ' ', h('span', { class: 'chip' }, CHANGE_STYLE[shownStatus(c.status)].word), ' ',
+    link(c.path, go, 'Co robi ta zmiana', 'path'),
     c.from ? h('div', { class: 'muted small mono' }, 'z: ' + c.from) : null,
     !b && c.site ? h('div', { class: 'muted small' }, c.status === 'deleted' ? 'duch budynku: stał tutaj' : 'duch budynku: tymczasowa działka') : null,
     ' ', c.additions !== null ? h('span', { class: 'add' }, '+' + c.additions) : null,

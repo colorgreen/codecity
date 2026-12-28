@@ -89,13 +89,25 @@ def side(project, store, git: GitRepo, sha: str, changed: set[str], ref: Scan) -
     return WorldBuilder(sc, store).semantic()
 
 
-def diff_inputs(project, store, git: GitRepo, base: str, head: str, changes, ref: Scan) -> dict:
-    """Import, endpoint and resource changes of the changed files between two commits (paths at head)."""
-    renamed = {c.old_path: c.path for c in changes if c.status == "renamed" and c.old_path}
-    at_head = {c.path for c in changes if c.status != "deleted"}
+def side_paths(changes) -> tuple[set[str], set[str]]:
+    """(paths at base, paths at head) of the changed files: a renamed file under its old and its new path."""
     at_base = {c.old_path if c.status == "renamed" and c.old_path else c.path for c in changes if c.status != "added"}
-    sb = side(project, store, git, base, at_base, ref)
-    sh = side(project, store, git, head, at_head, ref)
+    return at_base, {c.path for c in changes if c.status != "deleted"}
+
+
+def sides(project, store, git: GitRepo, base: str, head: str, changes, ref: Scan) -> tuple:
+    """The semantic passes of both ends of a PR (`side` at base and at head)."""
+    at_base, at_head = side_paths(changes)
+    return side(project, store, git, base, at_base, ref), side(project, store, git, head, at_head, ref)
+
+
+def diff_inputs(project, store, git: GitRepo, base: str, head: str, changes, ref: Scan,
+                both: tuple | None = None) -> dict:
+    """Import, endpoint and resource changes of the changed files between two commits (paths at head). `both`: the
+    two sides when the caller already has them (`sides`)."""
+    renamed = {c.old_path: c.path for c in changes if c.status == "renamed" and c.old_path}
+    at_base, at_head = side_paths(changes)
+    sb, sh = both or sides(project, store, git, base, head, changes, ref)
 
     def new(p):
         return renamed.get(p, p)

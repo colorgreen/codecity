@@ -1,7 +1,7 @@
 // Make whatever a server sends conform to the current contract, in place. A server that is mid-change may omit the
 // new optional parts (areas, shapes, cargo, shared, props...) or still send the old ones (districts, entities,
 // schemas, data-only building kinds): nothing missing may crash the client.
-import type { AgentSummary, Outcome, PrSummary, Area, Bridge, Building, BuildingDetail, BuildingKind, Change, ChangeSite, City, Flow, FlowFlag, Gate, Island, MoveResult, NetNode, Network, Rect, River, Road, Segment, SegmentLevel, Shape, ShapeField, Smell, Street, Terrain, Turn, TurnEvent, World, Resource, ResourceKind, Traffic, TrafficKind, TrafficMeasured, PlanChanges, PlanDependency, PlanEndpoint, PlanResource, PlanStatus, PlanFlag } from '../types';
+import type { ChangeDetail, ChangeReason, ChangeRef, ChangeTone, AgentSummary, Outcome, PrSummary, Area, Bridge, Building, BuildingDetail, BuildingKind, Change, ChangeSite, City, Flow, FlowFlag, Gate, Island, MoveResult, NetNode, Network, Rect, River, Road, Segment, SegmentLevel, Shape, ShapeField, Smell, Street, Terrain, Turn, TurnEvent, World, Resource, ResourceKind, Traffic, TrafficKind, TrafficMeasured, PlanChanges, PlanDependency, PlanEndpoint, PlanResource, PlanStatus, PlanFlag } from '../types';
 import { KINDS, normalizeBuilding } from '../logic/kinds';
 import { roundedRect } from '../logic/coast';
 import { isAnnexKind, normalizeHomestead } from '../logic/homestead';
@@ -427,3 +427,58 @@ export function normalizeAgent(v: unknown): AgentSummary | null {
 export function normalizePr(p: Loose): PrSummary {
   return { ...(p as unknown as PrSummary), outcome: outcomeOf(p.outcome), costUsd: numOrNull(p.costUsd), fixups: numOrNull(p.fixups), observations: num(p.observations) };
 }
+
+const pick = <T extends string>(v: unknown, list: readonly T[], d: T): T => (list.includes(v as T) ? (v as T) : d);
+const TONES: ChangeTone[] = ['ok', 'warn', 'bad'];
+const REFS: ChangeRef['t'][] = ['ev', 'b', 'a', 'ep', 'sh', 'dep'];
+const intOrNull = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+
+/** What a change of one file does (the change card). Everything optional may be missing: a missing list is empty, a
+ *  missing verdict is told from the status, a reason without a known ref is shown without a link. */
+export function normalizeChangeDetail(v: unknown, path = ''): ChangeDetail {
+  const d = (v && typeof v === 'object' ? v : {}) as Loose;
+  const status = pick(d.status, STATUSES, 'unknown');
+  const vd = (d.verdict && typeof d.verdict === 'object' ? d.verdict : {}) as Loose;
+  const reasons: ChangeReason[] = arr<Loose>(d.reasons).filter((r) => r && typeof r === 'object' && typeof r.text === 'string' && r.text).map((r) => {
+    const ref = r.ref && typeof r.ref === 'object' ? r.ref as Loose : null;
+    const id = ref ? (typeof ref.id === 'number' ? String(ref.id) : str(ref.id)) : '';
+    return { kind: str(r.kind, 'other'), tone: pick(r.tone, TONES, 'warn'), text: str(r.text),
+      ref: ref && REFS.includes(ref.t as ChangeRef['t']) && id ? { t: ref.t as ChangeRef['t'], id } : null };
+  });
+  const tone = pick(vd.tone, TONES, reasons.some((r) => r.tone === 'bad') ? 'bad' : reasons.some((r) => r.tone === 'warn') ? 'warn' : 'ok');
+  const diff = d.diff && typeof d.diff === 'object' ? d.diff as Loose : null;
+  const tests = (d.tests && typeof d.tests === 'object' ? d.tests : {}) as Loose;
+  return {
+    path: str(d.path, path), from: strOrNull(d.from), status, buildingId: strOrNull(d.buildingId), annex: isAnnexKind(d.annex) ? d.annex : null,
+    basis: pick(d.basis, ['diff', 'scenario', 'refactor', 'unavailable'] as const, 'unavailable'),
+    note: strOrNull(d.note),
+    additions: intOrNull(d.additions), deletions: intOrNull(d.deletions),
+    nature: pick(d.nature, ['new', 'deleted', 'moved', 'cosmetic', 'code', 'unknown'] as const, 'unknown'),
+    verdict: { text: str(vd.text) || STATUS_VERDICT[status], tone },
+    reasons,
+    role: strOrNull(d.role),
+    functions: arr<Loose>(d.functions).filter((f) => typeof f?.name === 'string').map((f) => ({
+      name: str(f.name), status: pick(f.status, ['added', 'removed', 'changed'] as const, 'changed'), line: intOrNull(f.line),
+      ccBefore: intOrNull(f.ccBefore), ccAfter: intOrNull(f.ccAfter), nlocBefore: intOrNull(f.nlocBefore), nlocAfter: intOrNull(f.nlocAfter) })),
+    imports: arr<Loose>(d.imports).filter((i) => typeof i?.path === 'string').map((i) => ({
+      status: pick(i.status, ['added', 'removed'] as const, 'added'), path: str(i.path), buildingId: strOrNull(i.buildingId), areaId: strOrNull(i.areaId) })),
+    endpoints: arr<Loose>(d.endpoints).filter((e) => typeof e?.path === 'string').map((e) => ({
+      status: pick(e.status, ['added', 'removed', 'modified'] as const, 'modified'), method: str(e.method, 'GET').toUpperCase(), path: str(e.path),
+      endpointId: strOrNull(e.endpointId), callers: num(e.callers) })),
+    shapes: arr<Loose>(d.shapes).filter((x) => typeof x?.name === 'string').map((x) => {
+      const f = (x.fields && typeof x.fields === 'object' ? x.fields : {}) as Loose;
+      return { status: pick(x.status, ['added', 'removed', 'modified'] as const, 'modified'), name: str(x.name), shapeId: strOrNull(x.shapeId),
+        fields: { added: arr<unknown>(f.added).filter((n): n is string => typeof n === 'string'), removed: arr<unknown>(f.removed).filter((n): n is string => typeof n === 'string') } };
+    }),
+    tests: { changed: arr<unknown>(tests.changed).filter((n): n is string => typeof n === 'string'), hasTests: typeof tests.hasTests === 'boolean' ? tests.hasTests : null },
+    diff: diff ? {
+      hunks: arr<Loose>(diff.hunks).map((h) => ({ header: str(h.header), oldStart: num(h.oldStart), newStart: num(h.newStart),
+        lines: arr<unknown>(h.lines).filter((l): l is string => typeof l === 'string') })),
+      truncated: diff.truncated === true,
+    } : null,
+  };
+}
+
+const STATUS_VERDICT: Record<Change['status'], string> = {
+  added: 'Nowy plik', modified: 'Zmieniony plik', deleted: 'Usunięty plik', renamed: 'Przeniesiony plik', unknown: 'Zmieniony plik',
+};
