@@ -56,6 +56,8 @@ ROAD_PRICE = 24.0         # a shortcut is built when traffic x saved metres > RO
 REUSE = 0.35              # cost factor of a grid edge already used by a road
 NEAR = 5.0                # contract: parallel roads do not run closer than 5: they merge instead
 NEAR_W = 1.8
+PARALLEL_FREE = 12.0      # a taut piece farther than this from its chain's ends keeps NEAR from other roads' cells
+BESIDE_SLACK = 0.5        # plus this (a cell stands for a road that is pulled taut later)
 HEUR = 0.55
 DP_TOL = 1.2
 FILLET_MAX = 14.0
@@ -532,11 +534,31 @@ def _clear(rt: Router, ax, az, bx, bz, me: int, owner: dict[int, int], ends, ex=
         if -fl.coast(x, z) < need_c:
             return False
         c = fl.cell(x, z)
-        if c is not None and min(math.hypot(x - e[0], z - e[1]) for e in ends) > NEAR + 1.0:
+        far = min(math.hypot(x - e[0], z - e[1]) for e in ends)
+        if c is not None and far > NEAR + 1.0:
             o = owner.get(c)
             if o is not None and o != me:
                 return False
+        if c is not None and far > PARALLEL_FREE and _beside(fl, owner, me, c, x, z):
+            return False
     return True
+
+
+def _beside(fl, owner: dict[int, int], me: int, c: int, x: float, z: float) -> bool:
+    """A cell of another road within NEAR of (x, z): the piece would run beside it (contract: parallel roads keep 5)."""
+    k = int(math.ceil(NEAR / fl.h))
+    ci, cj = c % fl.nx, c // fl.nx
+    for dj in range(-k, k + 1):
+        for di in range(-k, k + 1):
+            i, j = ci + di, cj + dj
+            if not (0 <= i < fl.nx and 0 <= j < fl.nz):
+                continue
+            o = owner.get(j * fl.nx + i)
+            if o is not None and o != me:
+                ox, oz = fl.xy(j * fl.nx + i)
+                if math.hypot(ox - x, oz - z) < NEAR + BESIDE_SLACK:
+                    return True
+    return False
 
 
 def _pull(rt: Router, pts, me, owner, out: Plan, ex=()):

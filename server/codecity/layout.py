@@ -1,14 +1,18 @@
-"""Stable geography (layout version 5): islands, nested areas following the directory tree, building lots, bridges
+"""Stable geography (layout version 8): islands, nested areas following the directory tree, building lots, bridges
 and manual moves, persisted per project in the state DB (docs/contract.md, "Coordinates", "Areas and spacing").
 
 Areas. A directory forms an area when its subtree holds at least two buildings; chains of single-child directories
 collapse into one area named by the joined path; a lone file sits in its parent's area; files directly in the
 component root form the root area.
 
-Inside an area (a planned estate). Lots are footprint + BUILDING_GAP squares in near-square rows (`_shelf`), about
-25% of them spare (at least one); the block of own lots and the child areas are packed greedily around the largest
-item (`_pack`) with SIBLING_GAP between them and BORDER_GAP inside the area's border, so rows and straight lanes
-remain (`network.py` runs the lanes in that free ground).
+Inside an area (a planned estate). Lots are footprint + BUILDING_GAP rectangles, about 25% of them spare (at least
+one), placed by the imports between their files (`placement`: rows facing each other across their streets, split by
+one spine in the middle, the most connected files in the middle, files that import each other side by side or across
+the street). The block of own lots and the child areas are packed greedily around the largest item (`_pack`, which
+also pulls items that import each other together) with SIBLING_GAP between them and BORDER_GAP inside the area's
+border. Once the districts stand (`_create_city`), or a new block has its place, every block of lots is refined for
+the imports that leave it (`refine_block`: pins at the other ends, the block's rectangle kept), so files with
+traffic to another estate stand on its side. `network.py` runs the lanes in the free ground.
 
 An island's districts (top-level areas). Their centres come from a graph layout of the districts weighted by the
 imports and calls between them: stress majorization (E. R. Gansner, Y. Koren, S. C. North, "Graph Drawing by Stress
@@ -30,8 +34,10 @@ Islands on the river (`terrain.py`). Backends lie north of the river (bank -1), 
 centred on x = 0 and growing eastwards; islands of other roles stand downstream (east of everything), alternating
 banks. An island is shifted towards the river until its nearest area keeps BANK_CLEAR from the centreline's bank.
 
-Stability. Everything is persisted when first created and never moves by itself: a new file takes a never-used lot
-in its directory's area, then a lot left by a deleted file, then a new lot in free room of that area, then an annex;
+Stability. Everything is persisted when first created and never moves by itself: a new file tied by imports to files
+of its directory's area takes the free lot (never used, or left by a deleted file) nearest to their import-weighted
+centre, else a new lot in the free room nearest to it; a file tied to nothing there takes a never-used lot, then a
+lot left by a deleted file, then a new lot in free room of that area; the rest becomes an annex;
 a new subdirectory gets a block in free room of its nearest existing ancestor area, else it becomes a new district
 (an annex for overflow) placed at the free spot nearest to the districts it exchanges traffic with (a search along a
 Vogel spiral around that point: radius ~ sqrt(k), angle k x the golden angle; H. Vogel, "A better way to construct the
@@ -55,11 +61,11 @@ import math
 import time
 from dataclasses import dataclass, field
 
-from . import homestead
+from . import homestead, placement
 from .store import Store
 from .terrain import COAST_EXTRA, COAST_MARGIN, River, rect_gap
 
-LAYOUT_VERSION = 7
+LAYOUT_VERSION = 8
 BUILDING_GAP = 2.5   # contract: between neighbouring buildings at least 2.5 (lot edge = footprint + BUILDING_GAP)
 BORDER_GAP = 3.0     # contract: from a building to its area's border at least 3 (also a child area to its parent's)
 SIBLING_GAP = 7.0    # contract: between sibling sub-areas at least 7 (a lane with verges)
@@ -80,6 +86,7 @@ COMPACT_ASPECT = 1.3   # the island counts as wide when along-river extent >= th
 COMPACT_ALONG = 3.0    # while it is not, overlaps resolve along the river unless that is 3x the push across
 SPARE = 0.25         # spare lots per area at creation (at least one)
 GREEDY_LIMIT = 40    # more items than this are shelf-packed (the greedy packer is cubic)
+LINK_COST = 1.0      # `_pack`: square metres of bounding box worth one import-metre between two items
 MAX_BRIDGES = 14     # contract: at most about 14 bridges per pair of islands
 MAX_PIERS = 4
 BRIDGE_STEP = 14.0   # river distance between neighbouring bridges (centre lines)
@@ -341,31 +348,9 @@ class Block:
     d: float
     lots: list[tuple[Rect, str | None]]                        # relative rect, file (rel path) or None (spare)
     kids: list[tuple[Node, "Block", float, float]]             # child node, its block, relative x, z
-
-
-def _shelf(lots: list[tuple[float, float]]) -> tuple[float, float, list[Rect]]:
-    """Lots (w x d, in the given order, largest first) in rows of a near-square block; a lot is as deep as its row."""
-    if not lots:
-        return 0.0, 0.0, []
-    target = max(max(w for w, _ in lots), math.sqrt(sum(w * d for w, d in lots)))
-    rows, cur, cur_w = [], [], 0.0
-    for w, d in lots:
-        if cur and cur_w + w > target + EPS:
-            rows.append(cur)
-            cur, cur_w = [], 0.0
-        cur.append((w, d))
-        cur_w += w
-    rows.append(cur)
-    out, z, width = [], 0.0, 0.0
-    for row in rows:
-        h = max(d for _w, d in row)
-        x = 0.0
-        for w, _d in row:
-            out.append(Rect(x, z, w, h))
-            x += w
-        width = max(width, x)
-        z += h
-    return width, z, out
+    plan: placement.Plan | None = None                         # the plan of the own lots (`placement`)
+    origin: tuple[float, float] = (0.0, 0.0)                   # relative corner of the own lots' block
+    keys: list[str | None] = field(default_factory=list)       # file (or None: spare) per item of the plan
 
 
 def _shelf_rects(items: list[tuple[float, float]], gap: float) -> tuple[list[tuple[float, float]], float, float]:
@@ -385,22 +370,30 @@ def _shelf_rects(items: list[tuple[float, float]], gap: float) -> tuple[list[tup
     return pos, width, z + row_h
 
 
-def _pack(items: list[tuple[float, float]], gap: float) -> tuple[list[tuple[float, float]], float, float]:
+def _pack(items: list[tuple[float, float]], gap: float,
+          link: dict[tuple[int, int], float] | None = None) -> tuple[list[tuple[float, float]], float, float]:
     """Positions (normalised to a (0, 0) minimum corner) for rectangles in the given order: each one goes where the
-    bounding box stays smallest and most square, so later items wrap around the first ones."""
+    bounding box stays smallest and most square, plus LINK_COST x its imports to the items placed before x the distance
+    of their centres (`link`, index pairs), so items that import each other stand side by side and later items wrap
+    around the first ones."""
     if not items:
         return [], 0.0, 0.0
     if len(items) > GREEDY_LIMIT:
         return _shelf_rects(items, gap)
+    nb: dict[int, list[tuple[int, float]]] = {}
+    for (i, j), wt in sorted((link or {}).items()):
+        nb.setdefault(i, []).append((j, wt))
+        nb.setdefault(j, []).append((i, wt))
     placed: list[Rect] = [Rect(0.0, 0.0, items[0][0], items[0][1])]
     bx0, bz0, bx1, bz1 = 0.0, 0.0, items[0][0], items[0][1]
-    for w, d in items[1:]:
+    for k, (w, d) in enumerate(items[1:], start=1):
         cands = set()
         for r in placed:
             for cx, cz in ((r.x2 + gap, r.z), (r.x, r.z2 + gap), (r.x - gap - w, r.z), (r.x, r.z - gap - d),
                            (r.x2 + gap, r.z2 - d), (r.x2 - w, r.z2 + gap), (r.x - gap - w, r.z2 - d),
                            (r.x2 - w, r.z - gap - d)):
                 cands.add((round(cx, 6), round(cz, 6)))
+        ties = [(placed[j], wt) for j, wt in nb.get(k, ()) if j < k]
         best, best_key = None, None
         for cx, cz in sorted(cands, key=lambda c: (c[1], c[0])):
             cand = Rect(cx, cz, w, d)
@@ -409,6 +402,8 @@ def _pack(items: list[tuple[float, float]], gap: float) -> tuple[list[tuple[floa
             nw = max(bx1, cx + w) - min(bx0, cx)
             nd = max(bz1, cz + d) - min(bz0, cz)
             key = nw * nd + 0.5 * (nw - nd) ** 2
+            for r, wt in ties:
+                key += LINK_COST * wt * (abs(r.x + r.w / 2 - cx - w / 2) + abs(r.z + r.d / 2 - cz - d / 2))
             if best_key is None or key < best_key - EPS:
                 best, best_key = cand, key
         placed.append(best)
@@ -439,43 +434,112 @@ def _spares(sizes: list) -> list[tuple[float, float]]:
     return [(big, big)] + [(median, median)] * (k - 1)
 
 
-def pack_node(node: Node, fp: dict) -> Block:
-    """Block of an area: own lots (with spares) and child areas, SIBLING_GAP apart, BORDER_GAP inside the border
-    (lots carry half the building gap on each side, so buildings stand at least BORDER_GAP + 1.25 from it). `fp`:
-    footprint (w, d) or edge per file."""
-    own = sorted(node.files, key=lambda f: (_rank(fp[f]), f))
+def _plan_lots(plan: placement.Plan, keys: list[str | None], ox: float, oz: float) -> list[tuple[Rect, str | None]]:
+    _w, _d, _spine, rects = plan.rects()
+    return [(Rect(round(ox + x, 4), round(oz + z, 4), w, d), f) for (x, z, w, d), f in zip(rects, keys)]
+
+
+def pack_node(node: Node, fp: dict, deps: dict[str, dict[str, float]] | None = None) -> Block:
+    """Block of an area: own lots (with spares) placed by their imports (`placement`) and child areas, SIBLING_GAP
+    apart, BORDER_GAP inside the border (lots carry half the building gap on each side, so buildings stand at least
+    BORDER_GAP + 1.25 from it). `fp`: footprint (w, d) or edge per file; `deps`: file -> {file: imports both ways}
+    (component-relative paths)."""
+    deps = deps or {}
+    own = sorted(node.files)
     sizes = [_fp(fp[f]) for f in own]
-    entries: list[tuple[tuple[float, float], str | None]] = [(s, f) for s, f in zip(sizes, own)] + \
-        [(s, None) for s in _spares(sizes)]
-    entries.sort(key=lambda e: (_rank(e[0]), e[1] is None, e[1] or ""))
-    lw, ld, lot_rects = _shelf([(s[0] + BUILDING_GAP, s[1] + BUILDING_GAP) for s, _ in entries])
-    kids = [(c, pack_node(c, fp)) for c in node.children]
+    keys: list[str | None] = list(own) + [None] * len(_spares(sizes))
+    lots = [(s[0] + BUILDING_GAP, s[1] + BUILDING_GAP) for s in sizes + _spares(sizes)]
+    index = {f: i for i, f in enumerate(own)}
+    edges: dict[tuple[int, int], float] = {}
+    for f in own:
+        for g, wt in deps.get(f, {}).items():
+            j = index.get(g)
+            if j is not None and j > index[f]:
+                edges[(index[f], j)] = wt
+    plan = placement.arrange(lots, edges, [k is not None for k in keys])
+    lw, ld, _spine, _rects = plan.rects()
+    kids = [(c, pack_node(c, fp, deps)) for c in node.children]
     items = [(lw, ld)] + [(b.w, b.d) for _, b in kids]
+    group = {f: 0 for f in own}
+    for k, (c, _b) in enumerate(kids, start=1):
+        for f in c.all_files():
+            group[f] = k
+    link: dict[tuple[int, int], float] = {}
+    for f, gi in group.items():
+        for g, wt in deps.get(f, {}).items():
+            gj = group.get(g)
+            if gj is not None and gj > gi:
+                link[(gi, gj)] = link.get((gi, gj), 0.0) + wt
     order = sorted(range(len(items)), key=lambda i: (-(items[i][0] * items[i][1]), i))
-    pos_sorted, W, D = _pack([items[i] for i in order], SIBLING_GAP)
+    rank = {i: k for k, i in enumerate(order)}
+    olink = {(min(rank[i], rank[j]), max(rank[i], rank[j])): wt for (i, j), wt in link.items()}
+    pos_sorted, W, D = _pack([items[i] for i in order], SIBLING_GAP, olink)
     pos = [None] * len(items)
     for k, i in enumerate(order):
         pos[i] = pos_sorted[k]
     ox, oz = pos[0]
     pad = BORDER_GAP
-    lots = [(Rect(pad + ox + r.x, pad + oz + r.z, r.w, r.d), f) for r, (_, f) in zip(lot_rects, entries)]
     placed_kids = [(c, b, pad + pos[i + 1][0], pad + pos[i + 1][1]) for i, (c, b) in enumerate(kids)]
-    return Block(W + 2 * pad, D + 2 * pad, lots, placed_kids)
+    return Block(W + 2 * pad, D + 2 * pad, _plan_lots(plan, keys, pad + ox, pad + oz), placed_kids, plan,
+                 (pad + ox, pad + oz), keys)
 
 
-def _free_spot(region: Rect, obstacles: list[tuple[Rect, float]], w: float, d: float) -> tuple[float, float] | None:
-    """Top-left-most position for a w x d rectangle inside `region` keeping each obstacle's gap."""
+def _block_centres(block: Block, ox: float, oz: float, out: dict[str, tuple[float, float]]):
+    """Centre of every file's lot in a block placed at (ox, oz)."""
+    for r, f in block.lots:
+        if f is not None:
+            out[f] = (ox + r.x + r.w / 2, oz + r.z + r.d / 2)
+    for _c, b, cx, cz in block.kids:
+        _block_centres(b, ox + cx, oz + cz, out)
+
+
+def refine_block(block: Block, ox: float, oz: float, pos: dict[str, tuple[float, float]],
+                 deps: dict[str, dict[str, float]]):
+    """Refine the own lots of a block placed at (ox, oz) and of its sub-blocks for the imports that leave them
+    (`placement.refine`, pins at the lots of the other ends in `pos`, which is updated), never growing a block."""
+    plan = block.plan
+    if plan is not None:
+        keys = block.keys
+        gx, gz = ox + block.origin[0], oz + block.origin[1]
+        mine = {f for f in keys if f is not None}
+        pins: dict[int, list[tuple[float, float, float]]] = {}
+        for i, f in enumerate(keys):
+            if f is None:
+                continue
+            lst = []
+            for g, wt in sorted(deps.get(f, {}).items()):
+                if g not in mine and g in pos:
+                    lst.append((pos[g][0] - gx, pos[g][1] - gz, placement.PIN_WEIGHT * wt))
+            if lst:
+                pins[i] = lst
+        if placement.refine(plan, pins):
+            block.lots = _plan_lots(plan, keys, block.origin[0], block.origin[1])
+            for r, f in block.lots:
+                if f is not None:
+                    pos[f] = (ox + r.x + r.w / 2, oz + r.z + r.d / 2)
+    for _c, b, cx, cz in block.kids:
+        refine_block(b, ox + cx, oz + cz, pos, deps)
+
+
+def _free_spot(region: Rect, obstacles: list[tuple[Rect, float]], w: float, d: float,
+               near: tuple[float, float] | None = None) -> tuple[float, float] | None:
+    """Top-left-most position for a w x d rectangle inside `region` keeping each obstacle's gap (with `near`: the
+    position whose centre is nearest to that point, Manhattan, ties top-left)."""
     xs = {region.x} | {o.x2 + g for o, g in obstacles}
     zs = {region.z} | {o.z2 + g for o, g in obstacles}
-    for z in sorted(zs):
-        if z < region.z - EPS or z + d > region.z2 + EPS:
-            continue
-        for x in sorted(xs):
-            if x < region.x - EPS or x + w > region.x2 + EPS:
-                continue
-            cand = Rect(x, z, w, d)
-            if not any(cand.near(o, g) for o, g in obstacles):
-                return x, z
+    if near is not None:
+        xs |= {region.x2 - w} | {o.x - g - w for o, g in obstacles}
+        zs |= {region.z2 - d} | {o.z - g - d for o, g in obstacles}
+    xs = [x for x in xs if region.x - EPS <= x and x + w <= region.x2 + EPS]
+    zs = [z for z in zs if region.z - EPS <= z and z + d <= region.z2 + EPS]
+    if near is None:
+        order = [(0, z, x) for z in sorted(zs) for x in sorted(xs)]
+    else:
+        order = sorted((round(abs(x + w / 2 - near[0]) + abs(z + d / 2 - near[1]), 4), z, x) for z in zs for x in xs)
+    for _k, z, x in order:
+        cand = Rect(x, z, w, d)
+        if not any(cand.near(o, g) for o, g in obstacles):
+            return x, z
     return None
 
 
@@ -704,7 +768,8 @@ class Layout:
               central_tops: dict[str, set[str]] | None = None,
               traffic: dict[str, dict[tuple[str, str], float]] | None = None,
               bank_weight: dict[str, dict[str, float]] | None = None,
-              anchors: dict[str, tuple[float, float]] | None = None) -> LayoutResult:
+              anchors: dict[str, tuple[float, float]] | None = None,
+              deps: dict[str, dict[str, dict[str, float]]] | None = None) -> LayoutResult:
         """`cities_files`: [(city name, role, component path, [(repo path, nloc, annex plots [(w, d)])])]: the house
         edge comes from the nloc, the footprint from the house and the annexes (`homestead.footprint`); a placed
         homestead whose annexes no longer fit its footprint takes a new lot like a new file. `central_tops`: per city, the
@@ -712,13 +777,16 @@ class Layout:
         calls between pairs of top-level area paths; `bank_weight`: per city, how strongly a top-level area belongs
         at the river (endpoint handlers or callers). All three are used only when an area is created. `anchors`
         (the town after a refactor): repo directory -> the bridgehead of the gate of a file moving there; a new
-        district holding such a directory is placed nearest to it."""
+        district holding such a directory is placed nearest to it. `deps`: per city, repo path -> {repo path: imports
+        between the two, both ways}: lots of an estate are placed by them (`placement`), and a new file takes the free
+        lot nearest to the files it imports or is imported by."""
         central_tops = central_tops or {}
         traffic = traffic or {}
         bank_weight = bank_weight or {}
         self._house: dict[str, float] = {}               # repo path -> house edge of a file being placed
         self._fp: dict[str, tuple[float, float]] = {}    # repo path -> its footprint (w, d)
         self._anchors: dict[str, tuple[float, float]] = {}  # component-relative directory -> point (this city)
+        self._deps: dict[str, dict[str, float]] = {}       # component-relative file -> {file: imports} (this city)
         with self.store.tx() as conn:
             rebuilt = self._ensure_version(conn)
             st = self._load(conn)
@@ -735,6 +803,10 @@ class Layout:
                 fp = {rel_of[p]: homestead.footprint(house[p], dims[p]) for p, _n, _a in files}
                 self._fp.update({repo_of[r]: v for r, v in fp.items()})
                 seen.update(rel_of)
+                self._deps = {}                               # component-relative file -> {file: imports}
+                for a, nb in (deps or {}).get(city_name, {}).items():
+                    if a in rel_of:
+                        self._deps[rel_of[a]] = {rel_of[b]: w for b, w in nb.items() if b in rel_of}
                 pre = comp_path + "/" if comp_path else ""
                 self._anchors = {(d[len(pre):] if d != comp_path else ""): pt for d, pt in (anchors or {}).items()
                                  if not comp_path or d == comp_path or d.startswith(pre)}
@@ -820,7 +892,7 @@ class Layout:
         tops = area_tree(rels)
         if not tops:
             return
-        blocks = [(n, pack_node(n, fp)) for n in tops]
+        blocks = [(n, pack_node(n, fp, self._deps)) for n in tops]
         keys = [n.path or ROOT_NAME for n, _ in blocks]
         index = {n.path: i for i, (n, _) in enumerate(blocks)}
         sizes = [(b.w, b.d) for _, b in blocks]
@@ -857,6 +929,11 @@ class Layout:
         rects = [r.moved(dx, 0.0) for r in local]
         dz = self._river_shift(rects, side)
         rects = [r.moved(0.0, dz) for r in rects]
+        pos: dict[str, tuple[float, float]] = {}
+        for (n, b), r in zip(blocks, rects):
+            _block_centres(b, r.x, r.z, pos)
+        for (n, b), r in zip(blocks, rects):              # imports leaving an estate pull its lots towards them
+            refine_block(b, r.x, r.z, pos, self._deps)
         city = City(name, role, side, 12.0)
         st.cities[name] = city
         for (n, b), r in zip(blocks, rects):
@@ -996,11 +1073,12 @@ class Layout:
         """Place a new area (with its sub-areas) in free room of `host`, else as a new district nearest to the
         bridgehead of its own gate (`anchors`, the town after a refactor), else next to the districts it exchanges
         traffic with (an annex when it belongs to an existing area)."""
-        block = pack_node(node, fp)
+        block = pack_node(node, fp, self._deps)
         if host is not None:
             spot = _free_spot(self._inner(host, BORDER_GAP), self._obstacles(st, host, LOT_CLEAR, SIBLING_GAP),
                               block.w, block.d)
             if spot is not None:
+                self._refine_new(st, city, block, spot[0], spot[1], repo_of)
                 return self._materialize(conn, st, city.name, node, block, spot[0], spot[1], host.id, name,
                                          False, annex, repo_of, now)
         top_path = node.path.split("/", 1)[0] if node.path else ""
@@ -1017,6 +1095,7 @@ class Layout:
                        if node.path and (d == node.path or d.startswith(node.path + "/"))), None)
         target = anchor if anchor is not None else self._target(st, city, partners)
         x, z = self._place_top(st, city, block.w, block.d, target)
+        self._refine_new(st, city, block, x, z, repo_of)
         full = node.path or ROOT_NAME
         # a new directory of the component root is a district of its own, not an annex of the root's files
         own = not annex and (host is None or (host.parent is None and host.path == "" and node.path != ""))
@@ -1025,32 +1104,82 @@ class Layout:
         st.update_rects()
         return a
 
+    def _centres(self, st, city: str, repo_of) -> dict[str, tuple[float, float]]:
+        """Lot centre of every present file of a city (component-relative path)."""
+        rel = {p: r for r, p in repo_of.items()}
+        out = {}
+        for p in st.placements.values():
+            a = st.areas.get(p.area)
+            lot = st.lots.get(p.area, {}).get(p.lot)
+            if p.present and a is not None and a.city == city and lot is not None and p.path in rel:
+                out[rel[p.path]] = (lot.rect.x + lot.rect.w / 2, lot.rect.z + lot.rect.d / 2)
+        return out
+
+    def _refine_new(self, st, city: City, block: Block, x: float, z: float, repo_of):
+        pos = self._centres(st, city.name, repo_of)
+        _block_centres(block, x, z, pos)
+        refine_block(block, x, z, pos, self._deps)
+
     def _fill(self, conn, st, city, host: Area, files: list[str], fp, repo_of, present_paths, now, traffic):
-        """New files of an existing area: never-used lots, then lots left by deleted files, then new lots in free
-        room of the area, then one annex block for the rest."""
+        """New files of an existing area. A file importing (or imported by) files of the estate takes the free lot
+        (never used, or left by a deleted file) nearest to their import-weighted centre, else a new lot in the free
+        room nearest to it; a file tied to nothing there takes a never-used lot, then a lot left by a deleted file,
+        then a new lot in free room of the area. The rest makes one annex block."""
         lots = st.lots.setdefault(host.id, {})
         used = {p.lot for p in st.placements.values() if p.area == host.id}
-        freed = sorted((p for p in st.placements.values()
-                        if p.area == host.id and not p.present and p.path not in present_paths),
-                       key=lambda p: (p.lot, p.path))
+        freed = {p.lot: p for p in sorted(st.placements.values(), key=lambda p: (p.lot, p.path))
+                 if p.area == host.id and not p.present and p.path not in present_paths}
+        inside = {host.id}
+        grew = True
+        while grew:
+            grew = False
+            for a in st.areas.values():
+                if a.parent in inside and a.id not in inside:
+                    inside.add(a.id)
+                    grew = True
+        pos = self._centres(st, city.name, repo_of)
+        rel = {pth: r for r, pth in repo_of.items()}
+        here = {rel[p.path] for p in st.placements.values() if p.present and p.area in inside and p.path in rel}
+
+        def target(f):
+            sx = sz = sw = 0.0
+            for g, wt in sorted(self._deps.get(f, {}).items()):
+                if g in here and g in pos:
+                    sx += wt * pos[g][0]
+                    sz += wt * pos[g][1]
+                    sw += wt
+            return (sx / sw, sz / sw) if sw > 0 else None
+
+        def tie(f):
+            return sum(wt for g, wt in self._deps.get(f, {}).items() if g in here)
+
         rest = []
-        for f in sorted(files, key=lambda f: (_rank(fp[f]), f)):
+        for f in sorted(files, key=lambda f: (-tie(f), _rank(fp[f]), f)):
             fw, fd = _fp(fp[f])
-            fits = [lot for i, lot in sorted(lots.items()) if i not in used and
-                    lot.rect.w >= fw + BUILDING_GAP - EPS and lot.rect.d >= fd + BUILDING_GAP - EPS]
-            lot = min(fits, key=lambda l: (l.rect.w * l.rect.d, l.idx)) if fits else None
-            if lot is None:
-                for p in freed:
-                    r = lots[p.lot].rect if p.lot in lots else None
-                    if r is not None and r.w >= fw + BUILDING_GAP - EPS and r.d >= fd + BUILDING_GAP - EPS:
-                        freed.remove(p)
-                        del st.placements[p.path]
-                        conn.execute("DELETE FROM placements WHERE project=? AND path=?", (self.project, p.path))
-                        lot = lots[p.lot]
-                        break
+            tgt = target(f)
+
+            def fits(r: Rect) -> bool:
+                return r.w >= fw + BUILDING_GAP - EPS and r.d >= fd + BUILDING_GAP - EPS
+
+            def far(r: Rect) -> float:
+                return round(abs(r.x + r.w / 2 - tgt[0]) + abs(r.z + r.d / 2 - tgt[1]), 4)
+
+            spare = [lot for i, lot in sorted(lots.items()) if i not in used and fits(lot.rect)]
+            left = [lots[i] for i in sorted(freed) if i in lots and fits(lots[i].rect)]
+            if tgt is not None:
+                cands = [(far(l.rect), l.rect.w * l.rect.d, l.idx, l) for l in spare + left]
+            else:
+                cands = [(0, l.rect.w * l.rect.d, l.idx, l) for l in spare] or \
+                    [(0, 0, k, l) for k, l in enumerate(left)]
+            lot = min(cands, key=lambda c: c[:3])[3] if cands else None
+            if lot is not None and lot.idx in freed:
+                p = freed.pop(lot.idx)
+                del st.placements[p.path]
+                conn.execute("DELETE FROM placements WHERE project=? AND path=?", (self.project, p.path))
             if lot is None:
                 ew, ed = fw + BUILDING_GAP, fd + BUILDING_GAP
-                spot = _free_spot(self._inner(host, LOT_CLEAR), self._obstacles(st, host, 0.0, LOT_CLEAR), ew, ed)
+                spot = _free_spot(self._inner(host, LOT_CLEAR), self._obstacles(st, host, 0.0, LOT_CLEAR), ew, ed,
+                                  near=tgt)
                 if spot is not None:
                     lot = Lot(host.id, max(lots, default=-1) + 1, Rect(spot[0], spot[1], ew, ed))
                     lots[lot.idx] = lot
@@ -1062,6 +1191,8 @@ class Layout:
             pl = Placement(repo_of[f], host.id, lot.idx, fw, True, self._house.get(repo_of[f]), fd)
             st.placements[pl.path] = pl
             self._save_placement(conn, pl, now)
+            pos[f] = (lot.rect.x + lot.rect.w / 2, lot.rect.z + lot.rect.d / 2)
+            here.add(f)
         if rest:
             parent = st.areas.get(host.parent) if host.parent else None
             node = Node(host.path, host.name + ANNEX_SUFFIX, sorted(rest), [])
