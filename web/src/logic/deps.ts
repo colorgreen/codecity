@@ -20,7 +20,7 @@ export const DEP_GROUPS: DepGroupInfo[] = [
   // estates only: imports with both ends inside the estate (thin grey lines, no arrowheads)
   { id: 'internal', label: 'Wewnątrz osiedla', hint: 'importy między plikami tego osiedla: cienka szara linia', hidden: false },
   // interfaces and their implementations (logic/abstractions.ts): listed only where there are some
-  { id: 'impl', label: 'Implementuje / Implementacje', hint: 'interfejsy i ich implementacje: łuk z pustym grotem od implementacji do abstrakcji', hidden: false },
+  { id: 'impl', label: 'Implementuje / Implementacje', hint: 'interfejsy i ich implementacje: wzdłuż dróg od implementacji do abstrakcji, pusty grot; po wybraniu budynku', hidden: false },
 ];
 
 export type DepShow = Record<DepGroup, boolean>;

@@ -60,3 +60,86 @@ export function gateLinks(w: Pick<World, 'gates' | 'buildings' | 'network' | 'te
   }
   return out;
 }
+
+interface Adj { to: string; seg: number; len: number; drive: boolean }
+const adjCache = new WeakMap<Network, Map<string, Adj[]>>();
+
+/** The network as an adjacency list (both directions), built once per network. */
+function adjacency(net: Network): Map<string, Adj[]> {
+  let adj = adjCache.get(net);
+  if (adj) return adj;
+  adj = new Map();
+  net.segments.forEach((s, i) => {
+    let len = 0;
+    for (let k = 1; k < s.points.length; k++) len += Math.hypot(s.points[k][0] - s.points[k - 1][0], s.points[k][1] - s.points[k - 1][1]);
+    for (const [a, b] of [[s.a, s.b], [s.b, s.a]]) { let l = adj!.get(a); if (!l) adj!.set(a, l = []); l.push({ to: b, seg: i, len, drive: s.level === 'drive' }); }
+  });
+  adjCache.set(net, adj);
+  return adj;
+}
+
+/** The door node of every building on the network (building id -> node id). */
+export function doorNodes(net: Network): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const n of net.nodes) if (n.kind === 'door' && n.refId && !out.has(n.refId)) out.set(n.refId, n.id);
+  return out;
+}
+
+/**
+ * Shortest paths over the road network from one node to many (one Dijkstra with a binary heap). A drive (the stub to a
+ * door) is used only at the ends: leaving `from` and entering a target, so a path never cuts through another lot.
+ * Returns the points from `from` to each reachable target.
+ */
+export function netPathsFrom(net: Network, from: string, targets: Iterable<string>): Map<string, XZ[]> {
+  const adj = adjacency(net), want = new Set(targets), out = new Map<string, XZ[]>();
+  want.delete(from);
+  if (!want.size || !adj.has(from)) return out;
+  const dist = new Map<string, number>([[from, 0]]), prev = new Map<string, { node: string; seg: number }>(), done = new Set<string>();
+  const heap: [number, string][] = [[0, from]];
+  const push = (d: number, n: string) => {
+    heap.push([d, n]);
+    for (let i = heap.length - 1; i > 0;) { const p = (i - 1) >> 1; if (heap[p][0] <= heap[i][0]) break; [heap[p], heap[i]] = [heap[i], heap[p]]; i = p; }
+  };
+  const pop = (): [number, string] => {
+    const top = heap[0], last = heap.pop()!;
+    if (heap.length) {
+      heap[0] = last;
+      for (let i = 0; ;) {
+        const l = 2 * i + 1, r = l + 1;
+        let m = i;
+        if (l < heap.length && heap[l][0] < heap[m][0]) m = l;
+        if (r < heap.length && heap[r][0] < heap[m][0]) m = r;
+        if (m === i) break;
+        [heap[m], heap[i]] = [heap[i], heap[m]]; i = m;
+      }
+    }
+    return top;
+  };
+  let left = want.size;
+  while (heap.length && left) {
+    const [d, u] = pop();
+    if (done.has(u)) continue;
+    done.add(u);
+    if (want.has(u)) { left--; continue; }
+    for (const e of adj.get(u) ?? []) {
+      // a drive only out of the start or into a target
+      if (e.drive && u !== from && !want.has(e.to)) continue;
+      const nd = d + e.len;
+      if (nd < (dist.get(e.to) ?? Infinity)) { dist.set(e.to, nd); prev.set(e.to, { node: u, seg: e.seg }); push(nd, e.to); }
+    }
+  }
+  for (const t of want) {
+    if (!done.has(t)) continue;
+    const segs: { seg: number; from: string }[] = [];
+    for (let n = t; n !== from;) { const p = prev.get(n)!; segs.push({ seg: p.seg, from: p.node }); n = p.node; }
+    segs.reverse();
+    const points: XZ[] = [];
+    for (const { seg, from: a } of segs) {
+      const s = net.segments[seg];
+      const pts = s.points.length >= 2 ? (s.a === a ? s.points : [...s.points].reverse()) : [];
+      for (const p of pts) { const l = points[points.length - 1]; if (!l || Math.hypot(l[0] - p[0], l[1] - p[1]) > 1e-6) points.push([p[0], p[1]]); }
+    }
+    if (points.length >= 2) out.set(t, points);
+  }
+  return out;
+}

@@ -535,13 +535,14 @@ deepest area, or the deepest area of its directory) while at least half of its i
 
 On the map, a dependency is drawn the way the code reads: A uses B is the arrow A → B ("Zależy od" / "Używają go"); C
 implements B is the arrow C → B ("implementuje", a hollow, UML-like arrowhead, its own group "Implementuje /
-Implementacje" on the card); C never gets an arrow to A, although A reaches C at runtime (the card of A may name C
+Implementacje" on the card; drawn only while a single building is selected, along the roads from C's door to B's door,
+an arc only where the network does not connect the two); C never gets an arrow to A, although A reaches C at runtime (the card of A may name C
 folded as "w praktyce trafia do"). The import of B by C (usually needed to subclass it) is the implementation arrow,
 not a "Używają go" street. The client draws the abstraction's building in one of three styles, chosen in "Sterowanie"
 ("Abstrakcje: Automatycznie / Brama / Krzyż targowy / Szkic"; automatically by role): `port` a gatehouse in a short
 wall at its estate's border, on the side of its users ("Brama"); `strategy` a small square with a market cross where it
-stands and its implementations as stalls of one colour linked by spokes ("Krzyż targowy"); `base` a translucent
-blueprint of the building with its implementations linked by hollow-arrow lines ("Szkic"). An abstraction without a
+stands and its implementations as stalls of one colour ("Krzyż targowy"); `base` a translucent blueprint of the
+building ("Szkic"). In every style the implementations are linked to it by the "implementuje" arrows of a selection. An abstraction without a
 building is listed on the cards of its implementations and users only.
 
 ### Previews: what a component looks like
