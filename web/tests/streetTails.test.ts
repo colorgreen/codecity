@@ -67,6 +67,24 @@ describe('tails of a building\'s bundles inside the far estate', () => {
     expect(out[1].points[out[1].points.length - 1]).toEqual(out[0].points[0]);
   });
 
+  it('gives every bundle its tails when bundles of both directions share the far entrance', () => {
+    // the "Używają go" bundle from E comes first and stands only for T1; the "Zależy od" bundle into E goes on to T2
+    // (a search shared per entrance must not keep only the first bundle's doors)
+    const inT1 = { ...IN, roadIds: ['q1'], count: 1 };
+    const outT2 = { ...OUT, roadIds: ['r2'], count: 1 };
+    const out = withTails([inT1, outT2], NET, road, 'S');
+    const tailOf = (kind: string) => out.filter((i) => i.kind === kind && i.tail);
+    expect(tailOf('in').map((i) => i.points[0])).toEqual([[30, 2]]);
+    expect(tailOf('out').map((i) => i.points[i.points.length - 1])).toEqual([[40, 2]]);
+    expect(tailOf('out')[0].segments).toEqual(['l1', 'l2', 'dr2']);
+    // the "Zależy od" bundle hands its arrowhead to its tail at T2's door
+    expect(out.find((i) => i.kind === 'out' && !i.tail)!.head).toBe(false);
+    // the same in the other order, and with two bundles of one direction ending at the same entrance
+    expect(withTails([outT2, inT1], NET, road, 'S').filter((i) => i.tail).length).toBe(2);
+    const outT1 = { ...OUT, id: 'st-out1', roadIds: ['r1'], count: 1 };
+    expect(withTails([outT1, outT2], NET, road, 'S').filter((i) => i.tail).map((i) => i.roadIds)).toEqual([['r1'], ['r2']]);
+  });
+
   it('leaves bundles that end at a door, other kinds, and maps without a network as they are', () => {
     const toDoor = item('st-u', 'out', [[0, -2], [0, 0], [10, 0], [10, -2]], ['sS', 'av1', 'sU'], ['u']);
     expect(withTails([toDoor], NET, road, 'S')).toEqual([toDoor]);

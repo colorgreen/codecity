@@ -40,14 +40,11 @@ function nodeAt(net: Network, p: XZ | undefined): Network['nodes'][number] | nul
 export function withTails<T extends TailItem>(items: T[], net: Network | null | undefined, road: (id: string) => Pick<Road, 'from' | 'to'> | undefined, selId: string): T[] {
   if (!net) return items;
   const doors = doorNodes(net);
-  const out: T[] = [];
-  const routes = new Map<string, ReturnType<typeof netRoutesFrom>>();
-  for (const it of items) {
+  // the far end of each bundle and the buildings there, with the imports to (or from) each
+  const plan = items.map((it) => {
     const dir = it.kind === 'out' ? 1 : it.kind === 'in' ? -1 : 0;
-    const far = dir > 0 ? it.points[it.points.length - 1] : dir < 0 ? it.points[0] : undefined;
-    const node = dir ? nodeAt(net, far) : null;
-    if (!node || node.kind === 'door') { out.push(it); continue; }
-    // the buildings at the far end, with the number of imports to (or from) each
+    const node = dir ? nodeAt(net, dir > 0 ? it.points[it.points.length - 1] : it.points[0]) : null;
+    if (!node || node.kind === 'door') return null;
     const ends = new Map<string, string[]>();
     for (const rid of it.roadIds) {
       const r = road(rid);
@@ -56,11 +53,24 @@ export function withTails<T extends TailItem>(items: T[], net: Network | null | 
       const l = ends.get(b);
       if (l) l.push(rid); else ends.set(b, [rid]);
     }
-    let found = routes.get(node.id);
-    if (!found) {
-      found = netRoutesFrom(net, node.id, [...ends.keys()].map((b) => doors.get(b)).filter((d): d is string => !!d));
-      routes.set(node.id, found);
-    }
+    return { dir, node, ends };
+  });
+  // one search per far end, to the doors of every bundle ending (or starting) there: bundles of both directions and
+  // of different files share an entrance, so the targets are gathered first
+  const targets = new Map<string, Set<string>>();
+  for (const p of plan) {
+    if (!p) continue;
+    let t = targets.get(p.node.id);
+    if (!t) targets.set(p.node.id, t = new Set());
+    for (const b of p.ends.keys()) { const d = doors.get(b); if (d) t.add(d); }
+  }
+  const routes = new Map<string, ReturnType<typeof netRoutesFrom>>();
+  for (const [n, t] of targets) routes.set(n, netRoutesFrom(net, n, t));
+  const out: T[] = [];
+  items.forEach((it, i) => {
+    const p = plan[i];
+    if (!p) { out.push(it); return; }
+    const { dir, ends } = p, found = routes.get(p.node.id)!;
     const tails: T[] = [];
     for (const [b, rids] of [...ends].sort((x, y) => (x[0] < y[0] ? -1 : 1))) {
       const d = doors.get(b), r = d ? found.get(d) : undefined;
@@ -69,6 +79,6 @@ export function withTails<T extends TailItem>(items: T[], net: Network | null | 
       tails.push({ ...it, points, segments, roadIds: rids, count: rids.length, head: dir > 0, tail: true });
     }
     out.push(tails.length && dir > 0 ? { ...it, head: false } : it, ...tails);
-  }
+  });
   return out;
 }
