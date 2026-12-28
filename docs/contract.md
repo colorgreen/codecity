@@ -163,7 +163,10 @@ network, like the streets of a town that grew along its traffic, not one line pe
   island's avenues, the bridge and the gate to the handler's door; `Route.segments` lists the segment ids in order.
   Each segment carries its load (`routes`, `imports`) so the client can draw busy roads wider.
 - **Streets on demand.** Imports (`Road`) carry no geometry in the world. `GET .../streets` returns them routed on the
-  same network and bundled (imports between the same pair of estates share one street).
+  same network and bundled (imports between the same pair of estates share one street). A bundle ends at the far
+  estate's entrance; for a selected building the client continues it from there over that estate's lanes and the drive
+  to the door of every file it stands for (its arrowheads at those doors), and draws the selection's streets once more
+  without the depth test, fainter, so a house in front never hides them.
 - **Flows.** `World.flows` aggregates all imports and calls between areas (between sibling top-level areas of an
   island and between islands), routed on avenues, bridges and ferries, with flags that mark suspicious architecture.
   The island-to-island flow of calls has no line of its own: its `segments` are the bridge segments that carry it.
