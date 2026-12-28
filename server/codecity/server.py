@@ -18,6 +18,7 @@ from pathlib import Path
 from . import VERSION
 from .change import ChangeCards
 from .config import Config
+from .freshness import Freshness
 from .friday import FridayDB
 from .gitrepo import GitError, GitRepo
 from .insights import InsightsService, OwnerError
@@ -25,9 +26,11 @@ from .layout import MoveError
 from .sensitive import is_sensitive
 from .store import Store
 from .turn import TurnError, TurnService
+from .usecases import UseCaseService
 from .world import WORLD_VERSION, WorldService
 
 MAX_BODY = 64 * 1024
+MAX_WAIT = 30                     # seconds a long poll of `.../revision` may hold
 HASHED = re.compile(r"assets/[^/]+-[A-Za-z0-9_-]{8,}\.(?:js|css)")  # built by Vite: content hash in the name
 # content types of a static build (the module scripts of a sandboxed preview need an exact JavaScript type)
 TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
@@ -64,10 +67,16 @@ class App:
         self.owner = InsightsService(self.store, self.worlds, self.friday, self.turns.has_friday)
         self.turns.owner = self.owner            # one cache for insights and the baselines of the turn
         self.cards = ChangeCards(self.turns)
+        self.revisions = self.worlds.revisions
+        self.worlds.on_swap.append(self._world_swapped)
+        self.freshness = Freshness(conf, self.worlds, self.friday, self.turns.has_friday,
+                                   on_friday_change=self._friday_changed, on_fetched=self._fetched)
+        self.usecases = UseCaseService(self.store, self.worlds)
         self.routes = [
             ("GET", r"/api/health", self.health),
             ("GET", r"/api/projects", self.projects),
             ("GET", r"/api/projects/([^/]+)/world", self.world),
+            ("GET", r"/api/projects/([^/]+)/revision", self.revision),
             ("GET", r"/api/projects/([^/]+)/building", self.building),
             ("GET", r"/api/projects/([^/]+)/streets", self.streets),
             ("GET", r"/api/projects/([^/]+)/source", self.source),
@@ -88,14 +97,36 @@ class App:
             ("DELETE", r"/api/projects/([^/]+)/plan/rules/([^/]+)", self.delete_rule),
             ("GET", r"/api/projects/([^/]+)/areas/([^/]+)/refactor-draft", self.refactor_draft),
             ("GET", r"/api/projects/([^/]+)/chronicle", self.chronicle),
+            ("GET", r"/api/projects/([^/]+)/usecases", self.use_cases),
+            ("GET", r"/api/projects/([^/]+)/usecases/([^/]+)", self.use_case),
         ]
         self.routes = [(m, re.compile("^" + p + "$"), fn) for m, p, fn in self.routes]
 
+    # -- freshness (docs/contract.md "Freshness") -------------------------------------------------------------------
+    def _world_swapped(self, key):
+        """A new world of the project is served: the caches built on the old one let go of it."""
+        cur = self.worlds.cached(key)
+        self.owner.invalidate(key)
+        self.turns.forget(key, cur[0] if cur else None)
+
+    def _friday_changed(self, key):
+        self.owner.invalidate(key)
+        self.revisions.bump(key)
+
+    def _fetched(self, key):
+        """The mirror got PR heads it lacked: turns computed without them (no diff) are computed again."""
+        self.turns.forget(key)
+        self.owner.invalidate(key)
+        self.revisions.bump(key)
+
     # -- helpers ----------------------------------------------------------------------------------------------------
-    def _project(self, key):
+    def _project(self, key, need_repo: bool = True):
         p = self.conf.project(key)
         if p is None:
             raise ApiError(404, "unknown_project", f"Nie ma projektu {key}.")
+        if need_repo and p.mirror and not self.freshness.ensure_mirror(p):
+            err = (self.freshness.state(p.key).fetch or {}).get("error") or "?"
+            raise ApiError(502, "mirror_error", f"Nie udało się utworzyć kopii repozytorium: {err}")
         return p
 
     def _world(self, project):
@@ -120,8 +151,21 @@ class App:
             except Exception:  # noqa: BLE001 - a broken Friday DB must not hide the project list
                 count = 0
             out.append({"key": p.key, "name": p.name, "ref": p.ref, "sha": sha, "hasFriday": self.turns.has_friday(p),
-                        "prCount": count})
+                        "prCount": count, "revision": self.revisions.peek(p.key)})
         return out
+
+    def revision(self, req, key):
+        """`GET .../revision[?after=n&wait=s]`: freshness of the project; with `after` and `wait` the answer waits (at
+        most `wait` seconds, capped at 30) until the revision differs from `after`."""
+        project = self._project(key, need_repo=False)
+        after = _int(req.q("after"), None)
+        wait = max(0, min(_int(req.q("wait"), 0), MAX_WAIT))
+        if after is not None and wait:
+            self.revisions.wait(project.key, after, wait)
+        try:
+            return self.freshness.status(project)
+        except GitError as e:
+            raise ApiError(502, "git_error", f"Nie udało się odczytać repozytorium: {e}") from None
 
     def world(self, req, key):
         built, _sc, _ = self._world(self._project(key))
@@ -300,6 +344,23 @@ class App:
         if weeks is None or not 1 <= weeks <= 52:
             raise ApiError(400, "bad_query", "weeks musi być liczbą od 1 do 52.")
         return self._owner_call(self.owner.chronicle, self._project(key), weeks)
+
+    def _use_cases(self, key):
+        try:
+            return self.usecases.get(self._project(key))
+        except GitError as e:
+            raise ApiError(502, "git_error", f"Nie udało się odczytać repozytorium: {e}") from None
+
+    def use_cases(self, req, key):
+        data = self._use_cases(key)
+        return RawJson(data["list"], data["gz"], etag=data["etag"])
+
+    def use_case(self, req, key, uc_id):
+        data = self._use_cases(key)
+        u = data["full"].get(uc_id)
+        if u is None:
+            raise ApiError(404, "unknown_usecase", "Nie ma takiego procesu (mapa mogła się zmienić).")
+        return u
 
     def dispatch(self, method, path):
         allowed = False
@@ -534,11 +595,13 @@ def serve(conf: Config, host: str = "127.0.0.1", port: int = 8791) -> None:
     httpd = make_server(conf, host, port)
     print(f"Code City {VERSION} on http://{host}:{port}/ (projects: {', '.join(p.key for p in conf.projects)})",
           flush=True)
+    httpd.app.freshness.start()
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
+        httpd.app.freshness.stop()
         httpd.server_close()
         httpd.app.store.close()
 

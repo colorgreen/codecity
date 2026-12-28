@@ -29,16 +29,21 @@ repositories through read-only git commands and reads Friday's SQLite database r
 ## Hard rules
 
 - Repositories are read only with git plumbing against a ref (`git ls-tree`, `git cat-file --batch`, `git show <ref>:<path>`,
-  `git log`, `git diff <a> <b>`). Never fetch, checkout, switch, stash, write or read the working tree.
+  `git log`, `git diff <a> <b>`). Never fetch into a configured checkout, checkout, switch, stash, write or read the
+  working tree.
+- Code City fetches only into its own bare mirrors under `local/mirrors/` (`mirror = true`, see "Freshness"), read-only
+  towards the remote (the configured checkout's `origin` URL); configured checkouts stay untouched.
 - Never read or serve files matching `.env*`, `certs/`, `*.key`, `*.pem`, `*.crt`, `*.psw`, `*secret*`, `*credentials*`.
 - Friday's database is opened with `file:<path>?mode=ro`. No writes, no schema changes, ever.
 - Player decisions are stored only in Code City's own SQLite file (`server.state_db`). They do not reach Friday.
 - No project-specific data in tracked files: tests use synthetic fixtures; real paths live in `local/` (git-ignored).
-- The server binds to `127.0.0.1` unless told otherwise. No external network calls at runtime. UI texts are in Polish.
+- The server binds to `127.0.0.1` unless told otherwise. No external network calls at runtime, except the fetch of an
+  own mirror from its origin. UI texts are in Polish.
 
 ## Configuration (`local/config.toml`)
 
-`[server] host, port, state_db` · `[friday] db` (optional) · `[[project]] key, name, repo, ref, friday_repo (optional),
+`[server] host, port, state_db, watch_seconds (default 30, 0 = off), fetch_minutes (default 10)` · `[friday] db`
+(optional) · `[[project]] key, name, repo, ref, friday_repo (optional), mirror (default false, see "Freshness"), mirror_url (optional),
 components = [{name, role, path, stack}]`, optional `roles = [{match = ["glob", ...], kind}]`, optional `preview = "dir"` (a
 static Storybook build of the project, see Previews). Areas always follow the
 directory tree (no configuration). Relative paths resolve against the app root (the directory holding `server/` and
@@ -188,8 +193,9 @@ The same town is read in two ways, and the client shows them as two modes of one
 | Method and path | Result |
 |---|---|
 | `GET /api/health` | `{ok, version}` |
-| `GET /api/projects` | `[{key, name, ref, sha, hasFriday, prCount}]` |
+| `GET /api/projects` | `[{key, name, ref, sha, hasFriday, prCount, revision}]` |
 | `GET /api/projects/{key}/world` | `World` |
+| `GET /api/projects/{key}/revision[?after=&wait=]` | `Revision` (see "Freshness"); with `after` and `wait` a long poll |
 | `GET /api/projects/{key}/building?id=` | `BuildingDetail` |
 | `GET /api/projects/{key}/streets?buildingId=` or `?areaId=` or `?shapeId=` | `[Street]`: the imports of that building or estate (both directions), or every import carrying that shape, routed and bundled |
 | `GET /api/projects/{key}/source?path=&line=&context=` | `{path, start, lines: [string]}` (tracked, non-sensitive files only) |
@@ -200,6 +206,8 @@ The same town is read in two ways, and the client shows them as two modes of one
 | `POST /api/projects/{key}/prs/{prId}/reset` | `Turn` |
 | `GET /api/projects/{key}/prs/{prId}/world` | `World` after the PR (`project.hypothetical` true); 404 `no_after_world` when `Turn.after` is false |
 | `GET /api/projects/{key}/prs/{prId}/change?path=` | `ChangeDetail` of one changed file of the turn (see "What a change does"); 404 `not_found` when the path is not a change of the turn, 403 `sensitive` for a sensitive path |
+| `GET /api/projects/{key}/usecases` | `[UseCase]` without `points` and `segments` in the steps (see "Use cases"), sorted by kind and name; ETag per (sha, world, analyser) |
+| `GET /api/projects/{key}/usecases/{id}` | `UseCase` with the roads of every step; 404 `unknown_usecase` when the id is not in the current map |
 | `POST /api/projects/{key}/rescan` | `{sha, changed}` |
 | `POST /api/projects/{key}/areas/{areaId}/move` body `{x, z}` (new minimum corner of the area) | `{area: Area, previous: {x, z}}`; the world must be fetched again. Errors: 404 `not_found`, 409 `overlap` (too close to another area or building), 409 `outside` (outside its parent or off its bank), 400 `bad_request` |
 | `DELETE /api/projects/{key}/areas/{areaId}/move` | `{area: Area, previous: {x, z}}`: forgets the manual position (idempotent: an area that was not moved is returned unchanged); the world must be fetched again. Errors: 404 `not_found`, 409 `overlap` (another estate has since been moved onto its planned place; nothing changes) |
@@ -207,13 +215,64 @@ The same town is read in two ways, and the client shows them as two modes of one
 Errors: `{error: {code, message}}` with a 4xx/5xx status. Everything else (`/`, assets) serves the built web client from
 `web/dist`.
 
+### Freshness: where the map comes from and how it refreshes
+
+**Sources of truth.** The code on the map is the configured `ref` of the local clone at the moment of the scan
+(`World.project.sha`, `scannedAt`); Code City never fetches into that clone, so it is as fresh as whoever fetches it
+(Friday fetches its own checkout every few minutes; other clones only when someone does). With `mirror = true` the
+project is read instead from Code City's own bare mirror `local/mirrors/<key>.git` (created once with
+`git clone --mirror` from the clone's `remote.origin.url`, or from `mirror_url` when the project sets it (the
+repository where the PRs live may differ from the checkout's origin, e.g. a fork), then only `git fetch --prune` of branches, tags and
+`refs/pull/*/head`; `origin/<b>` in `ref` means the mirror's `refs/heads/<b>`); the clone is then only the source of
+the URL. PRs, reviews, checks, code maps and decisions come from Friday's database, read when asked. Friday's
+`sync_state` (`main_ref`, `main_sha`) says where the default branch stands on GitHub: that is how far the map can be
+behind.
+
+**The watcher** (a server thread, every `[server] watch_seconds`, default 30; 0 turns it off) per project: reads a cheap
+fingerprint of Friday's data for its `friday_repo` (newest timestamps and counts of PR items, reviews, finding checks,
+code maps, decisions, plus `sync_state.main_sha`); for a mirror, fetches it when GitHub's head (`sync_state`) or the
+head of an open PR is not in it, or without Friday data every `fetch_minutes` (default 10), never more than once a
+minute per project, the same unmet reason again only after `fetch_minutes`, one fetch at a time, 120 s timeout, on
+failure the old data stays; then re-resolves the ref (`rev-parse`) and, when it moved and the world is in memory,
+rebuilds it in the background (one project at a time, never next to another rebuild; requests get the old world
+until the swap, after which nothing keeps it). Every new world (also a rescan or a manual move) bumps the project's
+**revision**; so does a changed Friday fingerprint (the cached insights are dropped), a fetch that brought missing PR
+heads (the cached diffs are dropped), and a fetch that started or stopped failing. Revisions live in memory and start
+again at 0 when the server restarts.
+
+```
+Revision {revision: int, worldRevision: int|null,       // worldRevision = World.project.revision of the world served now
+          sha: string|null, scannedAt: string|null,     // of the world served now (null before the first scan)
+          friday: {fingerprint, changedAt: string|null} | null,        // null without Friday; changedAt = last change seen
+          upstream: {sha, ref, syncedAt, behind: bool} | null,         // Friday's sync_state; null without Friday or a row
+          mirror: bool, fetch: {at, ok, error: string|null} | null,    // the last fetch of the mirror (null without one)
+          rebuilding: bool}
+```
+
+`behind`: the ref follows `upstream.ref` (`origin/<b>`, `<b>` or `refs/heads/<b>`), `upstream.sha` differs from the
+scanned commit and is not an ancestor of it in the clone (or mirror) (`merge-base --is-ancestor`): the clone has not got
+it. `?after=n&wait=s` holds the answer up to `s` seconds (at most 30) until the revision differs from `n` (also lower:
+a restarted server), else answers the unchanged one.
+
+**The client** long-polls the open project's revision (`wait=25`; after an error every 30 s; nothing while the tab is
+hidden, an immediate check when it shows again; an older server without the endpoint: no polling). The first answer
+is the baseline. A new `worldRevision` fetches the world and swaps it in without a reload, keeping the camera, the mode,
+the lens, the open card and the selection when it still exists (else the toast "Obiekt zniknął po odświeżeniu"), toast
+"Mapa odświeżona: <short sha> (<n> zmienionych plików)" (n = buildings added, removed or resized). Any new revision
+fetches the open turn, the open PR list and the insights again ("Nowe dane z Friday" when the fingerprint changed). A
+new world waits while the town after a PR is shown or an estate is being moved. While `rebuilding`: "Przeliczam
+miasto…" by the project picker; with `upstream.behind` a badge "Mapa za GitHubem: klon nie pobrał <short sha>" (a
+mirror: "kopia nie pobrała jeszcze"), its tooltip saying that Code City does not fetch the clone and who does; a failed
+mirror fetch: "Nie udało się pobrać: <error>".
+
 ### World
 
 ```
 World {
   project: {key, name, ref, sha, scannedAt,
             preview: {sha: string|null, builtAt: string|null, stale: bool} | null,   // the Storybook build, see Previews
-            hypothetical: bool},                                                     // true for the world after a PR
+            hypothetical: bool,                                                      // true for the world after a PR
+            revision: int},                                                          // the revision it was built at, see Freshness
   bounds: {minX, minZ, maxX, maxZ},
   cities:    [City], areas: [Area], buildings: [Building], gates: [Gate],
   shapes:    [Shape], roads: [Road], routes: [Route], smells: [Smell],
@@ -664,6 +723,59 @@ current town with the change colours as for any turn; "Po" is the town after, wi
 new and rewired buildings, new estates outlined in green, and a sealed new estate behind its wall. The PR card says
 per context in one line what changed at the boundary ("superadmin: nowe osiedle za murem, 1 brama, 1 wejście,
 wychodzi do 4 osiedli").
+
+## Use cases: business processes traced from code
+
+A use case is one business process followed from where it starts (a screen, a button, an HTTP endpoint, a scheduled
+job, a background thread, a command) through the functions it calls to the data and the outside world it touches. It is
+computed from the code alone, deterministically (no model, no runtime data), and drawn on the map as one journey with
+numbered stops.
+
+```
+UseCase {id, name, kind: "screen"|"action"|"endpoint"|"job"|"worker"|"cli"|"webhook",
+         entry: {path, line, label, function, screens?: [name], declared?: path},
+         steps: [Step], buildings: [buildingId], areas: [areaId], resources: [resourceId],
+         crosses: {bridges: [bridgeId], gates: [gateId]}, length: int, truncated: bool,
+         confidence: "exact"|"partial"}
+Step {index, buildingId|null, path, function, line, call: string,
+      kind: "call"|"http"|"read"|"write"|"external"|"enqueue", cond: "alt"|"loop"|null, depth,
+      routeId|null, endpointId|null, gateId|null, resourceId|null, shapes: [shapeId],
+      points: [[x, z], ...], segments: [segmentId]}
+```
+
+- `id` is `"uc-" + hash(kind, path, function, label, line)`: stable while the entry point stays where it is.
+- Entry points. Front end: every screen of the router (`path` + `element`/`Component`, lazy imports, registries of
+  pages) is "Otwarcie ekranu X" (what the screen loads); every user action inside a screen or the components it renders
+  (`onClick`, `onSubmit`, `onChange`..., `useMutation`, handlers that end in a request) is „label” na ekranie X, the
+  label taken from the control's text, `aria-label`, `title` or the form's submit button, else the handler's name, else
+  the request. Back end: HTTP endpoints of the world (`webhook` when the path says hook/callback), scheduled jobs
+  (APScheduler `add_job`/`scheduled_job`, `schedule.every`, cron-like decorators, stage registries with `plan`/`run`),
+  background threads and workers (`Thread(target=)`, executors, Celery tasks), commands (argparse subcommands,
+  `click` commands, `if __name__ == "__main__"`), message handlers, and systemd `.timer` units whose service runs a
+  command of the project.
+- Tracing. Python by `ast` (import aliases, `module.func`, `self`/`cls` methods along the class chain, attributes and
+  locals typed by annotation or constructor, a factory's return annotation, nested functions); TypeScript by imported
+  identifiers, API client wrappers and the request matched to a world route. A call into another building is a stop, a
+  call inside the same building is followed without a stop; an HTTP request is a stop at the endpoint's building and
+  continues in its handler; database reads and writes, files and external systems are stops at a resource. Calls in a
+  branch or an `except` are `alt`, in a loop `loop` (a `try` body is not conditional). Order is the source order.
+  Plumbing (connections, sessions, migrations, logging setup) and leaves that reach nothing are dropped; a function is
+  visited once per use case (cycles end there).
+- Limits: a chain of 12 calls and 60 stops per use case; past them `truncated` is true. `confidence` is `partial` when
+  the trace is truncated or a project call could not be resolved (dynamic dispatch, an unannotated parameter, a missing
+  handler).
+- Roads: the road of a step leads from the stop that made the call (not always the previous stop) to its building or
+  resource, the shortest path over the shown network (the same drawing rules as flows and routes); an HTTP step uses
+  the route of the world. `crosses` lists the bridges and gates on these roads.
+- Use cases with a single stop are kept for the back end (an endpoint that only answers) and dropped for screens and
+  actions; actions that neither send a request nor touch a resource are dropped.
+- Per-file facts are cached by blob (analysis kind `flow`, own version), use cases per (sha, world, analyser version).
+  The world JSON does not change.
+
+The client opens them from **Procesy**: a list grouped as Ekrany i akcje, API, Zadania w tle i harmonogram, Polecenia (CLI),
+searchable, each row with the number of stops, estates crossed and resources touched. Choosing one draws the journey
+(roads in order with a moving cart, numbered stops on buildings, resources at the end, the rest dimmed) and lists the
+steps; previous/next fly the camera stop by stop, play walks them like the tour. URL `uc=<id>`; Esc closes.
 
 ## Owner's view: attention, decisions, agents
 

@@ -10,11 +10,13 @@ import re
 import sys
 import threading
 import time
+import traceback
 from dataclasses import dataclass, field
 from types import SimpleNamespace
 
 from . import aliases as aliases_mod
 from . import analysis
+from . import flowfacts
 from . import homestead
 from . import previews
 from . import resources as resources_mod
@@ -512,7 +514,9 @@ class WorldBuilder:
         self.p = scan.project
         self.refactor = refactor             # the world after a refactor proposal (refactor.py), else None
         self.hypothetical = refactor is not None
+        self.revision = 0                    # `World.project.revision` (the WorldService sets it before geography)
         self.router_full: dict[tuple[str, str], str] = {}     # (file, router variable) -> full path prefix
+        self.call_eps: dict[tuple[str, int, str], str] = {}    # (file, line, callee) of a frontend call -> endpoint id
 
     def _ident(self, path: str) -> str:
         """The identity of a file for the ids of what it defines (shapes, endpoints, gates): its path, or the path
@@ -772,7 +776,7 @@ class WorldBuilder:
                                smells=smells, flags=flags, cities_files=cities_files, central=central,
                                traffic=traffic, bank_w=bank_w, hs=hs, annexes=annexes, strong_out=strong_out,
                                test_pairs=test_pairs, resolved=resolved, py_symbols=py_symbols,
-                               router_full=dict(self.router_full))
+                               router_full=dict(self.router_full), call_eps=dict(self.call_eps))
 
     def geography(self, s: SimpleNamespace, cache: dict | None = None) -> BuiltWorld:
         """Everything placed: layout, bridges, terrain, the road network and what rides it. `cache` (kept by the
@@ -1292,7 +1296,8 @@ class WorldBuilder:
         world = {
             "project": {"key": p.key, "name": p.name, "ref": p.ref, "sha": sc.sha,
                         "scannedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(sc.scanned_at)),
-                        "preview": pv.meta(sc.sha) if pv is not None else None, "hypothetical": self.hypothetical},
+                        "preview": pv.meta(sc.sha) if pv is not None else None, "hypothetical": self.hypothetical,
+                        "revision": self.revision},
             "bounds": bounds, "cities": cities_out, "areas": areas_out, "buildings": buildings,
             "gates": gates_out, "shapes": shapes_out, "roads": roads, "routes": routes, "smells": smells,
             "network": network, "flows": flows, "terrain": terrain, "resources": resources_out, "traffic": traffic,
@@ -1641,6 +1646,7 @@ class WorldBuilder:
                 ep = _best_endpoint(segs, call.get("method"), endpoints, api_prefix)
                 if ep is None:
                     continue
+                self.call_eps.setdefault((path, call["line"], call["callee"]), ep["id"])
                 src = building_id(path)
                 key = (src, ep["id"])
                 if key in seen:
@@ -1886,41 +1892,127 @@ def _landings(oa, ob, fa, fb, inland: float = 5.0):
 
 
 # ---------------------------------------------------------------------------------------------------------- service
+class Revisions:
+    """Per-project revision counters (docs/contract.md "Freshness"): bumped on every world swap and on every change of
+    Friday's data; waiters (the long poll) sleep on one Condition until the revision differs from the one they know."""
+
+    def __init__(self):
+        self._cond = threading.Condition()
+        self._rev: dict[str, int] = {}
+        self._world: dict[str, int] = {}               # project -> `World.project.revision` of the world served
+
+    def peek(self, key: str) -> int:
+        with self._cond:
+            return self._rev.get(key, 0)
+
+    def world(self, key: str) -> int | None:
+        with self._cond:
+            return self._world.get(key)
+
+    def bump(self, key: str) -> int:
+        with self._cond:
+            n = self._rev[key] = self._rev.get(key, 0) + 1
+            self._cond.notify_all()
+            return n
+
+    def world_swapped(self, key: str, world_rev: int) -> int:
+        with self._cond:
+            n = self._rev[key] = max(self._rev.get(key, 0) + 1, world_rev)
+            self._world[key] = world_rev
+            self._cond.notify_all()
+            return n
+
+    def wait(self, key: str, after: int, timeout: float) -> int:
+        """The project's revision once it differs from `after` (a restarted server starts lower), or after `timeout`
+        seconds the unchanged one."""
+        with self._cond:
+            self._cond.wait_for(lambda: self._rev.get(key, 0) != after, timeout=max(0.0, timeout))
+            return self._rev.get(key, 0)
+
+
 class WorldService:
     """Scans and worlds cached in memory per (project, sha); a manual move re-plans the geography from the cached
-    semantic part (coast fields and avenue plans of untouched islands come from the per-project cache)."""
+    semantic part (coast fields and avenue plans of untouched islands come from the per-project cache).
 
-    def __init__(self, store: Store):
+    A rebuild (a moved ref, a new preview build, a rescan) runs one project at a time (`_build_lock`) and keeps
+    serving the old world to other requests until the new one is swapped in; every swap bumps the project's revision
+    (`revisions`, docs/contract.md "Freshness") and calls `on_swap(project_key)` so the caches built on the old world
+    let go of it."""
+
+    def __init__(self, store: Store, revisions: "Revisions | None" = None):
         self.store = store
-        self.store.cache_prune(analysis.ANALYZER_VERSIONS)
+        self.store.cache_prune(analysis.ANALYZER_VERSIONS + [flowfacts.FLOW_VERSION])
+        self.revisions = revisions or Revisions()
+        self.on_swap: list = []
         self._cache: dict[str, tuple[str, BuiltWorld, Scan]] = {}
         self._sem: dict[str, tuple[str, WorldBuilder, SimpleNamespace]] = {}
         self._geo: dict[str, dict] = {}
         self._pstamp: dict[str, tuple | None] = {}       # the preview build a cached world was made with
         self._locks: dict[str, threading.Lock] = {}
         self._glock = threading.Lock()
+        self._build_lock = threading.Lock()              # never two scans at once (memory)
+        self._building: set[str] = set()                 # projects being rebuilt while their old world is served
+        self.last_build: dict[str, float] = {}           # project -> seconds the last build took
 
     def _lock(self, key):
         with self._glock:
             return self._locks.setdefault(key, threading.Lock())
 
+    def cached(self, key: str) -> tuple[str, BuiltWorld, Scan] | None:
+        """(sha, world, scan) in memory for the project, without touching git; None before the first build."""
+        return self._cache.get(key)
+
+    def rebuilding(self, key: str) -> bool:
+        return key in self._building
+
+    def stale(self, project: Project, sha: str | None = None) -> bool:
+        """Whether the cached world no longer matches the ref (or the preview build); False without a cached world."""
+        cur = self._cache.get(project.key)
+        if cur is None:
+            return False
+        sha = sha if sha is not None else GitRepo(project.repo).resolve(project.ref)
+        return cur[0] != sha or self._pstamp.get(project.key) != previews.stamp(getattr(project, "preview", None))
+
     def get(self, project: Project, force: bool = False) -> tuple[BuiltWorld, Scan, bool]:
         git = GitRepo(project.repo)
         sha = git.resolve(project.ref)
         pst = previews.stamp(getattr(project, "preview", None))
-        with self._lock(project.key):
-            cur = self._cache.get(project.key)
-            if cur and cur[0] == sha and not force and self._pstamp.get(project.key) == pst:
+        key = project.key
+        cur = self._cache.get(key)
+        if cur and not force and (key in self._building or (cur[0] == sha and self._pstamp.get(key) == pst)):
+            return cur[1], cur[2], False                 # current, or the old world while the new one is built
+        with self._lock(key):
+            cur = self._cache.get(key)
+            if cur and cur[0] == sha and not force and self._pstamp.get(key) == pst:
                 return cur[1], cur[2], False
-            self._pstamp[project.key] = pst
-            sc = scan(project, self.store, git, sha)
-            wb = WorldBuilder(sc, self.store)
-            sem = wb.semantic()
-            built = wb.geography(sem, self._geo.setdefault(project.key, {}))
-            changed = cur is None or cur[0] != sha
-            self._cache[project.key] = (sha, built, sc)
-            self._sem[project.key] = (sha, wb, sem)
-            return built, sc, changed
+            self._building.add(key)
+            try:
+                with self._build_lock:
+                    t0 = time.time()
+                    rev = self.revisions.peek(key) + 1
+                    sc = scan(project, self.store, git, sha)
+                    wb = WorldBuilder(sc, self.store)
+                    wb.revision = rev
+                    sem = wb.semantic()
+                    built = wb.geography(sem, self._geo.setdefault(key, {}))
+                    self.last_build[key] = time.time() - t0
+                changed = cur is None or cur[0] != sha
+                cur = None
+                self._pstamp[key] = pst
+                self._cache[key] = (sha, built, sc)
+                self._sem[key] = (sha, wb, sem)
+            finally:
+                self._building.discard(key)
+        self._swapped(key, rev)
+        return built, sc, changed
+
+    def _swapped(self, key: str, rev: int) -> None:
+        self.revisions.world_swapped(key, rev)
+        for fn in self.on_swap:
+            try:
+                fn(key)
+            except Exception:  # noqa: BLE001 - a cache that fails to let go must not break the world
+                traceback.print_exc()
 
     def move(self, project: Project, area_id: str, x: float, z: float) -> dict:
         """Move an area by hand (Layout.move) and re-plan the world; `{area, previous}`. Raises layout.MoveError."""
@@ -1936,7 +2028,9 @@ class WorldService:
         with self._lock(project.key):
             sha, wb, sem = self._sem[project.key]
             area, prev = change(Layout(self.store, project.key))
+            rev = wb.revision = self.revisions.peek(project.key) + 1
             built = wb.geography(sem, self._geo.setdefault(project.key, {}))
             self._cache[project.key] = (sha, built, wb.scan)
+        self._swapped(project.key, rev)
         out = next(a for a in built.world["areas"] if a["id"] == area.id)
         return {"area": out, "previous": {"x": round(prev[0], 2), "z": round(prev[1], 2)}}

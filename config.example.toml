@@ -7,6 +7,8 @@ port = 8791
 state_db = "local/codecity.db"
 # scenarios = "local/scenarios"   # default
 # web_dist = "web/dist"           # default: the client shipped next to the server
+# watch_seconds = 30              # default: how often the map checks for a moved ref and new Friday data; 0 = off
+# fetch_minutes = 10              # default: how often own mirrors without Friday data are fetched
 
 [game]
 crews = 3                         # how many events may be set to "fix" in one turn
@@ -26,3 +28,6 @@ crews = 3                         # how many events may be set to "fix" in one t
 # ]
 # roles = [{ match = ["api/legacy/*.py"], kind = "integration" }]   # optional, first match wins
 # preview = "local/previews/shop"  # optional: a static Storybook build
+# mirror = true                    # optional: read from Code City's own mirror local/mirrors/<key>.git, fetched from
+#                                  # the clone's origin URL (the clone itself is never touched); default false
+# mirror_url = "git@github.com:owner/repo.git"   # optional: mirror this URL instead of the checkout's origin

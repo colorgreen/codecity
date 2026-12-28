@@ -1,10 +1,11 @@
 """Adapter for Friday's SQLite database: the only module that knows its schema.
 
 The database is opened read-only (`file:<path>?mode=ro`, plus `PRAGMA query_only`); nothing is ever written.
-Tables read: items, reviews, finding_checks, model_runs, work, decisions, risks, classifications, code_maps.
+Tables read: items, reviews, finding_checks, model_runs, work, decisions, risks, classifications, code_maps, sync_state.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import sqlite3
@@ -97,6 +98,45 @@ class FridayDB:
         return {"id": chosen["id"], "createdAt": chosen["created_at"], "verdict": chosen["verdict"],
                 "summary": chosen["summary"], "headSha": chosen["head_sha"], "findings": _findings(chosen["findings"]),
                 "checks": checks}
+
+    # -- freshness --------------------------------------------------------------------------------------------------
+    def freshness(self, repo: str) -> tuple[str, dict | None]:
+        """A cheap fingerprint of everything the turns, PR lists and insights of `repo` read (newest timestamps and
+        row counts of items, reviews, finding_checks, code_maps and decisions, plus the GitHub head of the default
+        branch in `sync_state`), and that head: `{ref, sha, syncedAt}`, None without a row. A table missing in an
+        older database counts as empty."""
+        queries = (
+            "SELECT MAX(updated_at), COUNT(*), MAX(head_sha || state) FROM items WHERE repo=? AND kind='pr'",
+            "SELECT MAX(created_at), COUNT(*), MAX(id) FROM reviews WHERE repo=?",
+            "SELECT MAX(f.created_at), COUNT(*), MAX(f.id) FROM finding_checks f JOIN reviews r ON r.id = f.review_id "
+            "WHERE r.repo=?",
+            "SELECT MAX(finished_at), COUNT(*), SUM(state='done') FROM code_maps WHERE repo=?",
+            "SELECT MAX(created_at), MAX(answered_at), MAX(snoozed_at), COUNT(*), SUM(state='open') FROM decisions "
+            "WHERE repo=?",
+        )
+        parts: list[str] = []
+        upstream = None
+        with closing(self.connect()) as c:
+            for q in queries:
+                try:
+                    parts.append(repr(tuple(c.execute(q, (repo,)).fetchone())))
+                except sqlite3.OperationalError:
+                    parts.append("-")
+            try:
+                r = c.execute("SELECT main_ref, main_sha, COALESCE(main_checked_at, synced_at) AS at FROM sync_state "
+                              "WHERE repo=?", (repo,)).fetchone()
+            except sqlite3.OperationalError:
+                r = None
+            if r is not None and r["main_sha"]:
+                upstream = {"ref": r["main_ref"], "sha": r["main_sha"], "syncedAt": r["at"]}
+        parts.append(upstream["sha"] if upstream else "-")
+        return hashlib.sha1("|".join(parts).encode()).hexdigest()[:16], upstream
+
+    def open_pr_heads(self, repo: str) -> list[str]:
+        """Head commits of the repo's open PRs (a mirror fetches when one of them is missing)."""
+        with closing(self.connect()) as c:
+            return [r[0] for r in c.execute("SELECT head_sha FROM items WHERE repo=? AND kind='pr' AND state='OPEN' "
+                                            "AND head_sha IS NOT NULL", (repo,))]
 
     # -- code maps --------------------------------------------------------------------------------------------------
     def code_map_roles(self, repo: str, number: int, head_sha: str | None = None) -> dict[str, str]:

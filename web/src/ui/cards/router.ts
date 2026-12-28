@@ -15,6 +15,7 @@ import { groupCard, overviewCard, stepCard } from './turnCards';
 import { decisionCard, siteCard } from './insight';
 import { planDependencyCard } from './planDependency';
 import { changeCard } from './change';
+import { useCasesCard } from './usecase';
 
 export function showCard(app: App): void {
   const s = app.sel, p = app.panel, t = app.turnCtl.turn;
@@ -42,6 +43,7 @@ export function showCard(app: App): void {
     if (!ok) { p.show('Brak', 'Nie znaleziono obiektu', null); }
     return;
   }
+  if (app.usecases.open && !t && useCasesCard(app)) return;
   if (t && !app.turnCtl.panelDismissed) {
     // on phones the turn cards start as a minimised sheet so the construction site stays visible
     p.startMin = app.compact;

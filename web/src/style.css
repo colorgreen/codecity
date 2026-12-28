@@ -1257,3 +1257,44 @@ body.compact .tb-exit .ico { width: 18px; height: 18px; } body.compact .tb-exit-
 .turnbar { container-type: inline-size; }
 @container (max-width: 720px) { .tb-exit-l { display: none; } .tb-exit { width: 30px; padding: 0; justify-content: center; } }
 .dep-sw-internal::before { top: 4px; height: 2px; } .dep-sw-internal::after { display: none; } .dep-sw-internal::before { right: 0; }
+/* live refresh (app/live.ts): "Przeliczam miasto…" and the badge by the project picker */
+.live { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.live-busy { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; opacity: .8; white-space: nowrap; }
+.live-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; animation: live-pulse 1.2s ease-in-out infinite; }
+@keyframes live-pulse { 50% { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { .live-dot { animation: none; } }
+.live-badge { font-size: 11.5px; padding: 1px 7px; border-radius: 999px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  max-width: 22em; cursor: help; background: color-mix(in srgb, var(--warn) 22%, var(--chip)); }
+.live-badge.error { background: color-mix(in srgb, var(--bad) 24%, var(--chip)); }
+body.compact .live-badge { max-width: 8em; }
+body.compact .live-busy { font-size: 0; gap: 0; }
+/* ---- "Procesy": business processes traced from the code (app/usecases.ts, ui/cards/usecase.ts) */
+.mode-switch .seg-btn.uc-btn.on { background: #22a3a3; color: #fff; }
+.uc-search { width: 100%; box-sizing: border-box; font: inherit; font-size: 14px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--card-solid, var(--card)); color: var(--ink); margin: 6px 0 8px; }
+.uc-group h3 { margin-bottom: 4px; }
+.uc-rows, .uc-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.uc-row, .uc-step-btn { display: flex; width: 100%; text-align: left; border: 0; background: none; color: var(--ink); font: inherit; cursor: pointer;
+  padding: 6px 8px; border-radius: 7px; min-height: 36px; }
+.uc-row { flex-direction: column; gap: 1px; }
+.uc-row:hover, .uc-step-btn:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.uc-row:focus-visible, .uc-step-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.uc-name { font-weight: 600; font-size: 13.5px; overflow-wrap: anywhere; }
+.uc-facts { font-size: 12px; color: var(--muted); display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.chip.uc-partial, .chip.uc-cond { font-size: 11px; padding: 0 6px; }
+.uc-step { border-left: 3px solid var(--uc-c, #22c3c3); border-radius: 0 7px 7px 0; }
+.uc-step.cond { border-left-style: dashed; }
+.uc-step.on { background: color-mix(in srgb, #ffd21f 22%, transparent); }
+.uc-step-btn { gap: 8px; align-items: flex-start; }
+.uc-step[data-depth="2"] .uc-step-btn { padding-left: 14px; }
+.uc-step[data-depth="3"] .uc-step-btn, .uc-step[data-depth="4"] .uc-step-btn, .uc-step[data-depth="5"] .uc-step-btn, .uc-step[data-depth="6"] .uc-step-btn { padding-left: 20px; }
+.uc-num { flex: none; min-width: 22px; height: 22px; border-radius: 11px; background: var(--uc-c, #22c3c3); color: #fff; font-size: 12px; font-weight: 700;
+  display: inline-flex; align-items: center; justify-content: center; }
+.uc-step-main { display: flex; flex-direction: column; min-width: 0; }
+.uc-place { font-weight: 600; font-size: 13px; overflow-wrap: anywhere; }
+.uc-what { font-size: 12.5px; color: var(--muted); display: flex; gap: 6px; flex-wrap: wrap; align-items: center; overflow-wrap: anywhere; }
+.uc-open { margin: 0 0 4px 38px; font-size: 12.5px; }
+.sign.sg-uc-stop { height: 22px; min-width: 22px; padding: 0 6px; border-radius: 11px; justify-content: center; background: #1f9a9a; }
+.sign.sg-uc-stop .sg-ico { display: none; }
+.sign.sg-uc-stop.on { background: #e0a800; color: #1d1a12; z-index: 2; }
+body.compact .uc-row, body.compact .uc-step-btn { min-height: 44px; }

@@ -21,6 +21,7 @@ import { agentWorkValues, clusterPoint, decisionGroupLabel, groupByPlace, levelM
 import { insightBuildingColor, insightGroundColor, isInsightLens } from '../logic/lens';
 import { lineageTint, selectedLineage, trafficLanes, trafficStyle } from './ruch';
 import { afterMarks } from '../logic/after';
+import { useCaseScene, useCaseSigns } from './usecaseScene';
 import { gateLinks, type GateLink } from '../logic/netPath';
 import { dependencySentence, endpointSentence, isForbidden, isWarning, moreWarningsText, PLAN_FLAG_TEXT, planLines, planShown, resourceSentence, WARN_PILLS, WARN_PILLS_SMALL, warningPills, worstFlags } from '../logic/planChanges';
 
@@ -251,6 +252,9 @@ export function syncScene(app: App): void {
   // the chronicle: the buildings touched in the selected week stay in colour
   const week = app.chronicle.view();
   if (week) focus = new Set([...week.buildings].map((id) => bi(id)).filter((i): i is number => i !== undefined));
+  // a process ("Procesy"): its stops in colour and ringed, its roads lit, a cart on its legs; the rest steps back
+  const uc = useCaseScene(app);
+  if (uc) { focus = uc.focus; for (const [id, c] of uc.rings) ring(id, c); }
   // routes, traffic and callers
   const cargo = focusShapes(app);
   const cargoTraffic = shapeTraffic(world, cargo);
@@ -278,19 +282,19 @@ export function syncScene(app: App): void {
   // two maps of the same roads: the plan (dependencies as conduits, nothing moves) and Ruch (traffic lines and carts)
   const ruch = app.shown === 'ruch';
   // in Ruch the traffic bands carry the selection themselves (an orange road would read as a write)
-  stage.network.highlight(ruch ? [] : segIds, ruch ? [] : legacy);
+  stage.network.highlight(uc ? uc.segs : ruch ? [] : segIds, uc ? uc.lines : ruch ? [] : legacy);
   // flows (a flow stop of the walk shows them even when the layer is off), coloured by the owner's plan
   const fs = flowStyle(app);
   // resources: the uses of a selected resource, or of the selected estate's district, ride the same conduits (in Ruch
   // the reads and writes are traffic lines, so the plan's uses step aside)
   const topArea = sel?.t === 'a' ? idx.tree.chain(sel.id)[0]?.id ?? null : null;
   const rsel = sel?.t === 'rs' ? sel.id : null;
-  const links = ruch ? [] : linksFor(world.resources, { resourceId: rsel, topAreaId: topArea });
+  const links = ruch || uc ? [] : linksFor(world.resources, { resourceId: rsel, topAreaId: topArea });
   // inside the selected estate the lanes get only thin lines: its buildings and doors stay visible
   const inside = sel?.t === 'a' ? idx.area(sel.id)?.rect ?? null : null;
-  stage.flows.style(!ruch && (app.layers.flows || tourStop?.kind === 'flow'), fs.state, fs.selected, (f) => app.plan.state(f.id), links, inside);
+  stage.flows.style(!ruch && !uc && (app.layers.flows || tourStop?.kind === 'flow'), fs.state, fs.selected, (f) => app.plan.state(f.id), links, inside);
   const ts = trafficStyle(app);
-  stage.traffic.style(ruch, ts.state, ts.selected);
+  stage.traffic.style(ruch, uc ? () => 'dim' : ts.state, uc ? null : ts.selected);
   // the changes of a PR in the plan
   const po = poBefore(app);
   // a refactor's plan is drawn only on "Po" (its ids are the after-world's); a line the drawn world cannot place is skipped
@@ -305,7 +309,7 @@ export function syncScene(app: App): void {
   if (sel?.t === 'fl') for (const it of items) for (const rid of it.roadIds) { const r = idx.roads.get(rid); if (r) { ring(r.from, COL.caller); ring(r.to, COL.sel); } }
   stage.streets.select(sel?.t === 'st' ? items.find((i) => i.roadIds.includes(sel.id) && (!sel.ids || sel.ids.length === i.roadIds.length))?.id ?? null : null);
   // carts drive only in Ruch: on the plan nothing moves
-  stage.carts.setTraffic(ruch ? trafficLanes(app, ts.focus, (id) => stage.traffic.laneOf(id)) : []);
+  stage.carts.setTraffic(uc ? uc.lanes : ruch ? trafficLanes(app, ts.focus, (id) => stage.traffic.laneOf(id)) : []);
   stage.carts.update(0);
   // a turn: changed buildings in the four change colours, ghosts on the provisional sites, the rest dimmed; outside a
   // turn the open PRs stand as scaffolding
@@ -473,6 +477,7 @@ export function signItems(app: App): { items: Sign[]; groups: SignGroup[] } {
         title: `${a.name}: ${o === 'trouble' ? 'kłopoty w tym tygodniu' : o === 'rework' ? 'poprawki' : 'czysto'}${tally}${rep ? ' · budowane też tydzień wcześniej' : ''}`, onPick: () => app.select({ t: 'a', id: areaId }) });
     }
   }
+  out.push(...useCaseSigns(app));
   return { items: out, groups };
 }
 

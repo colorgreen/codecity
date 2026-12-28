@@ -42,6 +42,8 @@ import { layoutMode, type Layout } from '../logic/layout';
 import type { TurnView } from '../logic/after';
 import { MODE_INFO, shownMode, type MapMode } from '../logic/mode';
 import { DEP_SHOW_DEFAULT, type DepGroup, type DepShow } from '../logic/deps';
+import { LiveRefresh } from './live';
+import { UseCaseController } from './usecases';
 
 export class App {
   stage: Stage;
@@ -65,6 +67,8 @@ export class App {
   insights: InsightsController;
   plan: PlanController;
   tour: TourController;
+  /** "Procesy": business processes traced from the code */
+  usecases: UseCaseController;
   chronicle: ChronicleBar;
   matrix: MatrixPanel;
   help: HelpOverlay;
@@ -74,6 +78,8 @@ export class App {
   clusters: ClusterOverlay;
   attention: AttentionOverlay;
   where: WherePanel;
+  /** live refresh: the revision of the open project, long-polled (app/live.ts) */
+  live: LiveRefresh;
   sel: Sel | null = null;
   details = new Map<string, BuildingDetail>();
   /** the building, estate, shape, event or flow whose streets are shown (kept while one of its streets is selected) */
@@ -131,11 +137,13 @@ export class App {
     this.prefab = new PrefabController(root, this);
     this.where = new WherePanel(root, this);
     this.tour = new TourController(root, this);
+    this.usecases = new UseCaseController(this);
     this.chronicle = new ChronicleBar(root, this);
     this.matrix = new MatrixPanel(root, this);
     this.help = new HelpOverlay(root, this);
     this.move = new MoveController(root, this);
     root.querySelector('.corner-row')?.append(this.help.button);
+    this.live = new LiveRefresh(root, this);
     this.attention.onPick = (m) => this.select(m.sel);
     this.attention.onMore = (ms) => this.flyToMarkers(ms);
     this.attention.onHover = (m) => this.hoverMarker(m ? m.sel : null);
@@ -198,12 +206,14 @@ export class App {
     if (!this.projects.length) throw new Error('Serwer nie zna żadnego projektu (sprawdź local/config.toml).');
     const key = this.projects.some((p) => p.key === url.project) ? url.project! : this.projects[0].key;
     await this.loadProject(key, url.sel, url.pr, url.inside ?? null, url.view ?? 'przed');
+    if (!url.pr && !url.inside) this.usecases.openFromUrl(url.uc ?? null);
   }
 
   async loadProject(key: string, sel: Sel | null = null, pr: string | null = null, inside: string | null = null, view: TurnView = 'przed'): Promise<void> {
     if (this.prefab.open) this.prefab.exit();
     this.prefab.clear();
     this.tour.leave();
+    this.usecases.reset();
     this.chronicle.reset();
     this.matrix.close();
     this.hud.setLoading('Wczytuję mapę…');
@@ -233,6 +243,7 @@ export class App {
     this.sync();
     if (inside && this.idx.building(inside)) void this.prefab.enter(inside, true);
     this.help.firstRun();
+    this.live.start(key);
   }
   private pendingFly: Sel | null = null;
 
@@ -266,6 +277,23 @@ export class App {
     this.stage.rig.flyTo(view, true);
   }
 
+  /**
+   * A newer world of the same project (live refresh, app/live.ts): the camera, the selection (the caller drops it
+   * when it is gone), the mode, the lens and the open card stay; the prefab view of a vanished building closes.
+   */
+  replaceWorldLive(world: World): void {
+    const view = { ...this.stage.rig.cur };
+    this.world = world;
+    this.idx = new WorldIndex(world);
+    this.searchIndex = buildIndex(world);
+    this.details.clear();
+    this.streetLoader.reset();
+    if (this.prefab.open && !this.idx.building(this.prefab.buildingId!)) this.prefab.exit();
+    this.rebuildScene();
+    this.stage.rig.flyTo(view, true);
+    if (this.sel?.t === 'b' && this.idx.building(this.sel.id)) void this.loadDetail(this.sel.id);
+  }
+
   get fixtureMode(): boolean { return this.source.mode === 'fixture'; }
 
   sync(): void {
@@ -283,7 +311,7 @@ export class App {
     this.selbar.render();
     this.prefab.render();
     writeUrl({ project: this.key, pr: this.turnCtl.turn?.pr.id ?? null, sel: this.sel, fixture: readUrl().fixture, inside: this.prefab.buildingId, mode: this.mode,
-      view: this.turnCtl.view });
+      view: this.turnCtl.view, uc: this.usecases.urlId });
     this.stage.wake();
   }
 
@@ -347,6 +375,7 @@ export class App {
     this.hud.render();
     try {
       const r = await this.source.rescan(this.key);
+      if (r.changed) this.usecases.reset();
       const world = await this.source.world(this.key);
       this.projects = await this.source.projects().catch(() => this.projects);
       const sel = this.sel;
@@ -368,7 +397,7 @@ export class App {
     }
   }
 
-  private exists(s: Sel): boolean {
+  exists(s: Sel): boolean {
     const idx = this.idx!;
     switch (s.t) {
       case 'b': return !!idx.building(s.id);
@@ -405,6 +434,7 @@ export class App {
     this.streetContext = null;
     this.follow = null;
     this.turnCtl.panelDismissed = true;
+    this.usecases.close();
     this.panel.hide();
     this.sync();
   }

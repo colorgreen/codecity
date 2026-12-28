@@ -250,6 +250,8 @@ class GeographyTest(unittest.TestCase):
                 self.assertEqual(out["previous"], {"x": round(r["x"] + dx, 2), "z": round(r["z"] + dz, 2)})
                 self.assertEqual((out["area"]["rect"], out["area"]["moved"]), (r, False))
                 w1 = svc.get(project)[0].world
+                self.assertGreater(w1["project"]["revision"], w0["project"]["revision"])   # every re-plan is new
+                w1 = dict(w1, project=dict(w1["project"], revision=w0["project"]["revision"]))
                 self.assertEqual([k for k in w0 if w0[k] != w1[k]], [], a["path"])
                 self.assertEqual(_lots(store, project.key), lots0)
             # idempotent: an area that was not moved comes back unchanged; an unknown one is not found
@@ -269,7 +271,8 @@ class GeographyTest(unittest.TestCase):
             svc.move(project, top["id"], r["x"] - 60, r["z"] - 10)
             back = svc.move(project, top["id"], r["x"], r["z"])
             self.assertFalse(back["area"]["moved"])
-            self.assertEqual(svc.get(project)[0].world, w0)
+            w1 = svc.get(project)[0].world
+            self.assertEqual(dict(w1, project=dict(w1["project"], revision=w0["project"]["revision"])), w0)
             store.close()
 
     def test_undo_brings_back_covered_lots(self):

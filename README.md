@@ -15,7 +15,10 @@ The repository has two parts: `server/` (Python 3, standard library only, `lizar
   database is in one module, `server/codecity/friday.py`; without a `[friday]` section the app runs on scenarios only.
 - **Read-only repositories.** Repositories are read only through git plumbing against the configured ref
   (`rev-parse`, `ls-tree`, `cat-file --batch`, `log`, `diff`, `show`, `merge-base`; `server/codecity/gitrepo.py` refuses
-  every other subcommand). The working tree, the index and refs are never touched; nothing is fetched or pushed.
+  every other subcommand). The working tree, the index and refs of a configured checkout are never touched; nothing
+  is fetched into it or pushed. Only a project with `mirror = true` is fetched, into Code City's own bare mirror
+  `local/mirrors/<key>.git` (`MirrorRepo`: `clone --mirror`, `fetch` only) from the checkout's origin URL; see
+  "Freshness" in `docs/contract.md` for where the map comes from and how an open map refreshes itself.
 - **No secrets.** Paths matching `.env*`, `certs/`, `*.key`, `*.pem`, `*.crt`, `*.psw`, `*secret*`, `*credentials*` are
   dropped from the tree listing before anything is read, and `/source` refuses them with 403.
 - **Read-only Friday database.** It is opened as `file:<path>?mode=ro` with `PRAGMA query_only`; nothing is written.
