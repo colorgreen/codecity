@@ -65,7 +65,7 @@ may be re-routed locally. A new file gets a free lot in its directory's area; a 
 parent, or new ground next to it (the island grows there); a deleted file leaves an empty lot. Changing the layout
 model itself (a new layout version) rebuilds the geography once, including manual moves.
 
-### The land: islands, the river, bridges (layout version 7)
+### The land: islands, the river, bridges (layout version 8)
 
 - **Sea and islands.** The land lies in a sea. Every component is one **island** with an organic, smooth coastline
   that follows the built-up ground with a green margin (`COAST_MARGIN`); it is not a rectangle and has no wall.
@@ -124,6 +124,19 @@ graph layout of the areas weighted by the flows between them (areas that exchang
 quarter in the middle), followed by overlap removal that keeps the minimum distances, so gaps and offsets vary like in
 a grown town. The layout is deterministic for the same input.
 
+**Lots in an estate** (layout version 8). Inside an area, the lots of its own files are placed by their imports, as
+a facility layout (the quadratic assignment problem: least sum over pairs of imports x distance along the roads):
+the lots stand in rows that face each other across their street, two rows per street, and every row is split at the
+same point by one **spine** across the streets, so the estate is a fishbone. The most connected file (the most
+imports with files of the same estate) stands at the spine on the middle street, files that import each other stand
+side by side or face each other across the street, files tied to nothing and the spare lots stand at the outer ends
+of the rows. Construction as in CORELAP (most connected first, each next to its placed partners), then pairwise
+exchanges as in CRAFT while the weighted road distance (plus a small cost per square metre of block) decreases; once
+the estate stands, imports to files outside it pull its lots towards their side (inside the same rectangle). Sub-areas
+are packed around the block of lots, those exchanging imports with it or with each other side by side. A new file
+tied to files of its area takes the free lot nearest to their import-weighted centre (else new free room nearest to
+it); existing lots never move.
+
 **Moving an estate by hand.** The player may move any area to another place of its island
 (`POST .../areas/{areaId}/move`). The area keeps its size; its sub-areas and buildings move with it. A top-level area
 may stand anywhere that keeps the minimum distance to the other top-level areas of its island and stays on the bank
@@ -150,12 +163,13 @@ network, like the streets of a town that grew along its traffic, not one line pe
   distance outweighs its length (a greedy reading of the length-versus-travel trade-off of Gastner & Newman, Phys.
   Rev. E 74, 016117, 2006); roads sharing a direction are one road. Lanes inside an area are planned like the
   streets of a town quarter, from the rows of its lots rather than from its trips: the fewest **streets** along the
-  rows that every lot fronts, two rows back to back sharing the street between them (doors on the north or south
+  rows that every lot fronts, two rows facing each other sharing the street between them (doors on the north or south
   side, a short straight drive; a west or east door only where a lot fronts no street), one **spine** across the
-  streets near the entrance, and where at least three streets end near a second line across them, that line closes
-  them into a ladder; no two streets closer than 8 where the rows allow. Of the lane grid only a tree reaching every
-  door, the child areas' entrances and the area's entrance along these streets is kept (plus the ladder), so
-  lanes do not zig-zag between the lots or run doubled. Dead ends that serve nothing are removed.
+  streets where the rows are split (the vertical line crossing most streets with the least way from their doors);
+  an entrance stands at the spine's end (or the middle street's end) when that side faces the estate's traffic; no
+  two streets closer than 8 where the rows allow. Of the lane grid only a tree reaching every door, the child areas'
+  entrances and the area's entrance along these streets is kept, so lanes do not zig-zag between the lots, run
+  doubled or close loops. Dead ends that serve nothing are removed.
   Paths are pulled taut (no needless bends) before they are smoothed into arcs. `World.stats.roads` reports the result
   (`lengthByLevel`, `meanDetour` = traffic-weighted network distance / free-space distance).
 - **Rules.** Segments are polylines (`Segment.points`, already smoothed; a straight segment has two points). Avenues,

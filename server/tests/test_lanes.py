@@ -113,7 +113,8 @@ class EstateLanesTest(unittest.TestCase):
         deg = {n: sum(1 for _m, s in nb if net.slevel[s] == "lane") for n, nb in adj.items()}
         ends = [n for n, d in deg.items() if d == 1 and net.kind[n] != "entrance"]
         streets = (self.rows + 1) // 2 + 1
-        self.assertLessEqual(len(ends), streets + 1, ends)      # at most one cul-de-sac per street (and the sub-estate)
+        # a street ends at its last door on either side of the spine: at most two ends per street (and the sub-estate)
+        self.assertLessEqual(len(ends), 2 * streets + 1, ends)
 
     def test_deterministic(self):
         again, *_ = _estate(46, 9)

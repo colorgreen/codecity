@@ -762,6 +762,13 @@ class WorldBuilder:
                     bw[top_of[x]] = bw.get(top_of[x], 0.0) + w
             bank_w[c.name] = bw
             traffic[c.name] = {}
+        deps: dict[str, dict[str, dict[str, float]]] = {}   # per city: file -> {file: imports both ways} (placement)
+        for a in sorted(bfiles):
+            for t in sorted(imports_out[a]):
+                if city_of[a] == city_of[t]:
+                    dd = deps.setdefault(city_of[a], {})
+                    dd.setdefault(a, {})[t] = dd.get(a, {}).get(t, 0.0) + 1.0
+                    dd.setdefault(t, {})[a] = dd.get(t, {}).get(a, 0.0) + 1.0
         for a in bfiles:
             for t in imports_out[a]:
                 if city_of[a] == city_of[t] and top_of.get(a) != top_of.get(t):
@@ -775,7 +782,7 @@ class WorldBuilder:
                                of_file=of_file, shape_by_id=shape_by_id, tested=tested, city_has_tests=city_has_tests,
                                endpoints=endpoints, routes_raw=routes_raw, path_of_bid=path_of_bid, kinds=kinds,
                                smells=smells, flags=flags, cities_files=cities_files, central=central,
-                               traffic=traffic, bank_w=bank_w, hs=hs, annexes=annexes, strong_out=strong_out,
+                               traffic=traffic, bank_w=bank_w, deps=deps, hs=hs, annexes=annexes, strong_out=strong_out,
                                test_pairs=test_pairs, resolved=resolved, py_symbols=py_symbols,
                                router_full=dict(self.router_full), call_eps=dict(self.call_eps))
 
@@ -788,7 +795,8 @@ class WorldBuilder:
         endpoints, routes_raw, path_of_bid = s.endpoints, s.routes_raw, s.path_of_bid
         layout = Layout(self.store, p.key)
         anchors = self.refactor.anchors if self.refactor is not None else None
-        lay: LayoutResult = layout.place(s.cities_files, s.central, s.traffic, s.bank_w, anchors)
+        lay: LayoutResult = layout.place(s.cities_files, s.central, s.traffic, s.bank_w, anchors,
+                                         getattr(s, "deps", None))
         lots = lay.buildings
         area_of = {path: pb.area_id for path, pb in lots.items()}
         live = {c.name: c for c in p.components}
