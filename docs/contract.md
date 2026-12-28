@@ -388,11 +388,18 @@ main file `X`) with annexes. Satellites are not buildings and never get a lot of
 ### Boundaries: which estates are bounded contexts
 
 Every area carries `boundary`, counted over its whole subtree from the imports and gates of the world. An estate is
-**sealed** when the outside reaches into it through at most one building (`entrances` has 0 or 1 element: its facade,
-for example a package `__init__` or an `index`), it has at most one gate, and it holds at least two buildings. Wiring
-imports made by `entry` buildings are not counted (registering a router in the startup file does not open the estate).
-Calls over a bridge come in through the gate, not through an import. The client draws a sealed estate with a wall and
-one gatehouse, and says in its card in one line how it meets the rest ("1 brama, 1 wejście, wychodzi do 4 osiedli").
+**sealed** when all of this holds: it holds at least two buildings; the outside reaches into it through at most one
+building (`entrances` has 0 or 1 element: its facade, for example a package `__init__`, an `index` or a routes
+file); it has at most one gate; and it IS reached: it has an entrance or a gate. An estate nobody reaches (no
+entrance, no gate) is not sealed, it is merely unused from outside, and gets no wall. Wiring imports made by `entry`
+buildings are not counted (registering a router in the startup file does not open the estate). Calls over a bridge
+come in through the gate, not through an import. The client draws a sealed estate with a wall and one gatehouse, and
+says in its card in one line how it meets the rest ("1 brama, 1 wejście, wychodzi do 4 osiedli").
+
+Imports are resolved the way the project's own tooling resolves them: besides relative paths and the common `@/`
+prefix, the path aliases of the component's `tsconfig*.json` (`compilerOptions.paths`, `baseUrl`) and of its
+`vite.config.*` (`resolve.alias`, when written as literals), read with git plumbing. An alias that cannot be resolved
+is not an import of the world (never a guess).
 
 ### Previews: what a component looks like
 
@@ -526,9 +533,14 @@ building gets a lot in its new area and leaves its old lot empty. `Turn.after` i
 `GET .../prs/{prId}/world` returns that world (404 `no_after_world` for a PR without a refactor). A moved file keeps
 the ids derived from its old path (its gate, shapes and endpoints), so its gate keeps its bridge. A refactor that does
 not fit the scan fails the turn and the world with a Polish message: 400 `bad_refactor` (malformed, or a path that
-does not exist), 409 `refactor_conflict` (a move or an add onto an existing file). For such a turn `Turn.plan` has `basis: "refactor"` and is the
-difference between the two worlds' dependencies, endpoints and resource uses, drawn on the CURRENT world's network as
-for any turn (an area that does not exist yet counts as its nearest existing ancestor).
+does not exist), 409 `refactor_conflict` (a move or an add onto an existing file). For such a turn `Turn.plan` has `basis: "refactor"` and is the difference between the two worlds' dependencies,
+endpoints and resource uses, told in terms of the town AFTER: its area ids, flow ids, flags, `points` and `segments`
+are those of the after-world (a dependency is compared between the deepest sibling areas of the after-world; an end
+that exists only before, a removed estate, is its nearest ancestor there). Nothing is attributed to an ancestor of an
+estate that the refactor creates. The client draws the plan changes and warnings of a refactor only on the "Po" map;
+on "Przed" it shows the changed buildings and where they move. `plan.note` carries the refactor's `note`. A new
+district of the after-world is placed, among the free places the usual rules allow, nearest to the bridgehead of its
+own gate when it has one, else nearest to the districts it exchanges most imports with.
 
 ```
 Context {path, name, status: "added"|"removed"|"changed",
