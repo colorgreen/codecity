@@ -10,7 +10,7 @@ import { modelTop } from '../logic/kinds';
 import { shapeTraffic } from '../logic/cargo';
 import type { StreetItem } from '../scene/streets';
 import { dirShown, streetDir, type DepContext } from '../logic/deps';
-import { implLinks, styleColor, withoutImplRoads } from '../logic/abstractions';
+import { implLinks, implSelection, styleColor, withoutImplRoads } from '../logic/abstractions';
 import { insideRect, type FlowState } from '../scene/flows';
 import { isStrongShared } from '../logic/shared';
 import { flowsBetween, flowsOfArea, onSide, routesOfFlow, streetsOfFlow } from '../logic/flows';
@@ -103,12 +103,10 @@ export function streetItems(app: App, ctx: { t: string; id: string } | null, str
   return out;
 }
 
-/** The "implementuje" links of the selected building or estate (none for other selections). */
+/** The "implementuje" links the map draws: a single selected building's, with the group on (none otherwise). */
 export function selectedImplLinks(app: App): ReturnType<typeof implLinks> {
-  const s = app.sel, idx = app.idx!;
-  if (s?.t === 'b') return implLinks(idx.abs, { t: 'b', id: s.id }, app.absStyle);
-  if (s?.t === 'a') { const inside = idx.tree.subtree(s.id); return implLinks(idx.abs, { t: 'a', inside: (b) => inside.has(idx.areaOf(b) ?? '') }, app.absStyle); }
-  return [];
+  const bid = implSelection(app.sel, app.depShow.impl);
+  return bid ? implLinks(app.idx!.abs, { t: 'b', id: bid }, app.absStyle) : [];
 }
 
 /** The dependency context of a selection: a building, or an estate with its whole subtree. */
@@ -317,9 +315,9 @@ export function syncScene(app: App): void {
   if (!ruch) app.requestStreets();
   const items = ruch ? [] : streetItems(app, app.streetContext, app.streetLoader.value ?? []);
   stage.streets.set(items, inside);
-  // "implementuje": arcs from the implementations to the abstraction of the selected building or estate
-  const il = !ruch && app.depShow.impl ? selectedImplLinks(app) : [];
-  stage.abstractions.setLinks(il, idx.bIndex);
+  // "implementuje": along the roads from the implementations to the abstraction, for a selected building only
+  const il = ruch ? [] : selectedImplLinks(app);
+  stage.abstractions.setLinks(il, idx.bIndex, stage.netIdx?.net ?? null, sel?.t === 'b' ? sel.id : null);
   for (const l of il) {
     const a = idx.abs.byId.get(l.abstractionId);
     const c = a ? styleColor(a, l.style) : COL.sel;

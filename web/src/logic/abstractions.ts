@@ -1,8 +1,10 @@
 // Abstractions on the map (docs/contract.md "Abstractions"): which of the three styles draws each one, the owner's
-// choice in "Sterowanie" (persisted), lookups per building, the "implementuje" links of a selection, the split of
-// streets between "Używają go" and "Implementuje", and the Polish texts of the card. Pure, no three.js.
-import type { Abstraction, AbstractionKind, AbstractionRole, Road, Street } from '../types';
+// choice in "Sterowanie" (persisted), lookups per building, the "implementuje" links of a selection and their road
+// paths, the split of streets between "Używają go" and "Implementuje", and the Polish texts of the card. Pure, no
+// three.js.
+import type { Abstraction, AbstractionKind, AbstractionRole, Network, Road, Street } from '../types';
 import type { PrefStore } from '../camera/prefs';
+import { doorNodes, netPathsFrom } from './netPath';
 
 /** Brama: a gatehouse in the estate's wall (port); Krzyż targowy: a market square (strategy); Szkic: a blueprint (base). */
 export type AbsStyle = 'brama' | 'krzyz' | 'szkic';
@@ -112,6 +114,54 @@ export function implLinks(ix: AbsIndex, ctx: { t: 'b'; id: string } | { t: 'a'; 
 }
 
 /**
+ * Whose "implementuje" links the map draws: only a single selected building's, with the group switched on; an estate,
+ * any other selection or none draws no links (its card still lists them).
+ */
+export function implSelection(sel: { t: string; id: string } | null | undefined, on: boolean): string | null {
+  return on && sel?.t === 'b' ? sel.id : null;
+}
+
+/**
+ * The road paths of a selected building's links, aligned with `links`: one search from its door over the network to
+ * the doors at the other ends; each path runs from the link's implementation to its abstraction (door to door). null
+ * where a building has no door or the two are not connected (the caller falls back to an arc).
+ */
+export function implPaths(net: Network | null | undefined, links: readonly ImplLink[], selId: string): ([number, number][] | null)[] {
+  if (!net || !links.length) return links.map(() => null);
+  const doors = doorNodes(net), start = doors.get(selId);
+  if (!start) return links.map(() => null);
+  const other = (l: ImplLink) => (l.from === selId ? l.to : l.from);
+  const want = links.map((l) => doors.get(other(l))).filter((x): x is string => !!x);
+  const paths = netPathsFrom(net, start, want);
+  return links.map((l) => {
+    if (l.from !== selId && l.to !== selId) return null;
+    const d = doors.get(other(l)), p = d ? paths.get(d) : undefined;
+    if (!p) return null;
+    return l.from === selId ? p : [...p].reverse();
+  });
+}
+
+/** A line cut `len` metres short of its end (at most `max` of its length); [] for a line with no length. */
+export function trimEnd(line: readonly [number, number][], len: number, max = 0.6): [number, number][] {
+  let total = 0;
+  for (let i = 1; i < line.length; i++) total += Math.hypot(line[i][0] - line[i - 1][0], line[i][1] - line[i - 1][1]);
+  if (line.length < 2 || total <= 0) return [];
+  const pts = line.map((p) => [p[0], p[1]] as [number, number]);
+  let left = Math.min(len, total * max);
+  while (pts.length > 2 && left > 0) {
+    const p = pts[pts.length - 1], q = pts[pts.length - 2], s = Math.hypot(p[0] - q[0], p[1] - q[1]);
+    if (s <= left) { pts.pop(); left -= s; continue; }
+    break;
+  }
+  if (left > 0) {
+    const p = pts[pts.length - 1], q = pts[pts.length - 2], s = Math.hypot(p[0] - q[0], p[1] - q[1]);
+    const f = s > 0 ? Math.max(0, (s - left) / s) : 0;
+    pts[pts.length - 1] = [q[0] + (p[0] - q[0]) * f, q[1] + (p[1] - q[1]) * f];
+  }
+  return pts;
+}
+
+/**
  * Streets without the imports that are implementations: such a road is drawn as an "implementuje" link instead of a
  * "Używają go" / "Zależy od" street. A street left with no road is dropped; its count follows its roads.
  */
@@ -206,7 +256,8 @@ export function styleColor(a: Pick<Abstraction, 'id'>, style: AbsStyle): number 
 
 /**
  * A gentle arc from one point to another (ground plane), bowed to the right of travel by `bow` of its length, stopping
- * `stop` metres short of the end (the edge of the target's house). For the "implementuje" links.
+ * `stop` metres short of the end (the edge of the target's house). The "implementuje" link of two buildings the road
+ * network does not connect (an older server, no doors).
  */
 export function implArc(a: [number, number], b: [number, number], stop: number, bow = 0.12, n = 16): [number, number][] {
   const dx = b[0] - a[0], dz = b[1] - a[1], L = Math.hypot(dx, dz);

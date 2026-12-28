@@ -1,13 +1,14 @@
 // Abstractions on the map (docs/contract.md "Abstractions"), in three styles the owner compares ("Sterowanie"):
 // "Brama" (a port): a gatehouse in a short wall on its estate's border, on the side of its users, with a path to the
 // building; "Krzyż targowy" (a strategy): a paved square with a market cross at the building, its implementations
-// on stall plots of the family's colour, short spokes to the near ones; "Szkic" (a base): the building as a
-// translucent blueprint with outlined edges (its solid model is hidden). The "implementuje" links of a selection are
-// arcs with a hollow, UML-like arrowhead from the implementation to the abstraction. A handful of draw calls: one
-// merged mesh for the squares, crosses, plots and wall stubs, one instanced mesh of gatehouses, one of lines, two of
-// the blueprints, one of the selection's links. The fine parts show from mid zoom, as walls do.
+// on stall plots of the family's colour; "Szkic" (a base): the building as a translucent blueprint with outlined edges
+// (its solid model is hidden). The "implementuje" links show only for a selected building: they run along the roads,
+// door to door, with a hollow, UML-like arrowhead at the abstraction (an arc where no road connects the two). A
+// handful of draw calls: one merged mesh for the squares, crosses, plots and wall stubs, one instanced mesh of
+// gatehouses, one of lines, two of the blueprints, one of the selection's links. The fine parts show from mid zoom, as
+// walls do.
 import * as THREE from 'three';
-import type { Area, Building } from '../types';
+import type { Area, Building, Network } from '../types';
 import type { Theme } from './theme';
 import { ModelBuilder, modelGeometry } from './models';
 import { buildingMatrix, LOD_PPM } from './buildings';
@@ -16,11 +17,10 @@ import { plotTop } from './areas';
 import { TILE_H } from './levels';
 import { houseRect } from '../logic/kinds';
 import { ribbonEdges, type XZ } from '../logic/polyline';
-import { AbsIndex, gateSpot, hollowHead, IMPL_COL, implArc, styleColor, styleFor, type AbsStyleSetting, type ImplLink } from '../logic/abstractions';
-
-/** Spokes of a market reach implementations at most this far (metres); farther ones show on selection only. */
-export const SPOKE_MAX = 70;
+import { AbsIndex, gateSpot, hollowHead, IMPL_COL, implArc, implPaths, styleColor, styleFor, trimEnd, type AbsStyleSetting, type ImplLink } from '../logic/abstractions';
 const STUB = 3.2;
+/** How far (metres) an "implementuje" link keeps off the middle of its road, to the left of travel. */
+const ROAD_SIDE = 0.35;
 
 export interface Line { points: XZ[]; color: number; width: number; dash?: boolean }
 
@@ -127,6 +127,7 @@ export class AbstractionLayer {
         // the square: a paved plate a little wider than the house, the cross at its corner in the family's colour
         const m = 1.3, y = TILE_H + 0.02;
         decor.box(cx, y, cz, h.w + 2 * m, 0.06, h.d + 2 * m, this.theme.paved[0]);
+        // (no spokes to the stalls: the links show along the roads when a building is selected)
         const px = h.x - m * 0.55, pz = h.z - m * 0.55;
         decor.box(px, y, pz, 0.7, 0.25, 0.7, this.theme.wallTop);
         decor.box(px, y + 0.25, pz, 0.26, 2.5, 0.26, col);
@@ -142,7 +143,6 @@ export class AbstractionLayer {
           decor.box(ix2, fy, ch.z + ch.d + e, ch.w + 2 * e, 0.05, t, col);
           decor.box(ch.x - e, fy, iz2, t, 0.05, ch.d + 2 * e, col);
           decor.box(ch.x + ch.w + e, fy, iz2, t, 0.05, ch.d + 2 * e, col);
-          if (Math.hypot(ix2 - px, iz2 - pz) <= SPOKE_MAX) lines.push({ points: [[px, pz], [ix2, iz2]], color: col, width: 0.5 });
         }
       } else {
         // a port: the gate on the estate's border towards its users (an estate already walled keeps its own gatehouse)
@@ -251,26 +251,46 @@ export class AbstractionLayer {
     return true;
   }
 
-  /** The "implementuje" links of the selection: arcs with a hollow arrowhead; structural ones dashed. */
-  setLinks(links: ImplLink[], bIndex: Map<string, number>): void {
-    const key = links.map((l) => `${l.from}>${l.to}:${l.style}`).join('|');
+  /**
+   * The "implementuje" links of the selected building `selId`: along the roads from door to door (one search over
+   * `net` per selection, kept until the links change), an arc where no road connects the two; a hollow arrowhead at
+   * the abstraction, structural ones dashed.
+   */
+  setLinks(links: ImplLink[], bIndex: Map<string, number>, net: Network | null = null, selId: string | null = null): void {
+    const key = (selId ?? '') + '#' + links.map((l) => `${l.from}>${l.to}:${l.style}`).join('|');
     if (key === this.linkKey) return;
     this.linkKey = key;
     if (this.links) { this.group.remove(this.links); this.links.geometry.dispose(); (this.links.material as THREE.Material).dispose(); this.links = null; }
-    const lines: Line[] = [];
-    for (const l of links) {
+    const paths = selId ? implPaths(net, links, selId) : links.map(() => null);
+    const lines: Line[] = [], heads = new Set<string>();
+    // thinner than an arc (the road is the line's place), a larger head so it reads hollow; on the left half of the
+    // road, as the streets keep to its right
+    const head = 3, half = 1.6;
+    links.forEach((l, k) => {
       const fi = bIndex.get(l.from), ti = bIndex.get(l.to);
-      if (fi === undefined || ti === undefined) continue;
+      if (fi === undefined || ti === undefined) return;
       const a = this.ix.byId.get(l.abstractionId);
       const color = a ? styleColor(a, l.style) : IMPL_COL;
-      const from = centre(this.buildings[fi]), to = centre(this.buildings[ti]), th = houseRect(this.buildings[ti]);
-      const stop = Math.min(th.w, th.d) / 2 + 0.8, head = 2.2, half = 1.2;
-      const full = implArc(from, to, stop);
-      const shaft = implArc(from, to, stop + head * 0.9);
-      if (full.length < 2) continue;
-      lines.push({ points: shaft, color, width: 0.9, dash: l.structural });
-      for (const s of hollowHead(full, head, half)) lines.push({ points: s, color, width: 0.8 });
-    }
+      let full: XZ[], shaft: XZ[];
+      const road = paths[k];
+      let w = 0.9;
+      if (road) { full = ribbonEdges(road, 2 * ROAD_SIDE).left; shaft = trimEnd(full, head * 0.9); w = 0.6; }
+      else {
+        const from = centre(this.buildings[fi]), to = centre(this.buildings[ti]), th = houseRect(this.buildings[ti]);
+        const stop = Math.min(th.w, th.d) / 2 + 0.8;
+        full = implArc(from, to, stop);
+        shaft = implArc(from, to, stop + head * 0.9);
+      }
+      if (full.length < 2) return;
+      lines.push({ points: shaft, color, width: w, dash: l.structural });
+      // on a road the head points the way of the last stretch (the drive into the door), so the links reaching one door
+      // share one head instead of fanning out over the lot
+      const tipLine = road ? full.slice(-2) : full;
+      const hk = `${color}:${tipLine.map((p) => p.map((v) => v.toFixed(2)).join(',')).join(';')}`;
+      if (heads.has(hk)) return;
+      heads.add(hk);
+      for (const s of hollowHead(tipLine, head, half)) lines.push({ points: s, color, width: w * 0.85 });
+    });
     const m = screenLines(lines, TILE_H + 0.4, { min: 0.35, k: 0.0026, depthTest: false, opacity: 0.95 });
     if (!m) return;
     m.name = 'abstraction-links';

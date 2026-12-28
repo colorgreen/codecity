@@ -73,8 +73,8 @@ export function abstractionSection(app: App, bid: string): HTMLElement | null {
 }
 
 /**
- * The "Implementuje / Implementacje" row of the dependency block (null when the building or estate has none): its
- * checkbox draws the links on the map.
+ * The "Implementuje / Implementacje" row of the dependency block (null when the building or estate has none): a
+ * building's checkbox draws its links along the roads; an estate only lists them (no links on the map).
  */
 export function implRow(app: App, ctx: { t: 'b' | 'a'; id: string }): HTMLElement | null {
   const idx = app.idx!, ix = idx.abs;
@@ -92,19 +92,25 @@ export function implRow(app: App, ctx: { t: 'b' | 'a'; id: string }): HTMLElemen
     total = implementations.length;
   }
   const n = total + implementsIds.length;
+  const list = [...implementsIds.map((a) => a.buildingId).filter((x): x is string => !!x), ...implementations];
+  const sw = h('span', { class: 'dep-sw dep-sw-impl', 'aria-hidden': 'true' });
+  const label = h('span', { class: 'dep-l' }, 'Implementuje / Implementacje', ' ', h('b', null, `(${n})`));
+  if (ctx.t === 'a') {
+    // an estate: listed only; the map draws the links of one selected building
+    return h('li', { class: 'dep-row dep-impl' },
+      h('span', { class: 'dep-check', title: 'Strzałki „implementuje” pokazują się po wybraniu budynku' },
+        sw, label, h('span', { class: 'muted small', id: 'dep-h-impl' }, ` ${implWord(implementations.length)} przez granicę · strzałki po wybraniu budynku`)),
+      list.length ? h('span', { class: 'dep-names small' }, ...names(app, list)) : null);
+  }
   const box = h('input', { type: 'checkbox', checked: app.depShow.impl, 'aria-describedby': 'dep-h-impl',
     onchange: (e: Event) => {
       app.setDepShown('impl', (e.target as HTMLInputElement).checked);
       requestAnimationFrame(() => document.querySelector<HTMLInputElement>('.panel .dep-impl input')?.focus({ preventScroll: true }));
     } });
-  const detail = ctx.t === 'b'
-    ? [implementsIds.length ? `implementuje ${implementsIds.length}` : '', total ? implWord(total) : ''].filter(Boolean).join(', ')
-    : `${implementations.length} ${plural(implementations.length, 'łuk', 'łuki', 'łuków')} przez granicę`;
-  const list = [...implementsIds.map((a) => a.buildingId).filter((x): x is string => !!x), ...implementations];
+  const detail = [implementsIds.length ? `implementuje ${implementsIds.length}` : '', total ? implWord(total) : ''].filter(Boolean).join(', ');
   return h('li', { class: 'dep-row dep-impl' },
-    h('label', { class: 'dep-check', title: 'Od implementacji do abstrakcji: łuk z pustym grotem; strukturalne (bez dziedziczenia) przerywane' },
-      box, h('span', { class: 'dep-sw dep-sw-impl', 'aria-hidden': 'true' }),
-      h('span', { class: 'dep-l' }, 'Implementuje / Implementacje', ' ', h('b', null, `(${n})`)),
+    h('label', { class: 'dep-check', title: 'Od implementacji do abstrakcji, wzdłuż dróg, z pustym grotem; strukturalne (bez dziedziczenia) przerywane' },
+      box, sw, label,
       h('span', { class: 'muted small', id: 'dep-h-impl' }, ' ' + detail)),
     list.length ? h('span', { class: 'dep-names small' }, ...names(app, list)) : null);
 }
