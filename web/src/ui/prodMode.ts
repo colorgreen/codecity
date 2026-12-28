@@ -26,7 +26,7 @@ export class ProdUi {
     this.frameEl = h('div', { class: 'prod-frame', hidden: true, 'aria-hidden': 'true' });
     this.pop = h('div', { class: 'popover prod-pop', hidden: true, role: 'dialog', 'aria-label': 'Historia akcji' });
     // next to "Sterowanie" and "Legenda" (the Hud is built before this)
-    (root.querySelector('.corner-row') ?? root).append(this.switchEl);
+    (root.querySelector('.corner') ?? root).prepend(this.switchEl);   // its own row above the compass: the turn bar never covers it
     root.append(this.frameEl, this.label, this.pop);
     this.render();
   }

@@ -1330,3 +1330,6 @@ body.prod-on .local-only::after { content: ' · tylko w Code City'; font-weight:
 .prod-token { width: 100%; box-sizing: border-box; font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; margin-top: 4px; }
 body.compact .prod-label { font-size: 10px; line-height: 12px; padding: 0 8px 1px; }
 body.compact .prod-pop { top: calc(var(--bar-top) + 58px); }
+/* the prod switch stands in its own row at the top of the camera corner (the turn bar covers the bottom row) */
+.corner > .prod-switch { align-self: flex-start; }
+body:not(.compact) .corner > .prod-switch { grid-column: 1 / -1; }
