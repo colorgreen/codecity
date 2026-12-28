@@ -1,6 +1,7 @@
 // Data source: the real HTTP API or the built-in fixture. Both speak the contract shapes.
 import { normalizeChangeDetail, normalizeDetail, normalizePr, normalizeStreets, normalizeTurn, normalizeWorld, normalizeMove } from './normalize';
 import { normalizeChronicle, normalizeDraft, normalizeInsights, normalizePlan } from './normalizeInsights';
+import { normalizeRevision, type RevisionStatus } from './revision';
 import type { Action, BuildingDetail, ChangeDetail, Chronicle, Insights, IssueDraft, Phase, Plan, ProjectSummary, PrSort, PrSummary, RescanResult, SourceExcerpt, Street, StreetQuery, Turn, World, MoveResult } from '../types';
 
 export class ApiError extends Error {
@@ -44,6 +45,8 @@ export interface DataSource {
   afterWorld?(key: string, prId: string): Promise<World>;
   /** what the change of one file in a PR does (the change card); a server without it answers 404 */
   change?(key: string, prId: string, path: string): Promise<ChangeDetail>;
+  /** freshness of the project; with `after` and `wait` a long poll (the answer waits until the revision differs) */
+  revision?(key: string, after?: number, wait?: number, signal?: AbortSignal): Promise<RevisionStatus>;
   /** where a story of the project's component previews is shown (a URL of the Storybook build, or a page of its own) */
   preview?(key: string, storyId: string): PreviewFrame;
 }
@@ -61,11 +64,11 @@ export function isMissingEndpoint(e: unknown): boolean {
 
 const enc = encodeURIComponent;
 
-async function call<T>(method: string, url: string, body?: unknown): Promise<T> {
+async function call<T>(method: string, url: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   let res: Response;
   try {
     res = await fetch(url, {
-      method,
+      method, signal,
       headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
@@ -142,6 +145,10 @@ export class HttpSource implements DataSource {
     return normalizeChangeDetail(await call<unknown>('GET', `${this.p(key)}/prs/${enc(prId)}/change?path=${enc(path)}`), path);
   }
   async afterWorld(key: string, prId: string) { return normalizeWorld(await call<World>('GET', `${this.p(key)}/prs/${enc(prId)}/world`)); }
+  async revision(key: string, after?: number, wait?: number, signal?: AbortSignal): Promise<RevisionStatus> {
+    const q = after !== undefined && wait ? `?after=${after}&wait=${wait}` : '';
+    return normalizeRevision(await call<unknown>('GET', `${this.p(key)}/revision${q}`, undefined, signal));
+  }
   preview(key: string, storyId: string): PreviewFrame { return { src: previewSrc(key, storyId, this.base.replace(/api\/?$/, '')) }; }
   async refactorDraft(key: string, areaId: string): Promise<IssueDraft> {
     const d = normalizeDraft(await call<unknown>('GET', `${this.p(key)}/areas/${enc(areaId)}/refactor-draft`), areaId);

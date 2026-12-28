@@ -1257,3 +1257,14 @@ body.compact .tb-exit .ico { width: 18px; height: 18px; } body.compact .tb-exit-
 .turnbar { container-type: inline-size; }
 @container (max-width: 720px) { .tb-exit-l { display: none; } .tb-exit { width: 30px; padding: 0; justify-content: center; } }
 .dep-sw-internal::before { top: 4px; height: 2px; } .dep-sw-internal::after { display: none; } .dep-sw-internal::before { right: 0; }
+/* live refresh (app/live.ts): "Przeliczam miasto…" and the badge by the project picker */
+.live { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.live-busy { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; opacity: .8; white-space: nowrap; }
+.live-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; animation: live-pulse 1.2s ease-in-out infinite; }
+@keyframes live-pulse { 50% { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { .live-dot { animation: none; } }
+.live-badge { font-size: 11.5px; padding: 1px 7px; border-radius: 999px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  max-width: 22em; cursor: help; background: color-mix(in srgb, var(--warn) 22%, var(--chip)); }
+.live-badge.error { background: color-mix(in srgb, var(--bad) 24%, var(--chip)); }
+body.compact .live-badge { max-width: 8em; }
+body.compact .live-busy { font-size: 0; gap: 0; }

@@ -29,16 +29,21 @@ repositories through read-only git commands and reads Friday's SQLite database r
 ## Hard rules
 
 - Repositories are read only with git plumbing against a ref (`git ls-tree`, `git cat-file --batch`, `git show <ref>:<path>`,
-  `git log`, `git diff <a> <b>`). Never fetch, checkout, switch, stash, write or read the working tree.
+  `git log`, `git diff <a> <b>`). Never fetch into a configured checkout, checkout, switch, stash, write or read the
+  working tree.
+- Code City fetches only into its own bare mirrors under `local/mirrors/` (`mirror = true`, see "Freshness"), read-only
+  towards the remote (the configured checkout's `origin` URL); configured checkouts stay untouched.
 - Never read or serve files matching `.env*`, `certs/`, `*.key`, `*.pem`, `*.crt`, `*.psw`, `*secret*`, `*credentials*`.
 - Friday's database is opened with `file:<path>?mode=ro`. No writes, no schema changes, ever.
 - Player decisions are stored only in Code City's own SQLite file (`server.state_db`). They do not reach Friday.
 - No project-specific data in tracked files: tests use synthetic fixtures; real paths live in `local/` (git-ignored).
-- The server binds to `127.0.0.1` unless told otherwise. No external network calls at runtime. UI texts are in Polish.
+- The server binds to `127.0.0.1` unless told otherwise. No external network calls at runtime, except the fetch of an
+  own mirror from its origin. UI texts are in Polish.
 
 ## Configuration (`local/config.toml`)
 
-`[server] host, port, state_db` · `[friday] db` (optional) · `[[project]] key, name, repo, ref, friday_repo (optional),
+`[server] host, port, state_db, watch_seconds (default 30, 0 = off), fetch_minutes (default 10)` · `[friday] db`
+(optional) · `[[project]] key, name, repo, ref, friday_repo (optional), mirror (default false, see "Freshness"),
 components = [{name, role, path, stack}]`, optional `roles = [{match = ["glob", ...], kind}]`, optional `preview = "dir"` (a
 static Storybook build of the project, see Previews). Areas always follow the
 directory tree (no configuration). Relative paths resolve against the app root (the directory holding `server/` and
@@ -188,8 +193,9 @@ The same town is read in two ways, and the client shows them as two modes of one
 | Method and path | Result |
 |---|---|
 | `GET /api/health` | `{ok, version}` |
-| `GET /api/projects` | `[{key, name, ref, sha, hasFriday, prCount}]` |
+| `GET /api/projects` | `[{key, name, ref, sha, hasFriday, prCount, revision}]` |
 | `GET /api/projects/{key}/world` | `World` |
+| `GET /api/projects/{key}/revision[?after=&wait=]` | `Revision` (see "Freshness"); with `after` and `wait` a long poll |
 | `GET /api/projects/{key}/building?id=` | `BuildingDetail` |
 | `GET /api/projects/{key}/streets?buildingId=` or `?areaId=` or `?shapeId=` | `[Street]`: the imports of that building or estate (both directions), or every import carrying that shape, routed and bundled |
 | `GET /api/projects/{key}/source?path=&line=&context=` | `{path, start, lines: [string]}` (tracked, non-sensitive files only) |
@@ -207,13 +213,63 @@ The same town is read in two ways, and the client shows them as two modes of one
 Errors: `{error: {code, message}}` with a 4xx/5xx status. Everything else (`/`, assets) serves the built web client from
 `web/dist`.
 
+### Freshness: where the map comes from and how it refreshes
+
+**Sources of truth.** The code on the map is the configured `ref` of the local clone at the moment of the scan
+(`World.project.sha`, `scannedAt`); Code City never fetches into that clone, so it is as fresh as whoever fetches it
+(Friday fetches its own checkout every few minutes; other clones only when someone does). With `mirror = true` the
+project is read instead from Code City's own bare mirror `local/mirrors/<key>.git` (created once with
+`git clone --mirror` from the clone's `remote.origin.url`, then only `git fetch --prune` of branches, tags and
+`refs/pull/*/head`; `origin/<b>` in `ref` means the mirror's `refs/heads/<b>`); the clone is then only the source of
+the URL. PRs, reviews, checks, code maps and decisions come from Friday's database, read when asked. Friday's
+`sync_state` (`main_ref`, `main_sha`) says where the default branch stands on GitHub: that is how far the map can be
+behind.
+
+**The watcher** (a server thread, every `[server] watch_seconds`, default 30; 0 turns it off) per project: reads a cheap
+fingerprint of Friday's data for its `friday_repo` (newest timestamps and counts of PR items, reviews, finding checks,
+code maps, decisions, plus `sync_state.main_sha`); for a mirror, fetches it when GitHub's head (`sync_state`) or the
+head of an open PR is not in it, or without Friday data every `fetch_minutes` (default 10), never more than once a
+minute per project, the same unmet reason again only after `fetch_minutes`, one fetch at a time, 120 s timeout, on
+failure the old data stays; then re-resolves the ref (`rev-parse`) and, when it moved and the world is in memory,
+rebuilds it in the background (one project at a time, never next to another rebuild; requests get the old world
+until the swap, after which nothing keeps it). Every new world (also a rescan or a manual move) bumps the project's
+**revision**; so does a changed Friday fingerprint (the cached insights are dropped), a fetch that brought missing PR
+heads (the cached diffs are dropped), and a fetch that started or stopped failing. Revisions live in memory and start
+again at 0 when the server restarts.
+
+```
+Revision {revision: int, worldRevision: int|null,       // worldRevision = World.project.revision of the world served now
+          sha: string|null, scannedAt: string|null,     // of the world served now (null before the first scan)
+          friday: {fingerprint, changedAt: string|null} | null,        // null without Friday; changedAt = last change seen
+          upstream: {sha, ref, syncedAt, behind: bool} | null,         // Friday's sync_state; null without Friday or a row
+          mirror: bool, fetch: {at, ok, error: string|null} | null,    // the last fetch of the mirror (null without one)
+          rebuilding: bool}
+```
+
+`behind`: the ref follows `upstream.ref` (`origin/<b>`, `<b>` or `refs/heads/<b>`), `upstream.sha` differs from the
+scanned commit and is not an ancestor of it in the clone (or mirror) (`merge-base --is-ancestor`): the clone has not got
+it. `?after=n&wait=s` holds the answer up to `s` seconds (at most 30) until the revision differs from `n` (also lower:
+a restarted server), else answers the unchanged one.
+
+**The client** long-polls the open project's revision (`wait=25`; after an error every 30 s; nothing while the tab is
+hidden, an immediate check when it shows again; an older server without the endpoint: no polling). The first answer
+is the baseline. A new `worldRevision` fetches the world and swaps it in without a reload, keeping the camera, the mode,
+the lens, the open card and the selection when it still exists (else the toast "Obiekt zniknął po odświeżeniu"), toast
+"Mapa odświeżona: <short sha> (<n> zmienionych plików)" (n = buildings added, removed or resized). Any new revision
+fetches the open turn, the open PR list and the insights again ("Nowe dane z Friday" when the fingerprint changed). A
+new world waits while the town after a PR is shown or an estate is being moved. While `rebuilding`: "Przeliczam
+miasto…" by the project picker; with `upstream.behind` a badge "Mapa za GitHubem: klon nie pobrał <short sha>" (a
+mirror: "kopia nie pobrała jeszcze"), its tooltip saying that Code City does not fetch the clone and who does; a failed
+mirror fetch: "Nie udało się pobrać: <error>".
+
 ### World
 
 ```
 World {
   project: {key, name, ref, sha, scannedAt,
             preview: {sha: string|null, builtAt: string|null, stale: bool} | null,   // the Storybook build, see Previews
-            hypothetical: bool},                                                     // true for the world after a PR
+            hypothetical: bool,                                                      // true for the world after a PR
+            revision: int},                                                          // the revision it was built at, see Freshness
   bounds: {minX, minZ, maxX, maxZ},
   cities:    [City], areas: [Area], buildings: [Building], gates: [Gate],
   shapes:    [Shape], roads: [Road], routes: [Route], smells: [Smell],

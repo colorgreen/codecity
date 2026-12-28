@@ -1,11 +1,14 @@
 """Read-only access to a git repository through plumbing commands against a ref.
 
 Only the subcommands in `_ALLOWED` can be run; none of them touches the working tree, the index or refs.
+`MirrorRepo` (Code City's own bare mirrors, docs/contract.md "Freshness") is the only writer: `clone --mirror` and
+`fetch`, never on a configured checkout.
 """
 from __future__ import annotations
 
 import os
 import re
+import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -44,14 +47,17 @@ class GitRepo:
         self.path = str(path)
 
     # -- low level -------------------------------------------------------------------------------------------------
-    def _run(self, args: list[str], input: bytes | None = None, check: bool = True) -> bytes:
+    def _proc(self, args: list[str], input: bytes | None = None) -> subprocess.CompletedProcess:
         if not args or args[0] not in _ALLOWED:
             raise GitError(f"git subcommand not allowed: {args[:1]}")
         env = dict(os.environ, GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0", GIT_PAGER="cat", LC_ALL="C")
         env.pop("GIT_DIR", None)
         env.pop("GIT_WORK_TREE", None)
         cmd = ["git", "-C", self.path, "-c", "core.fsmonitor=false", "-c", "core.quotepath=off", *args]
-        proc = subprocess.run(cmd, input=input, capture_output=True, env=env, timeout=120)
+        return subprocess.run(cmd, input=input, capture_output=True, env=env, timeout=120)
+
+    def _run(self, args: list[str], input: bytes | None = None, check: bool = True) -> bytes:
+        proc = self._proc(args, input)
         if check and proc.returncode != 0:
             raise GitError(f"git {args[0]} failed: {proc.stderr.decode('utf-8', 'replace').strip()[:300]}")
         return proc.stdout
@@ -71,8 +77,29 @@ class GitRepo:
         out = self._run(["cat-file", "-t", sha], check=False).decode().strip()
         return out == "commit"
 
+    def missing_commits(self, shas: list[str]) -> list[str]:
+        """The shas that are not commits in this repository (one `git cat-file --batch-check`)."""
+        uniq = [x for x in dict.fromkeys(shas) if x]
+        if not uniq:
+            return []
+        bad = [x for x in uniq if not _SHA.match(x)]
+        good = [x for x in uniq if _SHA.match(x)]
+        if not good:
+            return bad
+        out = self._run(["cat-file", "--batch-check"], input=("\n".join(good) + "\n").encode(), check=False).decode()
+        lines = out.splitlines()
+        missing = [x for x, line in zip(good, lines) if line.split()[1:2] != ["commit"]]
+        return bad + missing + good[len(lines):]
+
     def commit_time(self, sha: str) -> int:
         return int(self._text(["log", "-1", "--format=%ct", sha]).strip() or 0)
+
+    def is_ancestor(self, a: str, b: str) -> bool:
+        """Whether commit `a` is an ancestor of (or equal to) commit `b`; False when either is unknown to the clone
+        (e.g. a commit on GitHub the clone has not fetched)."""
+        if not (_SHA.match(a or "") and _SHA.match(b or "")):
+            return False
+        return self._proc(["merge-base", "--is-ancestor", a, b]).returncode == 0
 
     def merge_base(self, a: str, b: str) -> str | None:
         out = self._text(["merge-base", a, b], check=False).strip()
@@ -255,3 +282,70 @@ def _parse_raw_numstat(out: str) -> list[Change]:
             continue
         i += 1
     return [changes[p] for p in order if not is_sensitive(p)]
+
+
+# -- Code City's own mirrors (docs/contract.md "Freshness") ------------------------------------------------------------
+_MIRROR_ALLOWED = frozenset({"clone", "fetch"})
+_CREDS = re.compile(r"([a-z][a-z0-9+.-]*://)[^/@\s]+@", re.I)
+# branches, tags and the head of every pull request (PRs not merged yet get real diffs)
+FETCH_SPECS = ("+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*", "+refs/pull/*/head:refs/pull/*/head")
+FETCH_TIMEOUT = 120
+
+
+def strip_credentials(text: str) -> str:
+    """`https://user:token@host/x` -> `https://host/x` (anywhere in the text: URLs, git's messages)."""
+    return _CREDS.sub(r"\1", text or "")
+
+
+def origin_url(checkout: str | Path) -> str | None:
+    """`remote.origin.url` of a configured checkout, read with `git config --get` (reads, never writes)."""
+    proc = subprocess.run(["git", "-C", str(checkout), "config", "--get", "remote.origin.url"], capture_output=True,
+                          env=_git_env(), timeout=30)
+    url = proc.stdout.decode("utf-8", "replace").strip()
+    return url or None
+
+
+def _git_env() -> dict:
+    env = dict(os.environ, GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0", GIT_PAGER="cat", LC_ALL="C")
+    env.pop("GIT_DIR", None)
+    env.pop("GIT_WORK_TREE", None)
+    env.setdefault("GIT_SSH_COMMAND", "ssh -o BatchMode=yes")      # never wait for a password prompt
+    return env
+
+
+class MirrorRepo:
+    """Code City's own bare mirror of a project: the only place it ever writes git objects. Only `clone --mirror`
+    (once) and `fetch --prune` from the origin URL; reading goes through GitRepo on the same path."""
+
+    def __init__(self, path: str | Path):
+        self.path = Path(path)
+
+    def _run(self, args: list[str], cwd_repo: bool = True) -> None:
+        if not args or args[0] not in _MIRROR_ALLOWED:
+            raise GitError(f"git subcommand not allowed: {args[:1]}")
+        cmd = ["git", *(["-C", str(self.path)] if cwd_repo else []), *args]
+        try:
+            proc = subprocess.run(cmd, capture_output=True, env=_git_env(), timeout=FETCH_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            raise GitError(f"git {args[0]}: przekroczono {FETCH_TIMEOUT} s") from None
+        if proc.returncode != 0:
+            lines = [x.strip() for x in strip_credentials(proc.stderr.decode("utf-8", "replace")).splitlines() if x.strip()]
+            msg = next((x for x in lines if x.startswith(("fatal:", "error:"))), lines[-1] if lines else "")
+            raise GitError(f"git {args[0]}: {msg[:300]}")
+
+    def exists(self) -> bool:
+        return (self.path / "HEAD").is_file() and (self.path / "objects").is_dir()
+
+    def clone(self, url: str) -> None:
+        """Clone into `<path>.partial` and rename, so a failed clone never leaves a half mirror behind."""
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_name(self.path.name + ".partial")
+        shutil.rmtree(tmp, ignore_errors=True)
+        try:
+            self._run(["clone", "--mirror", "--quiet", "--", url, str(tmp)], cwd_repo=False)
+            tmp.rename(self.path)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def fetch(self) -> None:
+        self._run(["fetch", "--prune", "--quiet", "origin", *FETCH_SPECS])

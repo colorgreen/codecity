@@ -331,6 +331,7 @@ export function normalizeProject(v: unknown): World['project'] {
     ...(p as object), key: str(p.key), name: str(p.name), ref: str(p.ref), sha: str(p.sha), scannedAt: str(p.scannedAt),
     preview: pv && typeof pv === 'object' ? { sha: strOrNull(pv.sha), builtAt: strOrNull(pv.builtAt), stale: pv.stale === true } : null,
     hypothetical: p.hypothetical === true,
+    revision: typeof p.revision === 'number' && Number.isFinite(p.revision) ? p.revision : 0,
   } as World['project'];
 }
 

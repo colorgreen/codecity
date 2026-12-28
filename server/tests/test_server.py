@@ -165,6 +165,8 @@ class ServerTest(unittest.TestCase):
         st, out, _ = self.call(url, method="DELETE")
         self.assertEqual((st, out["area"], out["previous"]), (200, sub, {"x": r["x"] + dx, "z": r["z"] + dz}))
         st, w2, _ = self.call("/api/projects/demo/world")
+        self.assertGreater(w2["project"]["revision"], w["project"]["revision"])     # each re-plan is a new revision
+        w2["project"]["revision"] = w["project"]["revision"]
         self.assertEqual(w2, w)
 
     def test_static_placeholder_without_dist(self):

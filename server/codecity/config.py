@@ -46,6 +46,18 @@ class Project:
     components: list[Component]
     roles: list[RoleRule] = field(default_factory=list)
     preview: Path | None = None        # a static Storybook build of the project (Previews), None without one
+    mirror: bool = False               # read from Code City's own bare mirror (`repo` below), see "Freshness"
+    checkout: Path | None = None       # with `mirror`: the configured checkout (only the source of the origin URL)
+    configured_ref: str | None = None  # with `mirror`: the ref as configured (`origin/main`); `ref` is the mirror's
+
+
+def mirror_ref(ref: str) -> str:
+    """The configured ref in a bare mirror: `origin/<b>` and `refs/remotes/origin/<b>` are the mirror's
+    `refs/heads/<b>`; anything else (`HEAD`, a tag, `main`) stays."""
+    for prefix in ("refs/remotes/origin/", "origin/"):
+        if ref.startswith(prefix) and len(ref) > len(prefix):
+            return "refs/heads/" + ref[len(prefix):]
+    return ref
 
 
 @dataclass
@@ -58,6 +70,9 @@ class Config:
     scenarios_dir: Path
     web_dist: Path
     projects: list[Project]
+    watch_seconds: int = 30            # the freshness watcher's interval; 0 = off
+    fetch_minutes: int = 10            # mirrors without Friday data are fetched this often
+    mirrors_dir: Path | None = None
 
     def project(self, key: str) -> Project | None:
         return next((p for p in self.projects if p.key == key), None)
@@ -86,6 +101,7 @@ def load(path: str | Path, app_root: Path = APP_ROOT) -> Config:
 def parse(data: dict, app_root: Path = APP_ROOT) -> Config:
     base = home(app_root)
     server = data.get("server") or {}
+    mirrors = base / "local" / "mirrors"            # Code City's own bare mirrors (`mirror = true`)
     friday = data.get("friday") or {}
     game = data.get("game") or {}
     projects = []
@@ -111,10 +127,18 @@ def parse(data: dict, app_root: Path = APP_ROOT) -> Config:
             if kind not in BUILDING_KINDS:
                 raise ConfigError(f"project {key!r}: unknown role kind {kind!r}")
             roles.append(RoleRule(match=[str(m) for m in r.get("match") or []], kind=kind))
-        projects.append(Project(key=key, name=str(raw.get("name") or key), repo=_resolve(base, str(raw["repo"])),
-                                ref=str(raw.get("ref") or "HEAD"), friday_repo=raw.get("friday_repo") or None,
+        repo = _resolve(base, str(raw["repo"]))
+        ref = str(raw.get("ref") or "HEAD")
+        mirror = raw.get("mirror", False)
+        if not isinstance(mirror, bool):
+            raise ConfigError(f"project {key!r}: mirror must be true or false")
+        projects.append(Project(key=key, name=str(raw.get("name") or key),
+                                repo=mirrors / f"{key}.git" if mirror else repo,
+                                ref=mirror_ref(ref) if mirror else ref, friday_repo=raw.get("friday_repo") or None,
                                 components=comps, roles=roles,
-                                preview=_resolve(base, str(raw["preview"])) if raw.get("preview") else None))
+                                preview=_resolve(base, str(raw["preview"])) if raw.get("preview") else None,
+                                mirror=mirror, checkout=repo if mirror else None,
+                                configured_ref=ref if mirror else None))
     crews = int(game.get("crews", server.get("crews", 3)))
     return Config(
         host=str(server.get("host") or "127.0.0.1"),
@@ -126,4 +150,7 @@ def parse(data: dict, app_root: Path = APP_ROOT) -> Config:
         # the default client is the one shipped next to the server; only an explicit path follows CODECITY_HOME
         web_dist=_resolve(base, str(server["web_dist"])) if server.get("web_dist") else app_root / "web" / "dist",
         projects=projects,
+        watch_seconds=max(0, int(server.get("watch_seconds", 30))),
+        fetch_minutes=max(1, int(server.get("fetch_minutes", 10))),
+        mirrors_dir=mirrors,
     )

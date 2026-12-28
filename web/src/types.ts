@@ -4,6 +4,8 @@ export interface Rect { x: number; z: number; w: number; d: number }
 
 export interface ProjectSummary {
   key: string; name: string; ref: string; sha: string; hasFriday: boolean; prCount: number;
+  /** freshness revision (docs/contract.md "Freshness"); absent from older servers */
+  revision?: number;
   /** when the world was last scanned (not in the contract's list, used when a server sends it) */
   scannedAt?: string;
 }
@@ -267,6 +269,8 @@ export interface World {
     preview: PreviewBuild | null;
     /** true for the town after a pull request (`.../prs/{prId}/world`) */
     hypothetical: boolean;
+    /** the freshness revision this world was built at (docs/contract.md "Freshness"); 0 from older servers */
+    revision?: number;
   };
   bounds: { minX: number; minZ: number; maxX: number; maxZ: number };
   cities: City[]; areas: Area[]; buildings: Building[]; gates: Gate[];

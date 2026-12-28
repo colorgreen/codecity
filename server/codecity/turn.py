@@ -69,6 +69,18 @@ class TurnService:
         self._lock_sides = threading.Lock()
         self.afters = refactor.AfterWorlds(store)          # towns after refactor proposals (in memory)
 
+    def forget(self, project_key: str, keep_sha: str | None = None) -> None:
+        """Drop the cached diffs, plans, PR commits, semantic passes and after-worlds of a project that were made on
+        another scanned commit than `keep_sha` (None: all of them): a new world or newly fetched commits."""
+        def keep(k):
+            return k[0] != project_key or (keep_sha is not None and k[-1] == keep_sha)
+        self._changes = {k: v for k, v in list(self._changes.items()) if keep(k)}
+        self._plans = {k: v for k, v in list(self._plans.items()) if keep(k)}
+        self._pr_commits = {k: v for k, v in list(self._pr_commits.items()) if keep(k)}
+        with self._lock_sides:
+            self._sides = {k: v for k, v in self._sides.items() if keep(k)}
+        self.afters.forget(project_key)
+
     # -- pr list ----------------------------------------------------------------------------------------------------
     def has_friday(self, project) -> bool:
         return bool(self.friday and project.friday_repo and self.friday.available())

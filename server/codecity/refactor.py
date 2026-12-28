@@ -294,6 +294,12 @@ class AfterWorlds:
         self._lock = threading.Lock()
         self.timings: dict[tuple, float] = {}
 
+    def forget(self, project_key: str) -> None:
+        """Let go of the project's after-worlds (its world was swapped: they were built on the old one)."""
+        with self._lock:
+            for k in [k for k in self._cache if k[0] == project_key]:
+                del self._cache[k]
+
     def get(self, project, built: BuiltWorld, sc: Scan, rf: Refactor) -> BuiltWorld:
         import time
         key = (project.key, sc.sha, built.stamp, rf.key)

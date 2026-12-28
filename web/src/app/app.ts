@@ -42,6 +42,7 @@ import { layoutMode, type Layout } from '../logic/layout';
 import type { TurnView } from '../logic/after';
 import { MODE_INFO, shownMode, type MapMode } from '../logic/mode';
 import { DEP_SHOW_DEFAULT, type DepGroup, type DepShow } from '../logic/deps';
+import { LiveRefresh } from './live';
 
 export class App {
   stage: Stage;
@@ -74,6 +75,8 @@ export class App {
   clusters: ClusterOverlay;
   attention: AttentionOverlay;
   where: WherePanel;
+  /** live refresh: the revision of the open project, long-polled (app/live.ts) */
+  live: LiveRefresh;
   sel: Sel | null = null;
   details = new Map<string, BuildingDetail>();
   /** the building, estate, shape, event or flow whose streets are shown (kept while one of its streets is selected) */
@@ -136,6 +139,7 @@ export class App {
     this.help = new HelpOverlay(root, this);
     this.move = new MoveController(root, this);
     root.querySelector('.corner-row')?.append(this.help.button);
+    this.live = new LiveRefresh(root, this);
     this.attention.onPick = (m) => this.select(m.sel);
     this.attention.onMore = (ms) => this.flyToMarkers(ms);
     this.attention.onHover = (m) => this.hoverMarker(m ? m.sel : null);
@@ -233,6 +237,7 @@ export class App {
     this.sync();
     if (inside && this.idx.building(inside)) void this.prefab.enter(inside, true);
     this.help.firstRun();
+    this.live.start(key);
   }
   private pendingFly: Sel | null = null;
 
@@ -264,6 +269,23 @@ export class App {
     if (sync) this.rebuildScene();
     else { this.stage.load(world, this.theme); this.labels.set(world); }
     this.stage.rig.flyTo(view, true);
+  }
+
+  /**
+   * A newer world of the same project (live refresh, app/live.ts): the camera, the selection (the caller drops it
+   * when it is gone), the mode, the lens and the open card stay; the prefab view of a vanished building closes.
+   */
+  replaceWorldLive(world: World): void {
+    const view = { ...this.stage.rig.cur };
+    this.world = world;
+    this.idx = new WorldIndex(world);
+    this.searchIndex = buildIndex(world);
+    this.details.clear();
+    this.streetLoader.reset();
+    if (this.prefab.open && !this.idx.building(this.prefab.buildingId!)) this.prefab.exit();
+    this.rebuildScene();
+    this.stage.rig.flyTo(view, true);
+    if (this.sel?.t === 'b' && this.idx.building(this.sel.id)) void this.loadDetail(this.sel.id);
   }
 
   get fixtureMode(): boolean { return this.source.mode === 'fixture'; }
@@ -368,7 +390,7 @@ export class App {
     }
   }
 
-  private exists(s: Sel): boolean {
+  exists(s: Sel): boolean {
     const idx = this.idx!;
     switch (s.t) {
       case 'b': return !!idx.building(s.id);
