@@ -40,7 +40,7 @@ export function sealedWalls(areas: readonly Area[], network: Network | null): Se
 }
 
 /** A gatehouse at the origin facing +z (outwards): two squat towers with roofs flanking the opening, a lintel with a banner. */
-function gatehouseGeometry(theme: Theme): THREE.BufferGeometry {
+export function gatehouseGeometry(theme: Theme): THREE.BufferGeometry {
   const m = new ModelBuilder();
   const g = WALL.gap, tw = 1.25, x = g / 2 + tw / 2 - 0.1;
   for (const sx of [-1, 1]) {

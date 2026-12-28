@@ -25,6 +25,8 @@ import { TerrainLayer } from './terrain';
 import { AnnexLayer } from './annexes';
 import { WallLayer } from './walls';
 import { AfterLayer } from './after';
+import { AbstractionLayer } from './abstractions';
+import { AbsIndex, type AbsStyleSetting } from '../logic/abstractions';
 import { CameraRig } from '../camera/rig';
 
 export type Pick =
@@ -77,6 +79,10 @@ export class Stage {
   after!: AfterLayer;
   streets!: StreetLayer;
   shared!: SharedLayer;
+  /** abstractions in the owner's style (gatehouses, market squares, blueprints) and the selection's "implementuje" links */
+  abstractions!: AbstractionLayer;
+  /** the style of the abstractions ("Sterowanie"); set before `load`, changed with `setAbstractionStyle` */
+  absSetting: AbsStyleSetting = 'auto';
   private routeList: Route[] = [];
   /** width of a road as drawn at a road scale (bands are capped by it) */
   roadWidth: (s: Segment, scale: number) => number = () => 0;
@@ -157,6 +163,8 @@ export class Stage {
     this.annexes = new AnnexLayer(world.buildings, theme);
     this.annexes.group.position.y = TILE_H;
     this.walls = new WallLayer(world.areas, world.network, theme);
+    this.abstractions = new AbstractionLayer(world.buildings, world.areas, this.walls.walls, new AbsIndex(world.abstractions ?? []), this.absSetting, theme);
+    this.buildings.setHidden(this.abstractions.hidden);
     this.after = new AfterLayer();
     this.buildingList = world.buildings;
     this.network = new NetworkLayer(world, this.netIdx, theme);
@@ -172,7 +180,7 @@ export class Stage {
     this.markers = new MarkerLayer(world.buildings);
     this.changes = new ChangeLayer(world.buildings);
     this.resources = new ResourceLayer(world.resources, world.terrain.islands);
-    this.worldGroup.add(this.terrain.group, this.bridges.group, this.gates.group, this.areas.group, this.walls.group, this.after.group, this.shared.group, this.buildings.group, this.annexes.group, this.network.group, this.flows.group,
+    this.worldGroup.add(this.terrain.group, this.bridges.group, this.gates.group, this.areas.group, this.walls.group, this.abstractions.group, this.after.group, this.shared.group, this.buildings.group, this.annexes.group, this.network.group, this.flows.group,
       this.traffic.group, this.planChanges.group, this.streets.group, this.carts.group, this.scaffold.group, this.markers.group, this.changes.group, this.resources.group);
     this.updateDetail();
     this.rig.setBounds(world.bounds);
@@ -181,7 +189,7 @@ export class Stage {
 
   private unload(): void {
     if (!this.buildings) return;
-    for (const l of [this.buildings, this.annexes, this.walls, this.after, this.terrain, this.bridges, this.gates, this.areas, this.shared, this.streets, this.network, this.flows, this.traffic, this.planChanges, this.carts, this.scaffold, this.markers, this.changes, this.resources]) l.dispose();
+    for (const l of [this.buildings, this.annexes, this.walls, this.abstractions, this.after, this.terrain, this.bridges, this.gates, this.areas, this.shared, this.streets, this.network, this.flows, this.traffic, this.planChanges, this.carts, this.scaffold, this.markers, this.changes, this.resources]) l.dispose();
     this.worldGroup.traverse((o) => {
       const m = o as THREE.Mesh;
       if (m.isMesh) { m.geometry?.dispose(); }
@@ -235,10 +243,24 @@ export class Stage {
     if (!this.network) return false;
     const ppm = pixelsPerMetre(this.host.clientHeight || 800, this.rig.cur.r, this.camera.fov);
     const a = this.network.setDetail(ppm), b = this.flows.setDetail(ppm), d = this.buildings.setDetail(ppm), e = this.traffic.setDetail(ppm), f = this.planChanges.setDetail(ppm);
-    const g = this.streets.setDetail(ppm), h = this.carts.setDetail(ppm), i = this.annexes.setDetail(ppm), j = this.walls.setDetail(ppm);
+    const g = this.streets.setDetail(ppm), h = this.carts.setDetail(ppm), i = this.annexes.setDetail(ppm), j = this.walls.setDetail(ppm), k = this.abstractions.setDetail(ppm);
     if (e) this.onLanes.forEach((fn) => fn());
     const c = this.gates.updateBanners(this.camera, this.host.clientHeight || 800, this.bannerFocus);
-    return a || b || c || d || e || f || g || h || i || j;
+    return a || b || c || d || e || f || g || h || i || j || k;
+  }
+
+  /** Draw the abstractions in another style: only their layer is built again (and the blueprints' models hidden). */
+  setAbstractionStyle(setting: AbsStyleSetting, world: World, theme: Theme): void {
+    this.absSetting = setting;
+    if (!this.abstractions) return;
+    const ix = this.abstractions.ix;
+    this.worldGroup.remove(this.abstractions.group);
+    this.abstractions.dispose();
+    this.abstractions = new AbstractionLayer(world.buildings, world.areas, this.walls.walls, ix, setting, theme);
+    this.buildings.setHidden(this.abstractions.hidden);
+    this.worldGroup.add(this.abstractions.group);
+    this.abstractions.setDetail(pixelsPerMetre(this.host.clientHeight || 800, this.rig.cur.r, this.camera.fov));
+    this.wake();
   }
 
   private bannerFocus: ReadonlySet<string> = new Set();
@@ -266,7 +288,7 @@ export class Stage {
     if (icon) return { type: 'change', path: icon, point: null, via: 'icon' };
     this.rayAt(x, y);
     const street = this.streets.pickMesh;
-    const targets: THREE.Object3D[] = [...this.gates.pickables, this.bridges.pick, ...this.resources.meshes, ...this.carts.meshes, ...this.buildings.meshes, ...this.annexes.meshes, ...this.changeTargets(), this.network.pick, this.flows.pick,
+    const targets: THREE.Object3D[] = [...this.gates.pickables, this.bridges.pick, ...this.resources.meshes, ...this.carts.meshes, ...this.buildings.meshes, ...this.annexes.meshes, ...this.abstractions.meshes, ...this.changeTargets(), this.network.pick, this.flows.pick,
       this.traffic.pick, this.areas.plots, ...(street ? [street] : [])];
     const hits = this.ray.intersectObjects(targets, false);
     let best: Pick | null = null;
@@ -290,7 +312,7 @@ export class Stage {
       // a ghost building and the tinted annex of a changed satellite stand for their change
       const ch = this.changeOf(hit);
       if (ch && bestRank > 2) { best = { type: 'change', path: ch.path, point: hit.point, via: ch.via }; bestRank = 2; continue; }
-      const bi = Math.max(this.buildings.ownerOf(hit), this.annexes.ownerOf(hit));
+      const bi = Math.max(this.buildings.ownerOf(hit), this.annexes.ownerOf(hit), this.abstractions.ownerOf(hit));
       if (bi >= 0 && bestRank > 2) { best = { type: 'building', building: this.buildingList[bi], point: hit.point }; bestRank = 2; continue; }
       const it = this.streets.itemOf(hit);
       if (it && bestRank > 3) { best = { type: 'street', item: it, point: hit.point }; bestRank = 3; continue; }
@@ -316,12 +338,12 @@ export class Stage {
     if (icon) return { type: 'change', path: icon };
     this.rayAt(x, y);
     const street = this.streets.pickMesh;
-    const hits = this.ray.intersectObjects([...this.buildings.meshes, ...this.annexes.meshes, ...this.changeTargets(), this.flows.pick, this.traffic.pick, this.network.pick, ...(street ? [street] : [])], false);
+    const hits = this.ray.intersectObjects([...this.buildings.meshes, ...this.annexes.meshes, ...this.abstractions.meshes, ...this.changeTargets(), this.flows.pick, this.traffic.pick, this.network.pick, ...(street ? [street] : [])], false);
     let best: Hover = null, rank = 9;
     for (const hit of hits.slice(0, 12)) {
       const ch = this.changeOf(hit);
       if (ch) { if (rank > 0) { best = { type: 'change', path: ch.path }; rank = 0; } continue; }
-      const bi = Math.max(this.buildings.ownerOf(hit), this.annexes.ownerOf(hit));
+      const bi = Math.max(this.buildings.ownerOf(hit), this.annexes.ownerOf(hit), this.abstractions.ownerOf(hit));
       if (bi >= 0) { if (rank > 0) { best = { type: 'building', bi }; rank = 0; } continue; }
       const it = this.streets.itemOf(hit);
       if (it && rank > 1) { best = { type: 'street', id: it.id }; rank = 1; continue; }

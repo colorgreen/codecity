@@ -45,6 +45,8 @@ import { DEP_SHOW_DEFAULT, type DepGroup, type DepShow } from '../logic/deps';
 import { LiveRefresh } from './live';
 import { UseCaseController } from './usecases';
 import { ProdController } from './prod';
+import { readAbsStyle, writeAbsStyle, type AbsStyleSetting } from '../logic/abstractions';
+import { browserStore } from '../camera/prefs';
 
 export class App {
   stage: Stage;
@@ -100,6 +102,15 @@ export class App {
   /** the dependency groups of a selected building or estate drawn on the map (checkboxes on its card) */
   depShow: DepShow = { ...DEP_SHOW_DEFAULT };
   setDepShown(g: DepGroup, on: boolean): void { if (this.depShow[g] === on) return; this.depShow = { ...this.depShow, [g]: on }; this.sync(); }
+  /** how abstractions are drawn ("Sterowanie": Automatycznie / Brama / Krzyż targowy / Szkic), persisted */
+  absStyle: AbsStyleSetting = readAbsStyle(browserStore());
+  setAbsStyle(v: AbsStyleSetting): void {
+    if (v === this.absStyle) return;
+    this.absStyle = v;
+    writeAbsStyle(browserStore(), v);
+    if (this.world) this.stage.setAbstractionStyle(v, this.world, this.theme);
+    this.sync();
+  }
   /** routes highlighted now (indices into world.routes) */
   focusRoutes: number[] = [];
   /** the estate whose entrances from outside are lit (the boundary line of its card) */
@@ -124,6 +135,7 @@ export class App {
     const sceneHost = root.querySelector<HTMLElement>('.scene')!;
     this.applyLayout();
     this.stage = new Stage(sceneHost, () => this.reduced, () => this.compact);
+    this.stage.absSetting = this.absStyle;
     this.labels = new LabelOverlay(sceneHost, this.stage);
     this.bubbles = new BubbleOverlay(sceneHost, this.stage, () => this.idx);
     this.clusters = new ClusterOverlay(sceneHost, this.stage);

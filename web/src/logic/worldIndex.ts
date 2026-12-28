@@ -1,6 +1,7 @@
 // Lookups over a World: ids to objects, routes per gate, endpoint and building, the area tree, shapes and roads.
 import type { Area, Bridge, Building, City, Endpoint, Gate, Road, Route, Shape, World } from '../types';
 import { AreaTree } from './areas';
+import { AbsIndex } from './abstractions';
 
 export class WorldIndex {
   bIndex = new Map<string, number>();
@@ -16,6 +17,8 @@ export class WorldIndex {
   private byEndpoint = new Map<string, number[]>();
   private byBuilding = new Map<string, number[]>();
   gateByBuilding = new Map<string, Gate[]>();
+  /** abstractions per building: declared, implemented, used (logic/abstractions.ts) */
+  abs: AbsIndex;
 
   constructor(public world: World) {
     world.buildings.forEach((b, i) => this.bIndex.set(b.id, i));
@@ -31,6 +34,7 @@ export class WorldIndex {
     for (const c of world.cities) this.cities.set(c.id, c);
     for (const r of world.roads) this.roads.set(r.id, r);
     this.tree = new AreaTree(world.areas, world.buildings);
+    this.abs = new AbsIndex(world.abstractions ?? []);
     const push = (m: Map<string, number[]>, k: string, i: number) => { const l = m.get(k); if (l) l.push(i); else m.set(k, [i]); };
     world.routes.forEach((r, i) => {
       this.routeIndex.set(r.id, i);

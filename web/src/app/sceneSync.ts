@@ -10,6 +10,7 @@ import { modelTop } from '../logic/kinds';
 import { shapeTraffic } from '../logic/cargo';
 import type { StreetItem } from '../scene/streets';
 import { dirShown, streetDir, type DepContext } from '../logic/deps';
+import { implLinks, styleColor, withoutImplRoads } from '../logic/abstractions';
 import { insideRect, type FlowState } from '../scene/flows';
 import { isStrongShared } from '../logic/shared';
 import { flowsBetween, flowsOfArea, onSide, routesOfFlow, streetsOfFlow } from '../logic/flows';
@@ -86,6 +87,8 @@ export function streetItems(app: App, ctx: { t: string; id: string } | null, str
   }
   const dctx = depContext(app, ctx);
   const road = (id: string) => idx.roads.get(id);
+  // an implementation's import of its abstraction is drawn as an "implementuje" link, not as a street
+  if (dctx) list = withoutImplRoads(list, road, idx.abs);
   const out: StreetItem[] = [];
   for (const s of list) {
     let kind: StreetItem['kind'] = ctx.t === 'fl' ? 'flow' : 'cargo';
@@ -98,6 +101,14 @@ export function streetItems(app: App, ctx: { t: string; id: string } | null, str
     out.push({ id: s.id, kind, points: s.points, segments: s.segments ?? [], roadIds: s.roadIds, count: s.count, cargo: s.cargo });
   }
   return out;
+}
+
+/** The "implementuje" links of the selected building or estate (none for other selections). */
+export function selectedImplLinks(app: App): ReturnType<typeof implLinks> {
+  const s = app.sel, idx = app.idx!;
+  if (s?.t === 'b') return implLinks(idx.abs, { t: 'b', id: s.id }, app.absStyle);
+  if (s?.t === 'a') { const inside = idx.tree.subtree(s.id); return implLinks(idx.abs, { t: 'a', inside: (b) => inside.has(idx.areaOf(b) ?? '') }, app.absStyle); }
+  return [];
 }
 
 /** The dependency context of a selection: a building, or an estate with its whole subtree. */
@@ -306,6 +317,15 @@ export function syncScene(app: App): void {
   if (!ruch) app.requestStreets();
   const items = ruch ? [] : streetItems(app, app.streetContext, app.streetLoader.value ?? []);
   stage.streets.set(items, inside);
+  // "implementuje": arcs from the implementations to the abstraction of the selected building or estate
+  const il = !ruch && app.depShow.impl ? selectedImplLinks(app) : [];
+  stage.abstractions.setLinks(il, idx.bIndex);
+  for (const l of il) {
+    const a = idx.abs.byId.get(l.abstractionId);
+    const c = a ? styleColor(a, l.style) : COL.sel;
+    if (sel?.t !== 'b' || l.from !== sel.id) ring(l.from, c);
+    if (sel?.t !== 'b' || l.to !== sel.id) ring(l.to, c);
+  }
   if (sel?.t === 'fl') for (const it of items) for (const rid of it.roadIds) { const r = idx.roads.get(rid); if (r) { ring(r.from, COL.caller); ring(r.to, COL.sel); } }
   stage.streets.select(sel?.t === 'st' ? items.find((i) => i.roadIds.includes(sel.id) && (!sel.ids || sel.ids.length === i.roadIds.length))?.id ?? null : null);
   // carts drive only in Ruch: on the plan nothing moves

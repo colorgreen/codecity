@@ -1,13 +1,13 @@
 // Dependencies of a selected building or estate, in two groups the owner switches on and off on its card:
 // "Zależy od" (what it imports) and "Używają go" (who imports it). The streets of `GET .../streets` carry both
 // directions; the group of a street is read from its import roads (`Road.from` / `Road.to`), so it does not depend on
-// the server marking the direction. A third group, "Implementuje / Implementacje" (interfaces and their
-// implementations), has its slot here and stays hidden until the server reports such relations. Pure.
+// the server marking the direction. A fourth group, "Implementuje / Implementacje" (interfaces and their
+// implementations, World.abstractions), is drawn by scene/abstractions.ts and listed only where there are some. Pure.
 import type { Road, Street } from '../types';
 import { dedupePts, type XZ } from './polyline';
 
 /** out: the selection depends on it, in: it uses the selection, internal: both ends inside the selected estate,
- *  impl: implements / is implemented (reserved). */
+ *  impl: implements / is implemented. */
 export type DepGroup = 'out' | 'in' | 'internal' | 'impl';
 /** internal: both ends inside the selected estate (its own group, off by default, counted in neither of the others) */
 export type StreetDir = 'out' | 'in' | 'internal';
@@ -19,12 +19,12 @@ export const DEP_GROUPS: DepGroupInfo[] = [
   { id: 'in', label: 'Używają go', hint: 'pliki, które go importują: pasmo przerywane, strzałki do niego', hidden: false },
   // estates only: imports with both ends inside the estate (thin grey lines, no arrowheads)
   { id: 'internal', label: 'Wewnątrz osiedla', hint: 'importy między plikami tego osiedla: cienka szara linia', hidden: false },
-  // reserved for a later feature (interfaces and their implementations); not drawn, not listed
-  { id: 'impl', label: 'Implementuje / Implementacje', hint: 'interfejsy i ich implementacje', hidden: true },
+  // interfaces and their implementations (logic/abstractions.ts): listed only where there are some
+  { id: 'impl', label: 'Implementuje / Implementacje', hint: 'interfejsy i ich implementacje: łuk z pustym grotem od implementacji do abstrakcji', hidden: false },
 ];
 
 export type DepShow = Record<DepGroup, boolean>;
-export const DEP_SHOW_DEFAULT: DepShow = { out: true, in: true, internal: false, impl: false };
+export const DEP_SHOW_DEFAULT: DepShow = { out: true, in: true, internal: false, impl: true };
 
 /** The context whose dependencies are shown: a building or an estate (its whole subtree). */
 export type DepContext = { t: 'b'; id: string } | { t: 'a'; id: string; inside: Set<string> };

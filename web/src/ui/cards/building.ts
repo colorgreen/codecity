@@ -15,6 +15,7 @@ import { previewSection } from './preview';
 import { count } from '../../logic/plural';
 import { statusWord } from '../../logic/changes';
 import { depBlock } from './deps';
+import { abstractionSection } from './abstraction';
 
 
 export function buildingCard(app: App, id: string): boolean {
@@ -54,6 +55,7 @@ export function buildingCard(app: App, id: string): boolean {
   const content: (Node | null)[] = [
     verdict(`${info.name}${brief.tone !== 'ok' || !changes.length ? ' · ' + toneWord(brief.tone) : ''}`, brief.tone),
     annexLine,
+    abstractionSection(app, b.id),
     previewSection(app, b),
     reasons([change, ...brief.reasons].slice(0, 3)),
     events.length ? topList('Zgłoszenia', events, (e) => link(e.title, () => app.select({ t: 'ev', id: e.id }), e.title, 'sev-' + e.severity), { score: sevRank, which: 'najpoważniejsze' }) : null,

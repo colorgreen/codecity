@@ -1,6 +1,7 @@
 // Builds a contract-conforming World for the invented shop: islands in a sea, a river between the frontend and the
 // backend with the API contracts as bridges, planned curved avenues. Positions are computed here because in fixture
 // mode we play the server's role; in real mode the server does this.
+import { fixtureAbstractions } from './fixtureAbstractions';
 import type { Area, Bridge, Building, BuildingKind, City, Gate, Island, Rect, Resource, River, Road, Route, Shape, ShapeField, SegmentLevel, Smell, World } from '../types';
 import { rng, hashStr } from '../logic/rng';
 import { CITIES, ENTITIES, GATES, IMPORTS, SCHEMAS, TYPES, type FileSpec } from './fixtureCatalog';
@@ -308,7 +309,7 @@ export function buildFixtureWorld(opt: FixtureOptions = {}): World {
       preview: { sha: 'f1x7ur3a0c0de', builtAt: '2026-12-20T10:05:00Z', stale: false }, hypothetical: false },
     bounds: { minX: Math.min(...pts.map((p) => p[0])) - 20, minZ: Math.min(...pts.map((p) => p[1])) - 20, maxX: Math.max(...pts.map((p) => p[0])) + 20, maxZ: Math.max(...pts.map((p) => p[1])) + 20 },
     cities, areas, buildings, gates, shapes, roads, routes, smells, network, flows,
-    terrain: { islands, river, bridges }, resources, traffic,
+    terrain: { islands, river, bridges }, resources, traffic, abstractions: fixtureAbstractions(byPath),
     stats: { roads: { lengthByLevel, meanDetour: 1.18 }, files: buildings.length, nloc: buildings.reduce((s, b) => s + b.nloc, 0),
       functions: buildings.reduce((s, b) => s + b.functions, 0), endpoints: gates.reduce((s, g) => s + g.endpoints.length, 0),
       shapes: shapes.length, entities: shapes.filter((s) => s.kind === 'entity').length, routes: routes.length,

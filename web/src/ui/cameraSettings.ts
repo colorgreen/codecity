@@ -4,6 +4,7 @@ import type { App } from '../app/app';
 import { h } from './dom';
 import { FLIP_AXES, describeAxis, type FlipAxis } from '../camera/prefs';
 import { trackPopover } from './popovers';
+import { ABS_STYLE_INFO, ABS_STYLE_SETTINGS, type AbsStyleSetting } from '../logic/abstractions';
 
 const LABEL: Record<FlipAxis, string> = {
   rotH: 'Odwróć obrót w poziomie', rotV: 'Odwróć obrót w pionie',
@@ -50,6 +51,13 @@ export class CameraSettings {
       if (GROUP[a]) rows.push(h('h4', null, GROUP[a]));
       rows.push(h('label', { class: 'ctl-row' }, box, h('span', null, h('b', null, LABEL[a]), h('span', { class: 'muted ctl-now', 'data-now': a }, 'Przeciągnięcie ' + describeAxis(a, input.flips)))));
     });
+    // how the abstractions are drawn: three styles to compare, or each by its role
+    const abs = this.app.absStyle;
+    const sel = h('select', { 'aria-label': 'Abstrakcje', 'data-abs-style': '',
+      onchange: (e: Event) => { this.app.setAbsStyle((e.target as HTMLSelectElement).value as AbsStyleSetting); this.render(); } },
+      ...ABS_STYLE_SETTINGS.map((o) => h('option', { value: o.id, selected: o.id === abs }, o.label)));
+    rows.push(h('h4', null, 'Mapa'), h('label', { class: 'ctl-select' }, h('b', null, 'Abstrakcje'), sel),
+      h('p', { class: 'muted small' }, abs === 'auto' ? 'Port jako brama, strategia jako krzyż targowy, klasa bazowa jako szkic.' : `Wszystkie abstrakcje: ${ABS_STYLE_INFO[abs].what}.`));
     const any = FLIP_AXES.some((a) => input.flips[a]);
     this.el.replaceChildren(
       h('div', { class: 'pop-head' }, h('h3', null, 'Sterowanie kamerą'),
