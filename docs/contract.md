@@ -148,10 +148,14 @@ network, like the streets of a town that grew along its traffic, not one line pe
   (e.g. Takahashi-Matsuyama 1980 or Kou-Markowsky-Berman 1981), then add a shortcut only where a demand (a flow
   between areas, routes to a bridge) would otherwise detour too far: a shortcut is worth building when traffic x saved
   distance outweighs its length (a greedy reading of the length-versus-travel trade-off of Gastner & Newman, Phys.
-  Rev. E 74, 016117, 2006); roads sharing a direction are one road. Lanes inside an area follow the same rule: a tree
-  that reaches every door and the area's entrance, not a ring around every block; a loop is closed only where the
-  trips it shortens pay for its length, counting a trip's saving both relative to its straight distance (so short
-  trips between neighbours count, not only long ones) and in metres. Dead ends that serve nothing are removed.
+  Rev. E 74, 016117, 2006); roads sharing a direction are one road. Lanes inside an area are planned like the
+  streets of a town quarter, from the rows of its lots rather than from its trips: the fewest **streets** along the
+  rows that every lot fronts, two rows back to back sharing the street between them (doors on the north or south
+  side, a short straight drive; a west or east door only where a lot fronts no street), one **spine** across the
+  streets near the entrance, and where at least three streets end near a second line across them, that line closes
+  them into a ladder; no two streets closer than 8 where the rows allow. Of the lane grid only a tree reaching every
+  door, the child areas' entrances and the area's entrance along these streets is kept (plus the ladder), so
+  lanes do not zig-zag between the lots or run doubled. Dead ends that serve nothing are removed.
   Paths are pulled taut (no needless bends) before they are smoothed into arcs. `World.stats.roads` reports the result
   (`lengthByLevel`, `meanDetour` = traffic-weighted network distance / free-space distance).
 - **Rules.** Segments are polylines (`Segment.points`, already smoothed; a straight segment has two points). Avenues,
