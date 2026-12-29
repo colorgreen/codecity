@@ -28,7 +28,7 @@ export interface DataSource {
   /** a window of `context` lines around `line`; `line` null: the file from its first line (the server caps it) */
   source(key: string, path: string, line: number | null, context?: number): Promise<SourceExcerpt>;
   /** newest first, or with `sort = 'trouble'` trouble first, then rework */
-  prs(key: string, withFindings: boolean, sort?: PrSort): Promise<PrSummary[]>;
+  prs(key: string, withFindings: boolean, sort?: PrSort, onlyOpen?: boolean): Promise<PrSummary[]>;
   turn(key: string, prId: string): Promise<Turn>;
   decide(key: string, prId: string, eventId: string, action: Action | null): Promise<Turn>;
   phase(key: string, prId: string, phase: Phase): Promise<Turn>;
@@ -149,8 +149,8 @@ export class HttpSource implements DataSource {
   source(key: string, path: string, line: number | null, context = 8) {
     return call<SourceExcerpt>('GET', `${this.p(key)}/source?path=${enc(path)}${line === null ? '' : `&line=${line}&context=${context}`}`);
   }
-  async prs(key: string, withFindings: boolean, sort: PrSort = 'new') {
-    const list = await call<unknown>('GET', `${this.p(key)}/prs?limit=200${withFindings ? '&withFindings=1' : ''}${sort === 'trouble' ? '&sort=trouble' : ''}`);
+  async prs(key: string, withFindings: boolean, sort: PrSort = 'new', onlyOpen = false) {
+    const list = await call<unknown>('GET', `${this.p(key)}/prs?limit=200${withFindings ? '&withFindings=1' : ''}${sort === 'trouble' ? '&sort=trouble' : ''}${onlyOpen ? '&state=open' : ''}`);
     return (Array.isArray(list) ? list : []).map((p) => normalizePr(p as Record<string, unknown>));
   }
   async turn(key: string, prId: string) { return normalizeTurn(await call<Turn>('GET', `${this.p(key)}/prs/${enc(prId)}/turn`)); }

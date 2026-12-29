@@ -85,7 +85,8 @@ class TurnService:
     def has_friday(self, project) -> bool:
         return bool(self.friday and project.friday_repo and self.friday.available())
 
-    def pr_summaries(self, project, limit: int = 50, with_findings: bool = False, sort: str | None = None) -> list[dict]:
+    def pr_summaries(self, project, limit: int = 50, with_findings: bool = False, sort: str | None = None,
+                     only_open: bool = False) -> list[dict]:
         out = []
         raws: dict[str, dict] = {}
         if self.has_friday(project):
@@ -98,6 +99,8 @@ class TurnService:
                 out.append(s)
         for s in scenarios.load(self.conf.scenarios_dir, project.key):
             out.append(_summary_scenario(s))
+        if only_open:
+            out = [p for p in out if (p.get("state") or "").upper() == "OPEN"]
         if with_findings:
             out = [p for p in out if p["findings"]]
         out.sort(key=lambda p: (p.get("updatedAt") or ""), reverse=True)

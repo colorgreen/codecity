@@ -1,4 +1,4 @@
-// Pull-request picker: search, "with findings" filter; a row says the title, author, size, how the agents did and
+// Pull-request picker, open ones only (a merged one has nothing left to review): search, "with findings" filter; a row says the title, author, size, how the agents did and
 // the findings (the source only when it is a scenario).
 import type { App } from '../app/app';
 import type { PrSummary } from '../types';
@@ -46,18 +46,18 @@ export function openPrPicker(app: App): void {
       h('span', { class: 'chip ' + (p.findings ? 'warn' : 'ok') }, p.findings ? `${p.findings} zgłoszeń` : 'bez zgłoszeń'),
       p.verdict ? h('span', { class: 'chip' }, VERDICT[p.verdict] ?? p.verdict) : null,
       // only the exception is worth a chip: a made-up scenario among real PRs
-      p.source === 'friday' ? null : h('span', { class: 'chip src' }, 'scenariusz'))))) : [h('li', { class: 'muted' }, 'Brak pull requestów dla tych filtrów.')]));
+      p.source === 'friday' ? null : h('span', { class: 'chip src' }, 'scenariusz'))))) : [h('li', { class: 'muted' }, all.length ? 'Brak otwartych pull requestów dla tych filtrów.' : 'Nie ma otwartych pull requestów.')]));
   };
   q.addEventListener('input', render);
   only.addEventListener('change', async () => { await load(); });
   trouble.addEventListener('change', async () => { await load(); });
   const load = async () => {
-    try { all = await app.source.prs(app.key, only.checked, trouble.checked ? 'trouble' : 'new'); render(); } catch (e) {
+    try { all = await app.source.prs(app.key, only.checked, trouble.checked ? 'trouble' : 'new', true); render(); } catch (e) {
       list.replaceChildren(h('li', { class: 'err' }, 'Nie udało się wczytać listy: ' + (e as Error).message));
     }
   };
   const box = h('div', { class: 'modal', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'pr-h' },
-    h('div', { class: 'm-head' }, h('h2', { id: 'pr-h' }, 'Wybierz pull request do rozegrania'),
+    h('div', { class: 'm-head' }, h('h2', { id: 'pr-h' }, 'Otwarte pull requesty'),
       h('button', { class: 'btn', type: 'button', onclick: close }, 'Zamknij')),
     h('div', { class: 'm-tools' }, q, h('label', { class: 'check', for: 'pr-only' }, only, ' tylko ze zgłoszeniami'),
       h('label', { class: 'check', for: 'pr-trouble', title: 'kłopoty, potem poprawki, każde od najnowszych' }, trouble, ' najpierw kłopoty')),
