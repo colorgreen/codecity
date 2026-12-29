@@ -1,6 +1,7 @@
 // Data source: the real HTTP API or the built-in fixture. Both speak the contract shapes.
 import { normalizeChangeDetail, normalizeDetail, normalizePr, normalizeStreets, normalizeTurn, normalizeWorld, normalizeMove } from './normalize';
 import { normalizeChronicle, normalizeDraft, normalizeInsights, normalizePlan } from './normalizeInsights';
+import { normalizeWhatChanged, type Since, type WhatChanged } from '../logic/whatsnew';
 import { normalizeRevision, type RevisionStatus } from './revision';
 import { normalizeUseCase, normalizeUseCases, type UseCase } from '../logic/usecases';
 import { normalizeSymbols, type SymbolIndex } from '../logic/search';
@@ -18,6 +19,8 @@ export interface DataSource {
   building(key: string, id: string): Promise<BuildingDetail>;
   /** imports of a building or estate (both directions), or every import carrying a shape, routed and bundled */
   streets(key: string, q: StreetQuery): Promise<Street[]>;
+  /** what changed on the map since a commit or in the last days (docs/contract.md "What changed since the last visit") */
+  whatChanged?(key: string, since: Since): Promise<WhatChanged>;
   /** fixture sources cannot rescan */
   rescan?(key: string): Promise<RescanResult>;
   /** a window of `context` lines around `line`; `line` null: the file from its first line (the server caps it) */
@@ -125,6 +128,9 @@ export class HttpSource implements DataSource {
   async streets(key: string, q: StreetQuery) {
     const [k, v] = Object.entries(q)[0] as [string, string];
     return normalizeStreets(await call<unknown>('GET', `${this.p(key)}/streets?${k}=${enc(v)}`));
+  }
+  async whatChanged(key: string, since: Since) {
+    return normalizeWhatChanged(await call<unknown>('GET', `${this.p(key)}/changes?${'sha' in since ? 'since=' + enc(since.sha) : 'days=' + since.days}`));
   }
   async rescan(key: string): Promise<RescanResult> {
     const r = await call<Partial<RescanResult> | null>('POST', `${this.p(key)}/rescan`);

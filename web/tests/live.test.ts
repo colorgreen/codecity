@@ -30,6 +30,7 @@ class FakeHost implements LiveHost {
   deselect() { this.sel = null; }
   async refreshData() { this.refreshed++; }
   notify(m: string) { this.msgs.push(m); }
+  mapChanged(m: string) { this.msgs.push(m); }
   show(st: RevisionStatus) { this.shown = st; }
 }
 

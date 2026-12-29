@@ -62,6 +62,7 @@ export class LiveRefresh {
         await Promise.all([app.turnCtl.turn ? app.turnCtl.rulesChanged(true) : Promise.resolve(), app.insights.load()]);
       },
       notify: (msg) => toast(msg),
+      mapChanged: (msg) => app.whatsnew.offer(msg),
       show: (st) => { this.status = st; this.render(); },
     };
   }

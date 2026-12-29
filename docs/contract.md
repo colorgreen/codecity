@@ -236,6 +236,7 @@ The same town is read in two ways, and the client shows them as two modes of one
 | `GET /api/projects/{key}/symbols` | `Symbols`: classes, interfaces, functions and methods of the map for the search (see "Symbols"); ETag per (sha, world, version) |
 | `GET /api/projects/{key}/usecases` | `[UseCase]` without `points` and `segments` in the steps (see "Use cases"), sorted by kind and name; ETag per (sha, world, analyser) |
 | `GET /api/projects/{key}/usecases/{id}` | `UseCase` with the roads of every step; 404 `unknown_usecase` when the id is not in the current map |
+| `GET /api/projects/{key}/changes?since=<sha>` or `?days=1..365` | `WhatChanged` (see "What changed since the last visit"); exactly one of the two, else 400 `bad_query`; 409 `unknown_commit` when `since` is no longer in the history of the ref, 409 `no_commit` when there is no commit to compare with |
 | `POST /api/projects/{key}/rescan` | `{sha, changed}` |
 | `POST /api/projects/{key}/areas/{areaId}/move` body `{x, z}` (new minimum corner of the area) | `{area: Area, previous: {x, z}}`; the world must be fetched again. Errors: 404 `not_found`, 409 `overlap` (too close to another area or building), 409 `outside` (outside its parent or off its bank), 400 `bad_request` |
 | `GET /api/projects/{key}/friday/actions` | `ProdStatus` (prod mode: availability, costs, the action history) |
@@ -1075,6 +1076,35 @@ at most 2 PRs; `rework` when not trouble and rework + trouble >= 1; else `clean`
 when a given-back file lies in that area, or the PR is trouble for a PR-wide reason (hold, 2 or more failed work items) and
 the area is the PR's main area (most of the PR's files; ties: all tied areas); for its other areas such a PR counts as
 `rework`. Week `outcomes` stay per PR.
+
+### What changed since the last visit
+
+`GET /api/projects/{key}/changes?since=<sha>` (or `?days=n`) → `WhatChanged`: the difference between an older commit of
+the ref and the commit of the map served now. Git and static analysis only: no model, nothing written, Friday not called.
+
+```
+WhatChanged {from: sha, to: sha, note: string|null, commits: int, filesChanged: int,
+             prs: [{number: int|null, title, sha, at}],        // first-parent commits, newest first, at most 100
+             moves: [{kind: "class"|"function", name, from: Place, to: Place, prs: [int]}],
+             classesAdded, classesRemoved, filesAdded, filesRemoved: [Place],
+             filesMoved: [Place & {from: path}],
+             areasAdded, areasRemoved: [{path, areaId: string|null}],
+             totals: {moves, classesAdded, classesRemoved, filesAdded, filesRemoved, filesMoved, areasAdded, areasRemoved},
+             plan: PlanChanges}                                // basis "diff"; see "Pull requests and the turn"
+Place {path, symbol: string|null, buildingId: string|null, prs: [int]}
+```
+
+Lists hold at most 60 entries; `totals` has the real numbers. **A move**: a class, function or method left one place and
+one of the same name and sort appeared in another with at least 60% of the same lines (each side used once, the most
+similar pair first). A moved class speaks for its methods; a file git calls renamed is in `filesMoved` and its
+definitions are not repeated. Functions under 3 lines and functions nested in functions are left out. `prs` are the
+merged changes that touched the files, so they are candidates, not proof. Above 1500 changed code files definitions
+are not compared and `note` says so. The comparison with an assessment or an order (planned against done) is not made.
+
+**The client** keeps the commit seen last per project in the browser (`localStorage`, `codecity:seen:<key>`). The first
+visit only stores it. When a later visit finds another commit, a toast offers "Co się zmieniło"; so does the toast of a
+live refresh, and the "⋯" menu always has it. The window compares with the last visit, or the last 1, 7 or 30 days;
+showing the answer since the last visit marks its commit as seen. A row closes the window and shows its place.
 
 ### How the agent worked (observations in a turn)
 

@@ -165,6 +165,8 @@ export interface LiveHost {
   /** fetch the open turn, the PR list and the insights again */
   refreshData(): Promise<void>;
   notify(msg: string): void;
+  /** a newer map is shown: say so, with a way to see what changed */
+  mapChanged(msg: string): void;
   /** the badge and the "rebuilding" mark */
   show(st: RevisionStatus): void;
 }
@@ -189,7 +191,7 @@ export async function applyStatus(host: LiveHost, st: RevisionStatus, known: num
     const sel = host.sel;
     host.replaceWorld(world);
     if (sel && !host.exists(sel)) { host.deselect(); host.notify(GONE_MSG); }
-    host.notify(refreshedMessage(world.project.sha, changedFiles(before, world)));
+    host.mapChanged(refreshedMessage(world.project.sha, changedFiles(before, world)));
   } else if (st.friday && prev?.friday && st.friday.fingerprint !== prev.friday.fingerprint) host.notify(FRIDAY_MSG);
   // otherwise the world this tab already shows (its own rescan or move) or newly fetched PR heads: refresh quietly
   await host.refreshData();
