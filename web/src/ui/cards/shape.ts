@@ -5,7 +5,7 @@ import type { App } from '../../app/app';
 import { h, plural } from '../dom';
 import { facts, link } from '../panel';
 import { bLink, fieldTable, fieldsBrief, methodChip, SHAPE_KIND } from './common';
-import { actions, allList, group, more, reasons, topList, verdict } from './brief';
+import { actions, allList, assessButton, group, more, reasons, topList, verdict } from './brief';
 import { shapeBrief } from '../../logic/brief';
 import { lineageCaption, lineageOf } from '../../logic/traffic';
 import { COL } from '../../app/sceneSync';
@@ -32,7 +32,8 @@ export function shapeCard(app: App, id: string): boolean {
   const content: (Node | null)[] = [
     verdict([`${SHAPE_KIND[s.kind] ?? s.kind} · `, fieldsBrief(s)], brief.tone),
     reasons([caption, ...brief.reasons]),
-    actions(h('button', { class: 'btn primary', type: 'button', title: 'Użytkownicy w pierścieniach, drogi z tym kształtem podświetlone', onclick: () => flyToSel(app, { t: 'sh', id }) }, 'Pokaż na mapie')),
+    actions(h('button', { class: 'btn primary', type: 'button', title: 'Użytkownicy w pierścieniach, drogi z tym kształtem podświetlone', onclick: () => flyToSel(app, { t: 'sh', id }) }, 'Pokaż na mapie'),
+      assessButton(app, s.file, { kind: 'entity', path: s.file, symbol: s.name, line: s.line })),
     more(
       ruch ? lineageBlock(app, id) : null,
       facts([['Zdefiniowany w', h('span', { class: 'mono' }, s.file + (s.line ? ':' + s.line : ''))],

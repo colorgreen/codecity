@@ -24,7 +24,8 @@ ACTOR = "codecity"                   # `X-Forwarded-User`: Friday stores it as a
 TIMEOUT = 15                         # seconds per call to Friday
 MAX_FINDINGS = 20                    # Friday keeps at most 20 selected findings of a review answer
 HISTORY = 20
-KINDS = ("review-answer", "decision-answer", "codemap-reaction", "codemap-approve", "new-item")   # `.../friday/actions`
+KINDS = ("review-answer", "decision-answer", "codemap-reaction", "codemap-approve", "new-item",
+         "assess-order")   # `.../friday/actions`
 # "dictation" ("Zgłoś do Friday") has its own endpoint `.../friday/dictation` and shares the log
 CODEMAP_ACTIONS = ("fix", "ignore", "issue")
 REVIEW_EVENT = re.compile(r"^r(\d+)-(\d+)$")
@@ -50,7 +51,7 @@ class ProdError(Exception):
 class ProdService:
     def __init__(self, conf, store, friday_db, owner=None):
         self.conf, self.store, self.friday, self.owner = conf, store, friday_db, owner
-        self._lock = threading.Lock()                # one action at a time: no double answer from a double click
+        self.lock = threading.Lock()                 # one action at a time: no double answer from a double click
         self.store.x(SCHEMA)
 
     # -- availability -----------------------------------------------------------------------------------------------
@@ -155,13 +156,13 @@ class ProdService:
         kind = body.get("kind")
         if kind not in KINDS:
             raise ProdError(400, "bad_request", "kind musi być jednym z: " + ", ".join(KINDS) + ".")
-        with self._lock:
+        with self.lock:
             method, path, payload, target, summarize = getattr(self, "_" + kind.replace("-", "_"))(project, body)
-            status, data, summary, aid = self._send(project, kind, target, method, path, payload, summarize)
+            status, data, summary, aid = self.send(project, kind, target, method, path, payload, summarize)
         return {"ok": True, "fridayStatus": status, "summary": summary, "action": self._one(aid),
                 "guiUrl": self._target_link(project, kind, target)}
 
-    def _send(self, project, kind, target, method, path, payload, summarize):
+    def send(self, project, kind, target, method, path, payload, summarize):
         status, data = self._call(project, kind, target, method, path, payload)
         summary = summarize(data)
         aid = self._record(project, kind, target, method, path, payload, status, True, summary)
@@ -204,15 +205,15 @@ class ProdService:
         if not app:
             raise ProdError(409, "no_app", NO_APP)
         payload = {"app": app, "transcript": text, "source": source, "draft": draft}
-        with self._lock:
-            status, data, summary, aid = self._send(project, "dictation", target, "POST", "/api/dictations", payload,
+        with self.lock:
+            status, data, summary, aid = self.send(project, "dictation", target, "POST", "/api/dictations", payload,
                                                     _dictation_summary)
         d = data if isinstance(data, dict) else {}
         return {"ok": True, "fridayStatus": status, "summary": summary, "action": self._one(aid),
                 "item": {"id": d.get("id"), "state": d.get("state")}, "guiUrl": self._gui(project, "/items")}
 
     def _target_link(self, project, kind, target) -> str | None:
-        if kind in ("new-item", "dictation"):
+        if kind in ("new-item", "dictation", "assess-order"):
             return self._gui(project, "/items")
         if kind.startswith("codemap"):
             return self._gui(project, f"/code-maps/{target.split('#')[0].split(':')[1]}")
@@ -386,6 +387,31 @@ class ProdService:
                    "type": d.get("type") or "improvement", "components": list(d.get("components") or [])}
         return ("POST", "/api/new-items", payload, f"area:{area}",
                 lambda data: f"Zgłoszenie #{(data or {}).get('id', '?')} w kolejce Friday; issue na GitHubie założy runner.")
+
+    def _assess_order(self, project, body):
+        """Options the owner chose from a finished refactor assessment become one item in Friday's queue (an issue on
+        GitHub); with `implement` Friday also starts the work."""
+        if not project.ask_friday:
+            raise ProdError(403, "ask_blocked", ASK_BLOCKED)
+        aid, ids, note, implement = body.get("assessmentId"), body.get("options"), body.get("note", ""), body.get("implement", False)
+        if not isinstance(aid, int) or isinstance(aid, bool) or not isinstance(note, str) or not isinstance(implement, bool):
+            raise ProdError(400, "bad_request", "Podaj assessmentId, options, note i implement.")
+        if not isinstance(ids, list) or not ids or not all(isinstance(x, str) for x in ids):
+            raise ProdError(400, "bad_request", "Wybierz co najmniej jedną opcję.")
+        a = self.friday.assessment(aid)
+        if a is None or a["repo"] != project.friday_repo:
+            raise ProdError(404, "not_found", f"Friday nie ma oceny #{aid} w tym projekcie.")
+        if a["state"] != "done" or not a["data"]:
+            raise ProdError(409, "not_ready", "Ta ocena nie jest gotowa.")
+        ids = list(dict.fromkeys(ids))
+        known = {o.get("id") for o in a["data"]["options"] or []}
+        if any(i not in known for i in ids):
+            raise ProdError(400, "bad_option", "Wybierz opcje z tej oceny.")
+        if {i for o in a["orders"] for i in o["options"] or []} & set(ids):
+            raise ProdError(409, "already_sent", "Ta opcja jest już zlecona we Friday.")
+        payload = {"options": ids, "destination": "issue", "note": note[:2000], "implement": implement}
+        return ("POST", f"/api/refactor-assessments/{aid}/orders", payload, f"assessment:{aid}",
+                lambda d: f"Zgłoszenie #{(d or {}).get('issue', '?')} w kolejce Friday; issue na GitHubie założy runner.")
 
 
 _STALE_REVIEW = ("Friday pyta o recenzję innego commita niż ta, z której pochodzą uwagi w Code City: odśwież turę "

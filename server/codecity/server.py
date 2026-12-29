@@ -16,6 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from . import VERSION
+from .assess import ASSESS_HEADER, AssessService
 from .change import ChangeCards
 from .config import Config
 from .freshness import Freshness
@@ -70,6 +71,7 @@ class App:
         self.turns.owner = self.owner            # one cache for insights and the baselines of the turn
         self.cards = ChangeCards(self.turns)
         self.prod = ProdService(conf, self.store, self.friday, self.owner)   # prod mode (docs/contract.md "Prod mode")
+        self.assess = AssessService(conf, self.friday, self.prod)
         self.revisions = self.worlds.revisions
         self.worlds.on_swap.append(self._world_swapped)
         self.freshness = Freshness(conf, self.worlds, self.friday, self.turns.has_friday,
@@ -109,6 +111,9 @@ class App:
             ("POST", r"/api/projects/([^/]+)/friday/token", self.prod_token),
             ("POST", r"/api/projects/([^/]+)/friday/dictation", self.prod_dictation),
             ("GET", r"/api/projects/([^/]+)/prs/([^/]+)/friday", self.prod_targets),
+            ("GET", r"/api/projects/([^/]+)/assessments", self.assessments),
+            ("POST", r"/api/projects/([^/]+)/assessments", self.assess_order),
+            ("GET", r"/api/projects/([^/]+)/assessments/([^/]+)", self.assessment),
         ]
         self.routes = [(m, re.compile("^" + p + "$"), fn) for m, p, fn in self.routes]
 
@@ -162,7 +167,8 @@ class App:
             except Exception:  # noqa: BLE001 - a broken Friday DB must not hide the project list
                 count = 0
             out.append({"key": p.key, "name": p.name, "ref": p.ref, "sha": sha, "hasFriday": self.turns.has_friday(p),
-                        "prCount": count, "revision": self.revisions.peek(p.key), "askFriday": p.ask_friday})
+                        "prCount": count, "revision": self.revisions.peek(p.key), "askFriday": p.ask_friday,
+                        "assess": self.assess.reason(p) is None})
         return out
 
     def revision(self, req, key):
@@ -380,6 +386,7 @@ class App:
         if u is None:
             raise ApiError(404, "unknown_usecase", "Nie ma takiego procesu (mapa mogła się zmienić).")
         return u
+
     # -- prod mode ---------------------------------------------------------------------------------------------------
     def prod_status(self, req, key):
         return self.prod.status(self._project(key, need_repo=False))
@@ -405,6 +412,17 @@ class App:
         body = req.json()
         self.prod.check_token(req.h.headers.get(TOKEN_HEADER))
         return self.prod.ask(self._project(key, need_repo=False), body, req.h.headers.get(TOKEN_HEADER))
+
+    # -- refactor assessments ----------------------------------------------------------------------------------------
+    def assessments(self, req, key):
+        return self.assess.listing(self._project(key, need_repo=False), req.q("path"))
+
+    def assessment(self, req, key, aid):
+        return self.assess.get(self._project(key, need_repo=False), aid)
+
+    def assess_order(self, req, key):
+        body = req.json()
+        return self.assess.order(self._project(key, need_repo=False), body, req.h.headers.get(ASSESS_HEADER))
 
     def dispatch(self, method, path):
         allowed = False

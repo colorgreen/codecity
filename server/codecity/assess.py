@@ -1,0 +1,141 @@
+"""Refactor assessments (docs/contract.md, "Refactor assessments: ordered here, made by Friday"): the owner points at a
+class, function, data entity or file; Friday calls the model and keeps the answer. Code City only orders and shows.
+
+Ordering has its own switch, `[friday] assess = true` (needs `[friday] api`), apart from prod mode: an assessment costs
+model money but changes no repository and writes nothing to GitHub. Never for `ask_friday = false`. Reading goes through
+Friday's database (read-only), like everything Code City reads from Friday. Turning chosen options into work is an
+action of prod mode (`assess-order` in prod.py).
+"""
+from __future__ import annotations
+
+import re
+import urllib.parse
+
+from .gitrepo import GitError, GitRepo
+from .prod import ProdError
+from .sensitive import is_sensitive
+
+# a custom header: a page of another origin cannot send it without a CORS preflight, which this server never grants
+ASSESS_HEADER = "X-Codecity-Assess"
+KINDS = ("class", "function", "entity", "module")
+FOCUS = ("", "extract_class", "strategy", "port", "move_domain", "new_domain", "split_function", "split_entity",
+         "value_object", "separate_contract")
+SYMBOL = re.compile(r"[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*")
+WAITING = ("queued", "running")
+OFF = "Oceny refaktoru są wyłączone w konfiguracji ([friday] assess)."
+BLOCKED = "Oceny refaktoru są wyłączone dla tego projektu (ask_friday = false w konfiguracji)."
+
+
+class AssessService:
+    def __init__(self, conf, friday_db, prod):
+        self.conf, self.friday, self.prod = conf, friday_db, prod
+
+    def reason(self, project) -> str | None:
+        """Why an assessment cannot be ordered for the project (Polish), None when it can."""
+        c = self.conf
+        if not project.ask_friday:
+            return BLOCKED
+        if not c.friday_assess:
+            return OFF
+        if not c.friday_api or urllib.parse.urlsplit(c.friday_api).scheme not in ("http", "https"):
+            return "Oceny refaktoru wymagają adresu Friday ([friday] api) w konfiguracji."
+        if not self.friday or not self.friday.available():
+            return "Oceny refaktoru wymagają bazy Friday."
+        if not project.friday_repo:
+            return "Ten projekt nie ma friday_repo: Friday go nie obsługuje."
+        return None
+
+    def _heads(self, project, rows) -> dict:
+        """number (None = the map's ref) -> its commit now, for `atHead`."""
+        out = {}
+        for n in {r["number"] for r in rows}:
+            if n is None:
+                try:
+                    out[n] = GitRepo(project.repo).resolve(project.ref) or None
+                except GitError:
+                    out[n] = None
+            else:
+                out[n] = (self.friday.pr_head(project.friday_repo, n) or {}).get("headSha")
+        return out
+
+    def _views(self, project, rows) -> list[dict]:
+        heads = self._heads(project, rows)
+        return [{**r, "atHead": r["sha"] == heads[r["number"]] if r["sha"] and heads[r["number"]] else None} for r in rows]
+
+    def listing(self, project, path: str | None) -> dict:
+        """`GET .../assessments?path=`: may one be ordered, its average cost, and the file's assessments: the newest one
+        of every question (element, focus, PR)."""
+        why = self.reason(project)
+        out = {"enabled": why is None, "reason": why, "avgUsd": None, "items": []}
+        if not project.friday_repo or not self.friday or not self.friday.available():
+            return out
+        out["avgUsd"] = self.friday.stage_costs(project.friday_repo).get("assess")
+        if path:
+            seen, rows = set(), []
+            for r in self.friday.assessments(project.friday_repo, path):
+                key = (r["number"], r["kind"], r["symbol"], r["focus"])
+                if key not in seen:
+                    seen.add(key)
+                    rows.append(r)
+            out["items"] = self._views(project, rows)
+        return out
+
+    def get(self, project, aid: str) -> dict:
+        a = self.friday.assessment(int(aid)) if aid.isdigit() and self.friday and self.friday.available() else None
+        if a is None or a["repo"] != project.friday_repo:
+            raise ProdError(404, "not_found", f"Friday nie ma oceny #{aid} w tym projekcie.")
+        return self._views(project, [a])[0]
+
+    def order(self, project, body: dict, header: str | None) -> dict:
+        """`POST .../assessments` {kind, path, symbol?, line?, focus?, refresh?, prId?}: Friday's
+        `POST /api/refactor-assessments`; recorded in the action log like every call to Friday."""
+        if header != "1":
+            raise ProdError(403, "assess_header", f"Brak nagłówka {ASSESS_HEADER}.")
+        why = self.reason(project)
+        if why is not None:
+            raise ProdError(403 if not project.ask_friday else 409, "assess_off", why)
+        payload = _payload(project.friday_repo, body)
+        target = f"file:{payload['path']}" + (f"#{payload['symbol']}" if payload["symbol"] else "")
+        with self.prod.lock:
+            _status, data, _summary, _aid = self.prod.send(
+                project, "assessment", target, "POST", "/api/refactor-assessments", payload,
+                lambda d: f"Ocena refaktoru #{_id(d) or '?'} zlecona; model wywoła runner Friday.")
+        if _id(data) is None:
+            raise ProdError(502, "friday_rejected", "Friday nie podał numeru oceny.")
+        return {"id": _id(data)}
+
+
+def _id(data) -> int | None:
+    v = data.get("id") if isinstance(data, dict) else None
+    return v if isinstance(v, int) else None
+
+
+def _payload(repo: str, b: dict) -> dict:
+    kind, path, symbol, focus = b.get("kind"), b.get("path"), b.get("symbol") or "", b.get("focus") or ""
+    line, pr, refresh = b.get("line"), b.get("prId"), b.get("refresh", False)
+
+    def bad(msg):
+        return ProdError(400, "bad_request", msg)
+    if kind not in KINDS:
+        raise bad("kind musi być jednym z: " + ", ".join(KINDS) + ".")
+    if not isinstance(path, str) or not path or path.startswith("/") or ".." in path.split("/"):
+        raise bad("Podaj ścieżkę pliku.")
+    if is_sensitive(path):
+        raise ProdError(403, "sensitive", "Ten plik może zawierać dane poufne i nie jest oceniany.")
+    if not isinstance(symbol, str) or (kind != "module" and not SYMBOL.fullmatch(symbol)):
+        raise bad("Podaj nazwę klasy, funkcji albo encji.")
+    if focus not in FOCUS:
+        raise bad("focus: nieznany rodzaj opcji.")
+    if line is not None and (not isinstance(line, int) or isinstance(line, bool) or line < 1):
+        raise bad("line musi być liczbą dodatnią.")
+    if not isinstance(refresh, bool):
+        raise bad("refresh musi być true albo false.")
+    if pr is not None and not (isinstance(pr, str) and pr.isdigit()):
+        raise bad("prId musi być numerem PR-a z Friday (hipotetyczne PR-y nie trafiają do Friday).")
+    out = {"repo": repo, "kind": kind, "path": path, "symbol": "" if kind == "module" else symbol, "focus": focus,
+           "refresh": refresh}
+    if line is not None:
+        out["line"] = line
+    if pr is not None:
+        out["number"] = int(pr)
+    return out
