@@ -17,6 +17,8 @@ crews = 3                         # how many events may be set to "fix" in one t
 # db = "/path/to/friday/state/state.db"
 # api = "http://127.0.0.1:8766"    # optional, prod mode: Friday's GUI API; actions go there only in prod mode
 # prod_token_file = "local/prod.token"   # prod mode: the token the browser must send (X-Codecity-Token)
+# assess = true                    # optional: refactor assessments may be ordered from Friday (needs api; costs model
+#                                  # money, no token and no prod mode needed); default false
 # gui_url = "https://friday.example"     # optional: links to Friday's GUI in the confirmation dialogs
 
 # [[project]]

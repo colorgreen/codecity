@@ -2,6 +2,8 @@
 // the bottom with everything else. Lists show their top three by default; the full list lives in "Więcej".
 import type { App } from '../../app/app';
 import { h } from '../dom';
+import { openAssessDialog } from '../assessDialog';
+import type { AssessElement } from '../../logic/assess';
 import { MAX_REASONS, TOP, topN, type Tone } from '../../logic/brief';
 
 /** What it is and its state, in one line. */
@@ -26,6 +28,12 @@ export function askButton(app: App): HTMLButtonElement {
   const b = button('Zgłoś do Friday', () => app.ask.open(), { title: 'Napisz albo podyktuj, co Friday ma zrobić z tym miejscem (Z)' });
   b.classList.add('prod-act');
   return b;
+}
+
+/** "Oceń refaktor" of a file, or of one data shape in it; nothing where assessments are switched off. */
+export function assessButton(app: App, path: string, only?: AssessElement): HTMLButtonElement | null {
+  if (!app.source.assessOrder || !app.projects.find((p) => p.key === app.key)?.assess) return null;
+  return button('Oceń refaktor', () => void openAssessDialog(app, path, only), { title: 'AI we Friday ocenia odpowiedzialności i proponuje opcje: rozbicie, strategię, inną domenę' });
 }
 
 export function button(label: string, onclick: () => void, opts: { primary?: boolean; title?: string; disabled?: boolean; icon?: string } = {}): HTMLButtonElement {

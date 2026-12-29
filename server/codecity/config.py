@@ -78,6 +78,7 @@ class Config:
     mirrors_dir: Path | None = None
     friday_api: str | None = None      # prod mode: base URL of Friday's GUI API (`[friday] api`)
     prod_token_file: Path | None = None  # prod mode: file with the token the browser must send (`[friday] prod_token_file`)
+    friday_assess: bool = False        # `[friday] assess`: refactor assessments may be ordered from Friday (assess.py)
     friday_gui: str | None = None      # prod mode: base URL of Friday's GUI for links (`[friday] gui_url`, optional)
 
     def project(self, key: str) -> Project | None:
@@ -151,6 +152,9 @@ def parse(data: dict, app_root: Path = APP_ROOT) -> Config:
                                 configured_ref=ref if mirror else None, mirror_url=mirror_url if mirror else None,
                                 friday_app=str(raw["friday_app"]) if raw.get("friday_app") else None,
                                 ask_friday=ask))
+    assess = friday.get("assess", False)
+    if not isinstance(assess, bool):
+        raise ConfigError("[friday] assess must be true or false")
     crews = int(game.get("crews", server.get("crews", 3)))
     return Config(
         host=str(server.get("host") or "127.0.0.1"),
@@ -167,5 +171,6 @@ def parse(data: dict, app_root: Path = APP_ROOT) -> Config:
         mirrors_dir=mirrors,
         friday_api=str(friday["api"]).rstrip("/") if friday.get("api") else None,
         prod_token_file=_resolve(base, str(friday["prod_token_file"])) if friday.get("prod_token_file") else None,
+        friday_assess=assess,
         friday_gui=str(friday["gui_url"]).rstrip("/") if friday.get("gui_url") else None,
     )

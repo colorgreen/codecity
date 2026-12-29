@@ -1413,3 +1413,31 @@ body.compact .ask-pre { max-height: 140px; }
 .verdict:has(.uc-verdict) { align-items: flex-start; }
 .verdict:has(.uc-verdict)::before { margin-top: 5px; }
 .p-body .uc-step-main, .reasons li { overflow-wrap: anywhere; }
+
+/* refactor assessments (ui/assessDialog.ts) */
+/* one definite cell: a wide matrix or a long answer scrolls inside the window instead of stretching it */
+.as-modal { grid-template: minmax(0, 1fr) / minmax(0, 1fr); } .as-modal .modal { min-width: 0; }
+.as-body > * { flex: none; }
+.as-path { margin: 0; overflow-wrap: anywhere; }
+.as-body p, .as-body h3 { margin: 0; } .as-body h3 { font-size: 13.5px; margin-bottom: 4px; }
+.as-head { overflow-wrap: anywhere; }
+.as-tag { display: inline-block; padding: 1px 7px; border-radius: 9px; font-size: 11.5px; font-weight: 500; background: var(--chip); }
+.as-tag.ok { background: color-mix(in srgb, var(--ok) 25%, var(--chip)); } .as-tag.warn { background: color-mix(in srgb, var(--warn) 25%, var(--chip)); }
+.as-tag.bad { background: color-mix(in srgb, var(--bad) 28%, var(--chip)); }
+.as-stale { padding: 6px 10px; border-radius: 8px; background: color-mix(in srgb, var(--warn) 20%, var(--chip)); font-size: 13px; }
+.as-new { display: flex; flex-direction: column; gap: 8px; }
+.as-pick { width: 100%; padding: 7px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--card-solid); color: var(--ink); font-size: 14px; }
+.as-asks { display: flex; flex-wrap: wrap; gap: 6px; }
+.as-list, .as-opts { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.as-item { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 8px; text-align: left; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--card-solid); color: var(--ink); cursor: pointer; font: inherit; overflow-wrap: anywhere; }
+.as-item:hover { background: var(--chip); } .as-item .as-tag { flex: none; }
+.as-reasons { margin: 0; padding-left: 18px; }
+.as-opt { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--card-solid); display: flex; flex-direction: column; gap: 4px; font-size: 13px; overflow-wrap: anywhere; }
+.as-opt-h { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 14px; }
+.as-opt ol { margin: 4px 0; padding-left: 20px; }
+.as-scroll { overflow-x: auto; margin-top: 6px; }
+.as-matrix { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+.as-matrix th { text-align: left; font-weight: 600; color: var(--muted); } .as-matrix th, .as-matrix td { padding: 4px 8px; border-bottom: 1px solid var(--line); }
+.as-matrix .dot { text-align: center; color: var(--muted); } .as-matrix .dot.on { color: var(--info); font-size: 15px; }
+.as-matrix tr.mixed { background: color-mix(in srgb, var(--warn) 12%, transparent); }
+body.compact .as-pick { font-size: 16px; min-height: 44px; } body.compact .as-asks .btn { min-height: 44px; flex: 1 1 100%; } body.compact .as-item { min-height: 44px; }
