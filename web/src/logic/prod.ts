@@ -2,7 +2,7 @@
 // the browser, the frame, and what each click would make Friday do (the confirmation texts). No DOM here.
 import type { Action, IssueDraft, OwnerDecision, Turn, TurnEvent } from '../types';
 
-export type ProdKind = 'review-answer' | 'decision-answer' | 'codemap-reaction' | 'codemap-approve' | 'new-item' | 'assess-order';
+export type ProdKind = 'review-answer' | 'decision-answer' | 'codemap-reaction' | 'codemap-approve' | 'new-item' | 'assess-order' | 'finding';
 export interface ProdHistoryItem { id: number; at: string; kind: string; target: string; fridayStatus: number | null; ok: boolean; summary: string }
 export interface ProdStatus {
   available: boolean; reason: string | null; guiUrl: string | null; costs: Record<string, number>; history: ProdHistoryItem[];

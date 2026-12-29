@@ -99,7 +99,7 @@ class AssessService:
         with self.prod.lock:
             _status, data, _summary, _aid = self.prod.send(
                 project, "assessment", target, "POST", "/api/refactor-assessments", payload,
-                lambda d: f"Ocena refaktoru #{_id(d) or '?'} zlecona; model wywoła runner Friday.")
+                lambda d: f"Ocena refaktoru #{_id(d) or '?'} zlecona; Friday zaczyna od razu.")
         if _id(data) is None:
             raise ProdError(502, "friday_rejected", "Friday nie podał numeru oceny.")
         return {"id": _id(data)}

@@ -146,6 +146,12 @@ class ProdService:
         return [{"id": r[0], "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(r[1])), "kind": r[2], "target": r[3],
                  "fridayStatus": r[4], "ok": bool(r[5]), "summary": r[6] or ""} for r in rows]
 
+    def app_name(self, project) -> str | None:
+        return self._app(project)
+
+    def _assess_order(self, project, body):
+        return self.assess_order(project, body)
+
     # -- actions ----------------------------------------------------------------------------------------------------
     def act(self, project, body: dict, token: str | None) -> dict:
         """`POST .../friday/actions`: check the token, validate against Friday's data, call Friday, record it."""
@@ -213,7 +219,7 @@ class ProdService:
                 "item": {"id": d.get("id"), "state": d.get("state")}, "guiUrl": self._gui(project, "/items")}
 
     def _target_link(self, project, kind, target) -> str | None:
-        if kind in ("new-item", "dictation", "assess-order"):
+        if kind in ("new-item", "dictation", "assess-order", "finding"):
             return self._gui(project, "/items")
         if kind.startswith("codemap"):
             return self._gui(project, f"/code-maps/{target.split('#')[0].split(':')[1]}")
@@ -388,7 +394,7 @@ class ProdService:
         return ("POST", "/api/new-items", payload, f"area:{area}",
                 lambda data: f"Zgłoszenie #{(data or {}).get('id', '?')} w kolejce Friday; issue na GitHubie założy runner.")
 
-    def _assess_order(self, project, body):
+    def assess_order(self, project, body):
         """Options the owner chose from a finished refactor assessment become one item in Friday's queue (an issue on
         GitHub); with `implement` Friday also starts the work."""
         if not project.ask_friday:

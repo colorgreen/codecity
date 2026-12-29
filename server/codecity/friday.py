@@ -254,6 +254,34 @@ class FridayDB:
             return []
         return [_assessment_row(r, full) for r in rows]
 
+    def issues_naming(self, repo: str, path: str, limit: int = 30) -> list[dict]:
+        """GitHub issues whose text names the file (open first, then the newest closed ones) and items still waiting in
+        Friday's queue. The issue's text itself is not returned."""
+        out = []
+        for q in ("SELECT number, title, state, url, 0 FROM items WHERE repo=? AND kind='issue' AND "
+                  "(instr(body, ?) OR instr(title, ?)) ORDER BY state='OPEN' DESC, updated_at DESC LIMIT ?",
+                  "SELECT NULL, title, 'QUEUED', NULL, implement FROM new_items WHERE repo=? AND state='queued' AND number IS NULL AND "
+                  "(instr(body, ?) OR instr(title, ?)) ORDER BY id DESC LIMIT ?"):
+            try:
+                with closing(self.connect()) as c:
+                    rows = c.execute(q, (repo, path, path, limit)).fetchall()
+            except sqlite3.OperationalError:
+                continue
+            out += [{"number": r[0], "title": r[1], "state": str(r[2]).lower(), "url": r[3], "implement": bool(r[4])} for r in rows]
+        return out
+
+    def open_title(self, repo: str, title: str) -> bool:
+        """An open issue or a waiting item with this title exists."""
+        for q in ("SELECT 1 FROM items WHERE repo=? AND kind='issue' AND state='OPEN' AND title=? LIMIT 1",
+                  "SELECT 1 FROM new_items WHERE repo=? AND state='queued' AND title=? LIMIT 1"):
+            try:
+                with closing(self.connect()) as c:
+                    if c.execute(q, (repo, title)).fetchone():
+                        return True
+            except sqlite3.OperationalError:
+                continue
+        return False
+
     def app_of(self, repo: str) -> str | None:
         """Friday's project (app) name of a repository, from the newest row that names it."""
         for q in ("SELECT app FROM decisions WHERE repo=? ORDER BY id DESC LIMIT 1",

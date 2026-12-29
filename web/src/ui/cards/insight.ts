@@ -4,7 +4,7 @@ import type { App } from '../../app/app';
 import type { AreaInsight } from '../../types';
 import { h, num, plural, toast } from '../dom';
 import { chip, facts, link, section } from '../panel';
-import { ageLabel, dec1, LEVEL_LABEL, partBars, rankOf, SITE_STATUS } from '../../logic/insights';
+import { ageLabel, dec1, partBars, rankOf, SITE_STATUS } from '../../logic/insights';
 import { aLink, bLink } from './common';
 import { flowTitle } from './flow';
 import { FLAG_LABEL, FLOW_COL, flowTone } from '../../logic/flows';
@@ -82,16 +82,6 @@ export function estateInsight(app: App, ai: AreaInsight): { head: HTMLElement; w
       ai.prIds.length ? section(`PR-y, które tu budowały (${ai.prIds.length})`, topList('PR-y', ai.prIds, prRow, { which: 'najnowsze' }), allList('PR-y', ai.prIds, prRow)) : null,
     ],
   };
-}
-
-/** Small line on a building's card naming the ranked estate it belongs to. */
-export function estateChip(app: App, bid: string): HTMLElement | null {
-  const ai = app.insights.estateOfBuilding(bid);
-  if (!ai || ai.level === 'ok') return null;
-  const rank = rankOf(app.insights.data, ai.areaId);
-  const a = app.idx!.area(ai.areaId);
-  return h('p', { class: 'ins-line lvl-' + ai.level }, levelBadge(ai.level, rank), ' ',
-    link(`${a?.name ?? ai.areaId}: ${LEVEL_LABEL[ai.level]}, wynik ${ai.score}`, () => app.select({ t: 'a', id: ai.areaId }), 'Karta osiedla z powodami'));
 }
 
 export function decisionCard(app: App, id: string): boolean {

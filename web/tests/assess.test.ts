@@ -1,32 +1,18 @@
-// Refactor assessments: the elements of a file, reusing an answer, what "Zleć wybrane" sends and copies, tolerant parsing.
+// Refactor assessments: reusing an answer, what "Zleć wybrane" sends and copies, tolerant parsing.
 import { describe, expect, it } from 'vitest';
 import {
-  answered, assessPlan, elementsOf, firstElement, normalizeAssessList, normalizeAssessment, orderMarkdown, orderText, QUESTIONS, type AssessElement,
+  answered, assessPlan, normalizeAssessList, normalizeAssessment, orderMarkdown, orderText, QUESTIONS, type AssessElement,
 } from '../src/logic/assess';
-import type { SymbolIndex } from '../src/logic/search';
 import type { ProdStatus } from '../src/logic/prod';
 
 const P = 'app/items.py';
-const symbols: SymbolIndex = { sha: 'x', truncated: false, files: [['app/other.py', 'b1'], [P, 'b2']],
-  symbols: [['Other', 'class', 0, 1], ['ItemService', 'class', 1, 3], ['ItemService.save', 'method', 1, 5], ['Item', 'class', 1, 20], ['helper', 'function', 1, 30]] };
-const shapes = [{ name: 'Item', file: P, line: 20, kind: 'entity' as const }, { name: 'Far', file: 'z.py', line: 1, kind: 'entity' as const }];
 const raw = { id: 4, number: null, kind: 'class', path: P, symbol: 'ItemService', line: 3, focus: '', state: 'done', atHead: true, verdict: 'change', summary: 'Dwie role.',
   orders: [{ options: ['o2'], destination: 'issue', draft: false, issue: 9 }],
   data: { reasons: [{ text: 'zapis i mail', line: 3 }], responsibilities: [{ id: 'r1', name: 'Zapis' }], matrix: [{ name: 'save', line: 5, cc: 2, responsibilities: ['r1'], evidence: 'repo' }],
     options: [{ id: 'o1', kind: 'extract_class', title: 'Wydziel mail', why: 'Osobny powód.', steps: ['Dodaj klasę'], recommended: true, migration: true }, { id: 'o2', kind: 'port', title: 'Port' }] } };
 const prod: ProdStatus = { available: true, reason: null, guiUrl: 'https://f/x/decisions', costs: { implement: 1.5 }, history: [] };
 
-describe('elements of a file', () => {
-  it('whole file, entities (not again as classes), classes, functions with their class', () => {
-    const els = elementsOf(P, symbols, shapes);
-    expect(els.map((e) => `${e.kind}:${e.symbol}`)).toEqual(['module:', 'entity:Item', 'class:ItemService', 'function:ItemService.save', 'function:helper']);
-    expect(firstElement(els, 'helper').symbol).toBe('helper');
-    expect(firstElement(els, null).kind).toBe('module');                      // an entity and a class: no obvious one
-    expect(firstElement(elementsOf(P, symbols, []).filter((e) => e.symbol !== 'Item'), null).symbol).toBe('ItemService');
-  });
-  it('without symbols (older server): the whole file', () => {
-    expect(elementsOf(P, null, [])).toEqual([{ kind: 'module', path: P, symbol: '', line: null }]);
-  });
+describe('questions', () => {
   it('an entity can be asked to split', () => expect(QUESTIONS.entity.map((q) => q.focus)).toEqual(['', 'split_entity', 'move_domain']));
 });
 

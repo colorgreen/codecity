@@ -13,23 +13,25 @@ const DOCKED = ['.topbar', '.turnbar', '.where', '.wh-chips', '.panel', '.selbar
 /** Screen rectangle not covered by the docked UI as it is laid out now (cards are laid out before the camera flies). */
 function freeRect(app: App, W: number, H: number): Box {
   const boxes: Box[] = [];
+  // wide screens: the canvas is the middle of the frame, the boxes come in window coordinates
+  const c = app.stage.renderer.domElement.getBoundingClientRect();
   for (const sel of DOCKED) {
     for (const el of document.querySelectorAll<HTMLElement>(sel)) {
       if (el.hidden || el.closest('[hidden]')) continue;
       const r = el.getBoundingClientRect();
       if (r.width < 4 || r.height < 4 || getComputedStyle(el).display === 'none') continue;
-      boxes.push({ x0: r.left, y0: r.top, x1: r.right, y1: r.bottom });
+      boxes.push({ x0: r.left - c.left, y0: r.top - c.top, x1: r.right - c.left, y1: r.bottom - c.top });
     }
   }
   const f = freeArea(W, H, boxes);
-  // the top bar alone: keep a little air under it
-  if (f.y0 < 60) f.y0 = Math.min(f.y1 - 120, 60);
-  void app;
+  // phones, the top bar alone: keep a little air under it
+  if (app.compact && f.y0 < 60) f.y0 = Math.min(f.y1 - 120, 60);
   return f;
 }
 
 /** The whole land, framed into the part of the screen the panels leave free. */
 export function homeView(app: App) {
+  app.stage.resize();
   const rig = app.stage.rig, h = rig.home();
   const el = app.stage.renderer.domElement;
   const W = el.clientWidth || 1, H = el.clientHeight || 1;
@@ -41,15 +43,7 @@ export function homeView(app: App) {
     const wide = b.maxX - b.minX > (b.maxZ - b.minZ) * 1.5 && (f.x1 - f.x0) / (f.y1 - f.y0) < 0.8;
     return viewForBox(app, b.minX, b.minZ, b.maxX, b.maxZ, 0, wide ? Math.PI / 2 : 0, app.layout === 'land' ? 0.6 : 0.42, 1.02);
   }
-  const where = document.querySelector<HTMLElement>('.where');
-  const left = where && !where.hidden ? where.getBoundingClientRect().right + 8 : 0;
-  if (!left) return h;
-  const free = Math.max(0.4, (W - left) / W);
-  const r = h.r / Math.max(free, 0.62);
-  const tanHalf = Math.tan((app.stage.camera.fov * Math.PI) / 360);
-  const vw = 2 * r * tanHalf * (W / H);
-  // move the target left so the land's middle sits in the middle of the free part (yaw 0: screen x = world x)
-  return { ...h, r, tx: h.tx - (left / 2 / W) * vw };
+  return h;
 }
 
 /**
@@ -57,6 +51,8 @@ export function homeView(app: App) {
  * `pitchTo` sets the tilt, `fit` is the margin around the box.
  */
 function viewForBox(app: App, minX: number, minZ: number, maxX: number, maxZ: number, minR: number, yawTo?: number, pitchTo?: number, fit = 1.15): View {
+  // the panel may have opened a moment ago: measure the map as it is now
+  app.stage.resize();
   const rig = app.stage.rig;
   const el = app.stage.renderer.domElement;
   const W = el.clientWidth || 1, H = el.clientHeight || 1;

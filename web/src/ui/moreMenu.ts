@@ -7,6 +7,8 @@ import { icon } from './icons';
 import { trackPopover } from './popovers';
 import { INSIGHT_LENSES, LENSES, type Lens } from '../logic/lens';
 import { openPrPicker } from './prPicker';
+import { DEP_GROUPS } from '../logic/deps';
+import { DEP_TOGGLE } from './depToggles';
 
 export class MoreMenu {
   button: HTMLButtonElement;
@@ -49,7 +51,8 @@ export class MoreMenu {
     const canRescan = !app.fixtureMode && !!app.source.rescan;
     this.el.replaceChildren(...[
       h('label', { class: 'mm-row mm-lens-row mm-compact' }, h('span', { class: 'ico-wrap', html: icon('lens') }), h('span', { class: 'mm-l' }, 'Soczewka'), lens),
-      app.world?.flows.length && app.shown === 'plan' ? row('flow', 'Zależności', () => { app.layers.flows = !app.layers.flows; app.sync(); }, { pressed: app.layers.flows, cls: 'mm-compact' }) : null,
+      app.world?.flows.length && app.shown === 'plan' ? row('flow', 'Zależności osiedli', () => { app.layers.flows = !app.layers.flows; app.sync(); }, { pressed: app.layers.flows, cls: 'mm-compact' }) : null,
+      ...(app.shown === 'plan' ? DEP_GROUPS.map((g) => row('street', DEP_TOGGLE[g.id].label, () => app.setDepShown(g.id, !app.depShow[g.id]), { pressed: app.depShow[g.id], cls: 'mm-compact' })) : []),
       row('pr', pr ? `Tura: ${pr.number ? '#' + pr.number : pr.title.slice(0, 24)}` : 'Pull requesty', () => openPrPicker(app),
         { sub: pr ? 'wybierz inny PR' : undefined, cls: 'mm-compact' }),
       canRescan ? row('rescan', app.rescanning ? 'Przeliczam…' : 'Przelicz mapę', () => void app.rescan(), { sub: inf.scan || undefined, disabled: app.rescanning }) : null,

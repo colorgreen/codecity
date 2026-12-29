@@ -41,8 +41,9 @@ Friday's own HTTP API (see "Prod mode: actions executed by Friday").
   in prod mode: Code City writes to Friday only through Friday's HTTP API (`[friday] api`, the API Friday's own GUI
   uses), only in prod mode and only with the prod token; never into Friday's database (see "Prod mode").
 - One exception to "only in prod mode": with `[friday] assess = true` a refactor assessment may be ordered without prod
-  mode (it costs model money, changes no repository and writes nothing to GitHub); see "Refactor assessments". Code City
-  itself never calls a model.
+  mode (it costs model money, changes no repository and writes nothing to GitHub); see "Refactor assessments". A second one:
+  with `[friday] orders = true` the owner may turn a finding of a file into an issue or a fix, each after a confirmation;
+  see "Findings of a file". Code City itself never calls a model.
 - No project-specific data in tracked files: tests use synthetic fixtures; real paths live in `local/` (git-ignored).
 - The server binds to `127.0.0.1` unless told otherwise. No external network calls at runtime, except the fetch of an
   own mirror from its origin and the calls to the configured Friday API (prod mode, refactor assessments). UI texts are in Polish.
@@ -51,7 +52,7 @@ Friday's own HTTP API (see "Prod mode: actions executed by Friday").
 
 `[server] host, port, state_db, watch_seconds (default 30, 0 = off), fetch_minutes (default 10)` · `[friday] db`
 (optional), `api`, `prod_token_file`, `gui_url` (optional, prod mode, see "Prod mode"), `assess`
-(default false, needs `api`, see "Refactor assessments") · `[[project]] key, name, repo,
+(default false, needs `api`, see "Refactor assessments"), `orders` (default false, needs `api`, see "Findings of a file") · `[[project]] key, name, repo,
 ref, friday_repo (optional), friday_app (optional, prod mode), ask_friday (default true, see "Zgłoś do Friday"), mirror (default
 false, see "Freshness"), mirror_url (optional),
 components = [{name, role, path, stack}]`, optional `roles = [{match = ["glob", ...], kind}]`, optional `preview = "dir"` (a
@@ -562,8 +563,8 @@ deepest area, or the deepest area of its directory) while at least half of its i
 `port`; two or more implementations is a `strategy`; anything else is a `base`.
 
 On the map, a dependency is drawn the way the code reads: A uses B is the arrow A → B ("Zależy od" / "Używają go"); C
-implements B is the arrow C → B ("implementuje", a hollow, UML-like arrowhead, its own group "Implementuje /
-Implementacje" on the card; drawn only while a single building is selected, along the roads from C's door to B's door,
+implements B is the arrow C → B ("implementuje", a hollow, UML-like arrowhead, its own toggle "Implementacje"
+in the top bar; drawn only while a single building is selected, along the roads from C's door to B's door,
 an arc only where the network does not connect the two); C never gets an arrow to A, although A reaches C at runtime (the card of A may name C
 folded as "w praktyce trafia do"). The import of B by C (usually needed to subclass it) is the implementation arrow,
 not a "Używają go" street. The client draws the abstraction's building in one of three styles, chosen in "Sterowanie"
@@ -1148,7 +1149,7 @@ project (app) name, needed for new items and links, is the project's `friday_app
 repository's rows in Friday's `decisions`, `code_maps` or `new_items`.
 
 Hard rule. Code City writes to Friday only through Friday's HTTP API, only in prod mode and only with the token (the one
-exception: ordering a refactor assessment); it never writes Friday's database (still opened `mode=ro`). Every request: `X-FRIDAY: 1` (Friday's CSRF guard), no
+exceptions: ordering a refactor assessment, and turning a finding into work, each behind its own switch); it never writes Friday's database (still opened `mode=ro`). Every request: `X-FRIDAY: 1` (Friday's CSRF guard), no
 `Origin`, `X-Forwarded-User: codecity` (Friday keeps it as a label in `answered_by`, `approved_by`, reaction marks and
 its audit; Friday's logic only tells `auto` apart from a person, so `codecity` acts as the owner and is not trusted
 for anything else), JSON body, 15 s timeout, no proxies, no redirects. GET endpoints never call Friday.
@@ -1283,11 +1284,53 @@ preflight, which is never granted). The POST becomes Friday's `POST /api/refacto
 akcji" (kind `assessment`). Errors: 403 `assess_header`, 403 / 409 `assess_off`, 403 `sensitive`, 400 `bad_request`, then
 Friday's as in prod mode. Friday's own limits hold (cost per assessment, model calls per day).
 
-Client. "Oceń refaktor" on the building card and on a data shape's card opens a window: the element (whole file,
-entities, classes, functions; the one picked in the search first) and the questions ("Oceń i zaproponuj refaktor", "Rozbij…",
-"Przenieś do innej domeny…"), with the file's earlier assessments below. A question answered for the current commit opens
-that answer instead of a new model call. In a turn of an open Friday PR that changes the file, the PR's code is assessed.
-The answer: verdict, reasons, matrix of parts and responsibilities, options with cost, risk, data migration and the effect
-of a move; recommended options are checked. In prod mode "Zleć wybrane we Friday" sends them, after the usual confirmation, as
+Client. The building card has four tiles, "Przebudowa": "Podziel budynek" (`extract_class`), "Przenieś do innej domeny"
+(`move_domain`), "Zamień na strategie" (`strategy`) and "Oceń całość" (empty focus). A click orders an assessment of the whole
+file (`kind: "module"`) at once; the tile shows "AI ocenia…" (polled every 2.5 s) and then its verdict, and a click on it opens
+the answer. Recommended options become rows of the table "Do poprawy" (see "Findings of a file"). "Oceń refaktor" on a data
+shape's card opens a window with the questions about that shape and its earlier assessments. A question answered for the
+current commit opens that answer instead of a new model call. In a turn of an open Friday PR that changes the file, the
+PR's code is assessed. Where assessments are off the tiles are disabled and the reason stands under them.
+The answer: verdict, reasons, options with cost, risk, data migration and the effect
+of a move; recommended options are checked; the matrix of parts and responsibilities is folded. In prod mode "Zleć wybrane we Friday" sends them, after the usual confirmation, as
 the action `assess-order` (Friday's `POST /api/refactor-assessments/{id}/orders`, `destination: "issue"`; checked first: the
 project's finished assessment, known options, none ordered before). Without prod mode "Kopiuj wybrane" copies them as text.
+
+## Findings of a file: fix, issue, ignore
+
+The table "Do poprawy" of a building card: the smells of its file and the recommended options of the file's finished
+assessments, one row each, with the owner's decision. Switch for sending: `[friday] orders = true` with `[friday] api`,
+Friday's database and the project's `friday_repo`; separate from prod mode and without a token, because it does one thing and
+every use is confirmed in the browser. A project with `ask_friday = false` can never order. Ignoring works without it.
+
+```
+GET  /api/projects/{key}/findings?path=        -> {canOrder, reason: string|null, ignored: [key], issues: [Issue]}
+PUT  /api/projects/{key}/findings/ignored      {key, ignored: bool} -> {ignored: [key]}
+POST /api/projects/{key}/findings/orders       X-Codecity-Assess: 1
+     {smellId, implement} or {assessmentId, option, implement} -> {ok, summary}
+Issue: {number: int|null, title, state: "open"|"closed"|"queued", url: string|null, implement: bool}
+```
+
+- `issues` come from Friday's database (read-only): issues whose text names the file, and items of Friday's queue not filed
+  yet (`queued`, no number).
+- `key` is `smell|<kind>|<file>|<function>` or `option|<file>|<option kind>|<title>`: stable across commits (a line moves, a
+  name does not). Ignored keys are kept in Code City's own database and sent nowhere.
+- An order becomes one item of Friday's queue (`POST /api/new-items` for a smell, the assessment's order for an option);
+  Friday's runner files the issue, and with `implement: true` Friday also starts the change (its own PR and review). The
+  text is built on the server from the map; nothing from the browser gets into it. It is recorded in "Historia akcji".
+- Errors: 403 `assess_header`, 403 / 409 `orders_off`, 404 `not_found` (the smell is gone from the map), 409 `already_sent`
+  (an open issue or a queued item has the same title), 409 `no_app`, 400 `bad_request` / `bad_path`, then Friday's.
+
+Client. "Popraw" sends `implement: true`, "Issue" `implement: false`, both after a confirmation; "Ignoruj" moves the row to the
+folded "Ignorowane", with "Przywróć". Undecided rows come first, the worst on top; a row already sent shows its issue number.
+
+## Frame of the window (wide screens)
+
+The frame is rigid: the top bar spans the window, the left column holds "Gdzie patrzeć" and the map tools, the card takes the
+right column while it is open, and the scene is drawn only in what is left (`--map-l`, `--map-r` in `style.css`); no panel lies
+over the map except the bars of a selection, a turn, the walk and the chronicle, centred in it. The map tools, bottom left:
+lenses as tiles with the key of the active one, layers ("Między osiedlami", "W osiedlu"), views with the compass, "Sterowanie",
+"Legenda", help and prod mode. The top bar has one toggle per kind of dependency ("Zależy od", "Używają go", "Implementacje"), on
+or off as a whole and remembered in the browser. Phones keep the bar over the map and sheets; the same switches are in "⋯".
+The building card has no "Więcej": gauges (complexity and lines against their limits, churn, tests), "Przebudowa", "Do
+poprawy", issues, connections as bars per estate, API, data. The head of a dependency's arrow is as wide as its street.

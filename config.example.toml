@@ -19,6 +19,8 @@ crews = 3                         # how many events may be set to "fix" in one t
 # prod_token_file = "local/prod.token"   # prod mode: the token the browser must send (X-Codecity-Token)
 # assess = true                    # optional: refactor assessments may be ordered from Friday (needs api; costs model
 #                                  # money, no token and no prod mode needed); default false
+# orders = true                    # optional: "Popraw" and "Issue" on a finding file an issue through Friday, after a
+#                                  # confirmation (needs api; no token and no prod mode needed); default false
 # gui_url = "https://friday.example"     # optional: links to Friday's GUI in the confirmation dialogs
 
 # [[project]]

@@ -1,9 +1,10 @@
-// HUD: top bar (project, Plan | Ruch, search, lens, dependency layer, pull requests, and the "⋯" menu with the matrix,
-// the chronicle, rescan and the scan time), view presets, compass, legend. The project's numbers live in the legend.
+// HUD: top bar (project, Plan | Ruch, search, dependency toggles, pull requests, and the "⋯" menu with the matrix,
+// the chronicle, rescan and the scan time), the map tools at the bottom left (ui/tools.ts), legend. The project's numbers live in the legend.
 import type { App } from '../app/app';
 import { h, plural } from './dom';
 import { icon } from './icons';
-import { INSIGHT_LENSES, LENSES, type Lens } from '../logic/lens';
+import { MapTools } from './tools';
+import { DepToggles } from './depToggles';
 import { SearchBox } from './searchBox';
 import { Legend } from './legend';
 import { openPrPicker } from './prPicker';
@@ -17,16 +18,14 @@ const ruchNoteDismissed = (): boolean => { try { return localStorage.getItem(RUC
 
 export class Hud {
   private projectSel: HTMLSelectElement;
-  private lensSel: HTMLSelectElement;
   private prBtn: HTMLButtonElement;
-  private compass: HTMLButtonElement;
-  private needle: HTMLElement;
   private loading: HTMLElement;
   private notice: HTMLElement;
   private search: SearchBox;
   private legend: Legend;
   private followChip: HTMLElement;
-  private flowsBtn: HTMLButtonElement;
+  private tools: MapTools;
+  private deps: DepToggles;
   private scanInfo: HTMLElement;
   controls: CameraSettings;
   private top: HTMLElement;
@@ -37,13 +36,9 @@ export class Hud {
 
   constructor(root: HTMLElement, private app: App) {
     this.projectSel = h('select', { class: 'sel', 'aria-label': 'Projekt', onchange: () => void app.loadProject(this.projectSel.value) });
-    this.lensSel = h('select', { class: 'sel', 'aria-label': 'Soczewka kolorów', onchange: () => app.setLens(this.lensSel.value as Lens) },
-      ...LENSES.map((l) => h('option', { value: l.id }, l.label)));
     this.prBtn = h('button', { class: 'btn primary', type: 'button', onclick: () => openPrPicker(app) }, 'Pull requesty');
     this.search = new SearchBox(app);
     this.notice = h('span', { class: 'notice', hidden: true });
-    this.flowsBtn = h('button', { class: 'btn layer-btn', type: 'button', title: 'Zależności między osiedlami i miastami (plan)',
-      onclick: () => { app.layers.flows = !app.layers.flows; app.sync(); } }, h('span', { class: 'ico-wrap', html: icon('flow') }), h('span', { class: 'long' }, 'Zależności'));
     // the scan's sha and time, shown under "Przelicz mapę" in the "⋯" menu
     this.scanInfo = h('span', { class: 'scan-info muted' });
     // phones: a search icon that opens the field over the bar, and the "⋯" menu
@@ -66,25 +61,18 @@ export class Hud {
       h('label', { class: 'field project' }, h('span', { class: 'sr' }, 'Projekt'), this.projectSel),
       this.modes[0].el,
       this.search.el,
-      h('label', { class: 'field lens' }, h('span', { class: 'lbl-s' }, 'Soczewka'), this.lensSel),
-      this.flowsBtn, this.prBtn, this.notice, this.searchBtn, this.more.button);
+      this.prBtn, this.notice, this.searchBtn, this.more.button);
     const top = this.top;
-    const btn = (label: string, title: string, f: () => void, short?: string) => h('button', { class: 'btn view', type: 'button', title, 'aria-label': title, onclick: f },
-      h('span', { class: 'v-long' }, label), h('span', { class: 'v-short', 'aria-hidden': 'true' }, short ?? label.slice(0, 1)));
-    this.needle = h('span', { class: 'needle', html: icon('compass') });
-    this.compass = h('button', { class: 'compass', type: 'button', title: 'Obróć na północ', 'aria-label': 'Kompas: obróć na północ', onclick: () => app.preset('north') },
-      this.needle, h('span', { class: 'n' }, 'N'));
     this.legend = new Legend(app);
     this.followChip = h('button', { class: 'chip follow', type: 'button', hidden: true, onclick: () => { app.follow = null; app.sync(); } }, 'Jedziesz za wozem · zatrzymaj');
-    const views = h('nav', { class: 'views', 'aria-label': 'Widoki' },
-      btn('Cała kraina', 'Cała kraina (Home)', () => app.preset('land'), '⌂'),
-      btn('Z góry', 'Widok z góry', () => app.preset('plan'), '▦'),
-      btn('Izometria', 'Widok izometryczny', () => app.preset('iso'), '◇'),
-      btn('Z ulicy', 'Widok z poziomu ulicy', () => app.preset('street'), '⛯'));
     this.controls = new CameraSettings(app);
-    const corner = h('div', { class: 'corner' }, this.compass, views, h('div', { class: 'corner-row' }, this.controls.button, this.legend.button));
+    this.tools = new MapTools(app, [this.controls.button, this.legend.button]);
+    this.deps = new DepToggles(app);
+    this.search.el.after(this.deps.el);
+    // wide screens: the left column of the frame, the owner's list on top and the map tools at the bottom
+    const dock = h('div', { class: 'leftdock' }, this.tools.el);
     this.loading = h('div', { class: 'loading', role: 'status' }, h('div', { class: 'spinner' }), h('span', null, 'Wczytuję…'));
-    root.append(top, this.more.el, this.modes[1].el, this.ruchNote, corner, this.legend.el, this.controls.el, this.followChip, this.loading);
+    root.append(top, this.more.el, this.modes[1].el, this.ruchNote, dock, this.legend.el, this.controls.el, this.followChip, this.loading);
     if (app.notice) { this.notice.textContent = app.notice; this.notice.hidden = false; }
   }
 
@@ -108,10 +96,6 @@ export class Hud {
       this.projectSel.replaceChildren(...app.projects.map((p) => h('option', { value: p.key }, p.name)));
     }
     this.projectSel.value = app.key;
-    // the owner's view lenses come first when the server offers insights
-    const lenses = app.insights.available ? [...INSIGHT_LENSES, ...LENSES] : LENSES;
-    if (this.lensSel.options.length !== lenses.length) this.lensSel.replaceChildren(...lenses.map((l) => h('option', { value: l.id }, l.label)));
-    this.lensSel.value = app.lens;
     const pr = app.turnCtl.turn?.pr;
     this.prBtn.replaceChildren(...(pr ? [`Tura: ${pr.number ? '#' + pr.number : pr.title.slice(0, 18)}`]
       : [h('span', { class: 'long' }, 'Pull requesty'), h('span', { class: 'short' }, 'PR')]));
@@ -120,9 +104,8 @@ export class Hud {
     const p = app.projects.find((x) => x.key === app.key);
     if (p) this.prBtn.title = `${p.prCount} ${plural(p.prCount, 'pull request', 'pull requesty', 'pull requestów')}`;
     this.followChip.hidden = app.follow === null;
-    this.flowsBtn.setAttribute('aria-pressed', String(app.layers.flows));
-    // the dependency layer belongs to the plan
-    this.flowsBtn.hidden = !app.world?.flows.length || app.shown !== 'plan';
+    this.deps.render();
+    this.tools.render();
     for (const m of this.modes) m.render();
     this.ruchNote.hidden = !app.world || app.shown !== 'ruch' || ruchNoteDismissed();
     document.body.classList.toggle('mode-ruch', app.shown === 'ruch');
@@ -139,12 +122,7 @@ export class Hud {
     this.legend.render();
   }
 
-  updateCompass(): void {
-    const st = this.app.stage, c = st.rig.cur;
-    const a = st.project(c.tx, 0, c.tz), b = st.project(c.tx, 0, c.tz - 10);
-    const ang = Math.atan2(b.sx - a.sx, -(b.sy - a.sy));
-    this.needle.style.transform = `rotate(${ang}rad)`;
-  }
+  updateCompass(): void { this.tools.updateCompass(); }
 }
 
 /** "dziś 10:32" or "12 gru 10:32" for a scan time. */

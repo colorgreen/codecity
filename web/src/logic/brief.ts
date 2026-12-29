@@ -57,6 +57,25 @@ export function buildingBrief(b: Pick<Building, 'nloc' | 'maxCc' | 'churn' | 'fl
   return { tone, reasons: capReasons([...issues, ...notes]) };
 }
 
+export interface Gauge { label: string; value: string; sub: string; title: string; tone: Tone; /** 0..1 of the bar */ fill: number; /** the bar has its limit marked in the middle */ limit: boolean }
+
+/** The four gauges of a building card: complexity and length against their limits, churn against the other files, tests. */
+export function gauges(b: Pick<Building, 'nloc' | 'maxCc' | 'churn' | 'hasTests' | 'annexes'>, all: readonly Pick<Building, 'churn'>[]): Gauge[] {
+  const against = (label: string, v: number, limit: number, title: string): Gauge => ({ label, value: String(v), sub: `limit ${limit}`, title, limit: true,
+    tone: v > 2 * limit ? 'bad' : v > limit ? 'warn' : 'ok', fill: Math.min(1, v / (2 * limit)) });
+  const share = shareBelow(b.churn, all.map((x) => x.churn));
+  const tests = b.annexes.filter((a) => a.kind === 'tests').reduce((n, a) => n + (a.count ?? 0), 0);
+  const has = b.hasTests === true || tests > 0;
+  return [
+    against('Złożoność', b.maxCc, LIMIT_CC, 'Złożoność najtrudniejszej funkcji w pliku'),
+    against('Linie', b.nloc, LIMIT_NLOC, 'Linie kodu bez komentarzy i pustych'),
+    { label: 'Zmiany', value: String(b.churn), sub: 'w 60 dni', title: b.churn ? `Commity w 60 dni; częściej zmieniany niż ${Math.floor(share * 100)}% plików` : 'Bez commitów w 60 dni',
+      tone: b.churn && share >= 0.95 ? 'bad' : b.churn && share >= 0.8 ? 'warn' : 'ok', fill: b.churn ? Math.max(0.04, share) : 0, limit: false },
+    { label: 'Testy', value: has ? (tests ? String(tests) : 'są') : b.hasTests === false ? 'brak' : '?', sub: has ? (tests ? 'przypadków' : '') : '', title: 'Testy tego pliku',
+      tone: has ? 'ok' : b.hasTests === false ? 'bad' : 'info', fill: has ? 1 : 0, limit: false },
+  ];
+}
+
 /** Verdict and reasons of a data shape: how widely it is used and written, against the other shapes. */
 export function shapeBrief(s: Pick<Shape, 'kind' | 'users' | 'writers' | 'readers' | 'fields'>, all: readonly Pick<Shape, 'users'>[], estates: number):
   { tone: Tone; reasons: string[] } {

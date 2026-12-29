@@ -78,6 +78,7 @@ class Config:
     mirrors_dir: Path | None = None
     friday_api: str | None = None      # prod mode: base URL of Friday's GUI API (`[friday] api`)
     prod_token_file: Path | None = None  # prod mode: file with the token the browser must send (`[friday] prod_token_file`)
+    friday_orders: bool = False        # `[friday] orders`: findings of a file may become issues and work (findings.py)
     friday_assess: bool = False        # `[friday] assess`: refactor assessments may be ordered from Friday (assess.py)
     friday_gui: str | None = None      # prod mode: base URL of Friday's GUI for links (`[friday] gui_url`, optional)
 
@@ -152,6 +153,9 @@ def parse(data: dict, app_root: Path = APP_ROOT) -> Config:
                                 configured_ref=ref if mirror else None, mirror_url=mirror_url if mirror else None,
                                 friday_app=str(raw["friday_app"]) if raw.get("friday_app") else None,
                                 ask_friday=ask))
+    orders = friday.get("orders", False)
+    if not isinstance(orders, bool):
+        raise ConfigError("friday.orders must be true or false")
     assess = friday.get("assess", False)
     if not isinstance(assess, bool):
         raise ConfigError("[friday] assess must be true or false")
@@ -172,5 +176,6 @@ def parse(data: dict, app_root: Path = APP_ROOT) -> Config:
         friday_api=str(friday["api"]).rstrip("/") if friday.get("api") else None,
         prod_token_file=_resolve(base, str(friday["prod_token_file"])) if friday.get("prod_token_file") else None,
         friday_assess=assess,
+        friday_orders=orders,
         friday_gui=str(friday["gui_url"]).rstrip("/") if friday.get("gui_url") else None,
     )

@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import type { Rect, Segment } from '../types';
 import type { Theme } from './theme';
 import { bandLine, bandRuns, bandTris, headLine, laneBands, runChevrons, type Band, type BandNet } from '../logic/bands';
-import { arrowHead, dashRuns } from '../logic/deps';
+import { arrowHead, dashRuns, headSize } from '../logic/deps';
 import { ribbon } from '../logic/polyline';
 import { roadScale } from '../logic/network';
 import type { XZ } from '../logic/network';
@@ -38,7 +38,7 @@ const KINDS: StreetKind[] = ['flow', 'cargo', 'out', 'in', 'internal'];
 /** Street band width by the number of imports it bundles (the road cap has the last word). */
 export const streetWidth = (count: number): number => Math.min(0.9, 0.3 + 0.16 * Math.log2(1 + Math.max(1, count)));
 /** Opacity of a selection's arrow where something stands in front of it. */
-export const XRAY_OPACITY = 0.5;
+export const XRAY_OPACITY = 0.22;
 export const STREET_COL = { flow: 0x8e5bd8, cargo: 0xc77dd6, internal: 0x8a8f99 };
 
 /** Bands of the streets: thin, and a thin line inside the selected estate (`inside`). */
@@ -114,7 +114,10 @@ export class StreetLayer {
       if ((it.kind !== 'out' && it.kind !== 'in') || it.head === false) continue;
       // at a door the head points along the drive into the lot
       const line = headLine({ id: it.id, kind: it.kind, weight: it.count, segments: it.segments, points: it.points }, byKey, this.net);
-      (heads[it.kind] ??= []).push(...arrowHead(line, 2.4 * s, 1.1 * s));
+      // as wide as the street it lies on: in a tight lane a small head, never over the houses
+      const widths = this.bands.filter((b) => b.kind === it.kind && b.ids.includes(it.id)).map((b) => b.width);
+      const { len, half } = headSize(widths.length ? Math.min(...widths) : 0, s);
+      (heads[it.kind] ??= []).push(...arrowHead(line, len, half));
     }
     for (const kind of KINDS) {
       const tris: XZ[] = [], quiet: XZ[] = [];
@@ -124,11 +127,13 @@ export class StreetLayer {
         if (kind === 'in') for (const d of dashRuns(bandLine(b, this.net), 3.2 * s, 2 * s)) into.push(...ribbon(d, b.width));
         else into.push(...bandTris(b, this.net));
       }
+      const bands = tris.length;
       tris.push(...(heads[kind] ?? []));
       if (tris.length) this.add(new THREE.Mesh(flatGeometry(tris, Y), this.mats[kind]), 7);
       // the same band once more over whatever stands in front of it (a house between the camera and a lane inside an
       // estate): fainter, but the arrow never vanishes on its way to the door
-      if (tris.length && (kind === 'out' || kind === 'in')) this.add(new THREE.Mesh(flatGeometry(tris, Y), this.xray[kind]), 6);
+      // (the heads stay out of it: over a house they hid the house)
+      if (bands && (kind === 'out' || kind === 'in')) this.add(new THREE.Mesh(flatGeometry(tris.slice(0, bands), Y), this.xray[kind]), 6);
       if (quiet.length) this.add(new THREE.Mesh(flatGeometry(quiet, Y), this.calm[kind]), 7);
     }
     const marks: XZ[] = [];

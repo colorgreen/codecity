@@ -1,8 +1,6 @@
-// Refactor assessments (docs/contract.md, "Refactor assessments: ordered here, made by Friday"): the elements of a file
-// that can be assessed, the questions, Friday's answer and what "Zleć wybrane" sends. No DOM here.
-import type { Shape } from '../types';
+// Refactor assessments (docs/contract.md, "Refactor assessments: ordered here, made by Friday"): the questions,
+//  Friday's answer and what "Zleć wybrane" sends. No DOM here.
 import { costText, PROD_OFF_TIP, type ProdPlan, type ProdStatus } from './prod';
-import type { SymbolIndex } from './search';
 
 export type AssessKind = 'class' | 'function' | 'entity' | 'module';
 export interface AssessElement { kind: AssessKind; path: string; symbol: string; line: number | null }
@@ -47,30 +45,17 @@ export const QUESTIONS: Record<AssessKind, Question[]> = {
   entity: [FULL, { focus: 'split_entity', label: 'Rozbij encję na mniejsze…' }, MOVE],
 };
 
+/** The refactor tiles of a building card: a question about the whole file each. */
+export const UPGRADES: { focus: string; label: string; icon: string; hint: string }[] = [
+  { focus: 'extract_class', label: 'Podziel budynek', icon: 'conflict', hint: 'Czy rozbić plik na mniejsze i jak.' },
+  { focus: 'move_domain', label: 'Przenieś do innej domeny', icon: 'next', hint: 'Czy plik pasuje do innego osiedla.' },
+  { focus: 'strategy', label: 'Zamień na strategie', icon: 'tangle', hint: 'Czy rozgałęzienia zastąpić strategiami.' },
+  { focus: '', label: 'Oceń całość', icon: 'eye', hint: 'Co w tym pliku warto poprawić, funkcja po funkcji.' },
+];
+
 export const waiting = (a: Pick<AssessRow, 'state'>): boolean => a.state === 'queued' || a.state === 'running';
 export const elementName = (e: AssessElement): string => e.symbol || e.path.split('/').pop()!;
 export const elementKey = (e: AssessElement): string => `${e.kind}|${e.symbol}`;
-
-/** What can be assessed in a file: the whole file, its data entities, classes, functions and methods in code order. */
-export function elementsOf(path: string, symbols: SymbolIndex | null, shapes: Pick<Shape, 'name' | 'file' | 'line' | 'kind'>[]): AssessElement[] {
-  const out: AssessElement[] = [{ kind: 'module', path, symbol: '', line: null }];
-  const entities = shapes.filter((s) => s.file === path);
-  for (const s of entities) out.push({ kind: 'entity', path, symbol: s.name, line: s.line });
-  const shaped = new Set(entities.map((s) => s.name));
-  const fi = symbols ? symbols.files.findIndex(([p]) => p === path) : -1;
-  const mine = fi < 0 ? [] : symbols!.symbols.filter((s) => s[2] === fi && !shaped.has(s[0]));
-  const isClass = (k: string) => k === 'class' || k === 'interface';
-  for (const [name, , , line] of mine.filter((s) => isClass(s[1]))) out.push({ kind: 'class', path, symbol: name, line });
-  for (const [name, , , line] of mine.filter((s) => !isClass(s[1]))) out.push({ kind: 'function', path, symbol: name, line });
-  return out;
-}
-
-/** The element chosen at first: the one picked in the search, else the only class or entity, else the whole file. */
-export function firstElement(els: AssessElement[], picked: string | null): AssessElement {
-  const byName = picked ? els.find((e) => e.symbol === picked) : undefined;
-  const big = els.filter((e) => e.kind === 'class' || e.kind === 'entity');
-  return byName ?? (big.length === 1 ? big[0] : els[0]);
-}
 
 /** An assessment that answers the question already: being made, or finished for the current commit. */
 export function answered(items: AssessRow[], e: AssessElement, focus: string, number: number | null): AssessRow | null {
