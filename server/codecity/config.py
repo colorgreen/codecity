@@ -51,6 +51,7 @@ class Project:
     configured_ref: str | None = None  # with `mirror`: the ref as configured (`origin/main`); `ref` is the mirror's
     mirror_url: str | None = None      # with `mirror`: clone from this URL instead of the checkout's remote.origin.url
     friday_app: str | None = None      # Friday's project (app) name for prod mode; None: read from Friday's database
+    prod: bool = True                  # prod mode may be used for this project; false: none of its clicks reach Friday
     ask_friday: bool = True            # "Zgłoś do Friday" may send (prod mode); false for discreet projects: preview only
 
 
@@ -144,6 +145,9 @@ def parse(data: dict, app_root: Path = APP_ROOT) -> Config:
         ask = raw.get("ask_friday", True)
         if not isinstance(ask, bool):
             raise ConfigError(f"project {key!r}: ask_friday must be true or false")
+        prod = raw.get("prod", True)
+        if not isinstance(prod, bool):
+            raise ConfigError(f"project {key!r}: prod must be true or false")
         projects.append(Project(key=key, name=str(raw.get("name") or key),
                                 repo=mirrors / f"{key}.git" if mirror else repo,
                                 ref=mirror_ref(ref) if mirror else ref, friday_repo=raw.get("friday_repo") or None,
@@ -152,7 +156,7 @@ def parse(data: dict, app_root: Path = APP_ROOT) -> Config:
                                 mirror=mirror, checkout=repo if mirror else None,
                                 configured_ref=ref if mirror else None, mirror_url=mirror_url if mirror else None,
                                 friday_app=str(raw["friday_app"]) if raw.get("friday_app") else None,
-                                ask_friday=ask))
+                                ask_friday=ask, prod=prod))
     orders = friday.get("orders", False)
     if not isinstance(orders, bool):
         raise ConfigError("friday.orders must be true or false")
