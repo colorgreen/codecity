@@ -1,4 +1,4 @@
-// Dependencies of a selected building or estate, in two groups the owner switches on and off on its card:
+// Dependencies of a selected building or estate, in two groups the owner switches on and off in the top bar:
 // "Zależy od" (what it imports) and "Używają go" (who imports it). The streets of `GET .../streets` carry both
 // directions; the group of a street is read from its import roads (`Road.from` / `Road.to`), so it does not depend on
 // the server marking the direction. A fourth group, "Implementuje / Implementacje" (interfaces and their
@@ -25,6 +25,23 @@ export const DEP_GROUPS: DepGroupInfo[] = [
 
 export type DepShow = Record<DepGroup, boolean>;
 export const DEP_SHOW_DEFAULT: DepShow = { out: true, in: true, internal: false, impl: true };
+const DEP_SHOW_KEY = 'codecity:dep-show';
+/** The switches as the owner left them (the default for a missing or broken value). */
+export function readDepShow(store: Pick<Storage, 'getItem'> | null): DepShow {
+  try {
+    const v = JSON.parse(store?.getItem(DEP_SHOW_KEY) ?? '{}') as Partial<Record<string, unknown>>, out = { ...DEP_SHOW_DEFAULT };
+    for (const g of Object.keys(out) as DepGroup[]) if (typeof v?.[g] === 'boolean') out[g] = v[g] as boolean;
+    return out;
+  } catch { return { ...DEP_SHOW_DEFAULT }; }
+}
+export function writeDepShow(store: Pick<Storage, 'setItem'> | null, v: DepShow): void {
+  try { store?.setItem(DEP_SHOW_KEY, JSON.stringify(v)); } catch { /* private mode */ }
+}
+/** Head of an arrow on a band `width` wide: a little wider than the band, so it stays on the street. */
+export function headSize(width: number, scale: number): { len: number; half: number } {
+  const half = Math.min(1.1 * scale, Math.max(0.3 * scale, width * 0.95));
+  return { len: half * 2.1, half };
+}
 
 /** The context whose dependencies are shown: a building or an estate (its whole subtree). */
 export type DepContext = { t: 'b'; id: string } | { t: 'a'; id: string; inside: Set<string> };

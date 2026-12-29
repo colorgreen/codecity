@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS decisions (project TEXT, pr TEXT, event TEXT, action 
     PRIMARY KEY (project, pr, event));
 CREATE TABLE IF NOT EXISTS flow_rules (project TEXT, id TEXT, from_area TEXT, to_area TEXT, verdict TEXT, note TEXT,
     created_at REAL, PRIMARY KEY (project, from_area, to_area));
+CREATE TABLE IF NOT EXISTS ignored_findings (project TEXT, key TEXT, at REAL, PRIMARY KEY (project, key));
 CREATE TABLE IF NOT EXISTS tour_ratings (project TEXT, stop TEXT, rating TEXT, rated_at REAL,
     PRIMARY KEY (project, stop));
 """

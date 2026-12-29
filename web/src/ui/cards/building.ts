@@ -1,22 +1,104 @@
-// Building card: its role and state with up to three reasons (complexity and size against the limits, churn against
-// the other files, sharing), this PR's change and findings, "Wejdź do środka"; the path, metrics, estates using it,
-// smells, gates, data shapes, imports and routes wait in "Więcej". The inside of the file is the prefab view.
+// Building card, one screen without "Więcej": four coloured gauges, refactor tiles (Friday assesses at once, like the
+// upgrades of a building in a game), the table "Do poprawy" with a decision per row (fix, issue, ignore), the issues
+// that name the file, and its connections as bars per estate. In a turn the PR's change and findings come first.
 import type { App } from '../../app/app';
-import { h, num, plural } from '../dom';
-import { facts, link } from '../panel';
+import { h, usd } from '../dom';
+import { link, section } from '../panel';
+import { icon } from '../icons';
+import { toCss } from '../../logic/lens';
 import { KIND_INFO } from '../../logic/kinds';
-import { aLink, bLink, methodChip, shapeLinks } from './common';
-import { groupUsage, shareCount } from '../../logic/shared';
-import { estateChip } from './insight';
-import { actions, allList, askButton, assessButton, button, group, more, reasons, topList, verdict } from './brief';
-import { buildingBrief, toneWord } from '../../logic/brief';
-import { ANNEX_INFO, annexOfChange, annexSummary, annexWords } from '../../logic/homestead';
+import { aLink, methodChip } from './common';
+import { actions, askButton, button, topList } from './brief';
+import { gauges, sevScore, type Gauge } from '../../logic/brief';
+import { ANNEX_INFO, annexOfChange, annexWords } from '../../logic/homestead';
 import { previewSection } from './preview';
-import { count } from '../../logic/plural';
 import { statusWord } from '../../logic/changes';
-import { depBlock } from './deps';
 import { abstractionSection } from './abstraction';
+import { byEstate, findingRows, ISSUE_STATE, type FindingRow } from '../../logic/findings';
+import { UPGRADES, waiting } from '../../logic/assess';
+import { openAssessDialog } from '../assessDialog';
+import type { FileState } from '../../app/findings';
 
+/** Rows with their reason open, and whether the ignored ones show (kept while the card is drawn again). */
+const opened = new Set<string>();
+/** Rows of the table in view; the rest unfolds (the issues and connections stay near). */
+const SHOWN_ROWS = 8;
+
+function gauge(g: Gauge): HTMLElement {
+  return h('li', { class: 'kpi t-' + g.tone, title: g.title }, h('span', { class: 'kpi-l' }, g.label), h('b', { class: 'kpi-v' }, g.value),
+    h('span', { class: 'kpi-bar' + (g.limit ? ' lim' : '') }, h('i', { style: `width:${Math.round(g.fill * 100)}%` })), h('span', { class: 'kpi-s' }, g.sub));
+}
+
+/** One tile per question: a click orders the assessment, a finished one opens its answer. */
+function upgrades(app: App, path: string, st: FileState): HTMLElement | null {
+  if (!app.source.assessOrder || !app.source.assessments) return null;
+  const off = st.loading ? 'Wczytuję…' : st.list?.enabled ? null : st.list?.reason ?? 'Oceny są niedostępne.';
+  const cost = st.list?.avgUsd != null ? ` Koszt modelu: średnio ${usd(st.list.avgUsd)}.` : '';
+  const tiles = UPGRADES.map((u) => {
+    const a = st.list?.items.find((x) => x.focus === u.focus && (waiting(x) || x.atHead !== false));
+    const run = app.findings.busy === 'tile:' + u.focus || (!!a && waiting(a)), done = a?.state === 'done';
+    const say = run ? 'AI ocenia…' : done ? (a!.verdict === 'keep' ? 'nie warto' : 'warto') : a?.state === 'failed' ? 'nie udało się' : '';
+    return h('button', { class: `up${run ? ' run' : ''}${done ? (a!.verdict === 'keep' ? ' keep' : ' yes') : ''}`, type: 'button', disabled: run || (!!off && !done),
+      title: done ? `${a!.summary ?? ''} Kliknij: szczegóły oceny.` : off ?? `${u.hint} AI zaczyna od razu, niczego nie zmienia w kodzie.${cost}`,
+      onclick: () => (done ? void openAssessDialog(app, path, { id: a!.id }) : void app.findings.assess(path, u.focus)) },
+      h('span', { class: 'ico-wrap', html: icon(u.icon) }), h('span', { class: 'up-l' }, u.label), say ? h('span', { class: 'up-s' }, say) : null);
+  });
+  return section('Przebudowa', h('div', { class: 'ups' }, ...tiles), off && !st.loading ? h('p', { class: 'small muted' }, off) : null);
+}
+
+function findingRow(app: App, id: string, path: string, r: FindingRow): HTMLElement[] {
+  const open = opened.has(r.key), busy = app.findings.busy !== null;
+  const act = (label: string, title: string, a: 'fix' | 'issue' | 'ignore', cls = '') => h('button', { class: 'fx-b ' + cls, type: 'button', disabled: busy, title, 'aria-label': `${label}: ${r.name}`,
+    onclick: () => void app.findings.act(path, r, a) }, label);
+  const can = !!app.source.orderFinding, mute = !!app.source.ignoreFinding;
+  const row = h('tr', { class: `fx t-${r.tone} s-${r.state}` },
+    h('td', { class: 'fx-what' },
+      r.line !== null ? link(r.name, () => void app.prefab.openAt(id, r.line!), `Pokaż kod: linia ${r.line}`, 'fx-n mono') : h('span', { class: 'fx-n' }, r.name),
+      h('button', { class: 'fx-badge', type: 'button', 'aria-expanded': String(open), title: open ? 'Zwiń' : 'Dlaczego i co zrobić', onclick: () => { if (!opened.delete(r.key)) opened.add(r.key); app.sync(); } },
+        h('span', { class: 'ico-wrap', html: icon(r.icon) }), r.what, r.value !== null ? h('b', null, ` ${r.value}${r.limit !== null ? '/' + r.limit : ''}`) : null)),
+    h('td', { class: 'fx-act' }, ...(r.state === 'ordered' ? [h('span', { class: 'fx-done' }, r.note)] : r.state === 'ignored' ? [act('Przywróć', 'Wróć do listy', 'ignore')] : [
+      can ? act('Popraw', 'Friday założy issue i od razu zleci poprawkę', 'fix', 'go') : null,
+      can ? act('Issue', 'Tylko issue na GitHubie', 'issue') : null,
+      mute ? act('Ignoruj', 'Nie pokazuj tego więcej (tylko w Code City)', 'ignore', 'mute') : null].filter((x): x is HTMLButtonElement => !!x))));
+  if (!open) return [row];
+  return [row, h('tr', { class: 'fx-more' }, h('td', { colspan: 2 }, r.why ? h('p', null, r.why) : null, r.steps.length ? h('ol', null, ...r.steps.map((s) => h('li', null, s))) : null))];
+}
+
+function findings(app: App, id: string, path: string, st: FileState): HTMLElement {
+  const smells = app.world!.smells.filter((s) => s.file === path || s.buildingIds.includes(id));
+  const rows = findingRows(path, smells, st.done, st.findings);
+  const live = rows.filter((r) => r.state !== 'ignored'), quiet = rows.filter((r) => r.state === 'ignored');
+  const table = (list: FindingRow[]) => h('table', { class: 'fx-table' }, h('tbody', null, ...list.flatMap((r) => findingRow(app, id, path, r))));
+  const n = live.filter((r) => r.state === 'open').length;
+  return section(n ? `Do poprawy (${n})` : 'Do poprawy', live.length ? table(live.slice(0, SHOWN_ROWS)) : h('p', { class: 'fx-ok' }, h('span', { class: 'ico-wrap', html: icon('accept') }), 'Nic do poprawy.'),
+    live.length > SHOWN_ROWS ? h('details', { class: 'all-list', 'data-k': 'fx-rest' }, h('summary', null, `Pozostałe (${live.length - SHOWN_ROWS})`), table(live.slice(SHOWN_ROWS))) : null,
+    quiet.length ? h('details', { class: 'all-list', 'data-k': 'fx-quiet' }, h('summary', null, `Ignorowane (${quiet.length})`), table(quiet)) : null);
+}
+
+function issues(st: FileState): HTMLElement | null {
+  const list = st.findings?.issues ?? [];
+  if (!list.length) return null;
+  const open = list.filter((i) => i.state !== 'closed'), closed = list.filter((i) => i.state === 'closed');
+  const ul = (l: typeof list) => h('ul', { class: 'iss' }, ...l.map((i) => h('li', { class: 'is-' + i.state },
+    h('span', { class: 'iss-dot', title: ISSUE_STATE[i.state] }), i.number !== null ? h('b', null, `#${i.number}`) : h('b', null, 'w kolejce'),
+    i.url ? h('a', { href: i.url, target: '_blank', rel: 'noopener', title: i.title }, i.title) : h('span', { title: i.title }, i.title))));
+  return section(open.length ? `Issues (${open.length})` : 'Issues', open.length ? ul(open) : null,
+    closed.length ? h('details', { class: 'all-list', 'data-k': 'iss-closed' }, h('summary', null, `Zamknięte (${closed.length})`), ul(closed)) : null);
+}
+
+const SHOWN_ESTATES = 5;
+/** Files on the other end of the imports, per estate as a bar; an estate unfolds to its files. */
+function links(app: App, dir: 'out' | 'in', files: string[]): HTMLElement | null {
+  const idx = app.idx!, groups = byEstate(files, idx.areaOf);
+  const max = groups[0]?.files.length ?? 1, title = dir === 'out' ? 'Zależy od' : 'Używają go';
+  const row = (g: (typeof groups)[number]) => h('details', { class: 'cn', 'data-k': `cn-${dir}:${g.areaId}` },
+    h('summary', null, h('span', { class: 'cn-n' }, idx.area(g.areaId)?.name ?? 'poza osiedlami'), h('span', { class: 'cn-bar' }, h('i', { style: `width:${Math.round((g.files.length / max) * 100)}%` })), h('b', null, String(g.files.length))),
+    h('div', { class: 'cn-files' }, ...g.files.map((f) => { const b = idx.building(f); return link(b?.name ?? f, () => app.select({ t: 'b', id: f }), b?.path ?? f, 'chip'); })));
+  return h('div', { class: 'cn-col', style: `--t:${toCss(app.theme.street[dir === 'out' ? 0 : 1])}` }, h('h4', null, (dir === 'out' ? '→ ' : '← ') + title, h('b', null, ` ${files.length}`)),
+    files.length ? null : h('p', { class: 'muted small' }, dir === 'out' ? 'niczego nie importuje' : 'nikt go nie importuje'),
+    ...groups.slice(0, SHOWN_ESTATES).map(row),
+    groups.length > SHOWN_ESTATES ? h('details', { class: 'all-list', 'data-k': 'cn-all-' + dir }, h('summary', null, `Pozostałe osiedla (${groups.length - SHOWN_ESTATES})`), ...groups.slice(SHOWN_ESTATES).map(row)) : null);
+}
 
 export function buildingCard(app: App, id: string): boolean {
   const idx = app.idx!, b = idx.building(id);
@@ -24,72 +106,47 @@ export function buildingCard(app: App, id: string): boolean {
   const det = app.details.get(id);
   const turn = app.turnCtl.turn;
   const events = turn?.events.filter((e) => e.buildingId === id) ?? [];
-  const smells = app.world!.smells.filter((s) => s.buildingIds.includes(id));
   // in "Po" of a refactor proposal the buildings are the after-world's: a change finds its building by path
   const po = app.turnCtl.view === 'po';
   const changes = turn?.steps.flatMap((s) => s.changes).filter((c) => (po ? c.path === b.path || b.annexes.some((a) => a.path === c.path) : c.buildingId === id)) ?? [];
-  const annexChange = changes.length ? annexOfChange(changes[changes.length - 1], b) : null;
-  const info = KIND_INFO[b.kind] ?? KIND_INFO.other;
-  const brief = buildingBrief(b, app.world!.buildings);
-  const sevRank = (x: { severity: string }) => (x.severity === 'bad' ? 2 : x.severity === 'warn' ? 1 : 0);
-  // in a turn the change and its findings come first: that is why the owner opened the card
-  // the change line opens the change card (what the change of this file does), also in "Po" (matched by path)
   const last = changes[changes.length - 1];
+  const annexChange = last ? annexOfChange(last, b) : null;
+  const info = KIND_INFO[b.kind] ?? KIND_INFO.other;
   // an anchor, not a button: the line wraps as text on a narrow card (a button would wrap as one box)
-  const change = last ? h('a', { class: 'ch-line', href: '#', role: 'button', title: 'Karta zmiany: co robi ta zmiana, diff i powody',
+  const change = last ? h('a', { class: 'ch-line bc-change', href: '#', role: 'button', title: 'Karta zmiany: co robi ta zmiana, diff i powody',
     onclick: (e: Event) => { e.preventDefault(); e.stopPropagation(); app.changeCtl.select(last.path, false); } },
     `W tym PR: ${statusWord(last.status)}${annexChange ? ' (' + ANNEX_INFO[annexChange.kind].name + ')' : ''} · `,
     h('span', { class: 'add' }, '+' + changes.reduce((n, c) => n + (c.additions ?? 0), 0)), ' ',
     h('span', { class: 'del' }, '−' + changes.reduce((n, c) => n + (c.deletions ?? 0), 0)), ' · ',
     h('span', { class: 'ch-go' }, 'Co się zmienia ›')) : null;
-  const gates = idx.gateByBuilding.get(id) ?? [];
-  const routes = idx.routesOfBuilding(id);
-  const routeRow = (ri: number) => {
-    const r = app.world!.routes[ri], e = idx.endpoints.get(r.endpointId);
-    return h('span', null, e ? methodChip(e.ep.method) : null, ' ', link(e ? e.ep.path : r.id, () => app.select({ t: 'r', id: r.id })),
-      r.fromBuildingId === id ? null : h('span', { class: 'muted' }, ' od ', bLink(app, r.fromBuildingId, idx.building(r.fromBuildingId)?.name)));
-  };
-  const bRow = (bid: string) => bLink(app, bid);
-  // a homestead: one line naming its annexes ("ogródek: 6 historyjek · strażnica: 12 testów")
-  const annexLine = b.annexes.length ? h('p', { class: 'annex-line' }, annexSummary(b.annexes)) : null;
   // a class or function picked in the search: its code is one click away
   const at = app.codeAt?.buildingId === id ? app.codeAt : null;
+  const st = po ? null : app.findings.of(b.path);
+  const gates = idx.gateByBuilding.get(id) ?? [];
   const content: (Node | null)[] = [
-    verdict(`${info.name}${brief.tone !== 'ok' || !changes.length ? ' · ' + toneWord(brief.tone) : ''}`, brief.tone),
-    annexLine,
-    abstractionSection(app, b.id),
-    previewSection(app, b),
-    reasons([change, ...brief.reasons].slice(0, 3)),
-    events.length ? topList('Zgłoszenia', events, (e) => link(e.title, () => app.select({ t: 'ev', id: e.id }), e.title, 'sev-' + e.severity), { score: sevRank, which: 'najpoważniejsze' }) : null,
+    h('p', { class: 'bc-path' }, aLink(app, b.areaId), h('span', { class: 'mono small muted', title: b.path }, h('bdi', null, b.path))),
+    change,
+    events.length ? topList('Zgłoszenia', events, (e) => link(e.title, () => app.select({ t: 'ev', id: e.id }), e.title, 'sev-' + e.severity), { score: sevScore, which: 'najpoważniejsze' }) : null,
+    h('ul', { class: 'kpis' }, ...gauges(b, app.world!.buildings).map(gauge)),
     po ? h('p', { class: 'small muted' }, 'Miasto po zmianie (propozycja): szczegóły pliku są w widoku „Przed”.')
       : actions(at ? button(`Kod: ${at.name} :${at.line}`, () => void app.prefab.openAt(id, at.line), { primary: true, title: `Wejdź do środka i pokaż kod w linii ${at.line}` }) : null,
-        button('Wejdź do środka', () => void app.prefab.enter(id), { primary: !at, title: 'Cały kod pliku, jego funkcje i metryki' }),
-        assessButton(app, b.path), askButton(app)),
-    depBlock(app, { t: 'b', id }),
-    more(
-      h('p', { class: 'mono path-line' }, b.path),
-      estateChip(app, b.id),
-      h('p', { class: 'small muted' }, info.role),
-      facts([['Osiedle', aLink(app, b.areaId)], ['Linie (NLOC)', num(b.nloc)], ['Funkcje', num(b.functions)], ['Maks. złożoność', num(b.maxCc)],
-        ['Commity (60 dni)', num(b.churn)], ['Testy', b.hasTests === true ? 'tak' : b.hasTests === false ? 'nie' : null],
-        ['Współdzielony', b.shared ? `${shareCount(b)} ${plural(shareCount(b), 'osiedle', 'osiedla', 'osiedli')}` : null]]),
-      b.annexes.length ? group(`Przybudówki (${b.annexes.length})`, h('ul', { class: 'links annexes' }, ...b.annexes.map((a) => h('li', null,
-        h('b', null, ANNEX_INFO[a.kind].name), a.count !== null ? h('span', { class: 'muted' }, ' · ' + annexWords(a).replace(/^[^:]*: /, '')) : null,
-        h('div', { class: 'mono small' }, a.path), h('span', { class: 'muted small' }, count(a.nloc, 'linia', 'linie', 'linii')))))) : null,
-      b.usedBy.length ? group(`Używany w (${b.usedBy.length})`, h('ul', { class: 'links' }, ...groupUsage(b.usedBy, idx.tree).flatMap((g) => g.areaIds.map((aid) => h('li', null, aLink(app, aid)))))) : null,
-      smells.length ? group(`Zapachy kodu (${smells.length})`, h('ul', { class: 'links' }, ...smells.map((s) => h('li', null, link(s.title, () => app.select({ t: 'sm', id: s.id }), s.title, 'sev-' + s.severity))))) : null,
-      gates.length ? group('Bramy obsługiwane tutaj', h('ul', { class: 'links' }, ...gates.map((g) => h('li', null, link(`${g.name} (${g.endpoints.length} furtek)`, () => app.select({ t: 'g', id: g.id })))))) : null,
-      !det && !po ? h('p', { class: 'muted' }, 'Wczytuję szczegóły…') : null,
-      det && det.shapes.length ? group(`Kształty danych (${det.shapes.length})`, shapeLinks(app, det.shapes)) : null,
-      det ? group(`Importy: ${det.importsOut.length} wychodzące, ${det.importsIn.length} przychodzące`,
-        topList('Importuje', det.importsOut, bRow), allList('Importuje', det.importsOut, bRow),
-        topList('Importowany przez', det.importsIn, bRow), allList('Importowany przez', det.importsIn, bRow)) : null,
-      det && det.endpoints.length ? group(`Endpointy (${det.endpoints.length})`, h('ul', { class: 'links' }, ...det.endpoints.map((eid) => {
-        const e = idx.endpoints.get(eid);
-        return h('li', null, e ? methodChip(e.ep.method) : null, ' ', link(e ? e.ep.path : eid, () => app.select({ t: 'ep', id: eid })));
-      }))) : null,
-      routes.length ? group(`Drogi przez bramy (${routes.length})`, topList('Drogi', routes, routeRow), allList('Drogi', routes, routeRow)) : null),
+        button('Wejdź do środka', () => void app.prefab.enter(id), { primary: !at, title: 'Cały kod pliku, jego funkcje i metryki' }), askButton(app)),
+    st ? upgrades(app, b.path, st) : null,
+    st ? findings(app, id, b.path, st) : null,
+    st ? issues(st) : null,
+    abstractionSection(app, b.id),
+    previewSection(app, b),
+    po ? null : det ? section('Połączenia', links(app, 'out', det.importsOut), links(app, 'in', det.importsIn)) : h('p', { class: 'muted' }, 'Wczytuję połączenia…'),
+    det?.endpoints.length || gates.length ? section(`API (${det?.endpoints.length ?? 0})`, h('ul', { class: 'bc-api' }, ...(det?.endpoints ?? []).map((eid) => {
+      const e = idx.endpoints.get(eid);
+      return h('li', null, e ? methodChip(e.ep.method) : null, link(e ? e.ep.path : eid, () => app.select({ t: 'ep', id: eid }), undefined, 'mono'));
+    })), gates.length ? h('div', { class: 'chips' }, ...gates.map((g) => link('Brama ' + g.name, () => app.select({ t: 'g', id: g.id }), g.name, 'chip'))) : null) : null,
+    det?.shapes.length ? section(`Dane (${det.shapes.length})`, h('div', { class: 'chips' }, ...det.shapes.map((sid) => {
+      const s = idx.shapes.get(sid);
+      return link(s?.name ?? sid, () => app.select({ t: 'sh', id: sid }), s ? `${s.name}: ${s.fields.length} pól` : sid, 'chip' + (s ? ' shape-' + s.kind : ''));
+    }))) : null,
+    b.annexes.length ? section('Obok pliku', h('div', { class: 'chips' }, ...b.annexes.map((a) => h('span', { class: 'chip', title: a.path }, ANNEX_INFO[a.kind].name, a.count !== null ? ' · ' + annexWords(a).replace(/^[^:]*: /, '') : '')))) : null,
   ];
-  app.panel.show(b.shared ? 'Budynek współdzielony' : 'Budynek', b.name, ...content);
+  app.panel.show(info.name + (b.shared ? ' · współdzielony' : ''), b.name, ...content);
   return true;
 }

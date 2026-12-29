@@ -28,7 +28,9 @@ export class SelBar {
   }
 
   render(): void {
-    const bar = this.app.prefab.open || this.app.tour.walking || this.app.chronicle.open ? null : this.content();
+    const bar = this.app.prefab.open || this.app.tour.walking || this.app.chronicle.open
+      // wide screens: the building's card beside the map says it all
+      || (!this.app.compact && this.app.sel?.t === 'b' && this.app.panel.isOpen) ? null : this.content();
     this.el.hidden = !bar;
     document.body.classList.toggle('has-selbar', !!bar);
     if (!bar) return;
@@ -86,9 +88,9 @@ export class SelBar {
               const xs = [...pts.flatMap((p) => [p.x, p.x + p.w]), ...areas.flatMap((r) => [r.x, r.x + r.w])];
               const zs = [...pts.flatMap((p) => [p.z, p.z + p.d]), ...areas.flatMap((r) => [r.z, r.z + r.d])];
               flyToBox(app, Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs), 50);
-              this.scrollPanel(b.shared ? 'Jeden budynek' : 'Importy');
+              this.scrollPanel('← Używają go');
             }],
-            ['Drogi i ładunki', () => this.scrollPanel('Ładunki')],
+            ['Do poprawy', () => this.scrollPanel('Do poprawy')],
             ['Kod', () => { void app.prefab.enter(b.id).then(() => setTimeout(() => document.querySelector('.pf-code')?.scrollIntoView({ block: 'start' }), 700)); }],
           ],
         };

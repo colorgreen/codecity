@@ -1,4 +1,4 @@
-// "Oceń i zaproponuj refaktor": pick an element of the file and a question, Friday's answer (verdict, matrix of parts and
+// "Oceń i zaproponuj refaktor" of a file or a data shape: pick a question, Friday's answer (verdict, matrix of parts and
 // responsibilities, options), then the chosen options go to Friday (prod mode) or to the clipboard. The window only
 // shows: the model is called by Friday.
 import type { App } from '../app/app';
@@ -7,14 +7,14 @@ import { icon } from './icons';
 import { copyText } from '../logic/clipboard';
 import { escStack } from '../logic/escape';
 import {
-  answered, assessPlan, EFFORT_PL, elementKey, elementName, elementsOf, firstElement, KIND_PL, OPTION_PL, orderMarkdown, orderOf, orderText,
+  answered, assessPlan, EFFORT_PL, elementKey, elementName, KIND_PL, OPTION_PL, orderMarkdown, orderOf, orderText,
   QUESTIONS, RISK_PL, waiting, type AssessData, type AssessElement, type Assessment, type AssessList, type AssessOption, type AssessRow,
 } from '../logic/assess';
 
-const POLL_MS = 5000;
+const POLL_MS = 2500;
 
 /** The open turn's PR when it changes this file: then its code is assessed instead of the map's commit. */
-function prOf(app: App, path: string): { id: string; number: number } | null {
+export function prOf(app: App, path: string): { id: string; number: number } | null {
   const t = app.turnCtl.turn;
   if (!t || t.pr.source !== 'friday' || t.pr.number === null || !/^open$/i.test(t.pr.state)) return null;
   return t.steps.some((s) => s.changes.some((c) => c.path === path)) ? { id: t.pr.id, number: t.pr.number } : null;
@@ -49,13 +49,13 @@ function optionRow(a: Assessment, o: AssessOption, picked: Set<string>, onPick: 
     o.steps.length ? h('details', null, h('summary', { class: 'small' }, `Kroki (${o.steps.length})`), h('ol', { class: 'small' }, ...o.steps.map((s) => h('li', null, s)))) : null);
 }
 
-/** `only`: that element (a data shape's card) instead of a choice among the file's elements. */
-export async function openAssessDialog(app: App, path: string, only?: AssessElement): Promise<void> {
+/** The whole file, one data shape in it (its card), or the answer of an assessment made already (`id`). */
+export async function openAssessDialog(app: App, path: string, what?: AssessElement | { id: number }): Promise<void> {
   document.querySelector('.modal-back.as-modal')?.remove();
+  const at = what && 'id' in what ? what.id : null, only = what && 'kind' in what ? what : undefined;
   const key = app.key, pr = prOf(app, path), src = app.source;
   let list: AssessList | null = null, busy = false, timer = 0;
-  let els: AssessElement[] = only ? [only] : elementsOf(path, null, []);
-  let chosen = els[0];
+  const chosen: AssessElement = only ?? { kind: 'module', path, symbol: '', line: null };
   const status = h('p', { class: 'rf-status', role: 'status', 'aria-live': 'polite' });
   const say = (t: string, cls = '') => { status.textContent = t; status.className = 'rf-status ' + cls; };
   const body = h('div', { class: 'rf-body as-body' }, h('p', { class: 'muted' }, 'Wczytuję…'));
@@ -96,7 +96,7 @@ export async function openAssessDialog(app: App, path: string, only?: AssessElem
     if (waiting(a)) timer = window.setTimeout(() => void show(id), POLL_MS);
   }
 
-  const backBtn = () => h('button', { class: 'btn', type: 'button', onclick: () => { clearTimeout(timer); say(''); void menu(); } }, '‹ Inny element');
+  const backBtn = () => h('button', { class: 'btn', type: 'button', onclick: () => { clearTimeout(timer); say(''); void menu(); } }, '‹ Wszystkie oceny');
 
   function result(a: Assessment): void {
     const head = h('p', { class: 'as-head' }, h('b', { class: a.symbol ? 'mono' : null }, elementName(a)), h('span', { class: 'muted' }, ` · ${KIND_PL[a.kind]}${a.focus ? ' · ' + (OPTION_PL[a.focus] ?? a.focus) : ''} `), mark(a));
@@ -104,7 +104,7 @@ export async function openAssessDialog(app: App, path: string, only?: AssessElem
       onclick: () => void start(a, a.focus, true) }, a.state === 'failed' ? 'Spróbuj ponownie' : 'Oceń od nowa') : null;
     if (waiting(a) || !a.data) {
       body.replaceChildren(head, h('p', { class: waiting(a) ? 'muted' : 'err' }, waiting(a)
-        ? (a.state === 'queued' ? 'Ocena czeka na runnera Friday.' : 'Friday czyta kod i ocenia.') + ' Możesz zamknąć okno: wynik zostanie przy tym pliku.'
+        ? (a.state === 'queued' ? 'Ocena zaraz ruszy.' : 'Friday czyta kod i ocenia.') + ' Możesz zamknąć okno: wynik zostanie przy tym pliku.'
         : `Ocena się nie udała: ${a.error ?? 'brak danych'}`));
       foot.replaceChildren(backBtn(), h('span', { class: 'spacer' }), again ?? '');
       return;
@@ -128,7 +128,7 @@ export async function openAssessDialog(app: App, path: string, only?: AssessElem
       a.atHead === false ? h('p', { class: 'as-stale' }, 'To ocena starszego commita: kod mógł się już zmienić.') : '',
       h('p', null, h('b', null, a.summary)),
       h('ul', { class: 'as-reasons' }, ...d.reasons.map((r) => h('li', null, r.text, r.line !== null ? h('span', { class: 'muted small' }, ` · linia ${r.line}`) : null))),
-      d.matrix.length ? h('details', { open: d.responsibilities.length > 1 }, h('summary', null, h('b', null, `Odpowiedzialności (${d.responsibilities.length})`)), matrix(d)) : '',
+      d.matrix.length ? h('details', null, h('summary', null, h('b', null, `Macierz odpowiedzialności (${d.responsibilities.length})`)), matrix(d)) : '',
       d.options.length ? h('ul', { class: 'as-opts', 'aria-label': 'Opcje' }, ...d.options.map((o) => optionRow(a, o, picked, sync))) : '',
       free ? note : '',
       free && app.prod.on ? h('label', { class: 'small' }, impl, ' Od razu zleć implementację') : '');
@@ -140,14 +140,11 @@ export async function openAssessDialog(app: App, path: string, only?: AssessElem
     try { list = await src.assessments!(key, path); } catch (e) { if (alive()) body.replaceChildren(h('p', { class: 'err' }, (e as Error).message)); return; }
     if (!alive()) return;
     const asks = h('div', { class: 'as-asks', role: 'group', 'aria-label': 'Pytanie do AI' });
-    const render = () => asks.replaceChildren(...QUESTIONS[chosen.kind].map((q, i) => h('button', { class: 'btn' + (i ? '' : ' primary'), type: 'button', onclick: () => void start(chosen, q.focus) }, q.label)));
-    const pick = els.length > 1 ? h('select', { class: 'as-pick', 'aria-label': 'Element do oceny', onchange: (e: Event) => { chosen = els[(e.target as HTMLSelectElement).selectedIndex]; render(); } },
-      ...els.map((e) => h('option', { selected: e === chosen }, `${KIND_PL[e.kind]}: ${elementName(e)}${e.line ? ' :' + e.line : ''}`))) : null;
-    render();
+    asks.replaceChildren(...QUESTIONS[chosen.kind].map((q, i) => h('button', { class: 'btn' + (i ? '' : ' primary'), type: 'button', onclick: () => void start(chosen, q.focus) }, q.label)));
     const mine = only ? list.items.filter((a) => elementKey(a) === elementKey(only)) : list.items;
     body.replaceChildren(
       list.enabled ? h('p', null, 'AI we Friday rozpisze odpowiedzialności i zaproponuje opcje. Nic nie zmienia w kodzie: sam wybierasz, co wykonać.') : h('p', { class: 'err' }, list.reason ?? 'Oceny są wyłączone.'),
-      list.enabled ? h('div', { class: 'as-new' }, pick, asks) : '',
+      list.enabled ? h('div', { class: 'as-new' }, asks) : '',
       list.enabled && list.avgUsd !== null ? h('p', { class: 'small muted' }, `Koszt modelu: średnio ${usd(list.avgUsd)} za ocenę.`) : '',
       mine.length ? h('div', null, h('h3', null, 'Oceny tego ' + (only ? 'elementu' : 'pliku')), h('ul', { class: 'as-list' }, ...mine.map((a) => h('li', null,
         h('button', { class: 'as-item', type: 'button', onclick: () => void show(a.id) }, h('span', null, elementName(a), h('span', { class: 'muted' },
@@ -155,11 +152,10 @@ export async function openAssessDialog(app: App, path: string, only?: AssessElem
     foot.replaceChildren(h('span', { class: 'spacer' }), h('button', { class: 'btn rf-close', type: 'button', onclick: () => close() }, 'Zamknij'));
   }
 
-  if (!only) {
-    const symbols = await src.symbols?.(key).catch(() => null) ?? null;      // without them: the whole file and its data shapes
-    if (!alive()) return;
-    els = elementsOf(path, symbols, app.world?.shapes ?? []);
-    chosen = firstElement(els, app.codeAt?.name ?? null);
+  if (at) {
+    try { list = await src.assessments!(key, path); } catch { /* the answer shows without "Oceń od nowa" */ }
+    if (alive()) await show(at);
+    return;
   }
   await menu();
 }

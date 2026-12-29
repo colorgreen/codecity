@@ -6,6 +6,7 @@ import { normalizeRevision, type RevisionStatus } from './revision';
 import { normalizeUseCase, normalizeUseCases, type UseCase } from '../logic/usecases';
 import { normalizeSymbols, type SymbolIndex } from '../logic/search';
 import { normalizeAssessList, normalizeAssessment, type Assessment, type AssessList, type AssessRequest } from '../logic/assess';
+import { normalizeFindings, type FileFindings, type FindingOrder } from '../logic/findings';
 import { normalizeStatus, normalizeTargets, type FridayTargets, type ProdStatus } from '../logic/prod';
 import type { Action, BuildingDetail, ChangeDetail, Chronicle, Insights, IssueDraft, Phase, Plan, ProjectSummary, PrSort, PrSummary, RescanResult, SourceExcerpt, Street, StreetQuery, Turn, World, MoveResult } from '../types';
 
@@ -76,6 +77,10 @@ export interface DataSource {
   assessments?(key: string, path: string): Promise<AssessList>;
   assessment?(key: string, id: number): Promise<Assessment>;
   assessOrder?(key: string, body: AssessRequest): Promise<number>;
+  /** a file's findings: what the owner ignored, issues that name it; ignoring one, turning one into work (docs/contract.md "Findings of a file") */
+  findings?(key: string, path: string): Promise<FileFindings>;
+  ignoreFinding?(key: string, finding: string, ignored: boolean): Promise<void>;
+  orderFinding?(key: string, body: FindingOrder): Promise<string>;
 }
 
 export interface AskResult { ok: boolean; summary: string; guiUrl: string | null; item: { id: number | null; state: string | null } }
@@ -218,6 +223,11 @@ export class HttpSource implements DataSource {
   }
   async assessments(key: string, path: string) { return normalizeAssessList(await call<unknown>('GET', `${this.p(key)}/assessments?path=${enc(path)}`)); }
   async assessment(key: string, id: number) { return normalizeAssessment(await call<unknown>('GET', `${this.p(key)}/assessments/${id}`)); }
+  async findings(key: string, path: string) { return normalizeFindings(await call<unknown>('GET', `${this.p(key)}/findings?path=${enc(path)}`)); }
+  async ignoreFinding(key: string, finding: string, ignored: boolean) { await call('PUT', `${this.p(key)}/findings/ignored`, { key: finding, ignored }); }
+  async orderFinding(key: string, body: FindingOrder) {
+    return (await call<{ summary: string }>('POST', `${this.p(key)}/findings/orders`, body, undefined, { 'X-Codecity-Assess': '1' })).summary;
+  }
   async assessOrder(key: string, body: AssessRequest) {
     return (await call<{ id: number }>('POST', `${this.p(key)}/assessments`, body, undefined, { 'X-Codecity-Assess': '1' })).id;
   }

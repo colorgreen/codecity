@@ -41,11 +41,12 @@ import { ClusterOverlay } from '../ui/changeClusters';
 import { layoutMode, type Layout } from '../logic/layout';
 import type { TurnView } from '../logic/after';
 import { MODE_INFO, shownMode, type MapMode } from '../logic/mode';
-import { DEP_SHOW_DEFAULT, type DepGroup, type DepShow } from '../logic/deps';
+import { readDepShow, writeDepShow, type DepGroup, type DepShow } from '../logic/deps';
 import { LiveRefresh } from './live';
 import { UseCaseController } from './usecases';
 import { SearchExtras } from './searchExtras';
 import { ProdController } from './prod';
+import { FindingsController } from './findings';
 import { AskController } from './ask';
 import { WhatsNewController } from './whatsnew';
 import { readAbsStyle, writeAbsStyle, type AbsStyleSetting } from '../logic/abstractions';
@@ -109,9 +110,9 @@ export class App {
   get shown(): MapMode { return shownMode(this.mode, !!this.turnCtl?.turn); }
   /** map layers that can be switched off */
   layers = { flows: true };
-  /** the dependency groups of a selected building or estate drawn on the map (checkboxes on its card) */
-  depShow: DepShow = { ...DEP_SHOW_DEFAULT };
-  setDepShown(g: DepGroup, on: boolean): void { if (this.depShow[g] === on) return; this.depShow = { ...this.depShow, [g]: on }; this.sync(); }
+  /** the dependency groups of a selected building or estate drawn on the map (the toggles in the top bar), persisted */
+  depShow: DepShow = readDepShow(browserStore());
+  setDepShown(g: DepGroup, on: boolean): void { if (this.depShow[g] === on) return; this.depShow = { ...this.depShow, [g]: on }; writeDepShow(browserStore(), this.depShow); this.sync(); }
   /** how abstractions are drawn ("Sterowanie": Automatycznie / Brama / Krzyż targowy / Szkic), persisted */
   absStyle: AbsStyleSetting = readAbsStyle(browserStore());
   setAbsStyle(v: AbsStyleSetting): void {
@@ -131,6 +132,7 @@ export class App {
   /** id of the route whose first cart the camera follows */
   follow: string | null = null;
   selbar: SelBar;
+  findings: FindingsController;
   prefab: PrefabController;
   theme: Theme = currentTheme();
   reduced = prefersReducedMotion();
@@ -157,6 +159,7 @@ export class App {
     this.hud = new Hud(root, this);
     this.prod = new ProdController(root, this);
     this.ask = new AskController(this);
+    this.findings = new FindingsController(this);
     this.whatsnew = new WhatsNewController(this);
     this.turnbar = new TurnBar(root, this);
     this.turnCtl = new TurnController(this);
@@ -254,6 +257,7 @@ export class App {
     this.flowStreets = null;
     this.streetLoader.reset();
     this.details.clear();
+    this.findings.reset();
     const world = await this.source.world(key);
     this.world = world;
     this.idx = new WorldIndex(world);
@@ -317,6 +321,7 @@ export class App {
     this.idx = new WorldIndex(world);
     this.searchIndex = buildIndex(world);
     this.details.clear();
+    this.findings.reset();
     this.streetLoader.reset();
     if (this.prefab.open && !this.idx.building(this.prefab.buildingId!)) this.prefab.exit();
     this.rebuildScene();
@@ -415,6 +420,7 @@ export class App {
       this.idx = new WorldIndex(world);
       this.searchIndex = buildIndex(world);
       this.details.clear();
+      this.findings.reset();
       this.prefab.clear();
       this.streetLoader.reset();
       this.rebuildScene();

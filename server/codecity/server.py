@@ -16,6 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from . import VERSION
+from .findings import FindingService
 from .assess import ASSESS_HEADER, AssessService
 from .change import ChangeCards
 from .config import Config
@@ -73,6 +74,7 @@ class App:
         self.cards = ChangeCards(self.turns)
         self.prod = ProdService(conf, self.store, self.friday, self.owner)   # prod mode (docs/contract.md "Prod mode")
         self.assess = AssessService(conf, self.friday, self.prod)
+        self.findings = FindingService(conf, self.store, self.friday, self.prod, self.worlds)
         self.revisions = self.worlds.revisions
         self.worlds.on_swap.append(self._world_swapped)
         self.freshness = Freshness(conf, self.worlds, self.friday, self.turns.has_friday,
@@ -114,6 +116,9 @@ class App:
             ("POST", r"/api/projects/([^/]+)/friday/token", self.prod_token),
             ("POST", r"/api/projects/([^/]+)/friday/dictation", self.prod_dictation),
             ("GET", r"/api/projects/([^/]+)/prs/([^/]+)/friday", self.prod_targets),
+            ("GET", r"/api/projects/([^/]+)/findings", self.findings_of),
+            ("PUT", r"/api/projects/([^/]+)/findings/ignored", self.finding_ignore),
+            ("POST", r"/api/projects/([^/]+)/findings/orders", self.finding_order),
             ("GET", r"/api/projects/([^/]+)/assessments", self.assessments),
             ("POST", r"/api/projects/([^/]+)/assessments", self.assess_order),
             ("GET", r"/api/projects/([^/]+)/assessments/([^/]+)", self.assessment),
@@ -433,6 +438,18 @@ class App:
     def assess_order(self, req, key):
         body = req.json()
         return self.assess.order(self._project(key, need_repo=False), body, req.h.headers.get(ASSESS_HEADER))
+
+    def findings_of(self, req, key):
+        return self.findings.listing(self._project(key, need_repo=False), req.q("path"))
+
+    def finding_ignore(self, req, key):
+        return self.findings.ignore(self._project(key, need_repo=False), req.json())
+
+    def finding_order(self, req, key):
+        body = req.json()
+        if req.h.headers.get(ASSESS_HEADER) != "1":
+            raise ProdError(403, "assess_header", f"Brak nagłówka {ASSESS_HEADER}.")
+        return self.findings.order(self._project(key), body)
 
     def dispatch(self, method, path):
         allowed = False

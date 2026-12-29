@@ -1,18 +1,17 @@
-// "Gdzie patrzeć": the owner's short list, docked left under the top bar. Two sections in view (decisions waiting for
+// "Gdzie patrzeć": the owner's short list, docked left under the top bar (wide screens: the left column of the frame). Two sections in view (decisions waiting for
 // him, the worst estates, three of each), then one fold with the construction sites, the plan and the totals of the
-// window, and the owner's lenses. Collapsible, remembers
-// its state. Hover lights the place on the map, a click flies there and opens the card.
+// window. Collapsible, remembers its state. The lenses stand under it, in the map tools (ui/tools.ts). Hover lights the place on the map, a click flies there and opens the card.
 // Built as one "view" of the owner's panel so later rounds (the walk, the plan, the chronicle) can add theirs.
 import type { App } from '../app/app';
 import type { Sel } from '../app/state';
 import type { AttentionLevel, Insights } from '../types';
 import { h, plural } from './dom';
 import { icon } from './icons';
-import { ageLabel, dec1, LEVEL_LABEL, panelCaps, SITE_STATUS } from '../logic/insights';
+import { ageLabel, dec1, panelCaps, SITE_STATUS } from '../logic/insights';
 import { planSummary } from '../logic/plan';
 import { FLAG_LABEL, flowTone } from '../logic/flows';
 import { flowTitle } from './cards/flow';
-import { INSIGHT_LENSES, LEVEL_COLORS, MARKER_COLORS, RAMPS, ramp, toCss } from '../logic/lens';
+import { MARKER_COLORS, toCss } from '../logic/lens';
 import { dragToClose } from './sheet';
 import { walkMinutes } from '../logic/tour';
 
@@ -39,7 +38,6 @@ export class WherePanel {
   el: HTMLElement;
   private head: HTMLButtonElement;
   private body: HTMLElement;
-  private foot: HTMLElement;
   private loose: HTMLElement;
   private tourBtn: HTMLButtonElement;
   collapsed: boolean;
@@ -66,19 +64,19 @@ export class WherePanel {
     this.head = h('button', { class: 'wh-head', type: 'button', 'aria-controls': 'where-body', onclick: () => this.toggle() });
     this.tourBtn = h('button', { class: 'btn primary wh-tour', type: 'button', onclick: () => { this.seenInvite(); this.sheetOpen = false; this.app.tour.toggle(); } });
     this.body = h('div', { class: 'wh-body', id: 'where-body' });
-    this.foot = h('div', { class: 'wh-foot-bar' });
     this.invite = h('div', { class: 'wh-invite', hidden: true, role: 'note' });
     // phones: a drag handle and a close button over the sheet
     const grip = h('button', { class: 'sheet-grip', type: 'button', 'aria-label': 'Zamknij listę', onclick: () => this.closeSheet() });
     this.sheetHead = h('div', { class: 'wh-sheet-head' }, grip,
       h('button', { class: 'icon-btn sheet-close', type: 'button', 'aria-label': 'Zamknij listę', title: 'Zamknij', html: icon('close'), onclick: () => this.closeSheet() }));
-    this.el = h('aside', { class: 'where', hidden: true, 'aria-label': 'Gdzie patrzeć' }, this.sheetHead, this.head, this.invite, h('div', { class: 'wh-tour-row' }, this.tourBtn), this.body, this.foot);
+    this.el = h('aside', { class: 'where', hidden: true, 'aria-label': 'Gdzie patrzeć' }, this.sheetHead, this.head, this.invite, h('div', { class: 'wh-tour-row' }, this.tourBtn), this.body);
     dragToClose(this.el, grip, () => this.closeSheet());
     this.loose = h('div', { class: 'wh-loose', hidden: true, 'aria-label': 'Decyzje bez miejsca na mapie' });
     this.chipSum = h('button', { class: 'wh-chip-sum', type: 'button', 'aria-haspopup': 'dialog', onclick: () => this.openSheet() });
     this.chipWalk = h('button', { class: 'btn primary wh-chip-walk', type: 'button', onclick: () => { this.seenInvite(); this.app.tour.toggle(); } });
     this.chips = h('div', { class: 'wh-chips', hidden: true }, this.chipSum, this.chipWalk);
-    root.append(this.el, this.loose, this.chips);
+    (root.querySelector('.leftdock') ?? root).prepend(this.el);
+    root.append(this.loose, this.chips);
   }
 
   toggle(): void {
@@ -179,9 +177,8 @@ export class WherePanel {
     this.head.title = app.compact ? '' : folded ? 'Rozwiń listę (G)' : 'Zwiń listę (G)';
     this.head.disabled = app.compact;
     this.body.hidden = folded;
-    this.foot.hidden = folded;
     if (!folded) {
-      this.body.replaceChildren(...this.content(ins, false)); this.foot.replaceChildren(this.lensBox(ins));
+      this.body.replaceChildren(...this.content(ins, false));
       // Tall enough by the rule of thumb but the content still does not fit: fall back to compact rows (a phone's
       // sheet scrolls instead and keeps the roomy rows for the fingers)
       if (!app.compact && !this.el.classList.contains('compact') && this.body.scrollHeight > this.body.clientHeight + 2) this.body.replaceChildren(...this.content(ins, true));
@@ -301,24 +298,6 @@ export class WherePanel {
         h('span', { class: 'pl-forbid' + (sum.forbiddenLive ? ' live' : ''), title: 'zakazane przez Ciebie, a wciąż istnieją' }, h('span', { class: 'ico-wrap', html: icon('barrier') }), `zakazane i wciąż są ${sum.forbiddenLive}`),
         h('span', { class: 'pl-open', title: 'podejrzane zależności bez Twojej decyzji' }, `do decyzji ${sum.undecided.length}`)),
       ...(rows.length ? this.capped('plan', rows, cap) : [h('p', { class: 'wh-empty' }, 'Każda podejrzana zależność ma już Twoją decyzję.')]));
-  }
-
-  /** The owner's lenses as two buttons, with the key of the active one. */
-  private lensBox(ins: Insights): HTMLElement {
-    const app = this.app;
-    const btns = h('div', { class: 'wh-lenses', role: 'group', 'aria-label': 'Soczewka' },
-      ...INSIGHT_LENSES.map((l) => h('button', { class: 'btn small', type: 'button', 'aria-pressed': String(app.lens === l.id), onclick: () => app.setLens(app.lens === l.id ? 'kind' : l.id) }, l.label)));
-    let key: Node | null = null;
-    if (app.lens === 'critical') {
-      key = h('ul', { class: 'wh-key' }, ...(['critical', 'bad', 'watch', 'ok'] as AttentionLevel[]).map((l) =>
-        h('li', null, h('span', { class: 'sw', style: `background:${toCss(LEVEL_COLORS[l])}` }), LEVEL_LABEL[l])));
-    } else if (app.lens === 'agents') {
-      key = h('div', { class: 'wh-ramp' },
-        h('span', { class: 'ramp', style: `background:linear-gradient(90deg,${[0, 0.5, 1].map((t) => toCss(ramp(RAMPS.agents, t))).join(',')})` }),
-        h('span', { class: 'ramp-l' }, h('span', null, 'mało'), h('span', null, 'najwięcej')),
-        h('p', { class: 'wh-foot' }, `Koszt i poprawki agentów w PR-ach osiedla, ostatnie ${ins.days} dni.`));
-    }
-    return h('div', { class: 'wh-lens' }, h('span', { class: 'lbl-s' }, 'Soczewka'), btns, key);
   }
 
   /** Decisions with no place on the map: a small stack next to the panel. */

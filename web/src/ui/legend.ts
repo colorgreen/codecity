@@ -10,7 +10,7 @@ import { kindThumbnails } from '../scene/thumbs';
 import { trackPopover } from './popovers';
 import { FLOW_COL } from '../logic/flows';
 import { STREET_COL } from '../scene/streets';
-import { depSwatch } from './cards/deps';
+import { depSwatch } from './depToggles';
 import { LEVEL_COLORS } from '../logic/lens';
 import { LEVEL_LABEL, SITE_STATUS } from '../logic/insights';
 import { levelBadge } from './where';
@@ -127,7 +127,7 @@ export class Legend {
         h('li', null, h('span', { class: 'sign sg-seal static' }, h('span', { class: 'sg-ico', html: icon('seal') })), 'pieczęć: kierunek dopuszczony przez Ciebie (przewód spokojny)'),
         h('li', null, h('span', { class: 'sign sg-barrier static' }, h('span', { class: 'sg-ico', html: icon('barrier') })), 'szlaban: kierunek zakazany, który wciąż istnieje'),
         h('li', null, depSwatch(this.app, 'out'), 'ulica „Zależy od”: pełne pasmo, strzałki od zaznaczonego budynku lub osiedla do tego, co importuje'),
-        h('li', null, depSwatch(this.app, 'in'), 'ulica „Używają go”: pasmo przerywane, strzałki od tych, które go importują, do niego (obie grupy włączasz i wyłączasz na karcie)'),
+        h('li', null, depSwatch(this.app, 'in'), 'ulica „Używają go”: pasmo przerywane, strzałki od tych, które go importują, do niego (obie grupy włączasz i wyłączasz w górnym pasku)'),
         h('li', null, depSwatch(this.app, 'internal'), 'ulica „Wewnątrz osiedla”: cienka szara linia, importy między plikami zaznaczonego osiedla (domyślnie wyłączone)'),
         h('li', null, h('span', { class: 'dep-sw dep-sw-impl', 'aria-hidden': 'true' }), 'strzałka „implementuje” (po wybraniu budynku): wzdłuż dróg od implementacji do interfejsu lub klasy bazowej, z pustym grotem; przerywana = pasuje metodami, bez dziedziczenia; nigdy do tych, którzy go używają'),
         sw(STREET_COL.cargo, 'ulica z wybranym kształtem danych', 'band'), sw(STREET_COL.flow, 'przyłącze tworzące wybraną zależność', 'band'),

@@ -161,16 +161,10 @@ export class SignOverlay {
     return { x0, y0, x1, y1 };
   }
 
-  /** The part of the scene not under the side panel or the top bar. */
+  /** The part of the scene the signs may use: wide screens have a map of their own, phones a top bar over it. */
   private screen(): Box {
-    const W = this.el.clientWidth, H = this.el.clientHeight, host = this.el.getBoundingClientRect();
-    let x1 = W - 4;
-    const panel = document.querySelector<HTMLElement>('aside.panel:not([hidden])');
-    if (panel && !document.body.classList.contains('compact')) {
-      const r = panel.getBoundingClientRect();
-      if (r.width && r.left - host.left > W / 2) x1 = Math.min(x1, r.left - host.left - 6);
-    }
-    return { x0: 4, y0: 64, x1, y1: H - 4 };
+    const top = document.body.classList.contains('compact') ? 64 : 4;
+    return { x0: 4, y0: top, x1: this.el.clientWidth - 4, y1: this.el.clientHeight - 4 };
   }
 
   /** The signs that collapse this frame, by group badge key. */

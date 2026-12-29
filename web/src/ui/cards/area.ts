@@ -15,7 +15,6 @@ import { shareCount, sharedUsedBy } from '../../logic/shared';
 import { estateInsight } from './insight';
 import { actions, allList, askButton, button, group, more, reasons, topList, verdict } from './brief';
 import { boundaryFacts, boundarySentence } from '../../logic/boundary';
-import { depBlock } from './deps';
 
 export function areaCard(app: App, id: string): boolean {
   const idx = app.idx!, tree = idx.tree, a = tree.area(id);
@@ -59,7 +58,6 @@ export function areaCard(app: App, id: string): boolean {
   const content: (Node | null)[] = [
     ...head,
     actions(ins?.action, move, askButton(app)),
-    depBlock(app, { t: 'a', id }),
     more(
       h('p', { class: 'crumbs' }, ...chain.slice(0, -1).flatMap((c) => [aLink(app, c.id, c.name), ' › ']), h('b', null, a.name), h('span', { class: 'muted mono' }, '  ' + (a.path || ''))),
       h('div', { class: 'chips' }, a.central ? chip('centrum miasta: wspólne budynki', 'central') : null, chip(idx.cities.get(a.cityId)?.name ?? a.cityId), a.moved ? chip('przestawione ręcznie') : null),
