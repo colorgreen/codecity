@@ -4,6 +4,7 @@ import { normalizeChronicle, normalizeDraft, normalizeInsights, normalizePlan } 
 import { normalizeRevision, type RevisionStatus } from './revision';
 import { normalizeUseCase, normalizeUseCases, type UseCase } from '../logic/usecases';
 import { normalizeSymbols, type SymbolIndex } from '../logic/search';
+import { normalizeAssessList, normalizeAssessment, type Assessment, type AssessList, type AssessRequest } from '../logic/assess';
 import { normalizeStatus, normalizeTargets, type FridayTargets, type ProdStatus } from '../logic/prod';
 import type { Action, BuildingDetail, ChangeDetail, Chronicle, Insights, IssueDraft, Phase, Plan, ProjectSummary, PrSort, PrSummary, RescanResult, SourceExcerpt, Street, StreetQuery, Turn, World, MoveResult } from '../types';
 
@@ -68,6 +69,10 @@ export interface DataSource {
   prodAct?(key: string, body: Record<string, unknown>, token: string): Promise<ProdResult>;
   /** "Zgłoś do Friday": the owner's request goes to Friday's `POST /api/dictations` (prod mode, the token) */
   prodAsk?(key: string, body: { transcript: string; source: 'speech' | 'text'; draft: boolean; target: string }, token: string): Promise<AskResult>;
+  /** refactor assessments of a file (docs/contract.md "Refactor assessments"), one of them, and ordering one from Friday */
+  assessments?(key: string, path: string): Promise<AssessList>;
+  assessment?(key: string, id: number): Promise<Assessment>;
+  assessOrder?(key: string, body: AssessRequest): Promise<number>;
 }
 
 export interface AskResult { ok: boolean; summary: string; guiUrl: string | null; item: { id: number | null; state: string | null } }
@@ -204,6 +209,11 @@ export class HttpSource implements DataSource {
     const id = Number(r?.item?.id);
     return { ok: r?.ok === true, summary: String(r?.summary ?? ''), guiUrl: r?.guiUrl ?? null,
       item: { id: Number.isFinite(id) && r?.item?.id !== null ? id : null, state: typeof r?.item?.state === 'string' ? r.item.state : null } };
+  }
+  async assessments(key: string, path: string) { return normalizeAssessList(await call<unknown>('GET', `${this.p(key)}/assessments?path=${enc(path)}`)); }
+  async assessment(key: string, id: number) { return normalizeAssessment(await call<unknown>('GET', `${this.p(key)}/assessments/${id}`)); }
+  async assessOrder(key: string, body: AssessRequest) {
+    return (await call<{ id: number }>('POST', `${this.p(key)}/assessments`, body, undefined, { 'X-Codecity-Assess': '1' })).id;
   }
   async refactorDraft(key: string, areaId: string): Promise<IssueDraft> {
     const d = normalizeDraft(await call<unknown>('GET', `${this.p(key)}/areas/${enc(areaId)}/refactor-draft`), areaId);

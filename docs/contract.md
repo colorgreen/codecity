@@ -40,14 +40,18 @@ Friday's own HTTP API (see "Prod mode: actions executed by Friday").
 - Player decisions are stored only in Code City's own SQLite file (`server.state_db`). They do not reach Friday, except
   in prod mode: Code City writes to Friday only through Friday's HTTP API (`[friday] api`, the API Friday's own GUI
   uses), only in prod mode and only with the prod token; never into Friday's database (see "Prod mode").
+- One exception to "only in prod mode": with `[friday] assess = true` a refactor assessment may be ordered without prod
+  mode (it costs model money, changes no repository and writes nothing to GitHub); see "Refactor assessments". Code City
+  itself never calls a model.
 - No project-specific data in tracked files: tests use synthetic fixtures; real paths live in `local/` (git-ignored).
 - The server binds to `127.0.0.1` unless told otherwise. No external network calls at runtime, except the fetch of an
-  own mirror from its origin and, in prod mode, the calls to the configured Friday API. UI texts are in Polish.
+  own mirror from its origin and the calls to the configured Friday API (prod mode, refactor assessments). UI texts are in Polish.
 
 ## Configuration (`local/config.toml`)
 
 `[server] host, port, state_db, watch_seconds (default 30, 0 = off), fetch_minutes (default 10)` · `[friday] db`
-(optional), `api`, `prod_token_file`, `gui_url` (optional, prod mode, see "Prod mode") · `[[project]] key, name, repo,
+(optional), `api`, `prod_token_file`, `gui_url` (optional, prod mode, see "Prod mode"), `assess`
+(default false, needs `api`, see "Refactor assessments") · `[[project]] key, name, repo,
 ref, friday_repo (optional), friday_app (optional, prod mode), ask_friday (default true, see "Zgłoś do Friday"), mirror (default
 false, see "Freshness"), mirror_url (optional),
 components = [{name, role, path, stack}]`, optional `roles = [{match = ["glob", ...], kind}]`, optional `preview = "dir"` (a
@@ -1113,8 +1117,8 @@ switch is disabled with the reason as its tooltip ("Tryb prod wyłączony w konf
 project (app) name, needed for new items and links, is the project's `friday_app` or the newest `app` of the
 repository's rows in Friday's `decisions`, `code_maps` or `new_items`.
 
-Hard rule. Code City writes to Friday only through Friday's HTTP API, only in prod mode and only with the token; it
-never writes Friday's database (still opened `mode=ro`). Every request: `X-FRIDAY: 1` (Friday's CSRF guard), no
+Hard rule. Code City writes to Friday only through Friday's HTTP API, only in prod mode and only with the token (the one
+exception: ordering a refactor assessment); it never writes Friday's database (still opened `mode=ro`). Every request: `X-FRIDAY: 1` (Friday's CSRF guard), no
 `Origin`, `X-Forwarded-User: codecity` (Friday keeps it as a label in `answered_by`, `approved_by`, reaction marks and
 its audit; Friday's logic only tells `auto` apart from a person, so `codecity` acts as the owner and is not trusted
 for anything else), JSON body, 15 s timeout, no proxies, no redirects. GET endpoints never call Friday.
@@ -1137,6 +1141,7 @@ FridayTargets {available, reason, prId, costs, guiUrl,                     // gu
                reviewReason: string|null,                                  // why a review answer is not possible now
                codeMap: {id, state, headSha, current: bool, open: bool, approved: bool, drafts: int, guiUrl} | null}
 ProdAction    {kind: "review-answer"|"decision-answer"|"codemap-reaction"|"codemap-approve"|"new-item",
+               // also "assess-order" {assessmentId, options: [id], note?, implement?} (see "Refactor assessments")
                prId?, eventIds?, decisionId?, option?, codeMapId?, finding?, action?, areaId?}
 ProdResult    {ok: true, fridayStatus, summary, action: ProdLogEntry, guiUrl}
 ```
@@ -1219,3 +1224,40 @@ browser sent and previewed it; `target` only names the log entry, kind `dictatio
 of every prod action. `source` is `speech` when the mic added text, else `text`: Friday orders the implementation of a
 dictated request at once, a typed one only becomes an issue (Friday's `pa_stages.dictation`). After sending: a toast
 "Friday analizuje zgłoszenie #<id>. Issue na GitHubie założy runner." with "Otwórz w Friday" when `gui_url` is set.
+
+## Refactor assessments: ordered here, made by Friday
+
+Purpose. The owner points at a class, function, data entity or whole file and asks how to refactor it. Friday calls the
+model, keeps the assessment (its table `refactor_assessments`, shared with its code maps) and later carries out the options
+the owner chose. Code City only orders and shows; it never calls a model.
+
+Switch. `[friday] assess = true` with `[friday] api`, Friday's database and the project's `friday_repo`. It is separate
+from prod mode and needs no token. A project with `ask_friday = false` can never order one. `ProjectSummary.assess` says
+whether the button is shown.
+
+```
+GET  /api/projects/{key}/assessments?path=   -> {enabled, reason: string|null, avgUsd: number|null, items: [AssessRow]}
+GET  /api/projects/{key}/assessments/{id}    -> AssessRow + {data: {verdict, summary, reasons, responsibilities, matrix, options} | null}
+POST /api/projects/{key}/assessments         X-Codecity-Assess: 1
+     {kind: "class"|"function"|"entity"|"module", path, symbol?, line?, focus?, refresh?, prId?}  -> {id}
+AssessRow {id, repo, number: int|null, kind, path, symbol, line, focus, state: "queued"|"running"|"done"|"failed", requestedAt,
+           finishedAt, sha, error, atHead: bool|null, verdict: "keep"|"change"|null, summary,
+           orders: [{id, options, destination: "issue"|"review", draft, work, issue}]}
+```
+
+The GETs read Friday's database (read-only) and never call Friday; `items` holds the newest assessment of every question
+(PR, element, focus) of the file. `data` has the shape of Friday's API (its `docs/api.md`). `focus` is the kind of option asked
+about directly (`split_entity`, `split_function`, `move_domain`, ...), empty = a full assessment. `prId`: the code of that
+PR instead of the default branch. The header `X-Codecity-Assess` keeps other origins from ordering (it forces a CORS
+preflight, which is never granted). The POST becomes Friday's `POST /api/refactor-assessments` and is recorded in "Historia
+akcji" (kind `assessment`). Errors: 403 `assess_header`, 403 / 409 `assess_off`, 403 `sensitive`, 400 `bad_request`, then
+Friday's as in prod mode. Friday's own limits hold (cost per assessment, model calls per day).
+
+Client. "Oceń refaktor" on the building card and on a data shape's card opens a window: the element (whole file,
+entities, classes, functions; the one picked in the search first) and the questions ("Oceń i zaproponuj refaktor", "Rozbij…",
+"Przenieś do innej domeny…"), with the file's earlier assessments below. A question answered for the current commit opens
+that answer instead of a new model call. In a turn of an open Friday PR that changes the file, the PR's code is assessed.
+The answer: verdict, reasons, matrix of parts and responsibilities, options with cost, risk, data migration and the effect
+of a move; recommended options are checked. In prod mode "Zleć wybrane we Friday" sends them, after the usual confirmation, as
+the action `assess-order` (Friday's `POST /api/refactor-assessments/{id}/orders`, `destination: "issue"`; checked first: the
+project's finished assessment, known options, none ordered before). Without prod mode "Kopiuj wybrane" copies them as text.

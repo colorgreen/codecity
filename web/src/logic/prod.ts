@@ -2,7 +2,7 @@
 // the browser, the frame, and what each click would make Friday do (the confirmation texts). No DOM here.
 import type { Action, IssueDraft, OwnerDecision, Turn, TurnEvent } from '../types';
 
-export type ProdKind = 'review-answer' | 'decision-answer' | 'codemap-reaction' | 'codemap-approve' | 'new-item';
+export type ProdKind = 'review-answer' | 'decision-answer' | 'codemap-reaction' | 'codemap-approve' | 'new-item' | 'assess-order';
 export interface ProdHistoryItem { id: number; at: string; kind: string; target: string; fridayStatus: number | null; ok: boolean; summary: string }
 export interface ProdStatus {
   available: boolean; reason: string | null; guiUrl: string | null; costs: Record<string, number>; history: ProdHistoryItem[];
@@ -201,6 +201,7 @@ export function normalizeTargets(v: unknown, prId: string): FridayTargets {
 export const KIND_PL: Record<string, string> = {
   'review-answer': 'odpowiedź na recenzję', 'decision-answer': 'odpowiedź na decyzję', 'codemap-reaction': 'reakcja w mapie kodu',
   'codemap-approve': 'odbiór mapy kodu', 'new-item': 'nowe zgłoszenie', dictation: 'zgłoszenie do Friday',
+  assessment: 'ocena refaktoru', 'assess-order': 'refaktor z oceny',
 };
 
 /** The line under the decision buttons of a finding in prod mode: does this choice reach Friday, and as what. */

@@ -236,6 +236,24 @@ class FridayDB:
                 "state": r["state"], "approvedAt": r["approved_at"], "marks": _json_obj(r["marks"]),
                 "findings": [f for f in data.get("findings") or [] if isinstance(f, dict) and isinstance(f.get("id"), str)]}
 
+    # -- refactor assessments (Friday's `pa_stages.assess`) ------------------------------------------------------------
+    def assessments(self, repo: str, path: str, limit: int = 100) -> list[dict]:
+        """Assessments of a file's elements without their content, newest first; [] from an older database."""
+        return self._assessments("repo=? AND path=? ORDER BY id DESC LIMIT ?", (repo, path, limit), full=False)
+
+    def assessment(self, aid: int) -> dict | None:
+        got = self._assessments("id=?", (aid,), full=True)
+        return got[0] if got else None
+
+    def _assessments(self, where: str, args: tuple, full: bool) -> list[dict]:
+        try:
+            with closing(self.connect()) as c:
+                rows = c.execute("SELECT id, repo, number, kind, path, symbol, line, focus, state, requested_at, finished_at, "
+                                 "sha, error, orders, result FROM refactor_assessments WHERE " + where, args).fetchall()
+        except sqlite3.OperationalError:
+            return []
+        return [_assessment_row(r, full) for r in rows]
+
     def app_of(self, repo: str) -> str | None:
         """Friday's project (app) name of a repository, from the newest row that names it."""
         for q in ("SELECT app FROM decisions WHERE repo=? ORDER BY id DESC LIMIT 1",
@@ -412,6 +430,23 @@ def _json_obj(raw) -> dict:
     except (TypeError, ValueError):
         return {}
     return data if isinstance(data, dict) else {}
+
+
+def _assessment_row(r, full: bool) -> dict:
+    data = _json_obj(r["result"])
+    try:
+        orders = [o for o in json.loads(r["orders"] or "[]") if isinstance(o, dict)]
+    except ValueError:
+        orders = []
+    out = {"id": r["id"], "repo": r["repo"], "number": r["number"], "kind": r["kind"], "path": r["path"],
+           "symbol": r["symbol"], "line": r["line"], "focus": r["focus"], "state": r["state"],
+           "requestedAt": r["requested_at"], "finishedAt": r["finished_at"], "sha": r["sha"], "error": r["error"],
+           "verdict": data.get("verdict"), "summary": data.get("summary"),
+           "orders": [{k: o.get(k) for k in ("id", "options", "destination", "draft", "work", "issue")} for o in orders]}
+    if full:                    # the shape of `data` is Friday's (its docs/api.md); keys in camelCase like its API
+        out["data"] = {k: data.get(k) for k in ("verdict", "summary", "reasons", "responsibilities", "matrix", "options")} \
+            if data else None
+    return out
 
 
 def _decision_row(r) -> dict:

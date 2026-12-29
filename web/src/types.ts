@@ -10,6 +10,8 @@ export interface ProjectSummary {
   scannedAt?: string;
   /** "Zgłoś do Friday" may send for this project (`ask_friday`, false for discreet projects); absent from older servers */
   askFriday?: boolean;
+  /** refactor assessments may be ordered from Friday (missing from an older server: no) */
+  assess?: boolean;
 }
 
 export type CityRole = 'backend' | 'frontend' | 'infra' | 'other';
