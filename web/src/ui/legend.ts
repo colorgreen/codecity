@@ -23,6 +23,7 @@ import { TRAFFIC_KINDS, TRAFFIC_STYLE } from '../logic/traffic';
 import { num, plural } from './dom';
 import { roadLength } from '../logic/roadStats';
 import { ABS_COL, ABS_STYLE_INFO, type AbsStyle } from '../logic/abstractions';
+import { WORK_PHASES, WORK_STYLE } from '../logic/work';
 
 export class Legend {
   el: HTMLElement;
@@ -83,6 +84,12 @@ export class Legend {
         h('li', null, h('span', { class: 'lg-mk more' }, '+2'), 'więcej znaczników w tym miejscu')),
       h('p', { class: 'muted' }, 'Obchód (O) prowadzi po kilku miejscach, które dziś potrzebują człowieka. Oceń każde („przydatne” albo „szum”): tak obchód uczy się, co pomijać.'),
     ] : [];
+    // work ordered here from a building card: a construction site per phase, an issue only as a notice board
+    const work = this.app.source.work ? [
+      h('h3', null, 'Praca zlecona z Code City'),
+      h('p', { class: 'muted' }, 'Budynek, któremu zleciłeś poprawkę („Popraw”), stoi za płotem z żurawiem w kolorze tego, jak daleko jest Friday; z daleka żuraw rośnie, żeby był widoczny. Samo zgłoszenie („Issue”) to tablica przy budynku. Gdy PR wejdzie albo issue zostanie zamknięte, znak znika.'),
+      h('ul', { class: 'lg-list' }, ...WORK_PHASES.map((p) => sw(WORK_STYLE[p].color, (WORK_STYLE[p].mark === 'site' ? 'żuraw: ' : 'tablica: ') + WORK_STYLE[p].legend, WORK_STYLE[p].mark === 'sign' ? 'sign' : ''))),
+    ] : [];
     // the project's numbers: once here, not on the map
     const w = this.app.world, s = w?.stats, road = s ? roadLength(s.roads) : null;
     const project = s && w ? [
@@ -95,6 +102,7 @@ export class Legend {
     this.body.replaceChildren(
       ...project,
       ...owner,
+      ...work,
       h('h3', null, 'Budynki'),
       h('p', { class: 'muted' }, 'Kształt budynku = rola pliku, wielkość = rozmiar pliku (wysokość niczego nie mierzy). Wyspa z miastem = komponent, osiedle = katalog, budka celna przy moście = grupa endpointów. Encje, schematy i typy nie są budynkami: jeżdżą wozami jako ładunek (na mapie Ruch).'),
       ...(colours ? [colours, h('p', { class: 'muted' }, 'Soczewka barwi całe budynki; kształty nadal pokazują rolę pliku.')] : []),

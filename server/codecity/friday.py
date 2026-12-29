@@ -2,7 +2,7 @@
 
 The database is opened read-only (`file:<path>?mode=ro`, plus `PRAGMA query_only`); nothing is ever written.
 Tables read: items, reviews, finding_checks, model_runs, work, decisions, risks, classifications, code_maps, sync_state,
-new_items (only its `app` column, for prod mode).
+refactor_assessments, new_items (its `app` for prod mode, waiting and filed items for the issues and the work on files).
 """
 from __future__ import annotations
 
@@ -104,9 +104,9 @@ class FridayDB:
     # -- freshness --------------------------------------------------------------------------------------------------
     def freshness(self, repo: str) -> tuple[str, dict | None]:
         """A cheap fingerprint of everything the turns, PR lists and insights of `repo` read (newest timestamps and
-        row counts of items, reviews, finding_checks, code_maps and decisions, plus the GitHub head of the default
-        branch in `sync_state`), and that head: `{ref, sha, syncedAt}`, None without a row. A table missing in an
-        older database counts as empty."""
+        row counts of items, reviews, finding_checks, code_maps and decisions, implement work, the queue and issues,
+        plus the GitHub head of the default branch in `sync_state`), and that head: `{ref, sha, syncedAt}`, None
+        without a row. A table missing in an older database counts as empty."""
         queries = (
             "SELECT MAX(updated_at), COUNT(*), MAX(head_sha || state) FROM items WHERE repo=? AND kind='pr'",
             "SELECT MAX(created_at), COUNT(*), MAX(id) FROM reviews WHERE repo=?",
@@ -115,6 +115,10 @@ class FridayDB:
             "SELECT MAX(finished_at), COUNT(*), SUM(state='done') FROM code_maps WHERE repo=?",
             "SELECT MAX(created_at), MAX(answered_at), MAX(snoozed_at), COUNT(*), SUM(state='open') FROM decisions "
             "WHERE repo=?",
+            # the work on files: implementations, the queue and the issues they come from
+            "SELECT MAX(updated_at), COUNT(*), MAX(id || state) FROM work WHERE repo=? AND kind='implement'",
+            "SELECT MAX(id), SUM(state='queued'), COUNT(number) FROM new_items WHERE repo=?",
+            "SELECT MAX(updated_at), COUNT(*), SUM(upper(state)='OPEN') FROM items WHERE repo=? AND kind='issue'",
         )
         parts: list[str] = []
         upstream = None
@@ -270,6 +274,34 @@ class FridayDB:
                 continue
             out += [{"number": r[0], "title": r[1], "state": str(r[2]).lower(), "url": r[3], "implement": bool(r[4])} for r in rows]
         return out
+
+    def order_progress(self, repo: str, item_ids: list[int]) -> dict[int, dict]:
+        """How far Friday got with items of its queue that Code City ordered (docs/contract.md, "Work on a building"):
+        per `new_items.id` `{phase, number, title, url, pr, implement, changed, updatedAt}`, phase `queued` (waiting in
+        the queue, or the implementation not started / queued), `reported` (an issue without an implementation, still
+        open), `running`, `pr` (implemented, its PR still open) or `failed` (filing the issue or the newest
+        implementation failed, the issue still open). Finished or dropped items are left out: a closed issue, a merged
+        or closed PR, a skipped attempt, a discarded item."""
+        if not item_ids:
+            return {}
+        try:
+            with closing(self.connect()) as c:
+                return _order_progress(c, repo, item_ids)
+        except sqlite3.OperationalError:                  # an older database without one of the tables
+            return {}
+
+    def queue_id_by_title(self, repo: str, title: str) -> int | None:
+        """The newest item of the queue with this title, Code City's own first (orders recorded before their id was)."""
+        for q in ("SELECT id FROM new_items WHERE repo=? AND title=? AND created_by='codecity' ORDER BY id DESC LIMIT 1",
+                  "SELECT id FROM new_items WHERE repo=? AND title=? ORDER BY id DESC LIMIT 1"):
+            try:
+                with closing(self.connect()) as c:
+                    r = c.execute(q, (repo, title)).fetchone()
+            except sqlite3.OperationalError:
+                continue
+            if r is not None:
+                return int(r[0])
+        return None
 
     def open_title(self, repo: str, title: str) -> bool:
         """An open issue or a waiting item with this title exists."""
@@ -504,3 +536,62 @@ def _pr_row(r) -> dict:
     return {"number": r["number"], "title": r["title"] or "", "state": r["state"] or "", "author": r["author"] or "",
             "updatedAt": r["updated_at"] or r["created_at"], "additions": r["additions"], "deletions": r["deletions"],
             "fileList": files, "files": len(files), "headSha": r["head_sha"], "baseRef": r["base_ref"]}
+
+
+# -- work on files (docs/contract.md, "Work on a building") --------------------------------------------------------------
+# Order of the phases when several orders stand on one file: the one shown first.
+WORK_PHASES = ("running", "failed", "pr", "queued", "reported")
+
+
+def _order_progress(c: sqlite3.Connection, repo: str, item_ids: list[int]) -> dict[int, dict]:
+    out: dict[int, dict] = {}
+    marks = ",".join("?" * len(item_ids))
+    items = c.execute(f"SELECT id, title, state, number, implement FROM new_items WHERE repo=? AND id IN ({marks})",
+                      (repo, *item_ids)).fetchall()
+    for it in items:
+        base = {"number": it["number"], "title": it["title"] or "", "url": None, "pr": None,
+                "implement": bool(it["implement"]), "changed": [], "updatedAt": None}
+        if it["number"] is None:
+            if it["state"] in ("queued", "analyzing"):
+                out[it["id"]] = {**base, "phase": "queued" if it["implement"] else "reported"}
+            elif it["state"] == "failed":                 # the runner could not file the issue
+                out[it["id"]] = {**base, "phase": "failed"}
+            continue
+        issue = c.execute("SELECT title, state, url FROM items WHERE repo=? AND kind='issue' AND number=?",
+                          (repo, it["number"])).fetchone()
+        if issue is not None and str(issue["state"]).upper() != "OPEN":
+            continue                                      # closed: done (or dropped)
+        w = c.execute("SELECT id, state, updated_at FROM work WHERE repo=? AND kind='implement' AND number=? "
+                      "ORDER BY id DESC LIMIT 1", (repo, it["number"])).fetchone()
+        if w is None:
+            row = {"phase": "queued" if it["implement"] else "reported", "pr": None, "changed": []}
+        else:
+            row = _work_phase(c, repo, w)
+            if row is None:
+                continue
+        out[it["id"]] = {**base, **row, "title": (issue["title"] if issue is not None else None) or base["title"],
+                         "url": issue["url"] if issue is not None else None,
+                         "updatedAt": w["updated_at"] if w is not None else None}
+    return out
+
+
+def _work_phase(c, repo, w) -> dict | None:
+    """`{phase, pr, changed}` of the newest implementation of an issue, None when it is finished."""
+    state = w["state"]
+    if state in ("queued", "held"):
+        return {"phase": "queued", "pr": None, "changed": []}
+    if state in ("running", "failed"):
+        return {"phase": state, "pr": None, "changed": []}
+    if state != "done":                                   # skipped
+        return None
+    res = _json_obj(c.execute("SELECT result FROM work WHERE id=?", (w["id"],)).fetchone()[0])
+    url = res.get("pr_url") if isinstance(res.get("pr_url"), str) else ""
+    m = _PULL.search(url)
+    if not m:                                             # done without a pull request: nothing waits
+        return None
+    number = int(m.group(1))
+    pr = c.execute("SELECT state, url FROM items WHERE repo=? AND kind='pr' AND number=?", (repo, number)).fetchone()
+    if pr is not None and str(pr["state"]).upper() != "OPEN":
+        return None                                       # merged or closed: finished
+    return {"phase": "pr", "pr": {"number": number, "url": (pr["url"] if pr is not None and pr["url"] else url)},
+            "changed": _str_list(res.get("files"))}

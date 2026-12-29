@@ -19,6 +19,7 @@ import { UPGRADES, waiting } from '../../logic/assess';
 import { openAssessDialog } from '../assessDialog';
 import { decisionButtons } from '../decisions';
 import type { FileState } from '../../app/findings';
+import { WORK_STYLE, workLine } from '../../logic/work';
 
 /** Rows with their reason open, and whether the ignored ones show (kept while the card is drawn again). */
 const opened = new Set<string>();
@@ -59,13 +60,23 @@ function findingRow(app: App, id: string, path: string, r: FindingRow): HTMLElem
   return [row, h('tr', { class: 'fx-more' }, h('td', { colspan: 2 }, r.why ? h('p', null, r.why) : null, r.steps.length ? h('ol', null, ...r.steps.map((s) => h('li', null, s))) : null))];
 }
 
+/** "Zleciłeś: #980 – Friday poprawia": the work ordered here on this building, one line with its link. */
+function workRow(app: App, id: string): HTMLElement | null {
+  const w = app.work.byBuilding.get(id);
+  if (!w) return null;
+  const l = workLine(w), st = WORK_STYLE[w.phase];
+  return h('p', { class: `work-line ph-${w.phase}`, style: `--ph:${toCss(st.color)}`, title: l.title },
+    h('span', { class: 'work-dot', 'aria-hidden': 'true' }),
+    l.href ? h('a', { href: l.href, target: '_blank', rel: 'noopener' }, l.text) : h('span', null, l.text));
+}
+
 function findings(app: App, id: string, path: string, st: FileState): HTMLElement {
   const smells = app.world!.smells.filter((s) => s.file === path || s.buildingIds.includes(id));
   const rows = findingRows(path, smells, st.done, st.findings);
   const live = rows.filter((r) => r.state !== 'ignored'), quiet = rows.filter((r) => r.state === 'ignored');
   const table = (list: FindingRow[]) => h('table', { class: 'fx-table' }, h('tbody', null, ...list.flatMap((r) => findingRow(app, id, path, r))));
   const n = live.filter((r) => r.state === 'open').length;
-  return section(n ? `Do poprawy (${n})` : 'Do poprawy', live.length ? table(live.slice(0, SHOWN_ROWS)) : h('p', { class: 'fx-ok' }, h('span', { class: 'ico-wrap', html: icon('accept') }), 'Nic do poprawy.'),
+  return section(n ? `Do poprawy (${n})` : 'Do poprawy', workRow(app, id), live.length ? table(live.slice(0, SHOWN_ROWS)) : h('p', { class: 'fx-ok' }, h('span', { class: 'ico-wrap', html: icon('accept') }), 'Nic do poprawy.'),
     live.length > SHOWN_ROWS ? h('details', { class: 'all-list', 'data-k': 'fx-rest' }, h('summary', null, `Pozostałe (${live.length - SHOWN_ROWS})`), table(live.slice(SHOWN_ROWS))) : null,
     quiet.length ? h('details', { class: 'all-list', 'data-k': 'fx-quiet' }, h('summary', null, `Ignorowane (${quiet.length})`), table(quiet)) : null);
 }

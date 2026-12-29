@@ -249,6 +249,7 @@ The same town is read in two ways, and the client shows them as two modes of one
 | `POST /api/projects/{key}/friday/actions` body `ProdAction`, header `X-Codecity-Token` | `ProdResult`; see "Prod mode" |
 | `POST /api/projects/{key}/friday/token`, header `X-Codecity-Token` | `{ok, reason}`: the token is right (403 `prod_token` when not); nothing reaches Friday |
 | `GET /api/projects/{key}/prs/{prId}/friday` | `FridayTargets`: what Friday waits for on the PR now |
+| `GET /api/projects/{key}/work` | `{items: [WorkItem]}`: the work ordered here on buildings and how far Friday got (see "Work on a building") |
 | `DELETE /api/projects/{key}/areas/{areaId}/move` | `{area: Area, previous: {x, z}}`: forgets the manual position (idempotent: an area that was not moved is returned unchanged); the world must be fetched again. Errors: 404 `not_found`, 409 `overlap` (another estate has since been moved onto its planned place; nothing changes) |
 
 Errors: `{error: {code, message}}` with a 4xx/5xx status. Everything else (`/`, assets) serves the built web client from
@@ -269,7 +270,7 @@ behind.
 
 **The watcher** (a server thread, every `[server] watch_seconds`, default 30; 0 turns it off) per project: reads a cheap
 fingerprint of Friday's data for its `friday_repo` (newest timestamps and counts of PR items, reviews, finding checks,
-code maps, decisions, plus `sync_state.main_sha`); for a mirror, fetches it when GitHub's head (`sync_state`) or the
+code maps, decisions, implement work, queue items and issues, plus `sync_state.main_sha`); for a mirror, fetches it when GitHub's head (`sync_state`) or the
 head of an open PR is not in it, or without Friday data every `fetch_minutes` (default 10), never more than once a
 minute per project, the same unmet reason again only after `fetch_minutes`, one fetch at a time, 120 s timeout, on
 failure the old data stays; then re-resolves the ref (`rev-parse`) and, when it moved and the world is in memory,
@@ -298,7 +299,7 @@ hidden, an immediate check when it shows again; an older server without the endp
 is the baseline. A new `worldRevision` fetches the world and swaps it in without a reload, keeping the camera, the mode,
 the lens, the open card and the selection when it still exists (else the toast "Obiekt zniknął po odświeżeniu"), toast
 "Mapa odświeżona: <short sha> (<n> zmienionych plików)" (n = buildings added, removed or resized). Any new revision
-fetches the open turn, the open PR list and the insights again ("Nowe dane z Friday" when the fingerprint changed). A
+fetches the open turn, the open PR list, the insights and the work on buildings again ("Nowe dane z Friday" when the fingerprint changed). A
 new world waits while the town after a PR is shown or an estate is being moved. While `rebuilding`: "Przeliczam
 miasto…" by the project picker; with `upstream.behind` a badge "Mapa za GitHubem: klon nie pobrał <short sha>" (a
 mirror: "kopia nie pobrała jeszcze"), its tooltip saying that Code City does not fetch the clone and who does; a failed
@@ -1197,7 +1198,9 @@ Friday's errors (`{error: "..."}`) come back as 502 `friday_rejected` with `frid
 around Friday's own text; no answer in 15 s is 504 `friday_timeout` ("sprawdź w Friday, czy akcja się wykonała");
 no connection is 502 `friday_unreachable`. One action runs at a time. Every call that reached or tried to reach Friday
 is recorded in Code City's own table `prod_actions` (time, kind, target, method, path, body, Friday's status, ok,
-summary), shown as "Historia akcji".
+summary, `friday_ref`: the id of the item Friday queued, `new_items.id`, for the kinds that make one: `{id}` of
+`POST /api/new-items`, `{issue}` of an assessment's order; NULL otherwise and in rows from before the column), shown as
+"Historia akcji".
 
 Stays local, also in prod mode ("tylko w Code City" on their buttons): flow rules (allow / forbid), moving estates,
 ratings of the walk's stops, and the per-finding decision buttons themselves (they are sent by "Zakończ turę").
@@ -1325,6 +1328,46 @@ Issue: {number: int|null, title, state: "open"|"closed"|"queued", url: string|nu
 
 Client. "Popraw" sends `implement: true`, "Issue" `implement: false`, both after a confirmation; "Ignoruj" moves the row to the
 folded "Ignorowane", with "Przywróć". Undecided rows come first, the worst on top; a row already sent shows its issue number.
+
+## Work on a building: what the owner ordered here
+
+Purpose. A building the owner ordered work on from Code City ("Popraw" or "Issue" in "Do poprawy", also of an option of an
+assessment) carries a mark on the map until the work is finished, and its card says how far Friday got. Only orders
+made here count, not Friday's other work.
+
+```
+GET /api/projects/{key}/work  -> {items: [WorkItem]}            // [] without Friday's database or friday_repo
+WorkItem {number: int|null, title, url: string|null,            // the issue (null while the item waits in Friday's queue)
+          phase: "running"|"failed"|"pr"|"queued"|"reported",
+          pr: {number, url} | null,                             // phase pr: the pull request waiting for review
+          implement: bool, kind: "finding"|"assess-order", orderedAt, updatedAt: string|null,
+          files: [path], buildingIds: [buildingId]}             // sorted: phase in this order, then newest order first
+```
+
+- Orders: rows of `prod_actions` with `ok = 1` and kind `finding` (target `smell:<path>`) or `assess-order` (target
+  `assessment:<id>`, the file is the assessment's `path`); an assessment itself (kind `assessment`) is no work. The item
+  of Friday's queue is `friday_ref`; for older rows the newest `new_items` row of the repository with the order's title
+  (Code City's own, `created_by = 'codecity'`, first), for an assessment's order the `issue` of its order with the same
+  options, and last the number in the summary ("Zgłoszenie #81 …"). One row per queue item (the newest order).
+- Phase, from Friday's database (read-only): the item waits in the queue: `queued` (with `implement`) or `reported`
+  (an issue only); filing it failed: `failed`. Filed (`new_items.number`): a closed issue is finished (no row); the
+  newest `work` of kind `implement` for the issue decides: `queued`/`held` → `queued`, `running`, `failed`, `done` with
+  `result.pr_url` whose PR is still open (or not synced yet) → `pr`; done with the PR merged or closed, done without a
+  PR, or `skipped` → finished. Without work: `queued` with `implement`, else `reported` while the issue is open.
+- Files: the order's file plus, for `pr`, the files the implementation changed (`result.files`); only files on the map
+  (a satellite counts as its building), never sensitive ones.
+- Freshness: Friday's fingerprint (see "Freshness") includes the implement work, the queue and the issues, so every
+  change of a phase bumps the revision and the client fetches `work` again; it does so also right after an order.
+
+Client. The mark stands on the building (part of the scene, not a panel): `queued` (yellow), `running` (orange),
+`pr` (teal, "czeka na odbiór") and `failed` (red) are a construction site: a fence in that colour around the lot and a
+tower crane at its north-east corner with an unlit lamp on top (the turn's yellow crane of an open PR stands at the
+south-west one); while `running` the jib turns slowly and the lamp pulses (not with reduced motion). `reported` is a
+light-blue notice board on two posts, no crane. Far away the cranes and boards grow up to ten times so the crane stays
+about 34 px tall on screen, and the lamp never gets smaller than about 16 px (at most 30 m), the mast never thinner than 3 px. A building with several orders shows the most pressing phase (the order above). Not drawn on
+the town after a PR. "Legenda" has the section "Praca zlecona z Code City". The building card shows one line at the top
+of "Do poprawy": "Zleciłeś: #980 – w kolejce, Friday zaraz zacznie" / "– Friday poprawia" / "– PR #974 czeka na odbiór"
+(a link to the PR; otherwise to the issue) / "– nie udało się" / "– zgłoszone, czeka (bez poprawki)".
 
 ## Frame of the window (wide screens)
 

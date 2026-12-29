@@ -94,6 +94,9 @@ class FindingsTest(unittest.TestCase):
         self.assertEqual((body["repo"], body["implement"], body["type"]), ("acme/demo", True, "chore"))
         self.assertIn("twisted", body["title"])
         self.assertIn(BIG, body["body"])
+        # Friday's item is remembered with the order: the map follows it ("Work on a building")
+        self.assertEqual(self.app.store.q("SELECT friday_ref FROM prod_actions WHERE kind='finding' ORDER BY id DESC LIMIT 1"), [(9,)])
+        self.assertEqual(self.call("work"), (200, {"items": []}))        # Friday has no item 9: nothing to show
 
     def test_an_option_of_an_assessment(self):
         self.fake.replies[("POST", "/api/refactor-assessments/2/orders")] = (201, {"issue": 5})

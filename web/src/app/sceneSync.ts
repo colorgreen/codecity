@@ -2,6 +2,7 @@
 import type { App } from './app';
 import { lensColor } from '../logic/lens';
 import { TILE_H, GATE_H as WALL_H } from '../scene/levels';
+import { workMarks } from '../logic/work';
 import { CHANGE_STYLE, changeClusters, changeMarks } from '../logic/changes';
 import { linksFor } from '../logic/resources';
 import type { BubbleData } from '../ui/bubbles';
@@ -368,6 +369,8 @@ export function syncScene(app: App): void {
     for (const st of app.insights.data.sites) for (const id of st.buildingIds) { const i = bi(id); if (i !== undefined) scaf.push(i); }
   }
   stage.scaffold.set(scaf);
+  // work ordered here, as far as Friday got with it (not on the town after a PR: that is another drawing)
+  stage.work.set(app.hypothetical ? [] : workMarks(app.work.byBuilding, bi));
   // pennants for remaining events after acceptance
   const pennants: { bi: number; color: number }[] = [];
   if (turn?.phase === 'accepted') {

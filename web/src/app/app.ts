@@ -47,6 +47,7 @@ import { UseCaseController } from './usecases';
 import { SearchExtras } from './searchExtras';
 import { ProdController } from './prod';
 import { FindingsController } from './findings';
+import { WorkController } from './work';
 import { AskController } from './ask';
 import { WhatsNewController } from './whatsnew';
 import { readAbsStyle, writeAbsStyle, type AbsStyleSetting } from '../logic/abstractions';
@@ -133,6 +134,8 @@ export class App {
   follow: string | null = null;
   selbar: SelBar;
   findings: FindingsController;
+  /** work ordered here on buildings (marks on the map, a line on the card) */
+  work: WorkController;
   prefab: PrefabController;
   theme: Theme = currentTheme();
   reduced = prefersReducedMotion();
@@ -160,6 +163,7 @@ export class App {
     this.prod = new ProdController(root, this);
     this.ask = new AskController(this);
     this.findings = new FindingsController(this);
+    this.work = new WorkController(this);
     this.whatsnew = new WhatsNewController(this);
     this.turnbar = new TurnBar(root, this);
     this.turnCtl = new TurnController(this);
@@ -258,6 +262,7 @@ export class App {
     this.streetLoader.reset();
     this.details.clear();
     this.findings.reset();
+    this.work.clear();
     const world = await this.source.world(key);
     this.world = world;
     this.idx = new WorldIndex(world);
@@ -266,6 +271,7 @@ export class App {
     this.stage.rig.flyTo(this.stage.rig.home(), true);
     this.whereShown = false;
     this.insights.start();
+    void this.work.load();
     void this.prod.load(key);
     this.hud.setLoading(null);
     this.hud.render();
@@ -426,6 +432,7 @@ export class App {
       this.rebuildScene();
       if (sel && !this.exists(sel)) this.deselect();
       void this.insights.load();
+      void this.work.load();
       toast(r.changed ? `Przeliczono: ${(r.sha || world.project.sha).slice(0, 7)}` : 'Bez zmian od ostatniego skanu.');
     } catch (e) {
       toast('Nie udało się przeliczyć: ' + (e as Error).message, 'error');

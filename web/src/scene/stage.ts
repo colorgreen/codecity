@@ -17,6 +17,7 @@ import { AreaLayer } from './areas';
 import { StreetLayer, type StreetItem } from './streets';
 import { SharedLayer } from './shared';
 import { ScaffoldLayer } from './scaffold';
+import { WorkLayer } from './work';
 import { ChangeLayer } from './changes';
 import { GhostLayer } from './ghost';
 import { ResourceLayer } from './resources';
@@ -65,6 +66,8 @@ export class Stage {
   netIdx!: NetIndex;
   carts!: CartLayer;
   scaffold!: ScaffoldLayer;
+  /** work ordered here: construction sites coloured by Friday's progress */
+  work!: WorkLayer;
   changes!: ChangeLayer;
   resources!: ResourceLayer;
   /** the estate being moved by hand (kept across reloads of the world) */
@@ -177,11 +180,12 @@ export class Stage {
     this.planChanges = new PlanChangeLayer(this.netIdx, this.roadWidth);
     this.carts = new CartLayer();
     this.scaffold = new ScaffoldLayer(world.buildings, this.reducedMotion);
+    this.work = new WorkLayer(world.buildings, this.reducedMotion);
     this.markers = new MarkerLayer(world.buildings);
     this.changes = new ChangeLayer(world.buildings);
     this.resources = new ResourceLayer(world.resources, world.terrain.islands);
     this.worldGroup.add(this.terrain.group, this.bridges.group, this.gates.group, this.areas.group, this.walls.group, this.abstractions.group, this.after.group, this.shared.group, this.buildings.group, this.annexes.group, this.network.group, this.flows.group,
-      this.traffic.group, this.planChanges.group, this.streets.group, this.carts.group, this.scaffold.group, this.markers.group, this.changes.group, this.resources.group);
+      this.traffic.group, this.planChanges.group, this.streets.group, this.carts.group, this.scaffold.group, this.work.group, this.markers.group, this.changes.group, this.resources.group);
     this.updateDetail();
     this.rig.setBounds(world.bounds);
     this.wake();
@@ -189,7 +193,7 @@ export class Stage {
 
   private unload(): void {
     if (!this.buildings) return;
-    for (const l of [this.buildings, this.annexes, this.walls, this.abstractions, this.after, this.terrain, this.bridges, this.gates, this.areas, this.shared, this.streets, this.network, this.flows, this.traffic, this.planChanges, this.carts, this.scaffold, this.markers, this.changes, this.resources]) l.dispose();
+    for (const l of [this.buildings, this.annexes, this.walls, this.abstractions, this.after, this.terrain, this.bridges, this.gates, this.areas, this.shared, this.streets, this.network, this.flows, this.traffic, this.planChanges, this.carts, this.scaffold, this.work, this.markers, this.changes, this.resources]) l.dispose();
     this.worldGroup.traverse((o) => {
       const m = o as THREE.Mesh;
       if (m.isMesh) { m.geometry?.dispose(); }
@@ -215,11 +219,12 @@ export class Stage {
     const moving = this.rig.moving;
     this.rig.update(dt);
     // decoration moves with every rendered frame, and on its own only at ~6 fps so idling stays cheap
-    if (this.buildings && (this.buildings.animated || this.terrain.animated) && !this.reducedMotion() && !document.hidden) {
+    if (this.buildings && (this.buildings.animated || this.terrain.animated || this.work.animated) && !this.reducedMotion() && !document.hidden) {
       const due = now - this.decorAt > 160;
       if (this.dirty || busy || moving || due) {
         if (this.buildings.animated) this.buildings.animate(Math.min(0.2, (now - (this.decorAt || now)) / 1000));
         this.terrain.animate(now / 1000);
+        if (this.work.animated) this.work.animate(now / 1000);
         this.decorAt = now;
         if (due) busy = true;
       }
@@ -244,9 +249,10 @@ export class Stage {
     const ppm = pixelsPerMetre(this.host.clientHeight || 800, this.rig.cur.r, this.camera.fov);
     const a = this.network.setDetail(ppm), b = this.flows.setDetail(ppm), d = this.buildings.setDetail(ppm), e = this.traffic.setDetail(ppm), f = this.planChanges.setDetail(ppm);
     const g = this.streets.setDetail(ppm), h = this.carts.setDetail(ppm), i = this.annexes.setDetail(ppm), j = this.walls.setDetail(ppm), k = this.abstractions.setDetail(ppm);
+    const w = this.work.setDetail(ppm);
     if (e) this.onLanes.forEach((fn) => fn());
     const c = this.gates.updateBanners(this.camera, this.host.clientHeight || 800, this.bannerFocus);
-    return a || b || c || d || e || f || g || h || i || j || k;
+    return a || b || c || d || e || f || g || h || i || j || k || w;
   }
 
   /** Draw the abstractions in another style: only their layer is built again (and the blueprints' models hidden). */
