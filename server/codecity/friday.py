@@ -39,8 +39,9 @@ class FridayDB:
 
     # -- pull requests ----------------------------------------------------------------------------------------------
     def pr_count(self, repo: str) -> int:
+        """Open pull requests: the ones there is something to review in."""
         with closing(self.connect()) as c:
-            return c.execute("SELECT COUNT(*) FROM items WHERE repo=? AND kind='pr'", (repo,)).fetchone()[0]
+            return c.execute("SELECT COUNT(*) FROM items WHERE repo=? AND kind='pr' AND upper(state)='OPEN'", (repo,)).fetchone()[0]
 
     def prs(self, repo: str) -> list[dict]:
         """All PRs of the repo, newest first, with the review the turn would use."""

@@ -226,13 +226,13 @@ The same town is read in two ways, and the client shows them as two modes of one
 | Method and path | Result |
 |---|---|
 | `GET /api/health` | `{ok, version}` |
-| `GET /api/projects` | `[{key, name, ref, sha, hasFriday, prCount, revision}]` |
+| `GET /api/projects` | `[{key, name, ref, sha, hasFriday, prCount, revision}]`; `prCount`: open pull requests and scenarios |
 | `GET /api/projects/{key}/world` | `World` |
 | `GET /api/projects/{key}/revision[?after=&wait=]` | `Revision` (see "Freshness"); with `after` and `wait` a long poll |
 | `GET /api/projects/{key}/building?id=` | `BuildingDetail` |
 | `GET /api/projects/{key}/streets?buildingId=` or `?areaId=` or `?shapeId=` | `[Street]`: the imports of that building or estate (both directions), or every import carrying that shape, routed and bundled |
 | `GET /api/projects/{key}/source?path=&line=&context=` | `{path, start, lines: [string]}` (tracked, non-sensitive files only) |
-| `GET /api/projects/{key}/prs?limit=&withFindings=1` | `[PrSummary]`, newest first |
+| `GET /api/projects/{key}/prs?limit=&withFindings=1&state=open` | `[PrSummary]`, newest first; `state=open`: only open ones (the picker), default all |
 | `GET /api/projects/{key}/prs/{prId}/turn` | `Turn` |
 | `POST /api/projects/{key}/prs/{prId}/decisions` body `{eventId, action}` | `Turn` (`action`: `fix`, `defer`, `accept` or `null` to clear) |
 | `POST /api/projects/{key}/prs/{prId}/phase` body `{phase}` | `Turn` |

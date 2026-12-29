@@ -254,7 +254,10 @@ class App:
         sort = req.q("sort")
         if sort not in (None, "", "trouble", "recent"):
             raise ApiError(400, "bad_query", "sort musi być jednym z: recent, trouble.")
-        return self.turns.pr_summaries(project, limit, wf, sort or None)
+        state = req.q("state")
+        if state not in (None, "", "open", "all"):
+            raise ApiError(400, "bad_query", "state musi być jednym z: open, all.")
+        return self.turns.pr_summaries(project, limit, wf, sort or None, state == "open")
 
     def turn(self, req, key, pr):
         return self.turns.turn(self._project(key), pr)

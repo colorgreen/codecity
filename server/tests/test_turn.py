@@ -50,7 +50,7 @@ class TurnTest(unittest.TestCase):
         self.db = make_friday_db(root / "friday.db", prs=[
             {"number": 7, "title": "Tagi", "head_sha": self.head7, "updated_at": "2026-03-01T00:00:00Z",
              "files": ["backend/app/api/items.py", "backend/app/services/tags.py"]},
-            {"number": 8, "title": "Szybciej", "head_sha": "0123456789abcdef0123456789abcdef01234567",
+            {"number": 8, "state": "OPEN", "title": "Szybciej", "head_sha": "0123456789abcdef0123456789abcdef01234567",
              "updated_at": "2026-02-01T00:00:00Z", "files": ["backend/app/services/item_service.py"]},
             {"number": 9, "title": "Stary", "updated_at": "2026-01-15T00:00:00Z",
              "files": ["backend/app/database.py", "docs/x.md"]},
@@ -105,7 +105,9 @@ class TurnTest(unittest.TestCase):
         self.assertEqual(prs[1]["source"], "friday")
         self.assertEqual([p["id"] for p in self.svc.pr_summaries(self.project, 50, with_findings=True)], ["s-demo", "7"])
         self.assertEqual(len(self.svc.pr_summaries(self.project, 2)), 2)
-        self.assertEqual(self.svc.pr_count(self.project), 4)
+        # open ones only, chosen before the limit: newer merged ones do not push an older open one out
+        self.assertEqual([p["id"] for p in self.svc.pr_summaries(self.project, 2, only_open=True)], ["s-demo", "8"])
+        self.assertEqual(self.svc.pr_count(self.project), 2)
 
     def test_turn_from_friday(self):
         t = self.svc.turn(self.project, "7")

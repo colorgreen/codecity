@@ -102,7 +102,7 @@ export class Hud {
     this.prBtn.setAttribute('aria-label', pr ? `Tura: ${pr.number ? '#' + pr.number + ' ' : ''}${pr.title}` : 'Pull requesty');
     this.prBtn.classList.toggle('active', !!pr);
     const p = app.projects.find((x) => x.key === app.key);
-    if (p) this.prBtn.title = `${p.prCount} ${plural(p.prCount, 'pull request', 'pull requesty', 'pull requestów')}`;
+    if (p) this.prBtn.title = `${p.prCount} ${plural(p.prCount, 'otwarty pull request', 'otwarte pull requesty', 'otwartych pull requestów')}`;
     this.followChip.hidden = app.follow === null;
     this.deps.render();
     this.tools.render();

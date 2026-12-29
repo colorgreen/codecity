@@ -137,9 +137,9 @@ export class FixtureSource implements DataSource {
     return { path, start, lines };
   }
 
-  async prs(key: string, withFindings: boolean, sort: PrSort = 'new'): Promise<PrSummary[]> {
+  async prs(key: string, withFindings: boolean, sort: PrSort = 'new', onlyOpen = false): Promise<PrSummary[]> {
     this.check(key);
-    const list = FIXTURE_PRS.filter((p) => !withFindings || p.findings > 0).map((p) => ({ ...p }))
+    const list = FIXTURE_PRS.filter((p) => (!withFindings || p.findings > 0) && (!onlyOpen || p.state === 'open')).map((p) => ({ ...p }))
       .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0));
     const rank = { trouble: 0, rework: 1, clean: 2 } as const;
     return sort === 'trouble' ? list.sort((a, b) => rank[a.outcome ?? 'clean'] - rank[b.outcome ?? 'clean']) : list;
