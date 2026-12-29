@@ -1,7 +1,7 @@
 // "Do poprawy" on a building card (docs/contract.md, "Findings of a file"): one table of what the map found (smells) and
 // what the AI proposed (options of the file's assessments), each with what was decided. Pure, no DOM.
 import type { Smell } from '../types';
-import { orderOf, OPTION_PL, type Assessment } from './assess';
+import { orderOf, orderText, OPTION_PL, type Assessment, type AssessOption } from './assess';
 
 export interface FileIssue { number: number | null; title: string; state: 'open' | 'closed' | 'queued'; url: string | null; implement: boolean }
 export interface FileFindings { canOrder: boolean; reason: string | null; ignored: string[]; issues: FileIssue[] }
@@ -36,6 +36,13 @@ const WHAT: Record<string, string> = {
 };
 const num = (v: number | string | null): number | null => (typeof v === 'number' ? v : null);
 
+/** One proposal of an assessment as a row: the same key and decision on the card and in the assessment's window. */
+export function optionRow(path: string, a: Assessment, o: AssessOption, ignored: ReadonlySet<string>): FindingRow {
+  const key = optionKey(path, o.kind, o.title), sent = orderOf(a, o.id);
+  return { key, tone: 'info', icon: 'fix', name: o.title, what: OPTION_PL[o.kind] ?? o.kind, line: null, value: null, limit: null, why: o.why, steps: o.steps,
+    order: { assessmentId: a.id, option: o.id }, state: sent ? 'ordered' : ignored.has(key) ? 'ignored' : 'open', note: sent ? orderText(sent) : null };
+}
+
 /** Rows of the table: undecided first (worst first), then the ordered ones; ignored ones last. */
 export function findingRows(path: string, smells: Smell[], done: Assessment[], f: FileFindings | null): FindingRow[] {
   const ignored = new Set(f?.ignored ?? []);
@@ -49,15 +56,12 @@ export function findingRows(path: string, smells: Smell[], done: Assessment[], f
   }
   const seen = new Set<string>();
   for (const a of done) for (const o of a.data?.options ?? []) {
-    const key = optionKey(path, o.kind, o.title);
+    const row = optionRow(path, a, o, ignored);
     // the same proposal of an older question is told once
-    if (seen.has(key)) continue;
-    seen.add(key);
-    const sent = orderOf(a, o.id);
-    // an option not recommended is an alternative, not a finding: it stays in the assessment's details
-    if (!o.recommended && !sent) continue;
-    rows.push({ key, tone: 'info', icon: 'fix', name: o.title, what: OPTION_PL[o.kind] ?? o.kind, line: null, value: null, limit: null, why: o.why, steps: o.steps,
-      order: { assessmentId: a.id, option: o.id }, state: sent ? 'ordered' : ignored.has(key) ? 'ignored' : 'open', note: sent ? 'zgłoszone' : null });
+    if (seen.has(row.key)) continue;
+    seen.add(row.key);
+    // an option not recommended is an alternative, not a finding: it is decided in the assessment's window
+    if (o.recommended || row.state === 'ordered') rows.push(row);
   }
   const st = { open: 0, ordered: 1, ignored: 2 }, tone = { bad: 0, warn: 1, info: 2 };
   const over = (r: FindingRow) => (r.value !== null && r.limit ? r.value / r.limit : 0);

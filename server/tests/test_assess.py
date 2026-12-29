@@ -10,7 +10,7 @@ from codecity.config import ConfigError, parse
 from codecity.server import App, make_server
 
 import test_prod
-from fixtures import TempDir, make_config, make_repo
+from fixtures import TempDir, commit, git, make_config, make_repo
 
 HEAD = test_prod.HEAD
 PATH = "backend/app/services/item_service.py"
@@ -98,6 +98,20 @@ class AssessTest(unittest.TestCase):
             self.assertEqual(self.call(f"/api/projects/demo/assessments/{bad}")[0], 404)
         self.assertTrue(self.call("/api/projects")[1][0]["assess"])
         self.assertEqual(self.fake.requests, [])                                  # GETs never call Friday
+
+    def test_at_head_follows_the_file_not_the_commit(self):
+        project, svc = self.conf.projects[0], self.app.assess
+        with TempDir() as root:
+            old, project.repo = project.repo, make_repo(root)
+            try:
+                first = git(project.repo, "rev-parse", "HEAD").strip()
+                row = {"number": None, "path": PATH, "sha": first}
+                commit(project.repo, "another file", {"backend/other.py": "x = 1\n"})
+                self.assertTrue(svc._views(project, [row])[0]["atHead"])
+                commit(project.repo, "this file", {PATH: "x = 1\n"})
+                self.assertFalse(svc._views(project, [row])[0]["atHead"])
+            finally:
+                project.repo = old
 
     def test_order_without_prod_mode(self):
         self.fake.replies[("POST", "/api/refactor-assessments")] = (202, {"id": 12})

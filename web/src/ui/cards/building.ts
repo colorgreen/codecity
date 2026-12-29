@@ -17,6 +17,7 @@ import { abstractionSection } from './abstraction';
 import { byEstate, findingRows, ISSUE_STATE, type FindingRow } from '../../logic/findings';
 import { UPGRADES, waiting } from '../../logic/assess';
 import { openAssessDialog } from '../assessDialog';
+import { decisionButtons } from '../decisions';
 import type { FileState } from '../../app/findings';
 
 /** Rows with their reason open, and whether the ignored ones show (kept while the card is drawn again). */
@@ -47,19 +48,13 @@ function upgrades(app: App, path: string, st: FileState): HTMLElement | null {
 }
 
 function findingRow(app: App, id: string, path: string, r: FindingRow): HTMLElement[] {
-  const open = opened.has(r.key), busy = app.findings.busy !== null;
-  const act = (label: string, title: string, a: 'fix' | 'issue' | 'ignore', cls = '') => h('button', { class: 'fx-b ' + cls, type: 'button', disabled: busy, title, 'aria-label': `${label}: ${r.name}`,
-    onclick: () => void app.findings.act(path, r, a) }, label);
-  const can = !!app.source.orderFinding, mute = !!app.source.ignoreFinding;
+  const open = opened.has(r.key);
   const row = h('tr', { class: `fx t-${r.tone} s-${r.state}` },
     h('td', { class: 'fx-what' },
       r.line !== null ? link(r.name, () => void app.prefab.openAt(id, r.line!), `Pokaż kod: linia ${r.line}`, 'fx-n mono') : h('span', { class: 'fx-n' }, r.name),
       h('button', { class: 'fx-badge', type: 'button', 'aria-expanded': String(open), title: open ? 'Zwiń' : 'Dlaczego i co zrobić', onclick: () => { if (!opened.delete(r.key)) opened.add(r.key); app.sync(); } },
         h('span', { class: 'ico-wrap', html: icon(r.icon) }), r.what, r.value !== null ? h('b', null, ` ${r.value}${r.limit !== null ? '/' + r.limit : ''}`) : null)),
-    h('td', { class: 'fx-act' }, ...(r.state === 'ordered' ? [h('span', { class: 'fx-done' }, r.note)] : r.state === 'ignored' ? [act('Przywróć', 'Wróć do listy', 'ignore')] : [
-      can ? act('Popraw', 'Friday założy issue i od razu zleci poprawkę', 'fix', 'go') : null,
-      can ? act('Issue', 'Tylko issue na GitHubie', 'issue') : null,
-      mute ? act('Ignoruj', 'Nie pokazuj tego więcej (tylko w Code City)', 'ignore', 'mute') : null].filter((x): x is HTMLButtonElement => !!x))));
+    h('td', { class: 'fx-act' }, ...decisionButtons(app, r, (a) => void app.findings.act(path, r, a))));
   if (!open) return [row];
   return [row, h('tr', { class: 'fx-more' }, h('td', { colspan: 2 }, r.why ? h('p', null, r.why) : null, r.steps.length ? h('ol', null, ...r.steps.map((s) => h('li', null, s))) : null))];
 }

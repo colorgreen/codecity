@@ -64,25 +64,28 @@ export class FindingsController {
     await this.load(path);
   }
 
-  async act(path: string, row: FindingRow, action: FindingAction): Promise<void> {
-    if (this.busy) return;
+  /** `known`: the file's findings when the caller shows them itself (the window of an assessment). True when it was done. */
+  async act(path: string, row: FindingRow, action: FindingAction, known = this.st?.findings ?? null): Promise<boolean> {
+    if (this.busy) return false;
     const src = this.app.source, key = this.app.key;
     if (action !== 'ignore') {
-      const why = this.st?.findings?.canOrder ? null : this.st?.findings?.reason ?? 'Serwer nie obsługuje zleceń.';
-      if (why) { toast(why); return; }
+      const why = known?.canOrder ? null : known?.reason ?? 'Serwer nie obsługuje zleceń.';
+      if (why) { toast(why); return false; }
       const fix = action === 'fix';
       const ok = await this.app.prod.ui.confirm({ title: fix ? 'Popraw' : 'Zgłoś jako issue', localReason: null, steps: [{ kind: 'finding', body: {}, title: `${row.name}: ${row.what}`,
         effect: fix ? 'Friday założy issue na GitHubie i od razu zleci poprawkę: osobny PR z recenzją.' : 'Friday założy issue na GitHubie. Niczego nie zmieni w kodzie.',
         cost: fix ? costText(this.app.prod.status?.costs ?? {}, 'implement', 'implementację') ?? 'Poprawka kosztuje: model pisze kod.' : 'Bez kosztu modelu.', link: null }] });
-      if (!ok) return;
+      if (!ok) return false;
     }
+    let sent = true;
     this.busy = row.key;
     this.app.sync();
     try {
       if (action === 'ignore') await src.ignoreFinding!(key, row.key, row.state !== 'ignored');
       else toast(await src.orderFinding!(key, { ...row.order, implement: action === 'fix' }));
-    } catch (e) { toast((e as Error).message, 'error'); }
+    } catch (e) { sent = false; toast((e as Error).message, 'error'); }
     this.busy = null;
     await this.load(path);
+    return sent;
   }
 }
