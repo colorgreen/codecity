@@ -1,13 +1,12 @@
 // Refactor assessments (docs/contract.md, "Refactor assessments: ordered here, made by Friday"): the questions,
 //  Friday's answer and what "Zleć wybrane" sends. No DOM here.
-import { costText, PROD_OFF_TIP, type ProdPlan, type ProdStatus } from './prod';
 
 export type AssessKind = 'class' | 'function' | 'entity' | 'module';
 export interface AssessElement { kind: AssessKind; path: string; symbol: string; line: number | null }
 export interface AssessOrder { options: string[]; destination: string; draft: boolean; work: number | null; issue: number | null }
 export interface AssessRow extends AssessElement {
   id: number; number: number | null; focus: string; state: 'queued' | 'running' | 'done' | 'failed'; error: string | null;
-  /** the assessed commit is still the current one; null when not known */
+  /** the assessed file is still the same as at the current commit; null when not known */
   atHead: boolean | null;
   verdict: 'keep' | 'change' | null; summary: string | null; orders: AssessOrder[];
 }
@@ -67,30 +66,6 @@ export const orderOf = (a: AssessRow, option: string): AssessOrder | null => a.o
 export function orderText(o: AssessOrder): string {
   if (o.draft) return 'w recenzji mapy kodu';
   return o.destination === 'issue' ? 'zlecone we Friday' : `poprawka zlecona · praca #${o.work ?? '?'}`;
-}
-
-/** The chosen options as markdown: what the owner copies when prod mode is off. */
-export function orderMarkdown(a: Assessment, ids: string[], note: string): string {
-  const lines = [`# Refaktor: ${elementName(a)}`, '', `**Miejsce:** \`${a.path}${a.line ? ':' + a.line : ''}\``, `**Ocena:** ${a.summary ?? ''}`, '', '**Do zrobienia:**'];
-  for (const o of a.data?.options.filter((x) => ids.includes(x.id)) ?? []) {
-    lines.push(`- **${o.title}**${o.why ? ': ' + o.why : ''}`, ...o.steps.map((s) => `  - ${s}`));
-    if (o.migration) lines.push('  - Wymaga migracji zapisanych danych.');
-  }
-  if (note.trim()) lines.push('', `**Polecenie:** ${note.trim()}`);
-  return [...lines, '', 'Zachowanie bez zmian, dotychczasowe testy przechodzą.'].join('\n');
-}
-
-/** "Zleć wybrane we Friday" (prod mode): one item in Friday's queue, an issue on GitHub. */
-export function assessPlan(a: Assessment, ids: string[], note: string, implement: boolean, s: ProdStatus | null): ProdPlan {
-  const title = 'Zleć refaktor w Friday';
-  if (!s?.available) return { title, steps: [], localReason: s?.reason ?? PROD_OFF_TIP };
-  const names = a.data?.options.filter((o) => ids.includes(o.id)).map((o) => o.title) ?? [];
-  if (!names.length) return { title, steps: [], localReason: 'Wybierz co najmniej jedną opcję.' };
-  return { title, localReason: null, steps: [{ kind: 'assess-order', body: { assessmentId: a.id, options: ids, note: note.trim(), implement },
-    title: `Refaktor ${elementName(a)}: ${names.join('; ')}`,
-    effect: 'Friday doda jedno zgłoszenie do kolejki, a runner założy z niego issue na GitHubie' + (implement ? ' i od razu zleci implementację (osobny PR z recenzją).' : '.'),
-    cost: implement ? costText(s.costs, 'implement', 'implementację') ?? 'Implementacja kosztuje: model pisze kod.' : 'Teraz bez kosztu modelu.',
-    link: s.guiUrl ? s.guiUrl.replace(/\/decisions$/, '/items') : null }] };
 }
 
 // -- normalisation of the server's answers ---------------------------------------------------------------------------

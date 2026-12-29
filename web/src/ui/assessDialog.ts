@@ -1,15 +1,16 @@
 // "Oceń i zaproponuj refaktor" of a file or a data shape: pick a question, Friday's answer (verdict, matrix of parts and
-// responsibilities, options), then the chosen options go to Friday (prod mode) or to the clipboard. The window only
-// shows: the model is called by Friday.
+// responsibilities, options); every option is decided on its own: fix, issue or ignore (ui/decisions.ts). The window
+// only shows: the model is called by Friday.
 import type { App } from '../app/app';
 import { h, usd } from './dom';
 import { icon } from './icons';
-import { copyText } from '../logic/clipboard';
 import { escStack } from '../logic/escape';
 import {
-  answered, assessPlan, EFFORT_PL, elementKey, elementName, KIND_PL, OPTION_PL, orderMarkdown, orderOf, orderText,
+  answered, EFFORT_PL, elementKey, elementName, KIND_PL, OPTION_PL,
   QUESTIONS, RISK_PL, waiting, type AssessData, type AssessElement, type Assessment, type AssessList, type AssessOption, type AssessRow,
 } from '../logic/assess';
+import { optionRow, type FileFindings, type FindingAction, type FindingRow } from '../logic/findings';
+import { decisionButtons } from './decisions';
 
 const POLL_MS = 2500;
 
@@ -32,16 +33,13 @@ function matrix(d: AssessData): HTMLElement {
       h('td', { class: 'muted' }, m.responsibilities.length ? m.evidence : 'nieprzypisana'))))));
 }
 
-function optionRow(a: Assessment, o: AssessOption, picked: Set<string>, onPick: () => void): HTMLElement {
-  const order = orderOf(a, o.id), resp = a.data!.responsibilities.find((r) => r.id === o.responsibility)?.name;
-  const box = order ? null : h('input', { type: 'checkbox', checked: picked.has(o.id), onchange: (e: Event) => {
-    if ((e.target as HTMLInputElement).checked) picked.add(o.id); else picked.delete(o.id);
-    onPick();
-  } });
-  return h('li', { class: 'as-opt' },
-    h('label', { class: 'as-opt-h' }, box, h('b', null, o.title), h('span', { class: 'as-tag' }, OPTION_PL[o.kind] ?? o.kind),
-      o.recommended ? h('span', { class: 'as-tag ok' }, 'rekomendacja') : null, o.migration ? h('span', { class: 'as-tag warn' }, 'migracja danych') : null,
-      order ? h('span', { class: 'as-tag' }, orderText(order)) : null),
+function optionItem(app: App, a: Assessment, o: AssessOption, row: FindingRow, act: (x: FindingAction) => void): HTMLElement {
+  const resp = a.data!.responsibilities.find((r) => r.id === o.responsibility)?.name;
+  return h('li', { class: 'as-opt s-' + row.state },
+    h('div', { class: 'as-opt-top' },
+      h('div', { class: 'as-opt-h' }, h('b', null, o.title), h('span', { class: 'as-tag' }, row.what),
+        o.recommended ? h('span', { class: 'as-tag ok' }, 'rekomendacja') : null, o.migration ? h('span', { class: 'as-tag warn' }, 'migracja danych') : null),
+      h('div', { class: 'as-opt-act' }, ...decisionButtons(app, row, act))),
     h('p', null, o.why),
     o.move ? h('p', { class: 'small muted' }, 'do ', h('span', { class: 'mono' }, o.move.dir), ` · powiązane pliki poza domeną: ${o.move.before} → ${o.move.after}`,
       o.move.mutual ? h('b', null, ' · oba katalogi zaczną zależeć od siebie nawzajem') : null) : null,
@@ -54,7 +52,7 @@ export async function openAssessDialog(app: App, path: string, what?: AssessElem
   document.querySelector('.modal-back.as-modal')?.remove();
   const at = what && 'id' in what ? what.id : null, only = what && 'kind' in what ? what : undefined;
   const key = app.key, pr = prOf(app, path), src = app.source;
-  let list: AssessList | null = null, busy = false, timer = 0;
+  let list: AssessList | null = null, known: FileFindings | null = null, busy = false, timer = 0;
   const chosen: AssessElement = only ?? { kind: 'module', path, symbol: '', line: null };
   const status = h('p', { class: 'rf-status', role: 'status', 'aria-live': 'polite' });
   const say = (t: string, cls = '') => { status.textContent = t; status.className = 'rf-status ' + cls; };
@@ -90,7 +88,7 @@ export async function openAssessDialog(app: App, path: string, what?: AssessElem
   async function show(id: number): Promise<void> {
     clearTimeout(timer);
     let a: Assessment;
-    try { a = await src.assessment!(key, id); } catch (e) { if (alive()) say((e as Error).message, 'err'); return; }
+    try { [a, known] = await Promise.all([src.assessment!(key, id), src.findings?.(key, path).catch(() => null) ?? null]); } catch (e) { if (alive()) say((e as Error).message, 'err'); return; }
     if (!alive()) return;
     result(a);
     if (waiting(a)) timer = window.setTimeout(() => void show(id), POLL_MS);
@@ -109,31 +107,23 @@ export async function openAssessDialog(app: App, path: string, what?: AssessElem
       foot.replaceChildren(backBtn(), h('span', { class: 'spacer' }), again ?? '');
       return;
     }
-    const d = a.data, picked = new Set(d.options.filter((o) => o.recommended && !orderOf(a, o.id)).map((o) => o.id));
-    const free = d.options.some((o) => !orderOf(a, o.id));
-    const note = h('textarea', { class: 'ask-text', rows: 2, maxlength: 2000, 'aria-label': 'Polecenie do refaktoru', placeholder: 'Własne polecenie (opcjonalnie)' }) as HTMLTextAreaElement;
-    const impl = h('input', { type: 'checkbox' }) as HTMLInputElement;
-    // the options' order, not the order of clicks
-    const ids = () => d.options.map((o) => o.id).filter((x) => picked.has(x));
-    const go = app.prod.on
-      ? h('button', { class: 'btn primary prod-act', type: 'button', onclick: async () => {
-        if (await app.prod.run(assessPlan(a, ids(), note.value, impl.checked, app.prod.status))) await show(a.id);
-      } }, 'Zleć wybrane we Friday')
-      : h('button', { class: 'btn primary', type: 'button', title: 'Tryb prod jest wyłączony: skopiuj treść i wklej jako nowe zgłoszenie', onclick: async () => {
-        const failed = (await copyText(orderMarkdown(a, ids(), note.value))) === 'failed';
-        say(failed ? 'Przeglądarka nie pozwoliła skopiować.' : 'Skopiowano wybrane opcje. Nic nie zostało wysłane.', failed ? 'err' : 'ok');
-      } }, 'Kopiuj wybrane');
-    const sync = () => { go.disabled = !picked.size; };
+    const d = a.data, ignored = new Set(known?.ignored ?? []);
+    const act = async (row: FindingRow, x: FindingAction) => {
+      if (await app.findings.act(path, row, x, known) && alive()) await show(a.id);
+    };
+    // the recommended ones first
+    const opts = [...d.options].sort((x, y) => Number(y.recommended) - Number(x.recommended));
     body.replaceChildren(head,
-      a.atHead === false ? h('p', { class: 'as-stale' }, 'To ocena starszego commita: kod mógł się już zmienić.') : '',
+      a.atHead === false ? h('p', { class: 'as-stale' }, 'Ten plik zmienił się po ocenie: propozycje mogą być nieaktualne.') : '',
       h('p', null, h('b', null, a.summary)),
       h('ul', { class: 'as-reasons' }, ...d.reasons.map((r) => h('li', null, r.text, r.line !== null ? h('span', { class: 'muted small' }, ` · linia ${r.line}`) : null))),
       d.matrix.length ? h('details', null, h('summary', null, h('b', null, `Macierz odpowiedzialności (${d.responsibilities.length})`)), matrix(d)) : '',
-      d.options.length ? h('ul', { class: 'as-opts', 'aria-label': 'Opcje' }, ...d.options.map((o) => optionRow(a, o, picked, sync))) : '',
-      free ? note : '',
-      free && app.prod.on ? h('label', { class: 'small' }, impl, ' Od razu zleć implementację') : '');
-    sync();
-    foot.replaceChildren(backBtn(), again ?? '', h('span', { class: 'spacer' }), free ? go : '');
+      opts.length ? h('ul', { class: 'as-opts', 'aria-label': 'Propozycje' }, ...opts.map((o) => {
+        const row = optionRow(path, a, o, ignored);
+        return optionItem(app, a, o, row, (x) => void act(row, x));
+      })) : '',
+      known && !known.canOrder && opts.length ? h('p', { class: 'small muted' }, known.reason) : '');
+    foot.replaceChildren(backBtn(), again ?? '', h('span', { class: 'spacer' }), h('button', { class: 'btn rf-close', type: 'button', onclick: () => close() }, 'Zamknij'));
   }
 
   async function menu(): Promise<void> {
@@ -148,7 +138,7 @@ export async function openAssessDialog(app: App, path: string, what?: AssessElem
       list.enabled && list.avgUsd !== null ? h('p', { class: 'small muted' }, `Koszt modelu: średnio ${usd(list.avgUsd)} za ocenę.`) : '',
       mine.length ? h('div', null, h('h3', null, 'Oceny tego ' + (only ? 'elementu' : 'pliku')), h('ul', { class: 'as-list' }, ...mine.map((a) => h('li', null,
         h('button', { class: 'as-item', type: 'button', onclick: () => void show(a.id) }, h('span', null, elementName(a), h('span', { class: 'muted' },
-          `${a.focus ? ' · ' + (OPTION_PL[a.focus] ?? a.focus) : ''}${a.number !== null ? ` · PR #${a.number}` : ''}${a.atHead === false ? ' · starszy commit' : ''}`)), mark(a)))))) : '');
+          `${a.focus ? ' · ' + (OPTION_PL[a.focus] ?? a.focus) : ''}${a.number !== null ? ` · PR #${a.number}` : ''}${a.atHead === false ? ' · plik się zmienił' : ''}`)), mark(a)))))) : '');
     foot.replaceChildren(h('span', { class: 'spacer' }), h('button', { class: 'btn rf-close', type: 'button', onclick: () => close() }, 'Zamknij'));
   }
 

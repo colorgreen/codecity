@@ -1278,7 +1278,8 @@ AssessRow {id, repo, number: int|null, kind, path, symbol, line, focus, state: "
 ```
 
 The GETs read Friday's database (read-only) and never call Friday; `items` holds the newest assessment of every question
-(PR, element, focus) of the file. `data` has the shape of Friday's API (its `docs/api.md`). `focus` is the kind of option asked
+(PR, element, focus) of the file. `atHead`: the file is the same now as at the assessed commit (other commits do not make an
+assessment old). `data` has the shape of Friday's API (its `docs/api.md`). `focus` is the kind of option asked
 about directly (`split_entity`, `split_function`, `move_domain`, ...), empty = a full assessment. `prId`: the code of that
 PR instead of the default branch. The header `X-Codecity-Assess` keeps other origins from ordering (it forces a CORS
 preflight, which is never granted). The POST becomes Friday's `POST /api/refactor-assessments` and is recorded in "Historia
@@ -1292,10 +1293,10 @@ the answer. Recommended options become rows of the table "Do poprawy" (see "Find
 shape's card opens a window with the questions about that shape and its earlier assessments. A question answered for the
 current commit opens that answer instead of a new model call. In a turn of an open Friday PR that changes the file, the
 PR's code is assessed. Where assessments are off the tiles are disabled and the reason stands under them.
-The answer: verdict, reasons, options with cost, risk, data migration and the effect
-of a move; recommended options are checked; the matrix of parts and responsibilities is folded. In prod mode "Zleć wybrane we Friday" sends them, after the usual confirmation, as
-the action `assess-order` (Friday's `POST /api/refactor-assessments/{id}/orders`, `destination: "issue"`; checked first: the
-project's finished assessment, known options, none ordered before). Without prod mode "Kopiuj wybrane" copies them as text.
+The answer: verdict, reasons, options with cost, risk, data migration and the effect of a move, the recommended ones first;
+the matrix of parts and responsibilities is folded. Every option, recommended or not, has the buttons "Popraw", "Issue" and
+"Ignoruj" of the table "Do poprawy" (the same endpoints and keys, see "Findings of a file"); one already ordered shows its state.
+The action `assess-order` of prod mode (several options in one order, with a note) stays in the API.
 
 ## Findings of a file: fix, issue, ignore
 

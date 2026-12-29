@@ -46,7 +46,7 @@ class AssessService:
         return None
 
     def _heads(self, project, rows) -> dict:
-        """number (None = the map's ref) -> its commit now, for `atHead`."""
+        """number (None = the map's ref) -> its commit now, for `atHead` (is the assessed file still the same)."""
         out = {}
         for n in {r["number"] for r in rows}:
             if n is None:
@@ -60,7 +60,23 @@ class AssessService:
 
     def _views(self, project, rows) -> list[dict]:
         heads = self._heads(project, rows)
-        return [{**r, "atHead": r["sha"] == heads[r["number"]] if r["sha"] and heads[r["number"]] else None} for r in rows]
+        pairs = [(r["sha"], heads[r["number"]], r["path"]) for r in rows if r["sha"] and heads[r["number"]]]
+        same = self._same_file(project, pairs)
+        return [{**r, "atHead": (r["sha"], heads[r["number"]], r["path"]) in same if r["sha"] and heads[r["number"]] else None}
+                for r in rows]
+
+    def _same_file(self, project, pairs) -> set:
+        """(assessed commit, commit now, path) where the file is the same at both: a commit that does not touch the
+        file does not make its assessment old."""
+        same, ask = {x for x in pairs if x[0] == x[1]}, [x for x in pairs if x[0] != x[1]]
+        if ask:
+            try:
+                blobs = GitRepo(project.repo).read_at([(c, p) for a, b, p in ask for c in (a, b)])
+            except GitError:
+                return same
+            blob = {k: v[0] for k, v in blobs.items()}
+            same |= {(a, b, p) for a, b, p in ask if blob.get((a, p)) and blob.get((a, p)) == blob.get((b, p))}
+        return same
 
     def listing(self, project, path: str | None) -> dict:
         """`GET .../assessments?path=`: may one be ordered, its average cost, and the file's assessments: the newest one

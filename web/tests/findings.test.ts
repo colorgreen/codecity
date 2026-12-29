@@ -1,6 +1,6 @@
 // "Do poprawy" of a building card: rows from smells and AI proposals, decisions, order, estates, tolerant parsing.
 import { describe, expect, it } from 'vitest';
-import { byEstate, findingRows, normalizeFindings, optionKey, smellKey } from '../src/logic/findings';
+import { byEstate, findingRows, normalizeFindings, optionKey, optionRow, smellKey } from '../src/logic/findings';
 import { normalizeAssessment } from '../src/logic/assess';
 import { gauges } from '../src/logic/brief';
 import { DEP_SHOW_DEFAULT, headSize, readDepShow, writeDepShow } from '../src/logic/deps';
@@ -23,10 +23,16 @@ describe('rows of the table', () => {
     const s = smell({}), t = smell({ id: 's2', function: 'load', title: 'load: złożoność 30' });
     const issue = (state: 'open' | 'closed') => ({ number: 7, title: 'Refaktor: load: złożoność 30 (items.py)', state, url: null, implement: false });
     const rows = findingRows(P, [s, t], [a], { ...none, ignored: [smellKey(s), optionKey(P, 'split_function', 'Podziel save')], issues: [issue('open')] });
-    expect(rows.map((r) => [r.name, r.state, r.note])).toEqual([['load', 'ordered', '#7'], ['Port', 'ordered', 'zgłoszone'], ['save', 'ignored', null], ['Podziel save', 'ignored', null]]);
+    expect(rows.map((r) => [r.name, r.state, r.note])).toEqual([['load', 'ordered', '#7'], ['Port', 'ordered', 'zlecone we Friday'], ['save', 'ignored', null], ['Podziel save', 'ignored', null]]);
     expect(findingRows(P, [t], [], { ...none, issues: [issue('closed')] })[0].state).toBe('open');
   });
   it('the same proposal of two assessments is told once', () => expect(findingRows(P, [], [a, { ...a, id: 5 }], none)).toHaveLength(2));
+});
+
+it('in the window every proposal can be decided, also one that is not recommended; ignoring holds across assessments', () => {
+  const [, , o3] = a.data!.options, none2 = new Set<string>();
+  expect(optionRow(P, a, o3, none2)).toMatchObject({ state: 'open', order: { assessmentId: 4, option: 'o3' } });
+  expect(optionRow(P, { ...a, id: 9 }, o3, new Set([optionKey(P, 'strategy', 'Strategia')])).state).toBe('ignored');
 });
 
 it('files per estate, the biggest group first', () => {
