@@ -218,6 +218,32 @@ class GitRepo:
                 out[path] = out.get(path, 0) + n
         return out
 
+    def commit_before(self, sha: str, at: int) -> str | None:
+        """The newest first-parent commit of `sha` made at or before `at` (unix time)."""
+        return self._text(["log", "--first-parent", "-1", f"--before={at}", "--format=%H", sha], check=False).strip() or None
+
+    def first_parent_log(self, base: str, head: str, limit: int = 1000) -> list[tuple]:
+        """`base..head` along the first parents, newest first: (sha, unix time, PR number or None, title).
+        The title of a merge commit is the first line of its body (GitHub puts the PR's title there)."""
+        out = self._text(["log", "--first-parent", f"-{limit}", "--format=%H%x1f%ct%x1f%s%x1f%b%x1e", f"{base}..{head}"])
+        rows = []
+        for rec in out.split("\x1e"):
+            f = rec.strip("\n").split("\x1f")
+            if len(f) < 4:
+                continue
+            subject, body = f[2], f[3].strip()
+            squash, merge = re.search(r"\s*\(#(\d+)\)\s*$", subject), re.match(r"Merge pull request #(\d+)\b", subject)
+            m = squash or merge
+            title = subject[:squash.start()] if squash else body.splitlines()[0] if merge and body else subject
+            rows.append((f[0], int(f[1] or 0), int(m.group(1)) if m else None, title))
+        return rows
+
+    def first_parent_paths(self, base: str, head: str, limit: int = 1000) -> dict[str, set[str]]:
+        """Commit -> the paths it changed against its first parent, for `base..head` (a rename: both paths)."""
+        out = self._text(["log", "--first-parent", "-m", "--no-renames", "--name-only", f"-{limit}", "--format=%x1e%H", f"{base}..{head}"])
+        recs = (rec.split("\n") for rec in out.split("\x1e") if rec.strip())
+        return {r[0]: {p for p in r[1:] if p} for r in recs}
+
     def pr_commits(self, sha: str, limit: int = 5000) -> dict[int, str]:
         """PR number -> commit on the ref whose subject ends with `(#<number>)` (squash merge) or starts with
         `Merge pull request #<number>` (merge commit; diff against its first parent)."""

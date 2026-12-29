@@ -495,6 +495,17 @@ ul.reasons { margin: 6px 0; } ul.reasons li { margin: 4px 0; }
 .lg-marks .lvl-badge, .lg-marks .lvl-badge svg { width: 20px; height: 20px; }
 
 /* ---- refactor dialog */
+/* "Co się zmieniło" */
+.modal-back.wn-modal { grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+.modal.wn { width: min(680px, 100%); min-width: 0; gap: 8px; }
+.wn-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+.wn-body { overflow: auto; min-height: 0; padding-bottom: 12px; overflow-wrap: anywhere; }
+.wn-body h3 { margin: 14px 0 4px; font-size: 14px; }
+.wn-list { list-style: none; margin: 0; padding: 0; }
+.wn-list li { padding: 3px 0; }
+.wn-dep { display: flex; gap: 8px; align-items: flex-start; } .wn-dep > :first-child { flex: none; }
+.wn-warn, .wn-warn .link { color: var(--bad); font-weight: 600; }
+@media (pointer: coarse) { .wn-list li { padding: 8px 0; } }
 .modal.rf { width: min(760px, 100%); gap: 8px; }
 .rf-where { font-weight: 400; font-size: 15px; }
 .rf-note { display: flex; gap: 8px; align-items: center; margin: 4px 0; padding: 8px 10px; border-radius: 8px; background: color-mix(in srgb, #2f8a45 12%, var(--chip)); font-weight: 600; font-size: 13px; }

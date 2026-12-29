@@ -75,12 +75,16 @@ export function warningPills(p: PlanChanges, max: number): { shown: Set<string>;
 export const moreWarningsText = (n: number): string =>
   `+${n} ${n === 1 ? 'ostrzeżenie' : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? 'ostrzeżenia' : 'ostrzeżeń'}`;
 
+const BY_PR = { added: 'PR dodaje import', removed: 'PR usuwa zależność', modified: 'PR zmienia zależność' };
+/** The same without one PR behind it: a difference over many of them. */
+export const OVER_TIME: typeof BY_PR = { added: 'Nowy import', removed: 'Usunięta zależność', modified: 'Zmieniona zależność' };
+
 /** "PR dodaje import z services do api: zamyka cykl, kierunek zakazany w planie" */
-export function dependencySentence(d: PlanDependency, name: (areaId: string) => string): string {
+export function dependencySentence(d: PlanDependency, name: (areaId: string) => string, words = BY_PR): string {
   const from = name(d.fromAreaId), to = name(d.toAreaId);
-  const head = d.status === 'added' ? `PR dodaje import z ${from} do ${to}`
-    : d.status === 'removed' ? `PR usuwa zależność ${from} → ${to}`
-      : `PR zmienia zależność ${from} → ${to} (importy: ${d.importsBefore} → ${d.importsAfter})`;
+  const head = d.status === 'added' ? `${words.added} z ${from} do ${to}`
+    : d.status === 'removed' ? `${words.removed} ${from} → ${to}`
+      : `${words.modified} ${from} → ${to} (importy: ${d.importsBefore} → ${d.importsAfter})`;
   const flags = worstFlags(d.flags).map((f) => PLAN_FLAG_TEXT[f]);
   return flags.length && d.status !== 'removed' ? `${head}: ${flags.join(', ')}` : head;
 }

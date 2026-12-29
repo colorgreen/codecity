@@ -30,6 +30,7 @@ from .store import Store
 from .turn import TurnError, TurnService
 from .usecases import UseCaseService
 from .symbols import SymbolService
+from .whatsnew import WhatsNew
 from .world import WORLD_VERSION, WorldService
 
 MAX_BODY = 64 * 1024
@@ -78,6 +79,7 @@ class App:
                                    on_friday_change=self._friday_changed, on_fetched=self._fetched)
         self.usecases = UseCaseService(self.store, self.worlds)
         self.symbols = SymbolService(self.worlds)
+        self.whatsnew = WhatsNew(self.store, self.worlds, self.friday, self.turns.has_friday)
         self.routes = [
             ("GET", r"/api/health", self.health),
             ("GET", r"/api/projects", self.projects),
@@ -104,6 +106,7 @@ class App:
             ("GET", r"/api/projects/([^/]+)/areas/([^/]+)/refactor-draft", self.refactor_draft),
             ("GET", r"/api/projects/([^/]+)/chronicle", self.chronicle),
             ("GET", r"/api/projects/([^/]+)/symbols", self.symbol_index),
+            ("GET", r"/api/projects/([^/]+)/changes", self.what_changed),
             ("GET", r"/api/projects/([^/]+)/usecases", self.use_cases),
             ("GET", r"/api/projects/([^/]+)/usecases/([^/]+)", self.use_case),
             ("GET", r"/api/projects/([^/]+)/friday/actions", self.prod_status),
@@ -361,6 +364,13 @@ class App:
         if weeks is None or not 1 <= weeks <= 52:
             raise ApiError(400, "bad_query", "weeks musi być liczbą od 1 do 52.")
         return self._owner_call(self.owner.chronicle, self._project(key), weeks)
+
+    def what_changed(self, req, key):
+        """`GET .../changes?since=<sha>` or `?days=n`: what changed on the map since then."""
+        since, days = req.q("since"), _int(req.q("days"), None)
+        if (since is None) == (req.q("days") is None) or (since is None and (days is None or not 1 <= days <= 365)):
+            raise ApiError(400, "bad_query", "Podaj since (commit) albo days (od 1 do 365).")
+        return self._owner_call(self.whatsnew.get, self._project(key), since, days)
 
     def symbol_index(self, req, key):
         """`GET .../symbols`: classes, interfaces, functions and methods of the map for the search."""

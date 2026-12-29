@@ -47,6 +47,7 @@ import { UseCaseController } from './usecases';
 import { SearchExtras } from './searchExtras';
 import { ProdController } from './prod';
 import { AskController } from './ask';
+import { WhatsNewController } from './whatsnew';
 import { readAbsStyle, writeAbsStyle, type AbsStyleSetting } from '../logic/abstractions';
 import { browserStore } from '../camera/prefs';
 
@@ -93,6 +94,7 @@ export class App {
   prod: ProdController;
   /** "Zgłoś do Friday": a written or dictated request with the context of the map (app/ask.ts) */
   ask: AskController;
+  whatsnew: WhatsNewController;
   sel: Sel | null = null;
   details = new Map<string, BuildingDetail>();
   /** the building, estate, shape, event or flow whose streets are shown (kept while one of its streets is selected) */
@@ -155,6 +157,7 @@ export class App {
     this.hud = new Hud(root, this);
     this.prod = new ProdController(root, this);
     this.ask = new AskController(this);
+    this.whatsnew = new WhatsNewController(this);
     this.turnbar = new TurnBar(root, this);
     this.turnCtl = new TurnController(this);
     this.changeCtl = new ChangeController(this);
@@ -269,6 +272,7 @@ export class App {
     this.sync();
     if (inside && this.idx.building(inside)) void this.prefab.enter(inside, true);
     this.help.firstRun();
+    this.whatsnew.start();
     this.live.start(key);
   }
   private pendingFly: Sel | null = null;

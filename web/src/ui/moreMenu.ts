@@ -53,6 +53,7 @@ export class MoreMenu {
       row('pr', pr ? `Tura: ${pr.number ? '#' + pr.number : pr.title.slice(0, 24)}` : 'Pull requesty', () => openPrPicker(app),
         { sub: pr ? 'wybierz inny PR' : undefined, cls: 'mm-compact' }),
       canRescan ? row('rescan', app.rescanning ? 'Przeliczam…' : 'Przelicz mapę', () => void app.rescan(), { sub: inf.scan || undefined, disabled: app.rescanning }) : null,
+      app.whatsnew.available ? row('repeat', 'Co się zmieniło', () => app.whatsnew.open(), { sub: 'przeniesienia, nowe klasy i zależności' }) : null,
       row('grid', 'Macierz zależności', () => app.matrix.toggle()),
       app.source.chronicle ? row('chronicle', 'Kronika tygodni', () => void app.chronicle.toggle()) : null,
       h('hr', { class: 'mm-sep mm-compact' }),
