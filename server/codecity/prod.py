@@ -70,6 +70,8 @@ class ProdService:
         c = self.conf
         if not c.friday_api or c.prod_token_file is None:
             return "Tryb prod wyłączony w konfiguracji"
+        if not project.prod:
+            return "Tryb prod wyłączony dla tego projektu (prod = false w konfiguracji)"
         if urllib.parse.urlsplit(c.friday_api).scheme not in ("http", "https"):
             return "Tryb prod wyłączony: [friday] api musi być adresem http(s)"
         if self._token() is None:

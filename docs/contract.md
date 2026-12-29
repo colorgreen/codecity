@@ -53,7 +53,8 @@ Friday's own HTTP API (see "Prod mode: actions executed by Friday").
 `[server] host, port, state_db, watch_seconds (default 30, 0 = off), fetch_minutes (default 10)` · `[friday] db`
 (optional), `api`, `prod_token_file`, `gui_url` (optional, prod mode, see "Prod mode"), `assess`
 (default false, needs `api`, see "Refactor assessments"), `orders` (default false, needs `api`, see "Findings of a file") · `[[project]] key, name, repo,
-ref, friday_repo (optional), friday_app (optional, prod mode), ask_friday (default true, see "Zgłoś do Friday"), mirror (default
+ref, friday_repo (optional), friday_app (optional, prod mode), prod (default true; false: prod mode is never available for the project),
+ask_friday (default true, see "Zgłoś do Friday"), mirror (default
 false, see "Freshness"), mirror_url (optional),
 components = [{name, role, path, stack}]`, optional `roles = [{match = ["glob", ...], kind}]`, optional `preview = "dir"` (a
 static Storybook build of the project, see Previews). Areas always follow the
@@ -1143,7 +1144,7 @@ configuration), everything is as described above: decisions stay in Code City.
 Configuration. `[friday] api = "http://127.0.0.1:8766"` (the base URL of Friday's GUI API) and
 `prod_token_file = "<path>"` (a file holding a secret token); `gui_url` (optional) is the base URL of Friday's GUI for
 links. Prod mode is available for a project only when `api` (http or https) and `prod_token_file` are set, the token
-file is readable and not empty, Friday's database is configured and the project has `friday_repo`; otherwise the
+file is readable and not empty, Friday's database is configured and the project has `friday_repo` and not `prod = false`; otherwise the
 switch is disabled with the reason as its tooltip ("Tryb prod wyłączony w konfiguracji" without the keys). Friday's
 project (app) name, needed for new items and links, is the project's `friday_app` or the newest `app` of the
 repository's rows in Friday's `decisions`, `code_maps` or `new_items`.

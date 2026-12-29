@@ -392,6 +392,28 @@ class ProdTest(unittest.TestCase):
         h = s["history"][0]
         self.assertEqual((h["kind"], h["target"], h["ok"]), ("dictation", "a:backend/app", False))
 
+    def test_prod_off_for_one_project(self):
+        p = self.conf.projects[0]
+        p.prod = False
+        try:
+            _, s = self.call("/api/projects/demo/friday/actions", token=None)
+            self.assertFalse(s["available"])
+            self.assertIn("prod = false", s["reason"])
+            st, e = self.act({"kind": "decision-answer", "decisionId": 12, "option": "yes"})
+            self.assertEqual((st, e["error"]["code"]), (409, "prod_off"))
+            st, e = self.ask({"transcript": "x"})
+            self.assertEqual((st, e["error"]["code"]), (409, "prod_off"))
+        finally:
+            p.prod = True
+        self.assertEqual(self.fake.requests, [])
+
+    def test_prod_config(self):
+        base = {"key": "k", "repo": "r", "components": [{"name": "a", "path": "a"}]}
+        self.assertTrue(cfg.parse({"project": [base]}, app_root=self.root).projects[0].prod)
+        self.assertFalse(cfg.parse({"project": [{**base, "prod": False}]}, app_root=self.root).projects[0].prod)
+        with self.assertRaises(cfg.ConfigError):
+            cfg.parse({"project": [{**base, "prod": "no"}]}, app_root=self.root)
+
     def test_ask_friday_config(self):
         base = {"key": "k", "repo": "r", "components": [{"name": "a", "path": "a"}]}
         self.assertTrue(cfg.parse({"project": [base]}, app_root=self.root).projects[0].ask_friday)
