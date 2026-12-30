@@ -22,7 +22,7 @@ const titleWidth = (t: string) => 44 + Math.min(t.length, 30) * 6.6;
 
 const STATE_ICON: Partial<Record<BubbleState, string>> = { fix: 'fix', defer: 'defer', accept: 'accept' };
 const STATE_LABEL: Record<BubbleState, string> = {
-  open: 'bez decyzji', fix: 'ekipa wysłana', defer: 'odłożone jako remont', accept: 'przyjęte', refuted: 'obalone', smell: 'zapach kodu',
+  open: 'bez decyzji', fix: 'do poprawy', defer: 'odłożone', accept: 'przyjęte', refuted: 'obalone', smell: 'zapach kodu',
   agent: 'obserwacja pracy agenta, bez decyzji',
 };
 

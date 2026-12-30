@@ -1,8 +1,8 @@
-// One Escape stack for the whole app, as in a game: Esc closes the topmost thing and repeated Esc ends at the plain
-// map. Two sources feed it: overlays that open and close on their own (popovers, menus, dialogs, the search field)
-// push a layer while they are open and are closed last-in first-out; the levels of the app state (the walk, the
-// diff of a change card, the inside of a building, the card, the side tools, the turn) are checked after them in a
-// fixed order. Pure (no DOM): the app wires the keyboard to `escape()`.
+// One Escape stack for the whole app: Esc closes the topmost thing; in a view (a PR, a process...) one press with
+// nothing on top of it does what "← Mapa" does. Two sources feed it: overlays that open and close on their own
+// (popovers, menus, dialogs, the search field) push a layer while they are open and are closed last-in first-out; the
+// levels of the app state (the walk, the diff of a change card, the inside of a building, the card, the side tools,
+// the view, the list) are checked after them in a fixed order. Pure (no DOM): the app wires the keyboard to `escape()`.
 
 export interface EscLayer {
   id: string;
@@ -51,22 +51,6 @@ export class EscStack {
   }
 }
 
-/**
- * A step that needs Escape twice: the first press only arms it (the caller shows a hint), a second press within
- * `windowMs` confirms. Anything else in between (`disarm`) starts over.
- */
-export class DoubleEsc {
-  private armedAt = -Infinity;
-  constructor(public windowMs = 2000) {}
-  press(now: number): 'hint' | 'go' {
-    if (now - this.armedAt <= this.windowMs) { this.armedAt = -Infinity; return 'go'; }
-    this.armedAt = now;
-    return 'hint';
-  }
-  disarm(): void { this.armedAt = -Infinity; }
-  armed(now: number): boolean { return now - this.armedAt <= this.windowMs; }
-}
-
 /** The app's one stack (UI modules push their overlays here). */
 export const escStack = new EscStack();
 
@@ -83,32 +67,29 @@ export function isTextField(t: { tagName?: string; type?: string; isContentEdita
 export interface EscApp {
   /** an estate is being moved by hand */
   moving(): boolean; cancelMove(): void;
-  /** the walk ("Obchód") speaks */
+  /** the walk ("Obchód") speaks: its stop card is up (the card it opened closes first, then the walk ends) */
   touring(): boolean; tourEscape(): void;
   /** the diff of the open change card */
   diffOpen(): boolean; closeDiff(): void;
   /** the inside of a building (prefab view) */
   inside(): boolean; leaveInside(): void;
-  /** a selection with its card */
+  /** a selection with its card (in a view: a card opened over the view's own card) */
   selected(): boolean; deselect(): void;
-  /** the side panel (the turn's card, or a card without a selection) */
+  /** the side panel with a card of no view */
   panelOpen(): boolean; closePanel(): void;
   matrixOpen(): boolean; closeMatrix(): void;
-  chronicleOpen(): boolean; closeChronicle(): void;
-  /** a PR turn is open */
-  inTurn(): boolean; leaveTurn(): void;
-  hint(msg: string): void;
-  now(): number;
+  /** a view takes over the map (a PR, a process, the walk looking around, the chronicle): "← Mapa" */
+  inView(): boolean; leaveView(): void;
+  /** a list in the left column (processes, pull requests) */
+  listOpen(): boolean; closeList(): void;
 }
 
-export const LEAVE_TURN_HINT = 'Esc jeszcze raz: zakończ przegląd PR';
-
 /**
- * The levels of the app, top first: moving an estate, the walk, the diff of a change card, the inside of a building,
- * the card (selection), the side panel, the matrix, the chronicle and last the turn. Leaving a turn would lose its
- * context, so the last Escape only shows a hint and a second one within `dbl.windowMs` leaves it.
+ * The levels of the app, top first: moving an estate, the walk's stop card, the diff of a change card, the inside of a
+ * building, a card over the view (selection), a side panel, the matrix, then the view itself: one Esc there does what
+ * "← Mapa" does (the map comes back as it was). Last a list of the left column gives way to "Gdzie patrzeć".
  */
-export function escLevels(a: EscApp, dbl: DoubleEsc): EscLevel[] {
+export function escLevels(a: EscApp): EscLevel[] {
   return [
     { id: 'move', active: () => a.moving(), close: () => a.cancelMove() },
     { id: 'tour', active: () => a.touring(), close: () => a.tourEscape() },
@@ -117,7 +98,7 @@ export function escLevels(a: EscApp, dbl: DoubleEsc): EscLevel[] {
     { id: 'card', active: () => a.selected(), close: () => a.deselect() },
     { id: 'panel', active: () => a.panelOpen(), close: () => a.closePanel() },
     { id: 'matrix', active: () => a.matrixOpen(), close: () => a.closeMatrix() },
-    { id: 'chronicle', active: () => a.chronicleOpen(), close: () => a.closeChronicle() },
-    { id: 'turn', active: () => a.inTurn(), close: () => { if (dbl.press(a.now()) === 'go') a.leaveTurn(); else a.hint(LEAVE_TURN_HINT); } },
+    { id: 'view', active: () => a.inView(), close: () => a.leaveView() },
+    { id: 'list', active: () => a.listOpen(), close: () => a.closeList() },
   ];
 }

@@ -1,26 +1,31 @@
 import { describe, expect, it } from 'vitest';
-import { DoubleEsc, EscStack, escLevels, isTextField, LEAVE_TURN_HINT, type EscApp } from '../src/logic/escape';
+import { EscStack, escLevels, isTextField, type EscApp } from '../src/logic/escape';
 
-/** A fake app: flags for what is open, and a log of what Escape did. */
-function fakeApp(open: Partial<Record<'moving' | 'touring' | 'diff' | 'inside' | 'sel' | 'panel' | 'matrix' | 'chronicle' | 'turn', boolean>>) {
+/** A fake app wired as app/escape.ts wires the real one: flags for what is open, and a log of what Escape did. */
+function fakeApp(open: Partial<Record<'moving' | 'touring' | 'diff' | 'inside' | 'sel' | 'panel' | 'matrix' | 'view' | 'list', boolean>>) {
   const s = { ...open };
   const log: string[] = [];
-  let now = 0;
   const a: EscApp = {
     moving: () => !!s.moving, cancelMove: () => { s.moving = false; log.push('cancelMove'); },
-    touring: () => !!s.touring, tourEscape: () => { s.touring = false; log.push('tour'); },
+    touring: () => !!s.touring, tourEscape: () => { s.touring = false; s.view = false; log.push('tour'); },
     diffOpen: () => !!s.diff, closeDiff: () => { s.diff = false; log.push('diff'); },
     inside: () => !!s.inside, leaveInside: () => { s.inside = false; log.push('inside'); },
-    // closing the selection brings the turn's card back (as the app does)
-    selected: () => !!s.sel, deselect: () => { s.sel = false; s.diff = false; if (s.turn) s.panel = true; log.push('deselect'); },
-    panelOpen: () => !!s.panel, closePanel: () => { s.panel = false; log.push('panel'); },
+    selected: () => !!s.sel, deselect: () => { s.sel = false; s.diff = false; log.push('deselect'); },
+    // the view's own card is not a level: the panel counts only outside a view
+    panelOpen: () => !!s.panel && !s.view, closePanel: () => { s.panel = false; log.push('panel'); },
     matrixOpen: () => !!s.matrix, closeMatrix: () => { s.matrix = false; log.push('matrix'); },
-    chronicleOpen: () => !!s.chronicle, closeChronicle: () => { s.chronicle = false; log.push('chronicle'); },
-    inTurn: () => !!s.turn, leaveTurn: () => { s.turn = false; s.panel = false; log.push('leaveTurn'); },
-    hint: (m) => log.push('hint:' + m),
-    now: () => now,
+    // "← Mapa": every view leaves and the lists close
+    inView: () => !!s.view, leaveView: () => { s.view = false; s.panel = false; s.list = false; log.push('home'); },
+    listOpen: () => !!s.list, closeList: () => { s.list = false; log.push('list'); },
   };
-  return { a, s, log, tick: (ms: number) => { now += ms; } };
+  return { a, s, log };
+}
+
+/** Press Esc until nothing is left (at most `n` times); the ids of what closed. */
+function pressAll(st: EscStack, n = 10): (string | null)[] {
+  const out: (string | null)[] = [];
+  for (let i = 0; i < n; i++) { const id = st.escape(); out.push(id); if (!id) break; }
+  return out;
 }
 
 describe('Escape stack', () => {
@@ -51,50 +56,47 @@ describe('Escape stack', () => {
     expect(st.escape()).toBeNull();
   });
 
-  it('in a turn: diff, then the inside of the building, the card, the turn card, a hint, and a second Esc leaves', () => {
-    const f = fakeApp({ diff: true, inside: true, sel: true, turn: true, matrix: false });
+  it('one Esc leaves a view (a PR, a process, the chronicle) for the map, its own card and the list too', () => {
+    const f = fakeApp({ view: true, panel: true, list: true });
     const st = new EscStack();
-    const dbl = new DoubleEsc(2000);
-    st.setLevels(escLevels(f.a, dbl));
-    const ids: (string | null)[] = [];
-    for (let i = 0; i < 6; i++) { ids.push(st.escape()); f.tick(300); }
-    expect(ids).toEqual(['diff', 'inside', 'card', 'panel', 'turn', 'turn']);
-    expect(f.log).toEqual(['diff', 'inside', 'deselect', 'panel', 'hint:' + LEAVE_TURN_HINT, 'leaveTurn']);
-    expect(f.s.turn).toBe(false);
-    // the plain map: nothing more to close
-    expect(st.escape()).toBeNull();
+    st.setLevels(escLevels(f.a));
+    expect(pressAll(st)).toEqual(['view', null]);
+    expect(f.log).toEqual(['home']);
+    expect(f.s.list).toBe(false);
   });
 
-  it('a second Esc after the window only shows the hint again', () => {
-    const f = fakeApp({ turn: true });
+  it('in a view a diff, the inside of a building and a card picked over it close first, one press each', () => {
+    const f = fakeApp({ diff: true, inside: true, sel: true, view: true, panel: true });
     const st = new EscStack();
-    st.setLevels(escLevels(f.a, new DoubleEsc(2000)));
-    st.escape();
-    f.tick(2500);
-    st.escape();
-    expect(f.log).toEqual(['hint:' + LEAVE_TURN_HINT, 'hint:' + LEAVE_TURN_HINT]);
-    f.tick(1900);
-    st.escape();
-    expect(f.log[2]).toBe('leaveTurn');
+    st.setLevels(escLevels(f.a));
+    expect(pressAll(st)).toEqual(['diff', 'inside', 'card', 'view', null]);
+    expect(f.log).toEqual(['diff', 'inside', 'deselect', 'home']);
   });
 
-  it('outside a turn: moving, the walk, the card, the matrix, the chronicle, then nothing', () => {
-    const f = fakeApp({ moving: true, touring: true, sel: true, matrix: true, chronicle: true });
+  it('a dialog over a view closes before the view', () => {
+    const f = fakeApp({ view: true });
     const st = new EscStack();
-    st.setLevels(escLevels(f.a, new DoubleEsc()));
-    const ids: (string | null)[] = [];
-    for (let i = 0; i < 6; i++) ids.push(st.escape());
-    expect(ids).toEqual(['move', 'tour', 'card', 'matrix', 'chronicle', null]);
+    st.setLevels(escLevels(f.a));
+    let dialog = true;
+    st.push('confirm', () => { dialog = false; });
+    expect(st.escape()).toBe('confirm');
+    expect(dialog).toBe(false);
+    expect(f.s.view).toBe(true);
+    expect(st.escape()).toBe('view');
   });
 
-  it('DoubleEsc arms, confirms within the window and can be disarmed', () => {
-    const d = new DoubleEsc(2000);
-    expect(d.press(0)).toBe('hint');
-    expect(d.armed(1999)).toBe(true);
-    d.disarm();
-    expect(d.press(1000)).toBe('hint');
-    expect(d.press(2999)).toBe('go');
-    expect(d.press(3000)).toBe('hint');
+  it('the walk: its stop card speaks first and ends the walk in one press', () => {
+    const f = fakeApp({ touring: true, view: true });
+    const st = new EscStack();
+    st.setLevels(escLevels(f.a));
+    expect(pressAll(st)).toEqual(['tour', null]);
+  });
+
+  it('outside a view: moving, the card, the panel, the matrix, then a list of the left column, then nothing', () => {
+    const f = fakeApp({ moving: true, sel: true, panel: true, matrix: true, list: true });
+    const st = new EscStack();
+    st.setLevels(escLevels(f.a));
+    expect(pressAll(st)).toEqual(['move', 'card', 'panel', 'matrix', 'list', null]);
   });
 
   it('only real text fields keep Escape for themselves', () => {

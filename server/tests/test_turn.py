@@ -150,7 +150,8 @@ class TurnTest(unittest.TestCase):
         p = self.project
         t = self.svc.turn(p, "7")
         ids = [e["id"] for e in t["events"]]
-        open_ids = [e["id"] for e in t["events"] if e["verdict"] != "refuted"]
+        open_ids = [e["id"] for e in t["events"] if e["verdict"] != "refuted" and e["source"] != "smell"]
+        self.assertTrue(any(e["source"] == "smell" for e in t["events"]))
         self.assertEqual(t["phase"], "build")
         self.assertEqual(t["summary"]["open"], len(open_ids))
         self.svc.decide(p, "7", ids[0], "fix")
@@ -172,6 +173,7 @@ class TurnTest(unittest.TestCase):
         self.assertEqual(e.exception.code, "phase_order")
         t = self.svc.set_phase(p, "7", "inspect")
         self.assertEqual(t["phase"], "inspect")
+        t = self.svc.decide(p, "7", ids[0], None)
         with self.assertRaises(TurnError) as e:                     # undecided events block the result
             self.svc.set_phase(p, "7", "result")
         self.assertEqual(e.exception.code, "undecided")
@@ -179,6 +181,7 @@ class TurnTest(unittest.TestCase):
             if i not in t["decisions"] and self.svc.turn(p, "7")["decisions"].get(i) is None:
                 t = self.svc.decide(p, "7", i, "defer")
         self.assertNotIn("r2-1", t["decisions"])                    # refuted event needs no decision
+        self.assertFalse(any(e["source"] == "smell" and e["id"] in t["decisions"] for e in t["events"]))  # smells neither
         t = self.svc.set_phase(p, "7", "result")
         self.assertEqual(t["phase"], "result")
         self.assertEqual(t["summary"]["open"], 0)
@@ -192,6 +195,15 @@ class TurnTest(unittest.TestCase):
         t = self.svc.reset(p, "7")
         self.assertEqual((t["phase"], t["decisions"]), ("build", {}))
         self.assertEqual(self.store.decisions(p.key, "7"), {})
+        # a review whose only undecided events are code smells moves to the result
+        t8 = self.svc.turn(p, "8")
+        for e in t8["events"]:
+            if e["source"] != "smell" and e["verdict"] != "refuted":
+                self.svc.decide(p, "8", e["id"], "defer")
+        self.svc.set_phase(p, "8", "inspect")
+        t8 = self.svc.set_phase(p, "8", "result")
+        self.assertEqual((t8["phase"], t8["summary"]["open"]), ("result", 0))
+        self.svc.reset(p, "8")
         # decisions of another PR are independent
         self.svc.decide(p, "8", self.svc.turn(p, "8")["events"][0]["id"], "accept")
         self.assertEqual(self.svc.turn(p, "7")["decisions"], {})

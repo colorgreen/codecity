@@ -1,4 +1,5 @@
-// Chooses the card for the current selection (or the turn overview when nothing is selected).
+// Chooses the card for the current selection, or with nothing selected the card of the view on the map (a PR's review,
+// a process).
 import type { App } from '../../app/app';
 import { buildingCard } from './building';
 import { gateCard } from './gate';
@@ -11,11 +12,11 @@ import { streetCard } from './street';
 import { flowCard } from './flow';
 import { trafficCard } from './traffic';
 import { eventCard, smellCard } from './event';
-import { groupCard, overviewCard, stepCard } from './turnCards';
+import { groupCard, prCard } from './prCard';
 import { decisionCard, siteCard } from './insight';
 import { planDependencyCard } from './planDependency';
 import { changeCard } from './change';
-import { useCasesCard } from './usecase';
+import { useCaseCard } from './usecase';
 
 export function showCard(app: App): void {
   const s = app.sel, p = app.panel, t = app.turnCtl.turn;
@@ -43,12 +44,11 @@ export function showCard(app: App): void {
     if (!ok) { p.show('Brak', 'Nie znaleziono obiektu', null); }
     return;
   }
-  if (app.usecases.open && !t && useCasesCard(app)) return;
-  if (t && !app.turnCtl.panelDismissed) {
-    // on phones the turn cards start as a minimised sheet so the construction site stays visible
+  if (app.nav.is('uc') && app.usecases.current && useCaseCard(app, app.usecases.current)) return;
+  if (t && app.nav.is('pr') && !app.turnCtl.panelDismissed) {
+    // on phones the review starts as a minimised sheet so the changes on the map stay visible
     p.startMin = app.compact;
-    if (t.phase === 'build') stepCard(app);
-    else overviewCard(app);
+    prCard(app);
     return;
   }
   p.hide();

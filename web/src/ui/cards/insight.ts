@@ -16,11 +16,11 @@ import { actions, allList, group, more, reasons, topList } from './brief';
 const LEVEL_CAP: Record<string, string> = { critical: 'Krytyczne', bad: 'Złe', watch: 'Do obserwacji', ok: 'W porządku' };
 
 export async function openTurn(app: App, prId: string): Promise<void> {
-  try { await app.turnCtl.open(prId); } catch (e) { toast('Nie udało się otworzyć tury: ' + ((e as Error).message ?? e), 'error'); }
+  try { await app.turnCtl.open(prId); } catch (e) { toast('Nie udało się otworzyć przeglądu PR-a: ' + ((e as Error).message ?? e), 'error'); }
 }
 
 function prLink(app: App, prId: string, number: number | null, title?: string): HTMLElement {
-  return link(`${number !== null ? '#' + number : prId}${title ? ' ' + title : ''}`, () => void openTurn(app, prId), 'Otwórz turę tego PR-a');
+  return link(`${number !== null ? '#' + number : prId}${title ? ' ' + title : ''}`, () => void openTurn(app, prId), 'Otwórz przegląd tego PR-a');
 }
 
 /** The six parts as labelled horizontal bars; the strongest part is drawn in the level colour. */
@@ -106,7 +106,7 @@ export function decisionCard(app: App, id: string): boolean {
     d.recommendation && !d.options.some((o) => o.key === d.recommendation || o.label === d.recommendation)
       ? h('p', { class: 'small' }, h('b', null, 'Rekomendacja: '), d.recommendation) : null,
     where ? h('p', { class: 'small' }, 'Dotyczy: ', where) : null,
-    actions(d.prId ? h('button', { class: 'btn primary', type: 'button', onclick: () => void openTurn(app, d.prId!) }, 'Otwórz turę PR-a') : null),
+    actions(d.prId ? h('button', { class: 'btn primary', type: 'button', onclick: () => void openTurn(app, d.prId!) }, 'Otwórz przegląd PR-a') : null),
     h('p', { class: 'muted small' }, app.prod.on ? 'Tryb prod: kliknięta odpowiedź trafi do Friday po potwierdzeniu.' : 'Odpowiadasz we frameworku. Code City niczego tam nie wysyła.'),
     more(
       facts([
@@ -134,7 +134,7 @@ export function siteCard(app: App, prId: string): boolean {
       st.ciState && st.ciState !== 'success' ? `CI: ${st.ciState}` : null,
     ]),
     decs.length ? topList('Czeka na Ciebie', decs, dRow, { which: 'pierwsze' }) : null,
-    actions(h('button', { class: 'btn primary', type: 'button', title: 'Odtwórz budowę i przejrzyj uwagi', onclick: () => void openTurn(app, st.prId) }, 'Otwórz turę PR-a')),
+    actions(h('button', { class: 'btn primary', type: 'button', title: 'Zmienione budynki i uwagi do decyzji', onclick: () => void openTurn(app, st.prId) }, 'Otwórz przegląd PR-a')),
     more(
       facts([['CI', st.ciState ?? '–'], ['Szkic', st.draft ? 'tak' : null],
         ['Osiedla', st.areaIds.length ? h('span', null, ...st.areaIds.flatMap((a, i) => [i ? ', ' : '', aLink(app, a)])) : null]]),

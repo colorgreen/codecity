@@ -8,7 +8,7 @@ import { freeArea, type Box } from '../logic/layout';
 import { modelScale, modelTop } from '../logic/kinds';
 
 /** UI that docks to a screen edge and covers the map (the top bar, the cards, the sheets, the bars). */
-const DOCKED = ['.topbar', '.turnbar', '.where', '.wh-chips', '.panel', '.selbar', '.tour-card', '.chronicle', '.matrix'];
+const DOCKED = ['.topbar', '.ctxbar', '.where', '.wh-chips', '.panel', '.selbar', '.tour-card', '.chronicle', '.matrix'];
 
 /** Screen rectangle not covered by the docked UI as it is laid out now (cards are laid out before the camera flies). */
 function freeRect(app: App, W: number, H: number): Box {

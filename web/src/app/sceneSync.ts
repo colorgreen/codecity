@@ -130,21 +130,21 @@ export function flowStyle(app: App): { state: (f: Flow) => FlowState; selected: 
     if (sm?.areaIds.length) return { state: set(flowsBetween(world.flows, sm.areaIds)), selected: null };
   }
   if (s && s.t !== 'grp') return { state: () => 'dim', selected: null };
-  if (app.chronicle.open) return { state: () => 'dim', selected: null };
+  if (app.chronicle.shown) return { state: () => 'dim', selected: null };
   // "Po" of a refactor: the after-world's own dependencies in full, unless the plan's changes are drawn over them (then
   // they step back as in any PR)
   if (app.turnCtl.turn && (!poBefore(app) || planLines(app.turnCtl.mapPlan).length)) return { state: () => 'dim', selected: null };
   return { state: () => 'normal', selected: null };
 }
 
-/** Marks of the turn's changes up to the current step (all of them in the whole-PR view and outside the build phase). */
+/** Marks of the PR's changes: all of them (the review's default), or up to the current step of the replay. */
 export function turnMarks(app: App): ReturnType<typeof changeMarks> {
   const turn = app.turnCtl.turn, idx = app.idx!;
   if (!turn) return { marks: [], arrows: [] };
   // "Po" of a refactor proposal: the same changes on the town after the PR, matched by path (no ghosts, no arrows)
   const before = poBefore(app);
   if (before) return { marks: afterMarks(turn, before, app.world!).marks, arrows: [] };
-  const upto = turn.phase === 'build' && !app.turnCtl.whole ? app.turnCtl.step : Infinity;
+  const upto = !app.turnCtl.whole ? app.turnCtl.step : Infinity;
   return changeMarks(turn.steps.filter((s) => s.index <= upto).flatMap((s) => s.changes), (id) => idx.building(id));
 }
 
@@ -184,7 +184,7 @@ export function focusShapes(app: App): string[] {
   const s = app.sel, turn = app.turnCtl.turn;
   if (s?.t === 'sh') return [s.id];
   if (s?.t === 'ev') return turn?.events.find((e) => e.id === s.id)?.shapeIds ?? [];
-  if (!s && turn?.phase === 'build' && !app.turnCtl.whole) return turn.steps[app.turnCtl.step]?.changes.flatMap((c) => c.shapeIds ?? []) ?? [];
+  if (!s && turn && !app.turnCtl.whole) return turn.steps[app.turnCtl.step]?.changes.flatMap((c) => c.shapeIds ?? []) ?? [];
   return [];
 }
 
@@ -275,8 +275,8 @@ export function syncScene(app: App): void {
   const routes = [...new Set([...selectedRoutes(app), ...app.extraRoutes, ...cargoRoutes])];
   for (const ri of routes) ring(world.routes[ri].fromBuildingId, COL.caller);
   let focusRoutes = routes;
-  // a step of a turn: the routes of its changed buildings are lit (the whole-PR view keeps to the four change colours)
-  if (turn && !routes.length && !(app.turnCtl.whole && turn.phase === 'build') && !poBefore(app)) {
+  // a step of the replay: the routes of the changed buildings are lit (the whole-PR view keeps to the four change colours)
+  if (turn && !routes.length && !app.turnCtl.whole && !poBefore(app)) {
     const changed = changedBuildings(turn);
     focusRoutes = world.routes.map((r, i) => (changed.has(r.fromBuildingId) || changed.has(r.toBuildingId) ? i : -1)).filter((i) => i >= 0);
   }
@@ -315,7 +315,7 @@ export function syncScene(app: App): void {
   // the changes of a PR in the plan
   const po = poBefore(app);
   // a refactor's plan is drawn only on "Po" (its ids are the after-world's); a line the drawn world cannot place is skipped
-  stage.planChanges.set(turn && turn.phase !== 'accepted' ? planLines(app.turnCtl.mapPlan) : [], app.turnCtl.planFocus);
+  stage.planChanges.set(turn ? planLines(app.turnCtl.mapPlan) : [], app.turnCtl.planFocus);
   // "Po": new estates outlined green, the lots moved and deleted buildings leave as empty lots
   const after = po && turn ? afterMarks(turn, po, world) : null;
   stage.after.set(after?.newAreas ?? [], after?.empty ?? []);
@@ -343,7 +343,7 @@ export function syncScene(app: App): void {
   const strong = new Set<number>();
   // a change of a satellite file tints only its annex (the house keeps its colour, the homestead stays in focus)
   const annexAccent = new Map<string, number>();
-  if (turn && turn.phase !== 'accepted') {
+  if (turn) {
     const { marks, arrows } = turnMarks(app);
     stage.changes.set(marks, arrows, idx.bIndex);
     // far away, the changes of one estate stand as one badge with the counts (ui/changeClusters.ts)
@@ -374,16 +374,8 @@ export function syncScene(app: App): void {
     for (const st of app.insights.data.sites) for (const id of st.buildingIds) { const i = bi(id); if (i !== undefined) scaf.push(i); }
   }
   stage.scaffold.set(scaf);
-  // pennants for remaining events after acceptance
-  const pennants: { bi: number; color: number }[] = [];
-  if (turn?.phase === 'accepted') {
-    for (const e of turn.events) {
-      const a = turn.decisions[e.id];
-      const i = bi(e.buildingId);
-      if (i !== undefined && (a === 'defer' || a === 'accept')) pennants.push({ bi: i, color: a === 'defer' ? COL.defer : COL.accept });
-    }
-  }
-  stage.markers.pennants(pennants);
+  // a review keeps one look from opening to sending: the findings stay bubbles with their decision (no pennants)
+  stage.markers.pennants([]);
   // the selected resource's yard (its uses are drawn with the conduits above)
   stage.resources.show([], rsel);
   if (rsel) {
@@ -472,7 +464,7 @@ export function signItems(app: App): { items: Sign[]; groups: SignGroup[] } {
     }
   }
   const po = poBefore(app);
-  if (turn && turn.phase !== 'accepted') { const pl = planSigns(app); out.push(...pl.items); groups.push(...pl.groups); }
+  if (turn) { const pl = planSigns(app); out.push(...pl.items); groups.push(...pl.groups); }
   // "Po": a label on every estate that exists only after the PR
   if (turn && po) {
     const known = new Set(po.areas.map((a) => a.path));
@@ -665,12 +657,14 @@ export function bubbleItems(app: App): BubbleData[] {
     }
     return out;
   }
-  if (turn.phase === 'build') return out;
+  // the construction replay shows the building only; the findings come back with every change
+  if (app.turnCtl.replaying) return out;
   // events in data-only files have no building: their bubble stands over the north wall of their city
   const loose = turn.events.filter((e) => !(e.buildingId && idx.building(e.buildingId)) && e.cityId && idx.cities.get(e.cityId));
   const selEv = app.sel?.t === 'ev' ? app.sel.id : null;
   for (const e of turn.events) {
-    // review findings are the owner's steps; observations and refuted findings wait for the layer "Praca agentów"
+    // review findings are the owner's steps; observations and refuted findings wait for the layer "Praca agentów", the
+    // code smells of the changed buildings for "Jakość kodu" (a quiet bubble: no decision is needed)
     if (!turnEventShown(e, app.layers, selEv)) continue;
     let a = e.buildingId ? at(e.buildingId) : null;
     if (!a && loose.includes(e)) {
@@ -680,16 +674,14 @@ export function bubbleItems(app: App): BubbleData[] {
     if (!a) continue;
     const d = turn.decisions[e.id];
     const agent = e.source === 'agent';
-    if (!agent && d === 'fix' && (turn.phase === 'result' || turn.phase === 'accepted')) continue;
-    if (!agent && turn.phase === 'accepted' && !d) continue;
     const gate = e.buildingId ? idx.gateForLine(e.buildingId, e.line) : undefined;
     const pos = gate ? { x: gate.x, y: WALL_H + 7, z: gate.z } : a;
     out.push({
       id: 'ev:' + e.id, anchorKey: gate ? 'g:' + gate.id : 'b:' + (e.buildingId ?? 'e:' + e.id), ...a, ...pos,
       severity: e.severity, ref: { type: 'event', id: e.id }, kind: agent ? 'agent' : e.kind, title: e.title,
       // observations of the agent's work: a quiet violet marker, never an open finding
-      state: agent ? 'agent' : d ?? (e.verdict === 'refuted' ? 'refuted' : 'open'), compact: turn.phase === 'accepted',
-      quiet: agent || !!d || e.verdict === 'refuted',
+      state: agent ? 'agent' : d ?? (e.verdict === 'refuted' ? 'refuted' : e.source === 'smell' ? 'smell' : 'open'), compact: false,
+      quiet: agent || !!d || e.verdict === 'refuted' || e.source === 'smell',
     });
   }
   return out;
@@ -697,12 +689,12 @@ export function bubbleItems(app: App): BubbleData[] {
 
 /**
  * Attention markers: owner decisions, PRs with a problem, PRs being worked on (calmer), and with the layer "Jakość kodu"
- * the ranked estates by level. Hidden while a turn is played or the chronicle is open.
+ * the ranked estates by level. Hidden while a PR's review or the chronicle is open.
  */
 export function attentionItems(app: App): Marker[] {
   const ins = app.insights.data, idx = app.idx!;
   // a process on the map keeps its own numbered stops alone (the insight markers carry numbers too)
-  if (!ins || app.turnCtl.turn || app.prefab.open || app.chronicle.open || app.usecases?.shown) return [];
+  if (!ins || app.turnCtl.turn || app.prefab.open || app.chronicle.shown || app.usecases?.shown) return [];
   const out: Marker[] = [];
   // the biggest group of the buildings, by district, so a marker does not land between two cities
   const ptOf = (bids: string[]) => clusterPoint(bids.map((id) => idx.building(id)).filter((b): b is NonNullable<typeof b> => !!b),

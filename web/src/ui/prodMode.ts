@@ -68,7 +68,7 @@ export class ProdUi {
         h('b', null, KIND_PL[a.kind] ?? a.kind), h('span', { class: 'muted' }, ` · ${a.target}${a.fridayStatus !== null ? ' · ' + a.fridayStatus : ''}`),
         h('div', { class: 'ph-sum' }, a.summary))))
         : h('p', { class: 'muted small' }, 'Jeszcze nic nie zostało wysłane do Friday.'),
-      h('p', { class: 'muted small' }, `Do Friday idą: „Zakończ turę” i „Odbierz budowę” w turze PR-a, odpowiedzi w kartach „Czeka na Ciebie” i „Zleć refaktor” (przyciski z czerwonym znacznikiem). ${cap(LOCAL_ONLY)}: reguły zależności, przenoszenie osiedli, oceny spaceru.`),
+      h('p', { class: 'muted small' }, `Do Friday idą: „Wyślij decyzje do Friday” i „Zatwierdź mapę kodu w Friday” w przeglądzie PR-a, odpowiedzi w kartach „Czeka na Ciebie” i „Zleć refaktor” (przyciski z czerwonym znacznikiem). ${cap(LOCAL_ONLY)}: reguły zależności, przenoszenie osiedli, oceny spaceru.`),
       h('div', { class: 'row-btns' },
         s?.guiUrl ? h('a', { class: 'btn small', href: s.guiUrl, target: '_blank', rel: 'noopener' }, 'Otwórz Friday') : null,
         h('button', { class: 'btn small', type: 'button', onclick: () => { this.closeHistory(); void this.ctl.toggle(false); } }, 'Wyłącz tryb prod')));

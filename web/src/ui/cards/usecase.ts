@@ -1,58 +1,11 @@
-// "Procesy" in the panel: the list of processes traced from the code (grouped, searchable) and one process as a
-// readable sequence of stops. A bottom sheet on phones (the panel does that).
+// One process traced from the code as a readable sequence of stops, in the panel (a bottom sheet on phones). The list
+// of processes lives in the left column (ui/lists/processList.ts); the context bar leads back to it and to the map.
 import type { App } from '../../app/app';
-import { h, num, plural } from '../dom';
+import { h, plural } from '../dom';
 import { actions, button, more, reasons, verdict, group } from './brief';
-import { ACTOR_ICON, condText, groupUseCases, KIND_LABEL, resourceUse, stepText, useCaseFacts, type UseCase, type UseCaseStep } from '../../logic/usecases';
+import { ACTOR_ICON, condText, KIND_LABEL, resourceUse, stepText, type UseCase, type UseCaseStep } from '../../logic/usecases';
 import { iconEl } from '../icons';
 import { stepColor } from '../../app/usecaseScene';
-
-/** The list's search box and body stay the same nodes between renders (the panel keeps nodes it already shows). */
-interface ListView { input: HTMLInputElement; body: HTMLElement; sig: string }
-const views = new WeakMap<App, ListView>();
-
-function listView(app: App): ListView {
-  let v = views.get(app);
-  if (!v) {
-    const input = h('input', { class: 'uc-search', type: 'search', placeholder: 'Szukaj procesu, ekranu, pliku…', 'aria-label': 'Szukaj procesu' });
-    input.addEventListener('input', () => { app.usecases.query = input.value; renderList(app, views.get(app)!); });
-    v = { input, body: h('div', { class: 'uc-list' }), sig: '' };
-    views.set(app, v);
-  }
-  return v;
-}
-
-function renderList(app: App, v: ListView): void {
-  const uc = app.usecases, list = uc.list ?? [];
-  const sig = `${app.key}|${list.length}|${list[0]?.id ?? ''}|${uc.query}`;
-  if (sig === v.sig) return;
-  v.sig = sig;
-  const groups = groupUseCases(list, uc.query);
-  if (!groups.length) { v.body.replaceChildren(h('p', { class: 'muted' }, uc.query ? 'Nic nie pasuje do wyszukiwania.' : 'W kodzie nie znalazłem procesów.')); return; }
-  v.body.replaceChildren(...groups.map((g) => h('section', { class: 'p-sec uc-group' },
-    h('h3', null, `${g.label} (${num(g.items.length)})`),
-    h('ul', { class: 'uc-rows' }, ...g.items.map((u) => h('li', null, h('button', { class: 'uc-row', type: 'button', title: u.entry.path,
-      onclick: () => void uc.select(u.id) },
-    h('span', { class: 'uc-name' }, iconEl(ACTOR_ICON[u.actor.kind], 'ico uc-row-ico'), u.name),
-    h('span', { class: 'uc-facts' }, useCaseFacts(u), u.confidence === 'partial' ? h('span', { class: 'chip uc-partial', title: 'Część wywołań nie dała się ustalić z kodu' }, 'niepełny') : null))))))));
-}
-
-export function useCasesCard(app: App): boolean {
-  const uc = app.usecases;
-  if (uc.current) return useCaseCard(app, uc.current);
-  const v = listView(app);
-  if (v.input.value !== uc.query) v.input.value = uc.query;
-  const head = uc.loading ? h('p', { class: 'muted' }, 'Śledzę procesy w kodzie…')
-    : uc.error ? h('p', { class: 'error' }, 'Nie udało się wczytać procesów: ' + uc.error)
-      : null;
-  if (!uc.loading && !uc.error) renderList(app, v);
-  const total = uc.list?.length ?? 0;
-  app.panel.show('Procesy', 'Procesy w kodzie',
-    uc.list ? verdict(`${num(total)} ${plural(total, 'proces prześledzony', 'procesy prześledzone', 'procesów prześledzonych')} z kodu`, 'info') : null,
-    head, v.input, uc.loading || uc.error ? null : v.body,
-    more(h('p', { class: 'muted' }, 'Każdy proces zaczyna się w ekranie, akcji, endpoincie, zadaniu, wątku albo poleceniu i idzie wywołaniami funkcji aż do danych i systemów zewnętrznych. Wyliczone z kodu, bez uruchamiania aplikacji.')));
-  return true;
-}
 
 function placeName(app: App, s: UseCaseStep, u: UseCase): string {
   if (s.index === 0 && u.kind === 'screen' && u.entry.label.startsWith('/')) return `ekran ${u.entry.label.split(',')[0]}`;
@@ -62,7 +15,7 @@ function placeName(app: App, s: UseCaseStep, u: UseCase): string {
   return b?.name ?? s.path.split('/').pop() ?? s.path;
 }
 
-function useCaseCard(app: App, u: UseCase): boolean {
+export function useCaseCard(app: App, u: UseCase): boolean {
   const uc = app.usecases, idx = app.idx!, world = app.world!;
   const names = { resource: (id: string) => world.resources.find((r) => r.id === id)?.name, shape: (id: string) => idx.shapes.get(id)?.name,
     gate: (id: string) => world.gates.find((g) => g.id === id)?.name };
@@ -84,8 +37,7 @@ function useCaseCard(app: App, u: UseCase): boolean {
   const acts = actions(
     button('‹ Poprzedni', () => { uc.pause(); uc.prev(); }, { disabled: cur <= 0, title: 'Poprzedni przystanek (←)' }),
     button(uc.playing ? 'Pauza' : 'Odtwórz', () => uc.togglePlay(), { primary: true, title: 'Przejdź przystanki po kolei (spacja)' }),
-    button('Następny ›', () => { uc.pause(); uc.next(); }, { disabled: cur >= u.steps.length - 1, title: 'Następny przystanek (→)' }),
-    button('Lista', () => uc.backToList(), { title: 'Wróć do listy procesów' }));
+    button('Następny ›', () => { uc.pause(); uc.next(); }, { disabled: cur >= u.steps.length - 1, title: 'Następny przystanek (→)' }));
   const steps = h('ol', { class: 'uc-steps' }, ...u.steps.map((s, i) => {
     const c = condText(s);
     const b = s.buildingId ? idx.building(s.buildingId) : undefined;

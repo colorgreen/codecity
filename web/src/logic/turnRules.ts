@@ -10,9 +10,12 @@ export class RuleError extends Error {
 /** Agent observations (how the agent worked): they need no decision and never block acceptance. */
 export const isObservation = (e: Pick<TurnEvent, 'source'>): boolean => e.source === 'agent';
 
-/** Events that need a decision before the turn can end (everything not refuted, observations excluded). */
+/** Code smells of the changed buildings (code quality, the layer "Jakość kodu"): never a finding of Friday's review. */
+export const isSmell = (e: Pick<TurnEvent, 'source'>): boolean => e.source === 'smell';
+
+/** Events that need a decision before the turn can end (everything not refuted; observations and smells excluded). */
 export function needsDecision(turn: Pick<Turn, 'events'>): string[] {
-  return turn.events.filter((e) => !isObservation(e) && e.verdict !== 'refuted').map((e) => e.id);
+  return turn.events.filter((e) => !isObservation(e) && !isSmell(e) && e.verdict !== 'refuted').map((e) => e.id);
 }
 
 /** The turn's events split into findings to decide on and observations of the agent's work (worst first). */
@@ -47,14 +50,14 @@ export function decide(turn: Turn, eventId: string, action: Action | null): Turn
   if (!ev) throw new RuleError('not_found', 'Nie ma takiego zdarzenia.');
   if (isObservation(ev)) throw new RuleError('observation', 'To obserwacja pracy agenta: nie wymaga decyzji.');
   if (turn.phase === 'result' || turn.phase === 'accepted') {
-    throw new RuleError('phase', 'Tura jest zakończona: decyzji nie można już zmienić.');
+    throw new RuleError('phase', 'Decyzje są już zapisane: kliknij „Zmień decyzje”, żeby je poprawić.');
   }
   const decisions = { ...turn.decisions };
   if (action === null) {
     delete decisions[eventId];
   } else {
     if (action === 'fix' && decisions[eventId] !== 'fix' && crewsLeft(turn) <= 0) {
-      throw new RuleError('no_crews', `Brak wolnych ekip (limit ${turn.budget.crews}).`);
+      throw new RuleError('no_crews', `Najwyżej ${turn.budget.crews} uwagi do poprawy w jednym przeglądzie.`);
     }
     decisions[eventId] = action;
   }

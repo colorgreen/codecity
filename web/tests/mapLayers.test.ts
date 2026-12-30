@@ -1,7 +1,7 @@
 // The clean map: what stands over the map by default and what each layer adds (logic/mapLayers.ts).
 import { describe, expect, it } from 'vitest';
 import {
-  LAYERS_DEFAULT, LAYERS_KEY, lensForQuality, markerShown, offeredLenses, readLayers, siteFamily, turnEventShown, walkStops, writeLayers,
+  LAYERS_DEFAULT, LAYERS_KEY, lensForQuality, markerShown, offeredLenses, readLayers, reviewEvents, siteFamily, turnEventShown, walkStops, writeLayers,
 } from '../src/logic/mapLayers';
 import { INSIGHT_LENSES, LENSES } from '../src/logic/lens';
 import { MARKER_PRIO, type MarkerKind } from '../src/logic/insights';
@@ -74,7 +74,7 @@ describe('lenses and "Jakość kodu"', () => {
 });
 
 describe('bubbles of a turn', () => {
-  const ev = (id: string, source: 'review' | 'agent', verdict: 'confirmed' | 'refuted' | null = null) => ({ id, source, verdict });
+  const ev = (id: string, source: 'review' | 'agent' | 'smell' | 'codemap', verdict: 'confirmed' | 'refuted' | null = null) => ({ id, source, verdict });
   it('keeps review findings, hides observations and refuted findings until "Praca agentów"', () => {
     expect(turnEventShown(ev('a', 'review'), off)).toBe(true);
     expect(turnEventShown(ev('b', 'review', 'confirmed'), off)).toBe(true);
@@ -84,4 +84,14 @@ describe('bubbles of a turn', () => {
     expect(turnEventShown(ev('d', 'agent'), agents)).toBe(true);
   });
   it('a selected event keeps its bubble', () => { expect(turnEventShown(ev('d', 'agent'), off, 'd')).toBe(true); });
+  it('code smells of the changed buildings stand only with "Jakość kodu"', () => {
+    expect(turnEventShown(ev('s', 'smell'), off)).toBe(false);
+    expect(turnEventShown(ev('s', 'smell'), agents)).toBe(false);
+    expect(turnEventShown(ev('s', 'smell'), quality)).toBe(true);
+    expect(turnEventShown(ev('s', 'smell'), off, 's')).toBe(true);
+    expect(turnEventShown(ev('m', 'codemap'), off)).toBe(true);
+    const all = [ev('a', 'review'), ev('s', 'smell'), ev('m', 'codemap')];
+    expect(reviewEvents(all, off).map((e) => e.id)).toEqual(['a', 'm']);
+    expect(reviewEvents(all, quality).map((e) => e.id)).toEqual(['a', 's', 'm']);
+  });
 });
