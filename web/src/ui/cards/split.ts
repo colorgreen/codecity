@@ -75,7 +75,9 @@ export function splitCard(app: App): boolean {
     verdict(`Podziel na ${rows.length} ${plural(rows.length, 'osiedle', 'osiedla', 'osiedli')}`, 'warn'),
     h('p', { class: 'split-summary' }, d.summary),
     reasons(d.reasons.slice(0, MAX_REASONS)), stale,
-    h('p', { class: 'muted small split-hint' }, app.split.view === 'po' ? 'Po: nowe osiedla w kolorach wierszy. Najedź na wiersz albo go dotknij.' : 'Przed: pliki w kolorach osiedli, do których trafią. Najedź na wiersz albo go dotknij.'),
+    h('p', { class: 'muted small split-hint', 'aria-live': 'polite' }, app.split.viewLoading ? 'Buduję widok po podziale…'
+      : app.split.view === 'po' ? 'Po: nowe osiedla w kolorach wierszy, wewnątrz dzielonego osiedla. Najedź na wiersz albo go dotknij.'
+        : 'Przed: pliki w kolorach osiedli, do których trafią. Najedź na wiersz albo go dotknij.'),
     table, core,
     warns.length ? h('ul', { class: 'split-warns' }, ...warns.map((w) => h('li', null, w))) : null,
     req, note, err,

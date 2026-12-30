@@ -324,7 +324,7 @@ export function syncScene(app: App): void {
   stage.planChanges.set(turn ? planLines(app.turnCtl.mapPlan) : [], app.turnCtl.planFocus);
   // "Po": new estates outlined green, the lots moved and deleted buildings leave as empty lots
   const after = po && turn ? afterMarks(turn, po, world) : null;
-  stage.after.set(after?.newAreas ?? sp?.newAreas ?? [], after?.empty ?? []);
+  stage.after.set(after?.newAreas ?? sp?.newAreas ?? [], after?.empty ?? [], after ? undefined : sp?.areaColors);
   // streets (shared shapes of data, a part of the plan) for the selection context, fetched from the server
   if (!ruch) app.requestStreets();
   const items = ruch ? [] : streetItems(app, app.streetContext, app.streetLoader.value ?? []);

@@ -318,7 +318,8 @@ World {
   project: {key, name, ref, sha, scannedAt,
             preview: {sha: string|null, builtAt: string|null, stale: bool} | null,   // the Storybook build, see Previews
             hypothetical: bool,                                                      // true for the world after a PR
-            revision: int},                                                          // the revision it was built at, see Freshness
+            revision: int,                                                           // the revision it was built at, see Freshness
+            warnings: [string]},                                                     // what the planner of a hypothetical world could not do as asked (Polish; [] otherwise)
   bounds: {minX, minZ, maxX, maxZ},
   cities:    [City], areas: [Area], buildings: [Building], gates: [Gate],
   shapes:    [Shape], roads: [Road], routes: [Route], smells: [Smell],
@@ -842,7 +843,11 @@ files; authored `changes` win when present) and builds **the town after the PR**
 with the refactor applied (moved files keep their content, endpoints, shapes and metrics under the new path; imports
 are remapped), run through the same world builder. Everything that exists keeps its place (the persisted geography is
 used and never written); a new directory becomes a new estate placed by the usual rules for a new area; a moved
-building gets a lot in its new area and leaves its old lot empty. `Turn.after` is true and
+building gets a lot in its new area and leaves its old lot empty. One exception, **a split**: a new directory (no file of
+the scanned ref lies in it) under an estate, into which only that estate's own buildings move (not those of its
+sub-estates: a move between sub-estates is no split; never an estate of a component root), is a new sub-estate of that
+estate, and the estate's interior is laid out again (see "Estate split", "Po"). The after-world starts from a copy of
+the current world's coast fields and avenue plans, so islands whose districts did not change are not computed again. `Turn.after` is true and
 `GET .../prs/{prId}/world` returns that world (404 `no_after_world` for a PR without a refactor). A moved file keeps
 the ids derived from its old path (its gate, shapes and endpoints), so its gate keeps its bridge. A refactor that does
 not fit the scan fails the turn and the world with a Polish message: 400 `bad_refactor` (malformed, or a path that
@@ -1438,10 +1443,26 @@ versions are Friday's chain (`parent_id`: up to the first, down the newest child
 `parent` are read only when Friday's table has those columns. `issues`: the queue items the orders made, with the GitHub
 issue's number and state once the runner filed it.
 
-"Po". The plan's `moves` (plus an `__init__.py` for each new Python package) are a refactor proposal laid out by the same
-pipeline as "The town after a pull request", in memory. A plan of another commit whose files moved since: 409
-`plan_stale` ("Plan oceniono na commicie abc1234, a mapa pokazuje def5678: … Zleć nową ocenę osiedla."); a plan that keeps
-the estate: 404 `no_after_world`.
+"Po". The plan's `moves` (in step order, plus an `__init__.py` for each new Python package) are a refactor proposal laid
+out by the same pipeline as "The town after a pull request", in memory, cached per plan content and map commit. A plan
+of another commit whose files moved since: 409 `plan_stale` ("Plan oceniono na commicie abc1234, a mapa pokazuje
+def5678: … Zleć nową ocenę osiedla."); a plan that keeps the estate: 404 `no_after_world`.
+
+Layout of "Po" (a split, see "The town after a pull request"). The estate being split keeps its corner and its outer
+size, and nothing outside it moves; its interior is laid out again: one plate per new sub-estate, in the order of the
+plan's steps, then the sub-estates it already had (moved whole, their insides as they were), then the files that stay
+(its own lots, one group), in rows read left to right, top to bottom, SIBLING_GAP between the plates and BORDER_GAP
+inside its border. A plate is sized by its buildings (no spare lots in the after-world) and comes in several shapes
+(wide to deep, the lot placement's construction for each); the row breaks and the shapes are those with the least total
+depth (line breaking by dynamic programming). Each new sub-estate is an area of the after-world like any other: its own
+id, its name relative to the estate, `parentId` the estate, its boundary and wall by the usual rules. When the plates do
+not fit (separate estates need lanes between them, so a split estate usually needs more room than one plate of lots), the
+estate grows as little as possible (least added area, then the least shift of its corner) where nothing stands: its
+ancestors grow with it just enough to keep BORDER_GAP, SIBLING_GAP from siblings and the parent's lots, TOP_GAP from
+other districts and resources and off the river; `project.warnings` says so ("Osiedle <dir> po podziale jest większe (41
+m wszerz): …"). When there is no such room, the files that stay and the old sub-estates are placed first, then the new
+plates while they fit; the rest are placed by the usual rules for a new area and named in `project.warnings` ("Nie
+zmieściły się w osiedlu <dir>: …").
 
 Older Friday. A Friday without package assessments answers 400 with its list of kinds: Code City says 502
 `friday_no_package` ("Friday nie ma jeszcze oceny osiedli: zna tylko oceny class, function, entity, module. …"), derived
@@ -1464,7 +1485,11 @@ decision or note) and "Zatwierdź plan" (no pending change, at least one estate 
 lists the issues in order; "Od razu implementuj" with its cost). A plan that keeps the estate shows "Zostaw jak jest" and
 its reasons, no table. A row under the pointer (a tap on phones) keeps only its buildings in colour: "Przed" paints the
 files in the colour of the estate they go to, "Po" the new estates (outlined). An estate already ordered shows its issue in
-place of the decision. Under 520 px the rows become stacked cells.
+place of the decision. Under 520 px the rows become stacked cells. Opening the plan and entering "Po" frame the estate
+being split (in "Po" with its new sub-estates inside). While the after-world loads, the context bar and the card say
+"Buduję widok po podziale…" and the switch waits; `project.warnings` of the after-world come as one calm note. In "Po"
+each new sub-estate has its outline in the colour of its row and a light wash of it on its plate, readable from the
+whole island; a hovered row keeps only its own.
 
 ## Findings of a file: fix, issue, ignore
 

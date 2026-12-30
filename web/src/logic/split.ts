@@ -112,6 +112,23 @@ export function estateOfDir(plan: Pick<SplitPlan, 'data'>, path: string): string
   return plan.data?.estates.find((e) => path.startsWith(e.dir + '/'))?.id ?? null;
 }
 
+/** In "Po": the areas of the proposed estates (by their directory; a hovered row keeps only its own). */
+export function newEstates<A extends { path: string }>(plan: Pick<SplitPlan, 'data'>, areas: readonly A[], hovered: string | null): A[] {
+  const dirs = new Map((plan.data?.estates ?? []).map((e) => [e.dir, e.id]));
+  return areas.filter((a) => dirs.has(a.path) && (!hovered || dirs.get(a.path) === hovered));
+}
+
+/** Area id -> the colour of its row (estate id -> colour, `planRows`), for the plates of the new estates in "Po". */
+export function estateAreaColors(plan: Pick<SplitPlan, 'data'>, areas: readonly { id: string; path: string }[], color: ReadonlyMap<string, number>): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const a of areas) {
+    const e = plan.data?.estates.find((x) => x.dir === a.path);
+    const c = e ? color.get(e.id) : undefined;
+    if (c !== undefined) out.set(a.id, c);
+  }
+  return out;
+}
+
 /** The bar of a row's size: share of the biggest estate in lines (files are its label). */
 export function sizeShare(e: Pick<SplitEstate, 'nloc'>, rows: readonly PlanRow[]): number {
   const max = Math.max(1, ...rows.map((r) => r.estate.nloc));

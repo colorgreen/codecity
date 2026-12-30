@@ -312,6 +312,12 @@ class SplitService:
         if p["state"] != "done" or not data:
             raise ProdError(409, "not_ready", "Ten plan nie jest gotowy.")
         moves = [m for m in data.get("moves") or [] if isinstance(m, dict)]
+        # in step order: the new sub-estates are laid out in the estate in that order (refactor.splits)
+        step = {s.get("estate"): s.get("step") for s in data.get("steps") or []
+                if isinstance(s, dict) and isinstance(s.get("step"), int)}
+        ids = [e.get("id") for e in data.get("estates") or [] if isinstance(e, dict)]
+        moves.sort(key=lambda m: (step.get(m.get("estate"), 10 ** 6),
+                                  ids.index(m.get("estate")) if m.get("estate") in ids else len(ids)))
         if data.get("verdict") != "change" or not moves:
             raise ProdError(404, "no_after_world", "Ten plan zostawia osiedle, jakie jest: nie ma miasta po zmianie.")
         facts = data.get("facts") or {}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  approveOptions, buttons, emptyDraft, estateNotes, estateOfDir, estateOfPath, existingPlan, hasInstruction, missingNotes, normalizeSplitList,
+  approveOptions, buttons, emptyDraft, estateAreaColors, estateNotes, estateOfDir, estateOfPath, existingPlan, newEstates, hasInstruction, missingNotes, normalizeSplitList,
   normalizeSplitPlan, planRows, setRowNote, splitAction, toggleRow, versionTabs, warningLines, type SplitList, type SplitPlan,
 } from '../src/logic/split';
 import { FixtureSource } from '../src/data/fixtureSource';
@@ -58,6 +58,18 @@ describe('the table', () => {
     expect(estateOfPath(p, 'after').get('backend/app/logic/rules.py')).toBe('logic');
     expect(estateOfDir(p, 'backend/app/web/__init__.py')).toBe('web');
     expect(estateOfDir(p, 'backend/app/db.py')).toBeNull();
+  });
+  it('"Po": the new estates by their directory, a hovered row alone, each plate in the colour of its row', () => {
+    const p = normalizeSplitPlan(raw);
+    const areas = [{ id: 'a-app', path: 'backend/app' }, { id: 'a-web', path: 'backend/app/web' }, { id: 'a-logic', path: 'backend/app/logic' }, { id: 'a-webx', path: 'backend/app/web/x' }];
+    expect(newEstates(p, areas, null).map((a) => a.id)).toEqual(['a-web', 'a-logic']);
+    expect(newEstates(p, areas, 'logic').map((a) => a.id)).toEqual(['a-logic']);
+    const color = new Map(planRows(p).map((r) => [r.estate.id, r.color]));
+    const got = estateAreaColors(p, newEstates(p, areas, null), color);
+    expect([...got.keys()]).toEqual(['a-web', 'a-logic']);
+    expect(got.get('a-web')).toBe(color.get('web'));
+    expect(got.get('a-logic')).toBe(color.get('logic'));
+    expect(estateAreaColors(p, [{ id: 'a-app', path: 'backend/app' }], color).size).toBe(0);
   });
   it('warnings: a cycle in words once, the rest as they are', () => {
     expect(warningLines(normalizeSplitPlan(raw).data!)).toEqual(['Cykl: Web ↔ Logika importują się nawzajem', 'Krok 2 dotyka 9 importów.']);

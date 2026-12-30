@@ -10,7 +10,7 @@ import { syncScene } from './sceneSync';
 import { flyToBox } from './camera';
 import { costText } from '../logic/prod';
 import {
-  buttons, emptyDraft, estateNotes, estateOfDir, estateOfPath, planRows, setRowNote, toggleRow,
+  buttons, emptyDraft, estateAreaColors, estateNotes, estateOfDir, estateOfPath, newEstates, planRows, setRowNote, toggleRow,
   type Draft, type RowVerdict, type SplitList, type SplitPlan,
 } from '../logic/split';
 
@@ -125,14 +125,11 @@ export class SplitController {
     this.frame();
   }
 
-  /** The camera frames the estate with its new sub-estates (in "Po" they may stand beyond its old border). */
+  /** The camera frames the estate being split (in "Po" its new sub-estates stand inside it). */
   private frame(): void {
-    const w = this.app.world, p = this.plan;
-    if (!w) return;
-    const dirs = new Set([this.path, ...(p?.data?.estates.map((e) => e.dir) ?? [])]);
-    const rs = w.areas.filter((a) => dirs.has(a.path)).map((a) => a.rect);
-    if (!rs.length) return;
-    flyToBox(this.app, Math.min(...rs.map((r) => r.x)), Math.min(...rs.map((r) => r.z)), Math.max(...rs.map((r) => r.x + r.w)), Math.max(...rs.map((r) => r.z + r.d)), 24);
+    const w = this.app.world;
+    const r = w?.areas.find((a) => a.path === this.path)?.rect;
+    if (r) flyToBox(this.app, r.x, r.z, r.x + r.w, r.z + r.d, 24);
   }
 
   private async load(id: string, fresh: boolean): Promise<void> {
@@ -252,7 +249,7 @@ export class SplitController {
     if (v === 'przed') { this.leaveAfter(); this.app.sync(); return; }
     if (!this.app.source.splitWorld) { toast('Ten serwer nie pokazuje miasta po podziale.', 'error'); return; }
     this.viewBusy = true;
-    this.app.bar.render();
+    this.app.sync();
     try {
       if (!this.afterWorld || this.afterFor !== p.id) {
         const w = await this.app.source.splitWorld(this.app.key, p.id);
@@ -265,11 +262,13 @@ export class SplitController {
       this.hovered = null;
       this.app.swapWorld(this.afterWorld);
       this.frame();
+      const warn = this.afterWorld.project.warnings ?? [];
+      if (warn.length) toast(warn.join(' '));
     } catch (e) {
       toast((e as Error).message, 'error');
     } finally {
       this.viewBusy = false;
-      this.app.bar.render();
+      this.app.sync();
     }
   }
   get viewLoading(): boolean { return this.viewBusy; }
@@ -285,7 +284,7 @@ export class SplitController {
 
   /** What the scene paints: the proposed estates in their colours (Przed: where the files stand today; Po: the new
    *  estates), the rest of the estate in its own colours, the rest of the town dimmed. */
-  scene(): { accent: Map<string, number>; focus: Set<string>; areaId: string | null; newAreas: World['areas'] } | null {
+  scene(): { accent: Map<string, number>; focus: Set<string>; areaId: string | null; newAreas: World['areas']; areaColors: Map<string, number> } | null {
     const p = this.plan, w = this.app.world, idx = this.app.idx;
     if (!this.open || !p?.data || !w || !idx) return null;
     const rows = planRows(p), color = new Map(rows.map((r) => [r.estate.id, r.color]));
@@ -300,19 +299,18 @@ export class SplitController {
       focus.add(b.id);
       if (e && color.has(e)) accent.set(b.id, color.get(e)!);
     }
-    const dirs = new Set(p.data.estates.map((e) => e.dir));
-    const newAreas = this.view === 'po' ? w.areas.filter((a) => dirs.has(a.path) && (!this.hovered || a.path === p.data!.estates.find((e) => e.id === this.hovered)?.dir)) : [];
-    return { accent, focus, areaId: area?.id ?? null, newAreas };
+    const newAreas = this.view === 'po' ? newEstates(p, w.areas, this.hovered) : [];
+    return { accent, focus, areaId: area?.id ?? null, newAreas, areaColors: estateAreaColors(p, newAreas, color) };
   }
 
   // -- the context bar ----------------------------------------------------------------------------------------------
   private bar() {
     const p = this.plan;
-    const text = this.path || 'Wczytuję…';
+    const text = this.viewBusy ? 'Buduję widok po podziale…' : this.path || 'Wczytuję…';
     const canPo = !!p?.data && p.data.verdict === 'change' && p.data.moves.length > 0 && p.state === 'done';
     const sw = canPo ? h('div', { class: 'mode-switch cb-view', role: 'group', 'aria-label': 'Przed albo po podziale' },
       ...(['przed', 'po'] as const).map((v) => h('button', { class: 'seg-btn' + (this.view === v ? ' on' : ''), type: 'button', 'data-k': 'split-' + v,
-        onclick: () => void this.setView(v), 'aria-pressed': String(this.view === v), disabled: this.viewBusy,
+        onclick: () => void this.setView(v), 'aria-pressed': String(this.view === v), disabled: this.viewBusy, 'aria-busy': String(this.viewBusy && v === 'po'),
         title: v === 'po' ? 'Miasto po podziale: nowe osiedla w ich kolorach' : 'Dzisiejsze osiedle: pliki w kolorach osiedli, do których trafią' }, v === 'po' ? 'Po' : 'Przed'))) : null;
     return { label: 'Podział osiedla', text, controls: [sw] };
   }
