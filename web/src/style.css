@@ -1351,10 +1351,11 @@ body.compact .ask-pre { max-height: 140px; }
 body.compact .as-pick { font-size: 16px; min-height: 44px; } body.compact .as-asks .btn { min-height: 44px; flex: 1 1 100%; } body.compact .as-item { min-height: 44px; }
 
 /* ---- wide screens: a rigid frame. The top bar, the left column (the owner's list, the map tools) and the card take
-   their own places; the map is only what stays in the middle. `--map-l/-r` are its side insets, `--map-c` its middle. */
+   their own places; the map shows in what stays in the middle. `--map-l/-r` are its side insets, `--map-c` its middle. The
+   scene itself runs on under the card, so opening or closing the card neither resizes nor moves the map. */
 body:not(.compact) { --map-l: var(--left-w); --map-r: 0px; --map-w: calc(100% - var(--map-l) - var(--map-r)); --map-c: calc((100% + var(--map-l) - var(--map-r)) / 2); }
 body.panel-open:not(.compact) { --map-r: var(--panel-w); }
-body:not(.compact) .scene { top: var(--top-h); left: var(--map-l); right: var(--map-r); bottom: 0; }
+body:not(.compact) .scene { top: var(--top-h); left: var(--map-l); right: 0; bottom: 0; }
 body:not(.compact) .topbar { top: 0; left: 0; right: 0; height: var(--top-h); padding: 0 12px; border-width: 0 0 1px; border-radius: 0; box-shadow: none; flex-wrap: nowrap; background: var(--card-solid); }
 body:not(.compact) .topbar .search { min-width: 120px; }
 body:not(.compact) .panel { top: var(--top-h); right: 0; bottom: 0; border-width: 0 0 0 1px; border-radius: 0; box-shadow: none; }

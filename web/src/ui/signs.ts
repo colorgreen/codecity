@@ -13,6 +13,7 @@ import { CHANGE_STYLE, SHOWN, type ShownStatus } from '../logic/changes';
 import { TILE_H } from '../scene/levels';
 import { icon } from './icons';
 import { escapeHtml } from './bubbles';
+import { visibleMapWidth } from './dom';
 import { CLUSTER_PX, MERGE_PX, type Box } from './changeClusters';
 
 export interface Sign {
@@ -164,7 +165,7 @@ export class SignOverlay {
   /** The part of the scene the signs may use: wide screens have a map of their own, phones a top bar over it. */
   private screen(): Box {
     const top = document.body.classList.contains('compact') ? 64 : 4;
-    return { x0: 4, y0: top, x1: this.el.clientWidth - 4, y1: this.el.clientHeight - 4 };
+    return { x0: 4, y0: top, x1: visibleMapWidth(this.el) - 4, y1: this.el.clientHeight - 4 };
   }
 
   /** The signs that collapse this frame, by group badge key. */
@@ -216,12 +217,13 @@ export class SignOverlay {
     for (const { members } of groups.values()) for (const s of members) hidden.add(s.id);
     const screen = this.items.some((s) => s.text && s.clear?.length) ? this.screen() : null;
     const boxes = new Map<Rect, Box>();
+    const W = this.items.some((s) => s.text) ? visibleMapWidth(this.el) : 0;
     const boxOf = (r: Rect) => { let b = boxes.get(r); if (!b) { b = this.screenBox(r); boxes.set(r, b); } return b; };
     // a pill moves at most this far from its place (its leader stays short)
     const reach = document.body.classList.contains('compact') ? 140 : 280;
     let lines = '';
     const placeText = (n: HTMLElement, at: { sx: number; sy: number }, clear: Rect[] | undefined): { sx: number; sy: number } => {
-      const w = n.offsetWidth, hgt = n.offsetHeight, W = this.el.clientWidth;
+      const w = n.offsetWidth, hgt = n.offsetHeight;
       // a long sign near the edge stays on screen (its text is the point)
       const a = { sx: W > w + 8 ? Math.min(W - w / 2 - 4, Math.max(w / 2 + 4, at.sx)) : at.sx, sy: at.sy };
       const q = placeBeside(a, w, hgt, clear?.length && screen ? clear.map(boxOf) : [], placed, screen ?? { x0: -1e9, y0: -1e9, x1: 1e9, y1: 1e9 }, reach);

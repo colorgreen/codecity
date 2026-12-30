@@ -23,7 +23,7 @@ import { ChangeController } from './change';
 import { showCard } from '../ui/cards/router';
 import { CameraInput } from '../camera/input';
 import { installShortcuts } from './shortcuts';
-import { flyToSel, flyToBox, homeView, PRESETS } from './camera';
+import { centred, flyToSel, flyToBox, homeView, PRESETS } from './camera';
 import { SelBar } from '../ui/selbar';
 import { PrefabController } from './prefab';
 import { installEscape } from './escape';
@@ -699,7 +699,7 @@ export class App {
     const pos = this.stage.carts.firstOn(this.follow);
     if (!pos) return false;
     const r = this.stage.rig;
-    r.goal = r.clamp({ ...r.goal, tx: pos.x, tz: pos.z });
+    r.goal = r.clamp(centred(this, { ...r.goal, tx: pos.x, tz: pos.z }));
     return true;
   }
 
