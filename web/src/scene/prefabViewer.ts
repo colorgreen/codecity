@@ -59,8 +59,8 @@ export class PrefabViewer {
     this.canvas.addEventListener('pointerup', up);
     this.canvas.addEventListener('pointercancel', up);
     this.canvas.addEventListener('wheel', (e) => { e.preventDefault(); this.zoom(Math.exp(Math.max(-200, Math.min(200, e.deltaY)) * 0.0015)); }, { passive: false });
-    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x7a8f5a, 1.7));
-    const sun = new THREE.DirectionalLight(0xfff1d6, 2.1);
+    this.scene.add(new THREE.HemisphereLight(0xffffff, 0xb9b3a8, 1.8));
+    const sun = new THREE.DirectionalLight(0xfffaf0, 1.9);
     sun.position.set(-0.6, 1, 0.45);
     this.scene.add(sun, this.model);
     new ResizeObserver(() => { this.dirty = true; }).observe(this.canvas);
@@ -82,11 +82,11 @@ export class PrefabViewer {
     const mesh = new THREE.InstancedMesh(geo, this.mat, 1);
     mesh.setMatrixAt(0, new THREE.Matrix4());
     mesh.setColorAt(0, new THREE.Color(0xffffff));
-    const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.78, 0.82, 0.06, 40), new THREE.MeshLambertMaterial({ color: night ? 0x6c6a66 : 0xb7b2a8 }));
+    const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.78, 0.82, 0.06, 40), new THREE.MeshLambertMaterial({ color: night ? 0x4a4d51 : 0xd8d4cb }));
     disc.position.y = -0.03;
     this.model.add(disc, mesh);
     if (shared) {
-      const pl = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.05, 0.86), new THREE.MeshLambertMaterial({ color: 0xc9c3b6 }));
+      const pl = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.05, 0.86), new THREE.MeshLambertMaterial({ color: night ? 0x5a5d61 : 0xcbc7be }));
       pl.position.y = 0.0;
       this.model.add(pl);
       mesh.position.y = 0.025;

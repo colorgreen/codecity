@@ -28,6 +28,13 @@ Friday's own HTTP API (see "Prod mode: actions executed by Friday").
 | pull request | a construction site: changed buildings are coloured by what happens to them (blue = modified, green = new, red = removed, yellow = renamed or moved) |
 | review finding, code smell, architecture violation | a clickable notification bubble above the building |
 
+The town is drawn like an architect's massing model on a drawing board: light grey-white buildings with soft shadows
+(one static sun shadow map), pale island plinths, slightly darker estate plates with thin outlines, thin neutral roads,
+plain slab bridges and a calm blue-grey river; no greenery. The model is nearly monochrome so that colour carries
+meaning only: the signals (gold = a decision waits, red and orange = a problem, blue = work in progress), the change
+colours of a pull request and the lens colours. Each kind keeps its silhouette and a muted roof accent, which the
+"Rodzaj" lens shows.
+
 ## Hard rules
 
 - Repositories are read only with git plumbing against a ref (`git ls-tree`, `git cat-file --batch`, `git show <ref>:<path>`,

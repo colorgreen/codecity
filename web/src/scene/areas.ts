@@ -1,5 +1,5 @@
-// Nested estates on the ground, laid out like a planned town: rounded plots shaded by nesting depth (district,
-// estate, mini estate) with a subtle border, pale lot pads under the buildings, cobbles for the central quarter and
+// Nested estates on the ground, laid out like a planned town: rounded plates shaded by nesting depth (district,
+// estate, mini estate) with a thin outline, pale lot pads under the buildings, plain paving for the central quarter and
 // the outline of the selected estate. Few draw calls: one merged mesh for the plots (vertex colours, tinted per area),
 // one for the borders, one instanced mesh for the lots, one for the paving and one for the outline.
 import * as THREE from 'three';
@@ -86,14 +86,14 @@ export class AreaLayer {
     attr.needsUpdate = true;
   }
 
-  /** Subtle borders just inside every plot: a hedge green round districts, a darker line round estates. */
+  /** Thin outlines just inside every plot: a darker one round districts, a lighter one round estates. */
   private borders(order: Area[], theme: Theme): THREE.Mesh {
     const pos: number[] = [], nrm: number[] = [], col: number[] = [];
     const c = new THREE.Color();
     for (const a of order) {
       const ring = plotRing(a, a.depth === 0 ? 0.55 : 0.35), y = plotTop(a.depth) + 0.015;
       c.setHex(a.central ? theme.kerb : a.depth === 0 ? theme.hedge : theme.border);
-      for (const [x, z] of ribbon([...ring, ring[0], ring[1]], a.depth === 0 ? 0.7 : 0.32)) { pos.push(x, y, z); nrm.push(0, 1, 0); col.push(c.r, c.g, c.b); }
+      for (const [x, z] of ribbon([...ring, ring[0], ring[1]], a.depth === 0 ? 0.5 : 0.26)) { pos.push(x, y, z); nrm.push(0, 1, 0); col.push(c.r, c.g, c.b); }
     }
     fixWinding(pos, null, undefined, col);
     const g = this.k(new THREE.BufferGeometry());

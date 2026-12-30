@@ -15,8 +15,8 @@ export function kindThumbnails(renderer: THREE.WebGLRenderer): Map<BuildingKind,
   const rt = new THREE.WebGLRenderTarget(SIZE, SIZE, { samples: 4 });
   rt.texture.colorSpace = THREE.SRGBColorSpace;
   const scene = new THREE.Scene();
-  scene.add(new THREE.HemisphereLight(0xffffff, 0x7a8f5a, 1.7));
-  const sun = new THREE.DirectionalLight(0xfff1d6, 2.1);
+  scene.add(new THREE.HemisphereLight(0xffffff, 0xb9b3a8, 1.8));
+  const sun = new THREE.DirectionalLight(0xfffaf0, 1.9);
   sun.position.set(-0.6, 1, 0.45);
   scene.add(sun);
   const cam = new THREE.PerspectiveCamera(30, 1, 0.1, 20);
