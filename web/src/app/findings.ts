@@ -1,5 +1,5 @@
 // What the building card knows about its file beyond the map: the findings the owner ignored, issues that name the file
-// and the file's assessments (ordered from the card's tiles, followed until they are done).
+// and the file's assessments (ordered from the card, followed until they are done).
 import type { App } from './app';
 import type { AssessList, Assessment } from '../logic/assess';
 import { waiting } from '../logic/assess';
@@ -9,6 +9,7 @@ import { toast } from '../ui/dom';
 import { prOf } from '../ui/assessDialog';
 
 const POLL_MS = 2500;
+export const ASSESSING = 'assess';
 
 export interface FileState { path: string; loading: boolean; findings: FileFindings | null; list: AssessList | null; done: Assessment[] }
 
@@ -17,7 +18,7 @@ export class FindingsController {
   private for = '';
   private timer = 0;
   private token = 0;
-  /** the tile or the row being sent */
+  /** the assessment or the row being sent */
   busy: string | null = null;
 
   constructor(private app: App) {}
@@ -51,14 +52,14 @@ export class FindingsController {
     this.app.sync();
   }
 
-  /** A tile of the card: Friday assesses the whole file with this question. */
-  async assess(path: string, focus: string): Promise<void> {
+  /** "Oceń refaktor" of the card: Friday assesses the whole file; `refresh` = again, although an answer is there. */
+  async assess(path: string, refresh = false): Promise<void> {
     if (this.busy) return;
-    this.busy = 'tile:' + focus;
+    this.busy = ASSESSING;
     this.app.sync();
     const pr = prOf(this.app, path);
     try {
-      await this.app.source.assessOrder!(this.app.key, { kind: 'module', path, symbol: '', line: null, focus, refresh: false, ...(pr ? { prId: pr.id } : {}) });
+      await this.app.source.assessOrder!(this.app.key, { kind: 'module', path, symbol: '', line: null, focus: '', refresh, ...(pr ? { prId: pr.id } : {}) });
       void this.app.orders.load();
     } catch (e) { toast((e as Error).message, 'error'); }
     this.busy = null;
@@ -73,7 +74,7 @@ export class FindingsController {
       const why = known?.canOrder ? null : known?.reason ?? 'Serwer nie obsługuje zleceń.';
       if (why) { toast(why); return false; }
       const fix = action === 'fix';
-      const ok = await this.app.prod.ui.confirm({ title: fix ? 'Popraw' : 'Zgłoś jako issue', localReason: null, steps: [{ kind: 'finding', body: {}, title: `${row.name}: ${row.what}`,
+      const ok = await this.app.prod.ui.confirm({ title: fix ? row.go ?? 'Popraw' : 'Zgłoś jako issue', localReason: null, steps: [{ kind: 'finding', body: {}, title: `${row.name}: ${row.what}`,
         effect: fix ? 'Friday założy issue na GitHubie i od razu zleci poprawkę: osobny PR z recenzją.' : 'Friday założy issue na GitHubie. Niczego nie zmieni w kodzie.',
         cost: fix ? costText(this.app.prod.status?.costs ?? {}, 'implement', 'implementację') ?? 'Poprawka kosztuje: model pisze kod.' : 'Bez kosztu modelu.', link: null }] });
       if (!ok) return false;

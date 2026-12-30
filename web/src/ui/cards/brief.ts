@@ -33,7 +33,7 @@ export function askButton(app: App): HTMLButtonElement {
 /** "Oceń refaktor" of a file, or of one data shape in it; nothing where assessments are switched off. */
 export function assessButton(app: App, path: string, only?: AssessElement): HTMLButtonElement | null {
   if (!app.source.assessOrder || !app.projects.find((p) => p.key === app.key)?.assess) return null;
-  return button('Oceń refaktor', () => void openAssessDialog(app, path, only), { title: 'AI we Friday ocenia odpowiedzialności i proponuje opcje: rozbicie, strategię, inną domenę' });
+  return button('Oceń refaktor', () => void openAssessDialog(app, path, only), { title: 'AI we Friday ocenia każdą odpowiedzialność: zostawić, wydzielić czy przenieść' });
 }
 
 export function button(label: string, onclick: () => void, opts: { primary?: boolean; title?: string; disabled?: boolean; icon?: string } = {}): HTMLButtonElement {

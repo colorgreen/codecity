@@ -417,7 +417,7 @@ class ProdService:
         if a["state"] != "done" or not a["data"]:
             raise ProdError(409, "not_ready", "Ta ocena nie jest gotowa.")
         ids = list(dict.fromkeys(ids))
-        known = {o.get("id") for o in a["data"]["options"] or []}
+        known = {o.get("id") for o in [*(a["data"]["options"] or []), *(a["data"].get("cleanups") or [])]}
         if any(i not in known for i in ids):
             raise ProdError(400, "bad_option", "Wybierz opcje z tej oceny.")
         if {i for o in a["orders"] for i in o["options"] or []} & set(ids):

@@ -146,7 +146,8 @@ class FindingService:
         return {"ignored": self.ignored(project)}
 
     def order(self, project, body: dict) -> dict:
-        """`POST .../findings/orders` {smellId} or {assessmentId, option}, and implement: one item for Friday."""
+        """`POST .../findings/orders` {smellId} or {assessmentId, options}, and implement: one item for Friday (several options or
+        cleanups together are one issue and one PR). `option`: a single one, as older clients send it."""
         why = self.reason(project)
         if why is not None:
             raise ProdError(403 if not project.ask_friday else 409, "orders_off", why)
@@ -159,7 +160,7 @@ class FindingService:
             else:
                 kind = "assess-order"
                 method, path, payload, target, say = self.prod.assess_order(
-                    project, {"assessmentId": body.get("assessmentId"), "options": [body.get("option")], "implement": implement})
+                    project, {"assessmentId": body.get("assessmentId"), "options": body["options"] if "options" in body else [body.get("option")], "implement": implement})
             _status, _data, summary, _aid = self.prod.send(project, kind, target, method, path, payload, say)
         return {"ok": True, "summary": summary}
 

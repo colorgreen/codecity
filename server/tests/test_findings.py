@@ -104,6 +104,13 @@ class FindingsTest(unittest.TestCase):
         self.assertEqual(self.fake.requests[0]["body"]["options"], ["o1"])
         self.assertEqual(self.call("findings/orders", {"assessmentId": 2, "option": "o2", "implement": False})[1]["error"]["code"], "already_sent")
 
+    def test_cleanups_of_an_assessment_go_together(self):
+        self.fake.replies[("POST", "/api/refactor-assessments/2/orders")] = (201, {"issue": 6})
+        self.assertEqual(self.call("findings/orders", {"assessmentId": 2, "options": ["c1", "c2"], "implement": True})[0], 200)
+        self.assertEqual((self.fake.requests[0]["body"]["options"], self.fake.requests[0]["body"]["implement"]), (["c1", "c2"], True))
+        self.assertEqual(self.call("findings/orders", {"assessmentId": 2, "options": ["c9"], "implement": True})[0], 400)
+        self.assertEqual(self.call("findings/orders", {"assessmentId": 2, "options": [], "implement": True})[0], 400)
+
     def test_refusals_never_reach_friday(self):
         ok = {"smellId": self.smell()["id"], "implement": False}
         self.assertEqual(self.call("findings/orders", ok, header=False)[0], 403)
