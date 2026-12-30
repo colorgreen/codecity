@@ -1,10 +1,11 @@
-// Nested estates on the ground, laid out like a planned town: rounded plates shaded by nesting depth (district,
-// estate, mini estate) with a thin outline, pale lot pads under the buildings, plain paving for the central quarter and
+// Nested estates on the ground, laid out like a planned town: rounded plates in the colour of their district,
+// lighter with nesting depth (district, estate, mini estate), with a thin outline, pale lot pads under the buildings, plain paving for the central quarter and
 // the outline of the selected estate. Few draw calls: one merged mesh for the plots (vertex colours, tinted per area),
 // one for the borders, one instanced mesh for the lots, one for the paving and one for the outline.
 import * as THREE from 'three';
 import type { Area, Building, Rect } from '../types';
-import type { Theme } from './theme';
+import { zoneTone, type Theme } from './theme';
+import { districtZones } from '../logic/zones';
 import { ringArea, roundedRect } from '../logic/coast';
 import { ribbon, type XZ } from '../logic/polyline';
 import { cobbleTexture } from './textures';
@@ -42,6 +43,7 @@ export class AreaLayer {
     // deepest last so a raycast meets the innermost plot first (it is also the highest)
     const order = [...areas].sort((a, b) => a.depth - b.depth);
     this.order = order;
+    const zone = districtZones(areas);
     const pos: number[] = [], nrm: number[] = [];
     for (const a of order) {
       const start = pos.length / 3;
@@ -58,7 +60,7 @@ export class AreaLayer {
         for (let k = 0; k < 6; k++) nrm.push(nx, 0, nz);
       }
       this.ranges.push([start, pos.length / 3 - start]);
-      this.base.push(a.central ? theme.paved[a.depth % 2] : theme.plots[Math.min(2, a.depth)]);
+      this.base.push(a.central ? theme.paved[a.depth % 2] : zoneTone(theme, zone.get(a.id) ?? null, a.depth));
     }
     fixWinding(pos, nrm);
     const g = this.k(new THREE.BufferGeometry());

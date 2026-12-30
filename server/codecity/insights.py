@@ -32,6 +32,7 @@ from datetime import datetime, timedelta, timezone
 
 from . import analysis
 from .flows import _level_key
+from .friday import TAKEOVER
 from .gitrepo import GitError, GitRepo
 from .layout import short_hash
 from .world import CC_LIMIT, SIZE_LIMIT, PyIndex, TsIndex, is_test_path
@@ -351,7 +352,11 @@ class InsightsService:
         sites = _sites(cx, pr_info) if cx.fd else []
         decisions = _owner_decisions(cx, pr_info) if cx.fd else []
         ratings = self.store.tour_ratings(cx.project.key)
-        tour = _tour(cx, areas, sites, decisions, pr_info, ratings)
+        # the walk leads through the owner's own work only
+        tour = _tour(cx, areas, [s for s in sites if not s["foreign"]], [d for d in decisions if not d["foreign"]],
+                     pr_info, ratings)
+        for d in decisions:
+            d.pop("_snoozed", None)
         rated = sum(1 for r, _t in ratings.values())
         useful = sum(1 for r, _t in ratings.values() if r == "useful")
         ranked = sorted(areas, key=lambda a: (-a["score"], cx.area_label(a["areaId"])))
@@ -736,7 +741,9 @@ def _sites(cx: Ctx, pr_info: dict) -> list[dict]:
                     "ciState": i["ciState"], "ciUrl": i.get("ciUrl"), "draft": i["draft"], "updatedAt": i["updatedAt"], "areaIds": estates,
                     "buildingIds": bids[:SITE_BUILDINGS_MAX], "newFiles": new, "files": len(i["fileSet"]),
                     "costUsd": round(i["cost"], 2), "fixups": i["fixups"],
-                    "decisionIds": [str(d["id"]) for d in i["openQ"]]})
+                    "decisionIds": [str(d["id"]) for d in i["openQ"]],
+                    # somebody else's PR, or one whose branch Friday asks to take over
+                    "foreign": i["foreign"] or any(d["kind"] == TAKEOVER for d in i["openQ"])})
     return out
 
 
@@ -757,7 +764,7 @@ def _owner_decisions(cx: Ctx, pr_info: dict) -> list[dict]:
                     "ageHours": round((cx.now - created) / 3600, 1) if created else None,
                     "prNumber": d["pr"], "prId": str(d["pr"]) if d["pr"] is not None else None,
                     "areaIds": estates, "buildingIds": bids[:SITE_BUILDINGS_MAX], "cityIds": cities,
-                    "_snoozed": bool(d["snoozedAt"])})
+                    "foreign": d["foreign"], "_snoozed": bool(d["snoozedAt"])})
     out.sort(key=lambda d: (d["createdAt"] or "", d["id"]))
     return out
 
@@ -781,7 +788,7 @@ def _tour(cx: Ctx, areas, sites, decisions, pr_info, ratings) -> list[dict]:
     for d in decisions:
         if taken >= 2:
             break
-        if d.pop("_snoozed", False):
+        if d["_snoozed"]:
             continue
         q = (d["question"] or d["summary"] or d["kind"]).strip().splitlines()[0] if (d["question"] or d["summary"]) \
             else d["kind"]
@@ -795,8 +802,6 @@ def _tour(cx: Ctx, areas, sites, decisions, pr_info, ratings) -> list[dict]:
                 "buildingId": d["buildingIds"][0] if d["buildingIds"] else None,
                 "prId": d["prId"], "decisionId": d["id"], "actions": ["open-decision", "look"]}):
             taken += 1
-    for d in decisions:
-        d.pop("_snoozed", None)
 
     trouble = []
     for s in sites:

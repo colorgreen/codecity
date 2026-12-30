@@ -18,6 +18,8 @@ export interface Marker {
   /** rank number of critical and bad estates */
   rank?: number;
   status?: SiteStatus;
+  /** somebody else's PR or question (layer "Cudze"): its own colour, never the owner's signals */
+  foreign?: boolean;
   /** short text on the marker (site: "#43") */
   tag?: string;
   /** the marker shows only when its area is at least this big on screen (px): watch dots wait for medium zoom */
@@ -206,7 +208,7 @@ export class AttentionOverlay {
 
   private render(n: HTMLButtonElement, m: Marker, wide: boolean): void {
     const on = this.selected !== null && (this.selected === m.sel.id || inGroup(m, 'dec:' + this.selected));
-    const cls = `am am-${m.kind}${m.status ? ' st-' + m.status : ''}${m.id === this.hl || inGroup(m, this.hl) ? ' hl' : ''}${on ? ' on' : ''}${wide ? '' : ' compact'}`;
+    const cls = `am am-${m.kind}${m.foreign ? ' foreign' : ''}${m.status ? ' st-' + m.status : ''}${m.id === this.hl || inGroup(m, this.hl) ? ' hl' : ''}${on ? ' on' : ''}${wide ? '' : ' compact'}`;
     const sig = `${cls}|${m.rank ?? ''}|${m.tag ?? ''}|${m.label}|${m.group?.length ?? 0}`;
     if (n.dataset.sig === sig) return;
     n.dataset.sig = sig;

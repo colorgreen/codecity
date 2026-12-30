@@ -57,7 +57,7 @@ export const DIM_DAY = 0xcac7c0;
 /** Below this many pixels per metre buildings are drawn as boxes. */
 export const LOD_PPM = 0.8;
 
-/** A box over a model's bounds, its top a light version of the model's roofs and its sides of its walls. */
+/** A box over a model's bounds, its top in the colour of the model's roofs and its sides of its walls. */
 export function lodGeometry(model: THREE.BufferGeometry): THREE.BufferGeometry {
   model.computeBoundingBox();
   const bb = model.boundingBox!, size = new THREE.Vector3(), mid = new THREE.Vector3();
@@ -72,9 +72,9 @@ export function lodGeometry(model: THREE.BufferGeometry): THREE.BufferGeometry {
   }
   if (nt) top.multiplyScalar(1 / nt); else top.setRGB(0.8, 0.78, 0.74);
   if (ns) side.multiplyScalar(1 / ns); else side.copy(top);
-  // seen from far away the box reads by its light top over its shaded sides: lift the top towards the paper white
+  // seen from far away the box reads by its coloured top over its shaded sides
   const paper = new THREE.Color(0xf7f5f0);
-  top.lerp(paper, 0.7);
+  top.lerp(paper, 0.35);
   const bn = box.getAttribute('normal'), colors = new Float32Array(bn.count * 3);
   for (let i = 0; i < bn.count; i++) (bn.getY(i) > 0.5 ? top : side).toArray(colors, i * 3);
   box.setAttribute('color', new THREE.BufferAttribute(colors, 3));

@@ -48,7 +48,7 @@ export class MapTools {
     const app = this.app;
     const flows = !!app.world?.flows.length && app.shown === 'plan';
     const ly = app.layers;
-    const sig = `${app.lens}|${app.insights.available}|${ly.quality}|${ly.deps}|${ly.agents}|${ly.flows}|${flows}|${app.depShow.internal}|${app.shown}|${app.theme.name}`;
+    const sig = `${app.lens}|${app.insights.available}|${ly.quality}|${ly.deps}|${ly.agents}|${ly.foreign}|${ly.flows}|${flows}|${app.depShow.internal}|${app.shown}|${app.theme.name}`;
     if (sig === this.sig) return;
     this.sig = sig;
     const focused = (document.activeElement as HTMLElement | null)?.dataset?.mt;

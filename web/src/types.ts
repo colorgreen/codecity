@@ -465,6 +465,8 @@ export interface Site {
   /** link to the failed CI job (or the PR's checks page on GitHub) while CI is red; null otherwise */
   ciUrl: string | null; draft: boolean; updatedAt: string;
   areaIds: string[]; buildingIds: string[]; newFiles: number; files: number; costUsd: number; fixups: number; decisionIds: string[];
+  /** somebody else's PR (or a question whether to take over its branch): on the map only with the layer "Cudze" */
+  foreign: boolean;
 }
 export interface DecisionOption { key: string; label: string }
 /** An open question waiting for the owner (answered in the framework, not here). */
@@ -475,6 +477,8 @@ export interface OwnerDecision {
   areaIds: string[]; buildingIds: string[];
   /** decisions about an issue without a PR are located only at city level */
   cityIds: string[];
+  /** about somebody else's work, e.g. taking over a branch: shown only with the layer "Cudze" */
+  foreign: boolean;
 }
 export type StopKind = 'decision' | 'site' | 'critical-area' | 'flow' | 'agent-trouble' | 'spot-check';
 export type StopAction = 'open-decision' | 'open-turn' | 'order-refactor' | 'allow-flow' | 'forbid-flow' | 'look';

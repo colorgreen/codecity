@@ -6,6 +6,7 @@ import { h } from './dom';
 import { KIND_COLORS, LENS_LEGEND, RAMPS, toCss, ramp } from '../logic/lens';
 import { KIND_INFO, KINDS } from '../logic/kinds';
 import { COL } from '../app/sceneSync';
+import { zoneTone } from '../scene/theme';
 import { kindThumbnails } from '../scene/thumbs';
 import { trackPopover } from './popovers';
 import { FLOW_COL } from '../logic/flows';
@@ -74,7 +75,7 @@ export class Legend {
         h('span', { class: 'ramp-l' }, h('span', null, LENS_LEGEND[lens][0]), h('span', null, LENS_LEGEND[lens][1])));
     const owner = this.app.insights.available ? [
       h('h3', null, 'Gdzie patrzeć'),
-      h('p', { class: 'muted' }, 'Domyślnie na mapie stoją tylko decyzje, PR-y z problemem i praca w toku. Resztę włączasz w „Warstwach”: „Jakość kodu” (znaki i ranking osiedli, kolory krytyczności, dymki uwag z bliska, klawisze 1–9), „Zależności” (przewody, pieczęcie, szlabany), „Praca agentów” (obserwacje w turze, znaki kroniki, odrzucone uwagi). G zwija listę.'),
+      h('p', { class: 'muted' }, 'Domyślnie na mapie stoją tylko decyzje, PR-y z problemem i praca w toku. Resztę włączasz w „Warstwach”: „Cudze” (PR-y innych osób i pytania o przejęcie ich gałęzi), „Jakość kodu” (znaki i ranking osiedli, kolory krytyczności, dymki uwag z bliska, klawisze 1–9), „Zależności” (przewody, pieczęcie, szlabany), „Praca agentów” (obserwacje w turze, znaki kroniki, odrzucone uwagi). G zwija listę.'),
       h('ul', { class: 'lg-list lg-marks' },
         h('li', null, h('span', { class: 'lg-mk dec', html: icon('ask') }), 'czeka na Ciebie (decyzja)'),
         ...(Object.keys(SITE_STATUS) as SiteStatus[]).map((k) => h('li', null, siteFamily(k) === 'problem'
@@ -111,9 +112,9 @@ export class Legend {
       kinds,
       h('h3', null, 'Osiedla'),
       h('ul', { class: 'lg-list' },
-        sw(this.app.theme.plots[0], 'dzielnica (katalog główny)'), sw(this.app.theme.plots[1], 'osiedle (podkatalog)'),
-        sw(this.app.theme.plots[2], 'mini-osiedle (głębiej)'), sw(this.app.theme.paved[0], 'centrum: wspólne budynki', 'paved'),
-        sw(this.app.theme.hedge, 'ciemniejsza linia: granica dzielnicy'), sw(this.app.theme.border, 'cienka linia: granica osiedla'),
+        ...(this.app.theme.zones ? [sw(`linear-gradient(90deg,${this.app.theme.zones.map(toCss).join(',')})`, 'dzielnica: każda ma swój odcień, tylko po to, żeby ją rozpoznać')] : []),
+        sw(zoneTone(this.app.theme, null, 1), 'osiedle (podkatalog), jaśniejsze = głębiej'), sw(this.app.theme.paved[0], 'centrum: wspólne budynki', 'paved'),
+        sw(this.app.theme.hedge, 'ciemniejsza linia: granica dzielnicy'), sw(this.app.theme.border, 'jasna linia: granica osiedla'),
         sw(this.app.theme.lot, 'jasna działka pod budynkiem'),
         sw(this.app.theme.wall, 'niski mur z jedną bramą: osiedle zamknięte (z zewnątrz wchodzi się tylko przez jedno wejście)')),
       h('p', { class: 'muted' }, 'Przybudówki na działce budynku to jego pliki towarzyszące: ogródek z grządkami = historyjki (stories, jedna grządka na historyjkę), strażnica = testy, farbiarnia = style, skrzynie = dane testowe, tablica = dokumentacja, szyld przy drzwiach = plik index. Zmiana takiego pliku barwi tylko przybudówkę.'),

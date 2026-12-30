@@ -5,6 +5,7 @@ import type { AreaInsight, Insights, OwnerDecision, PrSummary, Site } from '../t
 import type { App } from './app';
 import { estateOfArea } from '../logic/insights';
 import { isMissingEndpoint } from '../data/source';
+import { shownWork } from '../logic/mapLayers';
 
 export const INSIGHT_DAYS = 30;
 export const REFRESH_MS = 60_000;
@@ -105,6 +106,23 @@ export class InsightsController {
     this.sites = new Map((d?.sites ?? []).map((x) => [x.prId, x]));
   }
 
+  /** The data as the map shows it: other people's PRs and questions only with the layer "Cudze". The indexes by id keep all. */
+  get shown(): Insights | null {
+    const d = this.data, on = this.app.layers.foreign;
+    if (!d) return null;
+    if (this.shownOf?.data !== d || this.shownOf.on !== on) this.shownOf = { data: d, on, out: { ...d, ...shownWork(d, { foreign: on }) } };
+    return this.shownOf.out;
+  }
+  /** Only the owner's own work, whatever the layers: the lists and counts of "Gdzie patrzeć". */
+  get own(): Insights | null {
+    const d = this.data;
+    if (!d) return null;
+    if (this.ownOf?.data !== d) this.ownOf = { data: d, out: { ...d, ...shownWork(d, { foreign: false }) } };
+    return this.ownOf.out;
+  }
+  private ownOf: { data: Insights; out: Insights } | null = null;
+  private shownOf: { data: Insights; on: boolean; out: Insights } | null = null;
+
   /** The ranked estate an area belongs to (itself or the nearest ranked ancestor). */
   estateOfArea(areaId: string | null | undefined): AreaInsight | null {
     if (!areaId || !this.data || !this.app.idx) return null;
@@ -115,6 +133,6 @@ export class InsightsController {
     return this.estateOfArea(this.app.idx?.building(bid)?.areaId);
   }
 
-  /** Decisions oldest first. */
-  decisionList(): OwnerDecision[] { return [...(this.data?.decisions ?? [])].sort((a, b) => (b.ageHours ?? -1) - (a.ageHours ?? -1)); }
+  /** The owner's own decisions, oldest first. */
+  decisionList(): OwnerDecision[] { return [...(this.own?.decisions ?? [])].sort((a, b) => (b.ageHours ?? -1) - (a.ageHours ?? -1)); }
 }

@@ -28,12 +28,17 @@ Friday's own HTTP API (see "Prod mode: actions executed by Friday").
 | pull request | a construction site: changed buildings are coloured by what happens to them (blue = modified, green = new, red = removed, yellow = renamed or moved) |
 | review finding, code smell, architecture violation | a clickable notification bubble above the building |
 
-The town is drawn like an architect's massing model on a drawing board: light grey-white buildings with soft shadows
-(one static sun shadow map), pale island plinths, slightly darker estate plates with thin outlines, thin neutral roads,
-plain slab bridges and a calm blue-grey river; no greenery. The model is nearly monochrome so that colour carries
-meaning only: the signals (gold = a decision waits, red and orange = a problem, blue = work in progress), the change
-colours of a pull request and the lens colours. Each kind keeps its silhouette and a muted roof accent, which the
-"Rodzaj" lens shows.
+The town is drawn like a quiet town plan with simple models on it, in earth colours ("sage and sand", the owner's choice
+of 2026-12-30 over a stronger and a monochrome palette): sand islands, grey-green water, light roads, slab bridges, one
+static sun shadow map; no greenery. Colour on the ground is zoning only: every district has its own muted sage, sand or
+clay tint (`web/src/logic/zones.ts`: eight zones, chosen by the path so a new directory does not recolour the others),
+its estates the same hue, lighter; a district that only wraps three or more estates (`src`) is neutral and gives each
+its own zone. Each kind of building keeps its silhouette, a muted roof in its kind's colour and walls with a hint of it.
+A lens, "Krytyczność" or a PR's review turns the zoning down to a hint, so their colours read. Signals stand above the
+map as badges: gold = a decision waits, red and orange = a problem, blue = work in progress, pink = somebody else's.
+
+The window: warm white cards on sand with sage as the one accent; each layer has its own muted colour on its button
+(orange, violet, teal, pink). Dark mode is a neutral graphite window and map without zones.
 
 ## Hard rules
 
@@ -1048,7 +1053,7 @@ going on now. Everything else is a layer he switches on himself (client only, `w
   markers, no smell bubbles at any zoom, no flows, seals or barriers, no plinths and banners of shared buildings, no
   criticality tint; the lens is the neutral `kind`, and insights arriving do not change it.
 - **Layers**, all off by default, remembered in the browser for all projects (`localStorage`, `codecity:layers`,
-  `{quality, deps, agents}`), switched in the map tools ("Warstwy") and in the phone's "⋯":
+  `{quality, deps, agents, foreign}`), switched in the map tools ("Warstwy") and in the phone's "⋯":
   - "Jakość kodu": estate level markers (critical, bad, watch) and the ranking with keys 1-9, smell bubbles (close up or
     with their estate selected), a PR review's `smell` events, the lens "Krytyczność". Switching it on applies "Krytyczność" when the lens is `kind`;
     switching it off returns from "Krytyczność" to `kind` (another lens the owner picked stays). "Krytyczność" is
@@ -1057,6 +1062,10 @@ going on now. Everything else is a layer he switches on himself (client only, `w
     (also under the lens "Wspólne"), and inside the layer the switches "Między osiedlami" (the flows) and "W osiedlu".
   - "Praca agentów": in a PR's review the agents' observations and refuted review findings; the chronicle's marks (trouble,
     repeat work; the chronicle's ground tint stays without it).
+  - "Cudze": other people's open PRs with their numbers and the questions about them, above all Friday's "Przejąć gałąź X
+    autora Y?" (kind `takeover`). Off: no marker, scaffolding, row or count of theirs anywhere on the map or in "Gdzie
+    patrzeć". On: pink badges, and a section "Cudze" apart from the owner's own lists; the header never counts them. The
+    walk never stops at them. "Pull requesty" lists every open PR, other people's last.
 - The other lenses ("Rodzaj", "Złożoność", "Rozmiar", "Aktywność", "Wspólne", "Koszt agentów") sit folded under one
   control "Kolory budynków" that shows the lens in use.
 - **A subject keeps its own things.** A selected smell shows its bubble, a selected flow (or the walk's flow stop) its
@@ -1068,6 +1077,11 @@ going on now. Everything else is a layer he switches on himself (client only, `w
   "Zależności". The header counts decisions and PRs with a problem (critical and bad estates with the layer).
 - **The walk** without "Jakość kodu" keeps only the stops of kinds `decision`, `site` and `agent-trouble` (filtered on
   the client; the server's `tour` is unchanged), and its button is hidden when no stop is left.
+
+`Site.foreign`, `OwnerDecision.foreign` (server, the rule of Friday's "Decyzje → Cudze"): the item's author is none of
+Friday's accounts (`settings.gh_login`, `forge_login:*`; unknown login: nobody is foreign), except questions of the
+owner's own agent at somebody else's issue; a `takeover` question and the PR it is about are always foreign. Friday's
+`authors.extra` of a project file is not read.
 
 ### Insights
 
@@ -1098,7 +1112,8 @@ AreaInsight {
 }
 Site {prId, number, title, status: "waiting-owner"|"ci-failing"|"conflict"|"fixing"|"in-review"|"ready"|"open",
       ciState: string|null, ciUrl: string|null, draft: bool, updatedAt, areaIds: [id], buildingIds: [id],   // at most 40 buildings
-      newFiles: int, files: int, costUsd, fixups: int, decisionIds: [id]}
+      newFiles: int, files: int, costUsd, fixups: int, decisionIds: [id],
+      foreign: bool}        // somebody else's PR (layer "Cudze"); OwnerDecision has the same field
                                        // ciUrl: link to the failed CI job, only while CI is red (see "CI link")
 OwnerDecision {id, kind, question, summary, options: [{key, label}], recommendation: string|null,
       createdAt, ageHours, prNumber: int|null, prId: prId|null, areaIds: [id], buildingIds: [id],

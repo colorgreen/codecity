@@ -382,7 +382,7 @@ export function syncScene(app: App): void {
   }
   if (!turn && !sp && app.insights.data) {
     // the construction sites that stand right now (open PRs)
-    for (const st of app.insights.data.sites) for (const id of st.buildingIds) { const i = bi(id); if (i !== undefined) scaf.push(i); }
+    for (const st of app.insights.shown!.sites) for (const id of st.buildingIds) { const i = bi(id); if (i !== undefined) scaf.push(i); }
   }
   stage.scaffold.set(scaf);
   // work ordered here, as far as Friday got with it: part of the clean map, so not on the town after a PR (another
@@ -402,6 +402,10 @@ export function syncScene(app: App): void {
   const dim = tourStop ? 0.45 : 0.7;
   const subject = tourStop ? subjectAreas(app) : null;
   const calm = (a: { id: string }) => (subject && !subject.some((s) => idx.tree.contains(s, a.id) || idx.tree.contains(a.id, s)) ? { color: 0xa8a49a, mix: 0.3 } : null);
+  // a lens or a PR's review brings its own colours: the zoning steps back to a hint
+  const neutral = { color: app.theme.plots[0], mix: 0.75 };
+  const quiet = () => neutral;
+  const groundOr = (g: { color: number; mix: number } | null) => (g && g.mix > 0 ? { color: g.color, mix: Math.max(g.mix, 0.75) } : neutral);
   const lineage = selectedLineage(app);
   stage.annexes.paint(focus, week ? 0.6 : strong.size || annexAccent.size ? 0.8 : dim, annexAccent, app.theme.name === 'night' ? 0x3a3a3a : 0xcac7c0);
   if (week) {
@@ -411,7 +415,7 @@ export function syncScene(app: App): void {
   } else if (strong.size || annexAccent.size) {
     // a turn: the four change colours are the reading; the lens colours step back so they do not compete
     stage.buildings.paint(null, focus, accent, 0.8, strong);
-    stage.areas.tint(null);
+    stage.areas.tint(quiet);
   } else if (lineage) {
     // Ruch, an entity selected: its producers and consumers in colour on the ground
     stage.buildings.paint(app.lens === 'kind' || isInsightLens(app.lens) ? null : (b) => lensColor(b, app.lens), focus, accent, dim);
@@ -422,10 +426,10 @@ export function syncScene(app: App): void {
     const lens = app.lens;
     const estateOf = (areaId: string) => app.insights.estateOfArea(areaId);
     stage.buildings.paint((b) => insightBuildingColor(lens, estateOf(b.areaId), work), focus, accent, dim);
-    stage.areas.tint((a) => calm(a) ?? insightGroundColor(lens, estateOf(a.id), work));
+    stage.areas.tint((a) => calm(a) ?? groundOr(insightGroundColor(lens, estateOf(a.id), work)));
   } else {
     stage.buildings.paint(app.lens === 'kind' || isInsightLens(app.lens) ? null : (b) => lensColor(b, app.lens), focus, accent, dim);
-    stage.areas.tint(subject ? calm : null);
+    stage.areas.tint(subject ? calm : app.lens === 'kind' ? null : quiet);
   }
   const signs = signItems(app);
   app.signs.set(signs.items, signs.groups);
@@ -706,7 +710,7 @@ export function bubbleItems(app: App): BubbleData[] {
  * the ranked estates by level. Hidden while a PR's review or the chronicle is open.
  */
 export function attentionItems(app: App): Marker[] {
-  const ins = app.insights.data, idx = app.idx!;
+  const ins = app.insights.shown, idx = app.idx!;
   // a process on the map keeps its own numbered stops alone (the insight markers carry numbers too)
   if (!ins || app.turnCtl.turn || app.prefab.open || app.chronicle.shown || app.usecases?.shown || app.split?.open) return [];
   const out: Marker[] = [];
@@ -728,13 +732,13 @@ export function attentionItems(app: App): Marker[] {
       if (c) { p = { x: c.rect.x + c.rect.w / 2, z: c.rect.z }; y = WALL_H + 4; }
     }
     if (!p) continue;
-    decs.push({ id: 'dec:' + d.id, kind: 'decision', ...p, y, sel: { t: 'dec', id: d.id }, label: `Czeka na Ciebie: ${d.question}`, wideRect: city?.rect });
+    decs.push({ id: 'dec:' + d.id, kind: 'decision', ...p, y, sel: { t: 'dec', id: d.id }, foreign: d.foreign, label: `${d.foreign ? 'Cudze' : 'Czeka na Ciebie'}: ${d.question}`, wideRect: city?.rect });
   }
   // several decisions about the same place (often a city's north wall) stand as one gold marker with their count
-  for (const g of groupByPlace(decs)) {
+  for (const g of [...groupByPlace(decs.filter((m) => !m.foreign)), ...groupByPlace(decs.filter((m) => m.foreign))]) {
     if (g.length === 1) { out.push(g[0]); continue; }
     out.push({ ...g[0], id: 'decg:' + g.map((m) => m.sel.id).join(','), label: decisionGroupLabel(g.length),
-      group: g.map((m) => ({ sel: m.sel, label: m.label.replace(/^Czeka na Ciebie: /, '') })) });
+      group: g.map((m) => ({ sel: m.sel, label: m.label.replace(/^(Czeka na Ciebie|Cudze): /, '') })) });
   }
   const layers = app.layers;
   ins.ranking.forEach((areaId, i) => {
@@ -752,9 +756,9 @@ export function attentionItems(app: App): Marker[] {
     if (!p) continue;
     const info = SITE_STATUS[st.status];
     // a problem (the owner must act) is a strong badge; work going on is a small calm one
-    const work = siteFamily(st.status) === 'work';
-    out.push({ id: 'site:' + st.prId, kind: work ? 'work' : 'site', ...p, y: TILE_H + 6, sel: { t: 'site', id: st.prId }, status: st.status,
-      tag: st.number !== null ? '#' + st.number : undefined, label: `${work ? 'W toku' : 'Plac budowy'} ${st.number !== null ? '#' + st.number + ' ' : ''}${st.title} · ${info.label}` });
+    const work = st.foreign || siteFamily(st.status) === 'work';
+    out.push({ id: 'site:' + st.prId, kind: work ? 'work' : 'site', ...p, y: TILE_H + 6, sel: { t: 'site', id: st.prId }, status: st.status, foreign: st.foreign,
+      tag: st.number !== null ? '#' + st.number : undefined, label: `${st.foreign ? 'Cudzy PR' : work ? 'W toku' : 'Plac budowy'} ${st.number !== null ? '#' + st.number + ' ' : ''}${st.title} · ${info.label}` });
   }
   for (const ai of ins.areas) {
     if (ai.level !== 'watch' || !markerShown('watch', layers)) continue;

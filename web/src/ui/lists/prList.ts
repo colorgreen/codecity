@@ -39,16 +39,16 @@ export function prList(app: App): SideListView {
     head.textContent = all.length ? `${num(all.length)} ${plural(all.length, 'otwarty pull request', 'otwarte pull requesty', 'otwartych pull requestów')}; najpierw te z problemem.` : 'Nie ma otwartych pull requestów.';
     body.replaceChildren(...(rows.length ? rows.map(({ pr, status, group }) => {
       const info = status ? SITE_STATUS[status] : null;
-      const work = group === 'work';
+      const work = group === 'work' || group === 'foreign';
       const ico = h('span', { class: 'wh-ico site' + (work ? ' work' : '') + (info ? '' : ' none'), style: info && !work ? `--st:${info.color}` : null, html: icon(info?.icon ?? 'pr'),
         title: info?.label ?? 'bez stanu w Friday' });
       return h('li', null, h('button', { class: 'wh-row pr-row' + (pr.id === cur ? ' on' : ''), type: 'button', 'aria-current': pr.id === cur ? 'true' : undefined,
         onclick: () => { app.side.picked(); void openTurn(app, pr.id); },
-        onpointerenter: () => app.hoverMarker(status ? { t: 'site', id: pr.id } : null), onpointerleave: () => app.hoverMarker(null) },
+        onpointerenter: () => app.hoverMarker(status && (group !== 'foreign' || app.layers.foreign) ? { t: 'site', id: pr.id } : null), onpointerleave: () => app.hoverMarker(null) },
       ico,
       h('span', { class: 'wh-main' },
         h('span', { class: 'wh-name clamp2' }, pr.number !== null ? h('span', { class: 'pr-num' }, `#${pr.number} `) : h('span', { class: 'pr-num' }, 'hipot. '), pr.title),
-        h('span', { class: 'wh-meta' }, [info?.label, pr.author, dateShort(pr.updatedAt)].filter(Boolean).join(' · '))),
+        h('span', { class: 'wh-meta' }, [group === 'foreign' ? 'cudzy' : null, info?.label, pr.author, dateShort(pr.updatedAt)].filter(Boolean).join(' · '))),
       h('span', { class: 'wh-side' }, pr.findings ? h('span', { class: 'chip warn', title: 'uwagi recenzji' }, `${pr.findings} ${plural(pr.findings, 'uwaga', 'uwagi', 'uwag')}`) : null,
         h('span', { class: 'wh-age' }, h('span', { class: 'add' }, '+' + num(pr.additions)), ' ', h('span', { class: 'del' }, '−' + num(pr.deletions))))));
     }) : [h('li', { class: 'wh-empty' }, 'Nic nie pasuje do wyszukiwania.')]));
