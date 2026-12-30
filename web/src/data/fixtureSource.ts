@@ -9,6 +9,8 @@ import { FixtureSplit } from './fixtureSplit';
 import { normalizeSplitList, normalizeSplitPlan } from '../logic/split';
 import type { SplitOrder } from './source';
 import { Graph } from './fixtureNetwork';
+import { fixtureOrders } from './fixtureOrders';
+import type { OrderList } from '../logic/orders';
 import { fixtureStreets } from './fixtureStreets';
 import { FIXTURE_PRS, fixtureTurn } from './fixtureTurn';
 import { decide, reset, RuleError, setPhase, summarize } from '../logic/turnRules';
@@ -86,6 +88,15 @@ export class FixtureSource implements DataSource {
     return [{ key: 'kramik', name: 'Kramik (sklep demo)', ref: 'main', sha: 'f1x7ur3a0c0de', hasFriday: true, prCount: FIXTURE_PRS.length }];
   }
   async world(key: string): Promise<World> { this.check(key); return structuredClone(this.worldData); }
+
+  private seen = new Map<string, string>();
+  async orders(key: string): Promise<OrderList> {
+    this.check(key);
+    const list = fixtureOrders(this.custom ? [] : this.worldData.buildings, this.worldData.areas);
+    for (const o of list.items) if (this.seen.get(o.id) === o.state) o.unseen = false;
+    return list;
+  }
+  async seenOrders(_key: string, items: { id: string; state: string }[]): Promise<void> { for (const i of items) this.seen.set(i.id, i.state); }
 
   async building(key: string, id: string): Promise<BuildingDetail> {
     this.check(key);

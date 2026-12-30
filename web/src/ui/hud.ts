@@ -20,6 +20,9 @@ export class Hud {
   private prBtn: HTMLButtonElement;
   /** "Procesy": the business processes traced from the code, a list in the left column */
   private ucBtn: HTMLButtonElement;
+  /** "Zlecenia" with the number of outcomes to look at */
+  private ordBtn: HTMLButtonElement;
+  private ordCount: HTMLElement;
   private loading: HTMLElement;
   private notice: HTMLElement;
   private search: SearchBox;
@@ -42,6 +45,8 @@ export class Hud {
       onclick: () => app.usecases.toggle() }, 'Procesy');
     this.prBtn = h('button', { class: 'btn list-btn', type: 'button', onclick: () => app.togglePrList() },
       h('span', { class: 'long' }, 'Pull requesty'), h('span', { class: 'short' }, 'PR'));
+    this.ordCount = h('span', { class: 'count-badge' });
+    this.ordBtn = h('button', { class: 'btn list-btn', type: 'button', onclick: () => app.orders.toggle() }, 'Zlecenia', this.ordCount);
     this.search = new SearchBox(app);
     this.notice = h('span', { class: 'notice', hidden: true });
     // the scan's sha and time, shown under "Przelicz mapę" in the "⋯" menu
@@ -66,7 +71,7 @@ export class Hud {
       h('label', { class: 'field project' }, h('span', { class: 'sr' }, 'Projekt'), this.projectSel),
       this.modes[0].el,
       this.search.el,
-      this.ucBtn, this.prBtn, this.notice, this.searchBtn, this.more.button);
+      this.ucBtn, this.prBtn, this.ordBtn, this.notice, this.searchBtn, this.more.button);
     const top = this.top;
     this.legend = new Legend(app);
     this.followChip = h('button', { class: 'chip follow', type: 'button', hidden: true, onclick: () => { app.follow = null; app.sync(); } }, 'Jedziesz za wozem · zatrzymaj');
@@ -105,6 +110,15 @@ export class Hud {
     this.prBtn.setAttribute('aria-pressed', String(prOn));
     this.prBtn.setAttribute('aria-label', 'Pull requesty');
     this.prBtn.classList.toggle('active', prOn);
+    const news = app.orders.unseen.length, ordOn = app.side.is('orders');
+    this.ordBtn.hidden = !app.source.orders;
+    this.ordBtn.setAttribute('aria-pressed', String(ordOn));
+    this.ordBtn.classList.toggle('active', ordOn);
+    this.ordCount.hidden = !news;
+    this.ordCount.textContent = String(news);
+    this.ordBtn.title = news ? `Zlecenia: ${news} do sprawdzenia` : 'Zlecenia: oceny i poprawki zlecone Friday';
+    this.ordBtn.setAttribute('aria-label', this.ordBtn.title);
+    this.more.button.classList.toggle('has-news', news > 0);
     this.ucBtn.setAttribute('aria-pressed', String(ucOn));
     this.ucBtn.classList.toggle('active', ucOn);
     this.ucBtn.hidden = !app.usecases.available;

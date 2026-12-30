@@ -25,6 +25,7 @@ from .friday import FridayDB
 from .gitrepo import GitError, GitRepo
 from .insights import InsightsService, OwnerError
 from .layout import MoveError
+from .orders import OrderService
 from .prod import TOKEN_HEADER, ProdError, ProdService
 from .sensitive import is_sensitive
 from .split import SplitService
@@ -76,6 +77,7 @@ class App:
         self.prod = ProdService(conf, self.store, self.friday, self.owner)   # prod mode (docs/contract.md "Prod mode")
         self.assess = AssessService(conf, self.friday, self.prod)
         self.findings = FindingService(conf, self.store, self.friday, self.prod, self.worlds)
+        self.orders = OrderService(conf, self.store)                         # "Zlecenia" (docs/contract.md "Orders")
         self.split = SplitService(conf, self.friday, self.prod, self.assess, self.worlds, self.turns)   # estate split plans
         self.assess.split = self.split
         self.revisions = self.worlds.revisions
@@ -121,6 +123,8 @@ class App:
             ("GET", r"/api/projects/([^/]+)/prs/([^/]+)/friday", self.prod_targets),
             ("GET", r"/api/projects/([^/]+)/findings", self.findings_of),
             ("GET", r"/api/projects/([^/]+)/work", self.work_of),
+            ("GET", r"/api/projects/([^/]+)/orders", self.orders_of),
+            ("PUT", r"/api/projects/([^/]+)/orders/seen", self.orders_seen),
             ("PUT", r"/api/projects/([^/]+)/findings/ignored", self.finding_ignore),
             ("POST", r"/api/projects/([^/]+)/findings/orders", self.finding_order),
             ("GET", r"/api/projects/([^/]+)/assessments", self.assessments),
@@ -469,6 +473,13 @@ class App:
     def work_of(self, req, key):
         project = self._project(key)
         return self.findings.work(project, self._world(project)[0])
+
+    def orders_of(self, req, key):
+        project = self._project(key)
+        return self.orders.listing(project, self._world(project)[0])
+
+    def orders_seen(self, req, key):
+        return self.orders.mark_seen(self._project(key, need_repo=False), req.json())
 
     def finding_ignore(self, req, key):
         return self.findings.ignore(self._project(key, need_repo=False), req.json())

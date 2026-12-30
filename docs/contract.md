@@ -262,6 +262,8 @@ The same town is read in two ways, and the client shows them as two modes of one
 | `POST /api/projects/{key}/friday/token`, header `X-Codecity-Token` | `{ok, reason}`: the token is right (403 `prod_token` when not); nothing reaches Friday |
 | `GET /api/projects/{key}/prs/{prId}/friday` | `FridayTargets`: what Friday waits for on the PR now |
 | `GET /api/projects/{key}/work` | `{items: [WorkItem]}`: the work ordered here on buildings and how far Friday got (see "Work on a building") |
+| `GET /api/projects/{key}/orders` | `{available, reason, items: [Order]}`: everything ordered here from Friday, finished orders too (see "Orders") |
+| `PUT /api/projects/{key}/orders/seen` body `{items: [{id, state}]}` | `{seen}`: the owner has looked at these outcomes |
 | `DELETE /api/projects/{key}/areas/{areaId}/move` | `{area: Area, previous: {x, z}}`: forgets the manual position (idempotent: an area that was not moved is returned unchanged); the world must be fetched again. Errors: 404 `not_found`, 409 `overlap` (another estate has since been moved onto its planned place; nothing changes) |
 
 Errors: `{error: {code, message}}` with a 4xx/5xx status. Everything else (`/`, assets) serves the built web client from
@@ -311,7 +313,7 @@ hidden, an immediate check when it shows again; an older server without the endp
 is the baseline. A new `worldRevision` fetches the world and swaps it in without a reload, keeping the camera, the mode,
 the lens, the open card and the selection when it still exists (else the toast "Obiekt zniknął po odświeżeniu"), toast
 "Mapa odświeżona: <short sha> (<n> zmienionych plików)" (n = buildings added, removed or resized). Any new revision
-fetches the open turn, the open PR list, the insights and the work on buildings again ("Nowe dane z Friday" when the fingerprint changed). A
+fetches the open turn, the open PR list, the insights, the work on buildings and the orders again ("Nowe dane z Friday" when the fingerprint changed). A
 new world waits while the town after a PR is shown or an estate is being moved. While `rebuilding`: "Przeliczam
 miasto…" by the project picker; with `upstream.behind` a badge "Mapa za GitHubem: klon nie pobrał <short sha>" (a
 mirror: "kopia nie pobrała jeszcze"), its tooltip saying that Code City does not fetch the clone and who does; a failed
@@ -1596,6 +1598,35 @@ about 20 px tall on screen, and the lamp never gets smaller than about 6 px (at 
 the town after a PR nor in a PR's review. "Legenda" has the section "Praca zlecona z Code City". The building card shows one line at the top
 of "Do poprawy": "Zleciłeś: #980 – w kolejce, Friday zaraz zacznie" / "– Friday poprawia" / "– PR #974 czeka na odbiór"
 (a link to the PR; otherwise to the issue) / "– nie udało się" / "– zgłoszone, czeka (bez poprawki)".
+
+## Orders: what the owner ordered, and what waits for his look
+
+Purpose. The owner orders assessments and fixes in several buildings and goes on; "Zlecenia" says which of them are
+done and leads back there. Unlike the marks of "Work on a building" it also holds assessments and finished orders.
+
+```
+GET /api/projects/{key}/orders      -> {available, reason: string|null, items: [Order]}   // newest first, at most 200
+Order {id, kind: "assessment"|"issue", title, path: string|null, phase, status: "active"|"attention"|"finished", detail,
+       issue, pr: {number, url, state} | null, decision: {id, kind, question} | null, implement, requestedAt, updatedAt,
+       areaId: string|null, buildingIds: [buildingId], state, unseen: bool}
+PUT /api/projects/{key}/orders/seen {items: [{id, state}]} -> {seen: n}                    // 400 bad_request
+```
+
+- Status: Friday's own `GET /api/orders?requestedBy=codecity&repo=` (its `docs/api.md`), read over HTTP with a 5 s limit;
+  the phases are defined there. No token: it is a read. `available: false` with a Polish `reason` when Friday does not
+  answer, is too old for the endpoint (404), or the project has no `friday_repo`.
+- Place: `path` is the assessed file or directory, for a finding the file from `prod_actions` (by `friday_ref`);
+  `buildingIds` its building first, then those of the files the implementation changed; `areaId` when `path` is an estate.
+  Sensitive files are left out.
+- Seen: `state` = phase and time of the last change. `unseen` = not `active`, not `filed` or `discarded`, and `state`
+  differs from the one kept in `seen_orders`: every later phase calls again.
+- Freshness: Friday's fingerprint includes the assessments, so a finished one bumps the revision.
+
+Client. The button "Zlecenia" in the top bar (phones: a row of "⋯", with a dot on it) carries the number of unseen orders
+and opens the list in the left column: "Do sprawdzenia", "W toku", "Sprawdzone" (the 20 latest). A row flies to its building
+(an estate split: its estate), opens the card and marks the order seen; "Wszystkie sprawdzone" does it without
+going there. An order that becomes unseen while the map is open shows a toast with "Pokaż"; several at once, also
+those waiting when the project opens, one toast with "Pokaż listę". Only the open project's orders are followed.
 
 ## Frame of the window (wide screens)
 

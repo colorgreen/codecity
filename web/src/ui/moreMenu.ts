@@ -58,6 +58,7 @@ export class MoreMenu {
       // the two lists of the left column (on phones a sheet from the bottom)
       app.usecases.available ? row('flow', 'Procesy', () => app.usecases.toggle(), { pressed: app.side.is('uc'), sub: 'jak ekrany, API i zadania przechodzą przez kod', cls: 'mm-compact' }) : null,
       row('pr', 'Pull requesty', () => app.togglePrList(), { pressed: app.side.is('pr'), cls: 'mm-compact' }),
+      app.source.orders ? row('site', 'Zlecenia', () => app.orders.toggle(), { pressed: app.side.is('orders'), sub: app.orders.unseen.length ? `do sprawdzenia: ${app.orders.unseen.length}` : undefined, cls: 'mm-compact' }) : null,
       canRescan ? row('rescan', app.rescanning ? 'Przeliczam…' : 'Przelicz mapę', () => void app.rescan(), { sub: inf.scan || undefined, disabled: app.rescanning }) : null,
       app.whatsnew.available ? row('repeat', 'Co się zmieniło', () => app.whatsnew.open(), { sub: 'przeniesienia, nowe klasy i zależności' }) : null,
       row('grid', 'Macierz zależności', () => app.matrix.toggle()),
