@@ -39,6 +39,14 @@ describe('streets of a new file', () => {
     expect(net.segments.filter((s) => s.id.startsWith('lA/')).map((s) => s.points)).toEqual([[[0, 0], [10, 0]], [[10, 0], [15, 0]], [[15, 0], [20, 0]]]);
   });
 
+  it('leads a drive to the own estate and never through a building', () => {
+    const near = { ...seg('foreign', node('f0', 0, 6), node('f1', 20, 6)), areaId: 'B' }, own = { ...seg('own', jS, eA), areaId: 'A' };
+    const wide: Network = { nodes: NET.nodes, segments: [near, own] };
+    const turnOff = (town: Parameters<typeof ghostNetwork>[2]) => ghostNetwork(wide, [LOTS[0]], town).nodes.find((n) => n.id.startsWith('turn-'))!;
+    expect(turnOff([]).z).toBe(0);                                        // 4 to the own lane, 2 to the other one
+    expect(turnOff([{ x: 8, z: 1, w: 4, d: 1 }]).z).toBe(6);              // a building stands in the way
+  });
+
   it('runs door to door in the direction of the import, to buildings and to other ghosts', () => {
     const by = new Map(ghostStreets(net, detail).map((s) => [s.kind + s.far, s]));
     expect([...by.keys()].sort()).toEqual(['inS', 'outT', 'outghost:new2.py']);

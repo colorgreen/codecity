@@ -52,19 +52,39 @@ function cut(line: XZ[], from: number, to: number): XZ[] {
   return out;
 }
 
+/** Does the line from `a` to `b` run through the inside of a rectangle? */
+function crosses(a: XZ, b: XZ, r: Lot): boolean {
+  const e = 0.05, lo = [r.x + e, r.z + e], hi = [r.x + r.w - e, r.z + r.d - e];
+  let t0 = 0, t1 = 1;
+  for (const k of [0, 1] as const) {
+    const v = b[k] - a[k];
+    if (Math.abs(v) < 1e-9) { if (a[k] <= lo[k] || a[k] >= hi[k]) return false; continue; }
+    const p = (lo[k] - a[k]) / v, q = (hi[k] - a[k]) / v;
+    t0 = Math.max(t0, Math.min(p, q)); t1 = Math.min(t1, Math.max(p, q));
+  }
+  return t0 < t1;
+}
+type Lot = Pick<ChangeSite, 'x' | 'z' | 'w' | 'd'>;
+/** A road of another estate, or one outside, is taken only when it is this many times nearer than the ghost's own lanes. */
+const OWN_LANE = 3;
+
 /**
- * The network with a door and a drive for every ghost. The road a drive meets keeps its segment (lines that ride it
+ * The network with a door and a drive for every ghost. A drive goes to the nearest lane of the ghost's own estate
+ * (another road only when that is far off) and round no corner: a road behind a building of `town` is passed over. The road a drive meets keeps its segment (lines that ride it
  * still find it) and gets its pieces beside it, so a path can turn off at the drive. The network itself when there is no ghost.
  */
-export function ghostNetwork(net: Network, lots: GhostLot[]): Network {
+export function ghostNetwork(net: Network, lots: GhostLot[], town: Lot[] = []): Network {
   const roads = net.segments.filter((s) => (s.level === 'lane' || s.level === 'avenue') && s.points.length >= 2);
   if (!lots.length || !roads.length) return net;
   const nodes: NetNode[] = [...net.nodes], segments: Segment[] = [...net.segments];
   const cuts = new Map<Segment, { along: number; node: string }[]>();
   for (const { path, site } of lots) {
     const mid: XZ = [site.x + site.w / 2, site.z + site.d / 2];
-    let road = roads[0], near = nearestOn(road.points, mid);
-    for (const s of roads) { const n = nearestOn(s.points, mid); if (n.d < near.d) { road = s; near = n; } }
+    const ways = roads.map((s) => ({ s, near: nearestOn(s.points, mid) }))
+      .map((w) => ({ ...w, cost: w.near.d * (w.s.level === 'lane' && w.s.areaId === site.areaId ? 1 : OWN_LANE) }))
+      .sort((a, b) => a.cost - b.cost);
+    const others = [...town, ...lots.filter((l) => l.path !== path).map((l) => l.site)];
+    const { s: road, near } = ways.find((w) => !others.some((r) => crosses(mid, w.near.at, r))) ?? ways[0];
     // the door: where the lot is nearest to the road (its middle when the road touches the lot)
     let door: XZ = [Math.max(site.x, Math.min(site.x + site.w, near.at[0])), Math.max(site.z, Math.min(site.z + site.d, near.at[1]))];
     if (dist(door, near.at) < 0.3) door = mid;

@@ -219,7 +219,7 @@ network, like the streets of a town that grew along its traffic, not one line pe
   estate's lanes (never out of the estate again) and the drive to the door of every file it stands for, and draws the
   selection's chevrons once more without the depth test, fainter, so a house in front never hides them.
 - **Streets of a new file.** A new file of a PR has no building, so the
-  server has no streets for it: when its ghost is selected the client gives every ghost a door and a drive to the nearest road and
+  server has no streets for it: when its ghost is selected the client gives every ghost a door and a drive to the nearest lane of its estate (never through a building) and
   routes `ChangeDetail.imports` ("Zależy od") and `usedBy` ("Używają go") from there, door to door
   (`web/src/logic/ghostStreets.ts`). The lines of a PR's plan changes go on the same way inside both estates, to the
   doors of their `examples`, and step back under the streets of a selection. Lanes and drives have a thin kerb and, like
@@ -687,7 +687,7 @@ file that has a building at the scanned ref is coloured there (`buildingId`). A 
 file a not yet merged PR adds, or one a merged PR deleted) gets a `site`: a provisional free lot in its directory's
 area (the nearest existing ancestor area when the directory is new or has no area; when that area and its ancestors
 are full, the green next to its district), with the kind and size class estimated from its
-path and line counts; the client draws a ghost building there. Sites of one turn do not overlap each other or existing
+path and line counts; the client draws a ghost building there. Sites of one turn keep off the roads and do not overlap each other or existing
 buildings and are stable for the same turn; they are never persisted and never move anything. A `renamed` change
 points at the building that exists (old or new path) and, when the other path lies in a different area, carries a
 `site` for that other end so the client can draw the move. Data-only files and tests have neither building nor site.

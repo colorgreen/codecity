@@ -133,7 +133,7 @@ export function ghostNet(app: App): NetIndex | null {
   if (!turn || !net || poBefore(app)) return null;
   const hit = ghostNets.get(turn);
   if (hit?.from === net) return hit.idx;
-  const idx = new NetIndex(ghostNetwork(net, ghostLots(turn)));
+  const idx = new NetIndex(ghostNetwork(net, ghostLots(turn), app.world!.buildings));
   ghostNets.set(turn, { from: net, idx });
   return idx;
 }
