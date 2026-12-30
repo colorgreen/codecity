@@ -97,6 +97,7 @@ export class SideList {
     this.el.hidden = !show;
     this.el.classList.toggle('sheet', this.app.compact);
     document.body.classList.toggle('has-sidelist', !!v && !this.app.prefab.open);
+    document.body.classList.toggle('orders-open', show && v?.id === 'orders');
     document.body.classList.toggle('sidelist-sheet', show && this.app.compact);
     if (!v || !show) return;
     this.titleEl.textContent = v.title;

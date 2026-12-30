@@ -26,7 +26,7 @@ export const WORK_STYLE: Record<WorkPhase, { color: number; label: string; mark:
   // the map's signals only: blue = work in progress (paler while it waits), red = a problem
   running: { color: 0x3b78c4, label: 'Friday poprawia', mark: 'site', legend: 'Friday poprawia (żuraw się obraca)' },
   queued: { color: 0x8fb4e3, label: 'w kolejce', mark: 'site', legend: 'zlecona poprawka w kolejce Friday' },
-  pr: { color: 0x2f5f9e, label: 'czeka na odbiór', mark: 'site', legend: 'gotowe, PR czeka na odbiór (zwykle stoi tu już rusztowanie PR-a)' },
+  pr: { color: 0x2f5f9e, label: 'PR gotowy', mark: 'site', legend: 'gotowe, jest PR (zwykle stoi tu już rusztowanie PR-a)' },
   failed: { color: 0xd9433a, label: 'nie udało się', mark: 'site', legend: 'poprawka się nie udała' },
   reported: { color: 0xa9b2bd, label: 'zgłoszone, czeka', mark: 'sign', legend: 'tylko zgłoszone (issue), bez poprawki; w warstwie „Praca agentów”' },
 };
@@ -74,7 +74,7 @@ export function workLine(w: WorkItem): { text: string; href: string | null; titl
   const what: Record<WorkPhase, string> = {
     queued: w.number !== null ? 'w kolejce, Friday zaraz zacznie' : 'w kolejce Friday, issue jeszcze niezałożone',
     running: 'Friday poprawia',
-    pr: w.pr ? `PR #${w.pr.number} czeka na odbiór` : 'PR czeka na odbiór',
+    pr: w.pr ? `PR #${w.pr.number} gotowy` : 'PR gotowy',
     failed: w.number !== null ? 'nie udało się' : 'nie udało się założyć issue',
     reported: 'zgłoszone, czeka (bez poprawki)',
   };

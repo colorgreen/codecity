@@ -1549,14 +1549,25 @@ body.compact .sidelist .sl-search { min-height: 44px; font-size: 16px; }
 .count-badge[hidden] { display: none; }
 body.compact .more-btn.has-news { position: relative; }
 body.compact .more-btn.has-news::after { content: ""; position: absolute; top: 9px; right: 8px; width: 9px; height: 9px; border-radius: 50%; background: var(--bad); }
-.ord-sec + .ord-sec { margin-top: 14px; }
-.ord-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
-.ord-head h3 { margin: 0; font-size: 13px; white-space: nowrap; }
+/* wider than the other lists: a row says the place, what was done and how it ended */
+body.orders-open:not(.compact) { --left-w: clamp(340px, 28vw, 440px); }
+.ord-tabs { position: sticky; top: 0; z-index: 1; display: flex; gap: 4px; padding: 6px 0 8px; background: var(--side); }
+.ord-tab { flex: 1 1 auto; border: 1px solid var(--line); border-radius: 7px; background: none; color: var(--ink); font: inherit; font-size: 12.5px; padding: 5px 6px; cursor: pointer; white-space: nowrap; }
+.ord-tab:hover { background: var(--chip); }
+.ord-tab[aria-pressed="true"] { background: var(--sun); color: var(--sun-ink); border-color: var(--sun); font-weight: 600; }
+.ord-n { margin-left: 5px; opacity: 0.75; }
+.ord-all { text-align: right; margin-bottom: 4px; }
+.ord + .ord { border-top: 1px solid var(--line); }
+.ord-foot { display: flex; align-items: center; gap: 8px; margin: 0 6px 8px 38px; }
+.ord-seen { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; padding: 3px 9px; font-size: 12.5px; }
+.ord-seen .ico { width: 14px; height: 14px; }
+.ord-more { width: 100%; margin-top: 8px; }
+body.compact .ord-tabs { background: var(--card-solid); }
+body.compact .ord-tab, body.compact .ord-seen, body.compact .ord-more { min-height: 44px; }
 .ord .wh-name { overflow-wrap: anywhere; }
 .ord-phase { display: block; font-size: 12.5px; font-weight: 600; }
 .ord-ico.t-bad, .ord-phase.t-bad { color: var(--bad); } .ord-ico.t-warn { color: var(--warn); }
 .ord-ico.t-info { color: var(--info); } .ord-ico.t-ok { color: var(--ok); }
-.ord-link { display: inline-block; margin: 0 0 6px 38px; }
 
 /* ---- a PR's review card (ui/cards/prCard.ts) */
 .rv-status { display: flex; flex-wrap: wrap; gap: 4px; margin: 2px 0 8px; }

@@ -1,14 +1,13 @@
 // "Zlecenia" in the app (docs/contract.md "Orders"): the orders of the open project, loaded with it, on every new
 // revision and right after an order; a toast when one needs a look, with a button that goes there.
 import type { App } from './app';
-import type { SideListView } from '../ui/sideList';
 import { news, phaseLabel, placeName, placeOf, type Order, type OrderList } from '../logic/orders';
-import { orderList } from '../ui/lists/orderList';
+import { orderList, type OrderListView } from '../ui/lists/orderList';
 import { plural, toast } from '../ui/dom';
 
 export class OrdersController {
   data: OrderList | null = null;
-  list: SideListView;
+  list: OrderListView;
   private seq = 0;
 
   constructor(private app: App) { this.list = orderList(app, this); }
@@ -17,7 +16,9 @@ export class OrdersController {
   get unseen(): Order[] { return this.items.filter((o) => o.unseen); }
 
   clear(): void { this.seq++; this.data = null; }
-  toggle(): void { this.app.side.toggle(this.list); }
+  /** The top bar's button: the list opens on what waits for a look, whatever tab was used last. */
+  toggle(): void { if (this.app.side.is(this.list.id)) this.app.side.close(); else this.openCheck(); }
+  private openCheck(): void { this.list.setTab('check'); this.app.side.open(this.list); }
 
   async load(): Promise<void> {
     const src = this.app.source, key = this.app.key;
@@ -39,14 +40,13 @@ export class OrdersController {
       toast(`${placeName(o)}: ${phaseLabel(o)}`, o.phase === 'failed' ? 'error' : 'info', { label: 'Pokaż', run: () => this.show(o) });
     } else if (fresh.length) {
       const n = fresh.length;
-      toast(`${n} ${plural(n, 'zlecenie', 'zlecenia', 'zleceń')} do sprawdzenia`, 'info', { label: 'Pokaż listę', run: () => { if (!this.app.side.is(this.list.id)) this.toggle(); } });
+      toast(`${n} ${plural(n, 'zlecenie', 'zlecenia', 'zleceń')} do sprawdzenia`, 'info', { label: 'Pokaż listę', run: () => this.openCheck() });
     }
   }
 
-  /** Go to the building (or the estate) of an order; looking at it settles its news. */
+  /** Go to the building (or the estate) of an order. It stays "Do sprawdzenia" until the owner says he has seen it. */
   show(o: Order): void {
     const app = this.app, place = placeOf(o);
-    void this.markSeen([o]);
     if (!place || !app.exists(place)) { toast('Tego miejsca nie ma już na mapie.'); return; }
     app.side.picked();
     // the building stands on today's map: leave a PR's review or another view first

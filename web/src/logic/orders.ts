@@ -27,7 +27,7 @@ export interface Order {
 export interface OrderList { available: boolean; reason: string | null; items: Order[] }
 
 const LABEL: Record<OrderPhase, string> = {
-  queued: 'w kolejce', running: 'Friday pracuje', decision: 'Friday pyta o decyzję', pr: 'PR czeka na odbiór', failed: 'nie udało się',
+  queued: 'w kolejce', running: 'Friday pracuje', decision: 'Friday pyta o decyzję', pr: 'PR gotowy', failed: 'nie udało się',
   ready: 'ocena gotowa', filed: 'issue założone', merged: 'zmergowane', closed: 'zamknięte', unchanged: 'zakończone bez zmian w kodzie',
   skipped: 'pominięte', discarded: 'odrzucone',
 };
@@ -57,7 +57,7 @@ export function normalizeOrders(v: unknown): OrderList {
 
 export const groupOf = (o: Order): OrderGroup => (o.unseen ? 'check' : o.active ? 'active' : 'seen');
 
-/** The three sections of the list; "Do sprawdzenia" and "Sprawdzone" show the latest news first, "W toku" the newest order. */
+/** The three tabs of the list; "Do sprawdzenia" and "Historia" show the latest news first, "W toku" the newest order. */
 export function orderGroups(items: readonly Order[]): Record<OrderGroup, Order[]> {
   const out: Record<OrderGroup, Order[]> = { check: [], active: [], seen: [] };
   for (const o of items) out[groupOf(o)].push(o);
@@ -71,7 +71,7 @@ export const tone = (o: Order): 'bad' | 'warn' | 'info' | 'ok' =>
   o.phase === 'failed' ? 'bad' : o.phase === 'decision' ? 'warn' : o.active || o.phase === 'pr' ? 'info' : 'ok';
 
 export function phaseLabel(o: Order): string {
-  if (o.phase === 'pr' && o.pr) return `PR #${o.pr.number} czeka na odbiór`;
+  if (o.phase === 'pr' && o.pr) return `PR #${o.pr.number} gotowy`;
   if (o.phase === 'merged' && o.pr) return `PR #${o.pr.number} zmergowany`;
   if (o.kind === 'assessment') return ({ queued: 'ocena w kolejce', running: 'AI ocenia…', failed: 'ocena się nie udała' } as Partial<Record<OrderPhase, string>>)[o.phase] ?? LABEL[o.phase];
   return LABEL[o.phase];
