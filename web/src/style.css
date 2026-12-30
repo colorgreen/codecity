@@ -1580,6 +1580,7 @@ body.compact .rv-smells > summary { min-height: 40px; display: flex; align-items
   position: sticky; bottom: 0; background: var(--card-solid); z-index: 1; }
 .rv-outcome { margin: 0; display: flex; align-items: center; gap: 6px; font-weight: 600; color: var(--ok); }
 .rv-outcome .ico { width: 16px; height: 16px; }
+.rv-dec-row p { margin: 0 0 6px; }
 .rv-btns { display: flex; gap: 6px; flex-wrap: wrap; }
 .rv-go { min-height: 38px; padding: 6px 14px; font-size: 14px; }
 .rv-why { margin: 0; font-size: 12.5px; color: var(--muted); }

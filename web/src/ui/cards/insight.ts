@@ -1,7 +1,7 @@
 // Owner's view cards: the reasons block of a ranked estate (level, score, the six parts as bars, reasons, raw values,
-// smells, flagged flows, PRs, "Zleć refaktor"), the read-only decision card and the construction-site card.
+// smells, flagged flows, PRs, "Zleć refaktor"), the decision card and the construction-site card.
 import type { App } from '../../app/app';
-import type { AreaInsight, Site } from '../../types';
+import type { AreaInsight, OwnerDecision, Site } from '../../types';
 import { h, num, plural, toast } from '../dom';
 import { chip, facts, link, section } from '../panel';
 import { ageLabel, dec1, partBars, rankOf, SITE_STATUS } from '../../logic/insights';
@@ -92,6 +92,35 @@ export function estateInsight(app: App, ai: AreaInsight): { head: HTMLElement; w
   };
 }
 
+const ANSWER_NOTE = 'Tryb prod: kliknięta odpowiedź trafi do Friday po potwierdzeniu.';
+
+/** The options of a decision: in prod mode each is an answer Friday carries out (after a confirmation, app/prod.ts). */
+function decisionOptions(app: App, d: OwnerDecision): HTMLElement | null {
+  return d.options.length ? h('div', { class: 'opt-chips' }, ...d.options.map((o) => {
+    const rec = d.recommendation !== null && (o.key === d.recommendation || o.label === d.recommendation);
+    const inner = [rec ? h('span', { class: 'ico-wrap', html: icon('accept') }) : null, o.label, rec ? h('span', { class: 'rec-l' }, 'rekomendowane') : null];
+    const taken = app.prod.answering?.id === d.id && app.prod.answering.key === o.key;
+    if (app.prod.on) return h('button', { class: 'opt-chip prod-act' + (rec ? ' rec' : '') + (taken ? ' taken' : ''), type: 'button', disabled: app.prod.busy, 'aria-busy': String(taken),
+      title: 'Odpowiedz tak w Friday (po potwierdzeniu)', onclick: () => void app.prod.answerDecision(d, o.key) }, ...inner);
+    return h('span', { class: 'opt-chip' + (rec ? ' rec' : ''), title: rec ? 'rekomendacja agenta' : undefined }, ...inner);
+  })) : null;
+}
+
+/** With prod mode off: the switch right where the answer is wanted (disabled with its reason when the configuration has none). */
+function prodSwitch(app: App): HTMLElement | null {
+  if (app.prod.on) return null;
+  const a = app.prod.available;
+  return actions(h('button', { class: 'btn', type: 'button', disabled: !a.enabled, title: a.tip, onclick: () => void app.prod.toggle(true) }, 'Włącz tryb prod, żeby odpowiedzieć'));
+}
+
+/** The PR card's block "Friday czeka na Twoją decyzję": the open decisions about the PR itself, answered in place. */
+export function prDecisionBlock(app: App, list: OwnerDecision[]): HTMLElement | null {
+  if (!list.length) return null;
+  return h('section', { class: 'rv-sec rv-dec' }, h('h3', null, 'Friday czeka na Twoją decyzję'),
+    ...list.map((d) => h('div', { class: 'rv-dec-row' }, h('p', null, link(d.question, () => app.select({ t: 'dec', id: d.id }), 'Karta decyzji')), decisionOptions(app, d))),
+    app.prod.on ? h('p', { class: 'muted small' }, ANSWER_NOTE) : null, prodSwitch(app));
+}
+
 export function decisionCard(app: App, id: string): boolean {
   const d = app.insights.decisions.get(id);
   if (!d) return false;
@@ -103,20 +132,13 @@ export function decisionCard(app: App, id: string): boolean {
     h('div', { class: 'chips' }, chip(d.kind, 'decision-chip'), chip(`czeka ${ageLabel(d.ageHours)}`, (d.ageHours ?? 0) >= 48 ? 'warn' : '')),
     d.question.length > 70 ? h('p', { class: 'dec-q' }, d.question) : null,
     d.summary ? h('p', null, d.summary) : null,
-    d.options.length ? h('div', { class: 'opt-chips' }, ...d.options.map((o) => {
-      const rec = d.recommendation !== null && (o.key === d.recommendation || o.label === d.recommendation);
-      const inner = [rec ? h('span', { class: 'ico-wrap', html: icon('accept') }) : null, o.label, rec ? h('span', { class: 'rec-l' }, 'rekomendowane') : null];
-      // prod mode: each option is an answer Friday carries out (after a confirmation, app/prod.ts)
-      const taken = app.prod.answering?.id === d.id && app.prod.answering.key === o.key;
-      if (app.prod.on) return h('button', { class: 'opt-chip prod-act' + (rec ? ' rec' : '') + (taken ? ' taken' : ''), type: 'button', disabled: app.prod.busy, 'aria-busy': String(taken),
-        title: 'Odpowiedz tak w Friday (po potwierdzeniu)', onclick: () => void app.prod.answerDecision(d, o.key) }, ...inner);
-      return h('span', { class: 'opt-chip' + (rec ? ' rec' : ''), title: rec ? 'rekomendacja agenta' : undefined }, ...inner);
-    })) : null,
+    decisionOptions(app, d),
     d.recommendation && !d.options.some((o) => o.key === d.recommendation || o.label === d.recommendation)
       ? h('p', { class: 'small' }, h('b', null, 'Rekomendacja: '), d.recommendation) : null,
     where ? h('p', { class: 'small' }, 'Dotyczy: ', where) : null,
     actions(d.prId ? h('button', { class: 'btn primary', type: 'button', onclick: () => void openTurn(app, d.prId!) }, 'Otwórz przegląd PR-a') : null),
-    h('p', { class: 'muted small' }, app.prod.on ? 'Tryb prod: kliknięta odpowiedź trafi do Friday po potwierdzeniu.' : 'Odpowiadasz we frameworku. Code City niczego tam nie wysyła.'),
+    h('p', { class: 'muted small' }, app.prod.on ? ANSWER_NOTE : 'Tryb prod wyłączony: odpowiedzieć możesz w Friday albo tutaj, po jego włączeniu.'),
+    prodSwitch(app),
     more(
       facts([
         ['PR', d.prId ? prLink(app, d.prId, d.prNumber, site?.title) : 'bez PR-a'],
