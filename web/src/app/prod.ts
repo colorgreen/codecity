@@ -17,6 +17,8 @@ export class ProdController {
   status: ProdStatus | null = null;
   targets: FridayTargets | null = null;
   busy = false;
+  /** the answer to a decision being confirmed or sent */
+  answering: { id: string; key: string } | null = null;
   private targetsFor: string | null = null;
   private loading: string | null = null;
   private wantOn = readOn(store('sessionStorage'));
@@ -133,7 +135,17 @@ export class ProdController {
   }
 
   async answerDecision(d: OwnerDecision, key: string): Promise<void> {
-    if (await this.run(decisionPlan(d, key, this.status))) void this.app.insights.load();
+    if (this.busy) return;
+    this.answering = { id: d.id, key };
+    this.app.sync();                               // the clicked answer shows it was taken
+    let sent = false;
+    try { sent = await this.run(decisionPlan(d, key, this.status)); } finally { this.answering = null; }
+    if (!sent) { this.app.sync(); return; }
+    // answered: its card and its mark leave the map at once, not with the next refresh
+    this.app.insights.markAnswered(d.id);
+    if (this.app.sel?.t === 'dec' && this.app.sel.id === d.id) this.app.deselect();
+    else this.app.sync();
+    void this.app.insights.load();
   }
 
   async orderRefactor(areaId: string, areaName: string, draft: IssueDraft | null): Promise<boolean> {
@@ -148,7 +160,7 @@ export class ProdController {
     const token = readToken(store('localStorage'));
     if (!token) { this.setOn(false); toast('Brak tokenu trybu prod: włącz go ponownie.', 'error'); return false; }
     this.busy = true;
-    this.ui.render();
+    this.app.sync();
     let ok = true;
     try {
       for (const st of plan.steps) {

@@ -256,3 +256,12 @@ export function mainCluster<T>(list: T[], groupOf: (x: T) => string): { key: str
   for (const e of groups) if (!best || e[1].length > best[1].length) best = e;
   return { key: best![0], items: best![1], groups: groups.size };
 }
+
+/** How long (ms) an answer sent from here hides its question; one Friday opens again later shows as usual. */
+export const ANSWERED_HIDE_MS = 90_000;
+
+/** The insights without the questions answered from here a moment ago (`answered`: question id -> time of the answer). */
+export function withoutAnswered(d: Insights | null, answered: ReadonlyMap<string, number>, now: number): Insights | null {
+  const gone = (id: string) => { const at = answered.get(id); return at !== undefined && now - at < ANSWERED_HIDE_MS; };
+  return d && d.decisions.some((x) => gone(x.id)) ? { ...d, decisions: d.decisions.filter((x) => !gone(x.id)) } : d;
+}
