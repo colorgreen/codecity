@@ -26,7 +26,7 @@ export interface Traffic {
   side?: number;
 }
 
-const BODY = new THREE.Color(0x7a5230), WHITE = new THREE.Color(0xffffff);
+const BODY = new THREE.Color(0x5b5e63), WHITE = new THREE.Color(0xffffff);
 
 interface Cart { lane: number; s: number; speed: number }
 

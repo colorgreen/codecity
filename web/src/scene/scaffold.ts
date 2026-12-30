@@ -1,5 +1,5 @@
-// Construction sites on changed buildings during a turn: a sand pad, a bright scaffolding cage around the model and a
-// yellow crane at the lot corner (visible from the overview). They rise with the step and come down after acceptance.
+// Construction sites on changed buildings during a turn: a pale pad, a scaffolding cage around the model and a crane
+// at the lot corner, in the blue of work in progress (visible from the overview). They rise with the step and come down after acceptance.
 import * as THREE from 'three';
 import type { Building } from '../types';
 import { setTRS, unitBox } from './geometries';
@@ -11,7 +11,7 @@ import { ModelBuilder } from './models';
 /** Crane in a unit frame: mast up to y = 1 at the origin, jib along +x to x = 1. */
 function craneGeometry(): THREE.BufferGeometry {
   const m = new ModelBuilder();
-  const Y = 0xf2b51c, D = 0x3a3a3e;
+  const Y = 0x3b78c4, D = 0x4a4d52;
   m.box(0, 0, 0, 0.07, 1.0, 0.07, Y);
   for (let i = 1; i < 6; i++) m.box(0, i / 6, 0, 0.085, 0.012, 0.085, D);
   m.box(0, 0.98, 0, 0.1, 0.06, 0.1, D);
@@ -35,10 +35,10 @@ export class ScaffoldLayer {
   constructor(private buildings: Building[], private instant: () => boolean) {
     const n = Math.max(1, buildings.length);
     const tex = scaffoldTexture();
-    const cageMat = new THREE.MeshLambertMaterial({ map: tex, transparent: true, alphaTest: 0.35, side: THREE.DoubleSide, color: 0xffffff, emissive: 0x3a2400 });
+    const cageMat = new THREE.MeshLambertMaterial({ map: tex, transparent: true, alphaTest: 0.35, side: THREE.DoubleSide, color: 0xffffff, emissive: 0x0b1a30 });
     this.cage = new THREE.InstancedMesh(unitBox(), cageMat, n);
-    this.crane = new THREE.InstancedMesh(craneGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true, emissive: 0x2a1c00 }), n);
-    this.pad = new THREE.InstancedMesh(unitBox(), new THREE.MeshLambertMaterial({ color: 0xd9b27a }), n);
+    this.crane = new THREE.InstancedMesh(craneGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true, emissive: 0x08142a }), n);
+    this.pad = new THREE.InstancedMesh(unitBox(), new THREE.MeshLambertMaterial({ color: 0xc9d3de }), n);
     for (const [m, name] of [[this.cage, 'scaffold'], [this.crane, 'crane'], [this.pad, 'site']] as const) {
       m.count = 0;
       m.frustumCulled = false;

@@ -1,6 +1,6 @@
 // Resources on the map: one procedural model per kind, clearly not a building (a mine's headframe over its shaft with
 // an ore heap and a rail cart, a stepped quarry with a crane, a harbour jetty with a moored ship, an ice house, a post
-// station, a dovecote, a pantry), standing on a dirt yard. Pickable. Selected links are drawn along their points like
+// station, a dovecote, a pantry), standing on a yard; grey massing like the buildings. Pickable. Selected links are drawn along their points like
 // flows: width by reads and writes, arrows by direction, `bypass` in the warning colour.
 import * as THREE from 'three';
 import type { Island, Resource, ResourceKind } from '../types';
@@ -19,7 +19,7 @@ const C = {
 
 /** The model of a resource in local coordinates: centred on its footprint, the front (jetty, shaft) towards -z. */
 export function resourceModel(kind: ResourceKind, w: number, d: number): THREE.BufferGeometry {
-  const m = new ModelBuilder();
+  const m = new ModelBuilder(true);
   // the yard
   m.box(0, 0, 0, w, 0.25, d, kind === 'external' ? C.wood : C.dirt);
   if (kind === 'database') {

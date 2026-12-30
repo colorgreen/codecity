@@ -25,7 +25,7 @@ export class MarkerLayer {
     this.rings.renderOrder = 4;
     this.rings.count = 0;
     this.rings.frustumCulled = false;
-    this.poles = new THREE.InstancedMesh(unitBox(), new THREE.MeshLambertMaterial({ color: 0x4a3b2c }), CAP);
+    this.poles = new THREE.InstancedMesh(unitBox(), new THREE.MeshLambertMaterial({ color: 0x5a5752 }), CAP);
     this.flags = new THREE.InstancedMesh(unitBox(), new THREE.MeshLambertMaterial({ color: 0xffffff }), CAP);
     for (const m of [this.poles, this.flags]) { m.count = 0; m.frustumCulled = false; }
     this.group.add(this.sel, this.rings, this.poles, this.flags);

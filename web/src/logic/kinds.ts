@@ -7,28 +7,28 @@ export interface KindInfo {
   name: string;
   /** Polish description of the file role */
   role: string;
-  /** colour of the kind in the "Rodzaj" lens and the legend (the model's dominant accent) */
+  /** colour of the kind in the "Rodzaj" lens and the legend (the muted roof accent of the otherwise grey model) */
   color: number;
 }
 
 export const KIND_INFO: Record<BuildingKind, KindInfo> = {
-  controller: { name: 'komora celna', role: 'endpointy API, obsługa żądań', color: 0xa8323e },
-  service: { name: 'manufaktura', role: 'logika biznesowa', color: 0xc0703a },
-  repository: { name: 'magazyn', role: 'dostęp do bazy, zapytania', color: 0x3f6f8a },
-  integration: { name: 'latarnia', role: 'klient systemu zewnętrznego', color: 0xf06b4f },
-  job: { name: 'młyn', role: 'zadania w tle, harmonogram, CLI', color: 0xa1887f },
-  security: { name: 'strażnica', role: 'uwierzytelnianie, uprawnienia, kryptografia', color: 0x7e6bb5 },
-  config: { name: 'ratusz', role: 'konfiguracja, stałe, wiązanie zależności', color: 0x4a6fa5 },
-  entry: { name: 'zamek', role: 'punkt wejścia komponentu', color: 0xd4a017 },
-  util: { name: 'szopa', role: 'pomocnicze funkcje, formatery', color: 0x8c8172 },
-  page: { name: 'gospoda', role: 'ekran (strona) frontendu', color: 0xd2693a },
-  component: { name: 'kram', role: 'komponent interfejsu', color: 0x3f86c9 },
-  layout: { name: 'kościół', role: 'powłoka aplikacji, układy, providery', color: 0x5e6694 },
-  hook: { name: 'kuźnia', role: 'hook / composable frontendu', color: 0x6b5048 },
-  store: { name: 'skarbiec', role: 'stan frontendu (store, konteksty)', color: 0x3f9c86 },
-  client: { name: 'wozownia', role: 'warstwa API frontendu (wołania endpointów)', color: 0x5f8f32 },
-  infra: { name: 'studnia', role: 'wdrożenie i utrzymanie', color: 0x5f9cc8 },
-  other: { name: 'dom', role: 'pozostałe pliki', color: 0xb8a48c },
+  controller: { name: 'komora celna', role: 'endpointy API, obsługa żądań', color: 0xc88c8f },
+  service: { name: 'manufaktura', role: 'logika biznesowa', color: 0xd5a885 },
+  repository: { name: 'magazyn', role: 'dostęp do bazy, zapytania', color: 0x8fa8b7 },
+  integration: { name: 'latarnia', role: 'klient systemu zewnętrznego', color: 0xe6a491 },
+  job: { name: 'młyn', role: 'zadania w tle, harmonogram, CLI', color: 0xbdb0aa },
+  security: { name: 'strażnica', role: 'uwierzytelnianie, uprawnienia, kryptografia', color: 0xaca2ce },
+  config: { name: 'ratusz', role: 'konfiguracja, stałe, wiązanie zależności', color: 0x95a8c8 },
+  entry: { name: 'zamek', role: 'punkt wejścia komponentu', color: 0xdac080 },
+  util: { name: 'szopa', role: 'pomocnicze funkcje, formatery', color: 0xb7b1a8 },
+  page: { name: 'gospoda', role: 'ekran (strona) frontendu', color: 0xdda588 },
+  component: { name: 'kram', role: 'komponent interfejsu', color: 0x8fb4da },
+  layout: { name: 'kościół', role: 'powłoka aplikacji, układy, providery', color: 0x9ea2bd },
+  hook: { name: 'kuźnia', role: 'hook / composable frontendu', color: 0xa89791 },
+  store: { name: 'skarbiec', role: 'stan frontendu (store, konteksty)', color: 0x8fc0b2 },
+  client: { name: 'wozownia', role: 'warstwa API frontendu (wołania endpointów)', color: 0xa4bb8b },
+  infra: { name: 'studnia', role: 'wdrożenie i utrzymanie', color: 0xa1c3dc },
+  other: { name: 'dom', role: 'pozostałe pliki', color: 0xccc4b9 },
 };
 
 /** All kinds in the order of the contract table. */
@@ -78,8 +78,8 @@ export function normalizeBuilding<T extends Building | BuildingDetail>(b: T): T 
  * geometry by tests/models.test.ts.
  */
 export const KIND_TOP: Record<BuildingKind, number> = {
-  controller: 1.22, service: 1.3, repository: 0.66, integration: 2.1, job: 1.5,
-  security: 1.7, config: 1.5, entry: 1.78, util: 0.5, page: 1.02, component: 0.62, layout: 2.05, hook: 0.86,
+  controller: 0.78, service: 1.3, repository: 0.66, integration: 2.1, job: 1.5,
+  security: 1.7, config: 1.5, entry: 1.46, util: 0.5, page: 1.02, component: 0.62, layout: 2.05, hook: 0.86,
   store: 0.9, client: 0.64, infra: 0.66, other: 0.8,
 };
 

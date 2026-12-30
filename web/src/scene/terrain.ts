@@ -1,12 +1,11 @@
-// Land and water: the sea, islands (grass top, a beach that slopes under the water, a soft surf line), the river with
-// a slowly drifting current, and the greenery (instanced trees on open land, bushes between estates).
+// Land and water, drawn like the base of an architect's model: the sea as a calm neutral board, islands as pale flat
+// plinths (a darker edge that slopes under the water, a soft line on the water round them) and the river as a pale
+// blue-grey band with a slowly drifting current. No greenery: the ground stays quiet so the buildings read.
 import * as THREE from 'three';
 import type { World } from '../types';
 import type { Theme } from './theme';
 import { offsetRing } from '../logic/coast';
 import { dedupePts, polyLength, ribbonEdges, type XZ } from '../logic/polyline';
-import { placeGreenery } from '../logic/greenery';
-import { setTRS, unitCone, unitCylinder } from './geometries';
 import { WATER_Y } from './levels';
 
 const BEACH = 2.6;
@@ -16,8 +15,7 @@ export class TerrainLayer {
   private keep: { dispose(): void }[] = [];
   private current: THREE.Texture | null = null;
 
-  /** `roads`: centre lines with widths that the greenery keeps clear of. */
-  constructor(world: World, theme: Theme, roads: { points: XZ[]; width: number }[]) {
+  constructor(world: World, theme: Theme) {
     const b = world.bounds;
     const cx = (b.minX + b.maxX) / 2, cz = (b.minZ + b.maxZ) / 2;
     const span = Math.max(b.maxX - b.minX, b.maxZ - b.minZ, 100);
@@ -28,12 +26,11 @@ export class TerrainLayer {
     this.group.add(sea, this.land(world, theme), this.surf(world, theme));
     const river = this.river(world, theme);
     if (river) this.group.add(river);
-    this.group.add(this.greenery(world, theme, roads));
   }
 
   private k<T extends { dispose(): void }>(x: T): T { this.keep.push(x); return x; }
 
-  /** Grass tops and beaches of every island in one mesh with vertex colours. */
+  /** Plinth tops and their sloping edges of every island in one mesh with vertex colours. */
   private land(world: World, theme: Theme): THREE.Mesh {
     const pos: number[] = [], col: number[] = [];
     const c = new THREE.Color();
@@ -44,7 +41,7 @@ export class TerrainLayer {
       const inner = offsetRing(coast, -BEACH), outer = offsetRing(coast, BEACH * 1.6);
       const tris = THREE.ShapeUtils.triangulateShape(inner.map(([x, z]) => new THREE.Vector2(x, z)), []);
       for (const t of tris) for (const i of t) push(inner[i][0], 0, inner[i][1], theme.ground);
-      // beach: grass edge (y 0) to the coast line (just above the water) to under the water
+      // edge: the top (y 0) to the coast line (just above the water) to under the water
       const band = (a: XZ[], ya: number, ca: number, bb: XZ[], yb: number, cb: number) => {
         for (let i = 0; i < a.length; i++) {
           const j = (i + 1) % a.length;
@@ -165,28 +162,6 @@ export class TerrainLayer {
   }
 
   get animated(): boolean { return !!this.current; }
-
-  private greenery(world: World, theme: Theme, roads: { points: XZ[]; width: number }[]): THREE.Group {
-    const { trees, bushes } = placeGreenery({
-      islands: world.terrain.islands, areas: world.areas, buildings: world.buildings, roads, river: world.terrain.river,
-      clear: world.gates.map((g) => ({ x: g.x, z: g.z, r: 9 })),
-    });
-    const g = new THREE.Group();
-    const n = Math.max(1, trees.length);
-    const trunks = new THREE.InstancedMesh(this.k(unitCylinder(5)), this.k(new THREE.MeshLambertMaterial({ color: theme.trunk })), n);
-    const crowns = new THREE.InstancedMesh(this.k(unitCone(6)), this.k(new THREE.MeshLambertMaterial({ color: theme.tree })), n);
-    trees.forEach(({ x, z, s }, i) => {
-      setTRS(trunks, i, x, 0, z, 0.45 * s, 1.5 * s, 0.45 * s);
-      setTRS(crowns, i, x, 1.1 * s, z, 3 * s, 4.6 * s, 3 * s);
-    });
-    trunks.count = crowns.count = trees.length;
-    const bush = new THREE.InstancedMesh(this.k(new THREE.IcosahedronGeometry(0.5, 0)), this.k(new THREE.MeshLambertMaterial({ color: theme.bush, flatShading: true })), Math.max(1, bushes.length));
-    bushes.forEach(({ x, z, s }, i) => setTRS(bush, i, x, 0.2 + 0.35 * s, z, 1.7 * s, 1.2 * s, 1.7 * s, (x * 7 + z * 3) % 6));
-    bush.count = bushes.length;
-    for (const m of [trunks, crowns, bush]) { m.instanceMatrix.needsUpdate = true; m.computeBoundingSphere(); m.name = 'trees'; m.raycast = () => {}; this.k(m); }
-    g.add(trunks, crowns, bush);
-    return g;
-  }
 
   dispose(): void { for (const d of this.keep) d.dispose(); }
 }

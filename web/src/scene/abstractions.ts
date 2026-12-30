@@ -132,7 +132,7 @@ export class AbstractionLayer {
         decor.box(px, y, pz, 0.7, 0.25, 0.7, this.theme.wallTop);
         decor.box(px, y + 0.25, pz, 0.26, 2.5, 0.26, col);
         decor.box(px, y + 2.0, pz, 1.1, 0.2, 0.2, col);
-        decor.box(px, y + 2.75, pz, 0.34, 0.2, 0.34, 0xd9ad2a);
+        decor.box(px, y + 2.75, pz, 0.34, 0.2, 0.34, this.theme.roofTower);
         for (const i of a.implementations) {
           const ib = i.buildingId ? bIndex.get(i.buildingId) : undefined;
           if (ib === undefined || i.buildingId === bid) continue;

@@ -397,7 +397,7 @@ export function syncScene(app: App): void {
   const subject = tourStop ? subjectAreas(app) : null;
   const calm = (a: { id: string }) => (subject && !subject.some((s) => idx.tree.contains(s, a.id) || idx.tree.contains(a.id, s)) ? { color: 0xa8a49a, mix: 0.3 } : null);
   const lineage = selectedLineage(app);
-  stage.annexes.paint(focus, week ? 0.6 : strong.size || annexAccent.size ? 0.8 : dim, annexAccent, app.theme.name === 'night' ? 0x3a3a3a : 0xbdbdbd);
+  stage.annexes.paint(focus, week ? 0.6 : strong.size || annexAccent.size ? 0.8 : dim, annexAccent, app.theme.name === 'night' ? 0x3a3a3a : 0xcac7c0);
   if (week) {
     // estates tinted by that week's outcome
     stage.buildings.paint(null, focus, accent, 0.6);

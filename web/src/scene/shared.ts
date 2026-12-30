@@ -22,7 +22,7 @@ export class SharedLayer {
     if (!list.length) return;
     const box = this.k(unitBox());
     const plinths = this.k(new THREE.InstancedMesh(box, this.k(new THREE.MeshLambertMaterial({ color: theme.plinth })), list.length));
-    const poles = this.k(new THREE.InstancedMesh(box, this.k(new THREE.MeshLambertMaterial({ color: 0x4a3b2c })), list.length));
+    const poles = this.k(new THREE.InstancedMesh(box, this.k(new THREE.MeshLambertMaterial({ color: 0x5a5752 })), list.length));
     const labels = [...new Set(list.map((b) => badgeLabel(shareCount(b))))].sort();
     const rows = Math.max(1, Math.ceil(labels.length / BADGE_COLS));
     const pos: number[] = [], uv: number[] = [], idx: number[] = [];
