@@ -134,7 +134,8 @@ export class App {
       // "Jakość kodu" brings the criticality colouring (unless another lens was picked) and takes it away again
       if (this.insights.available || !on) this.lens = lensForQuality(on, this.lens);
       // a selection of a hidden thing (a smell) goes with the layer
-      if (!on && this.sel?.t === 'sm') { this.sel = null; this.streetContext = null; }
+      const sel = this.sel;
+      if (!on && (sel?.t === 'sm' || (sel?.t === 'ev' && this.turnCtl.turn?.events.find((e) => e.id === sel.id)?.source === 'smell'))) { this.sel = null; this.streetContext = null; }
     }
     this.sync();
   }

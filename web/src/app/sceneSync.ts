@@ -663,7 +663,8 @@ export function bubbleItems(app: App): BubbleData[] {
   const loose = turn.events.filter((e) => !(e.buildingId && idx.building(e.buildingId)) && e.cityId && idx.cities.get(e.cityId));
   const selEv = app.sel?.t === 'ev' ? app.sel.id : null;
   for (const e of turn.events) {
-    // review findings are the owner's steps; observations and refuted findings wait for the layer "Praca agentów"
+    // review findings are the owner's steps; observations and refuted findings wait for the layer "Praca agentów", the
+    // code smells of the changed buildings for "Jakość kodu" (a quiet bubble: no decision is needed)
     if (!turnEventShown(e, app.layers, selEv)) continue;
     let a = e.buildingId ? at(e.buildingId) : null;
     if (!a && loose.includes(e)) {
@@ -679,8 +680,8 @@ export function bubbleItems(app: App): BubbleData[] {
       id: 'ev:' + e.id, anchorKey: gate ? 'g:' + gate.id : 'b:' + (e.buildingId ?? 'e:' + e.id), ...a, ...pos,
       severity: e.severity, ref: { type: 'event', id: e.id }, kind: agent ? 'agent' : e.kind, title: e.title,
       // observations of the agent's work: a quiet violet marker, never an open finding
-      state: agent ? 'agent' : d ?? (e.verdict === 'refuted' ? 'refuted' : 'open'), compact: false,
-      quiet: agent || !!d || e.verdict === 'refuted',
+      state: agent ? 'agent' : d ?? (e.verdict === 'refuted' ? 'refuted' : e.source === 'smell' ? 'smell' : 'open'), compact: false,
+      quiet: agent || !!d || e.verdict === 'refuted' || e.source === 'smell',
     });
   }
   return out;

@@ -10,9 +10,12 @@ export class RuleError extends Error {
 /** Agent observations (how the agent worked): they need no decision and never block acceptance. */
 export const isObservation = (e: Pick<TurnEvent, 'source'>): boolean => e.source === 'agent';
 
-/** Events that need a decision before the turn can end (everything not refuted, observations excluded). */
+/** Code smells of the changed buildings (code quality, the layer "Jakość kodu"): never a finding of Friday's review. */
+export const isSmell = (e: Pick<TurnEvent, 'source'>): boolean => e.source === 'smell';
+
+/** Events that need a decision before the turn can end (everything not refuted; observations and smells excluded). */
 export function needsDecision(turn: Pick<Turn, 'events'>): string[] {
-  return turn.events.filter((e) => !isObservation(e) && e.verdict !== 'refuted').map((e) => e.id);
+  return turn.events.filter((e) => !isObservation(e) && !isSmell(e) && e.verdict !== 'refuted').map((e) => e.id);
 }
 
 /** The turn's events split into findings to decide on and observations of the agent's work (worst first). */

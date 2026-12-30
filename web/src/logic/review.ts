@@ -55,7 +55,8 @@ export function primaryAction(t: Pick<Turn, 'events' | 'decisions' | 'phase'>, o
   let why: string | null = null;
   if (o.busy) why = 'Trwa zapisywanie…';
   else if (open) why = `Zdecyduj jeszcze o ${open} ${plural(open, 'uwadze', 'uwagach', 'uwagach')}.`;
-  else if (!need && !friday) why = 'Nie ma uwag do decyzji: nic do zapisania.';
+  // code smells never need a decision: one taken on them (with "Jakość kodu") is still something to save
+  else if (!need && !friday && !Object.keys(t.decisions).length) why = 'Nie ma uwag do decyzji: nic do zapisania.';
   return { action: 'save', label, enabled: !why, why, friday };
 }
 

@@ -1517,6 +1517,12 @@ body.compact .sidelist .sl-search { min-height: 44px; font-size: 16px; }
 .rv-st::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--t, var(--muted)); }
 .rv-sec { margin-top: 12px; }
 .rv-table { width: 100%; border-collapse: collapse; }
+/* the code smells of the changed files (layer "Jakość kodu"): folded, apart from the review's own findings */
+.rv-smells > summary { cursor: pointer; font-weight: 600; font-size: 13px; color: var(--muted); padding: 6px 0; list-style: none; }
+.rv-smells > summary::-webkit-details-marker { display: none; }
+.rv-smells > summary::before { content: "▸"; margin-right: 5px; } .rv-smells[open] > summary::before { content: "▾"; }
+.rv-smells > p { margin: 0 0 4px; }
+body.compact .rv-smells > summary { min-height: 40px; display: flex; align-items: center; }
 .rv-row td { border-top: 1px solid var(--line); padding: 5px 0; vertical-align: middle; }
 .rv-row.on td { background: color-mix(in srgb, var(--accent) 7%, transparent); }
 .rv-what { width: 100%; }

@@ -72,9 +72,17 @@ export function offeredLenses<T extends { id: Lens }>(insightLenses: T[], lenses
 
 /**
  * Bubbles of a turn: review findings without a decision are the owner's steps and always stand; the agents'
- * observations and refuted findings only with "Praca agentów" (or while selected).
+ * observations and refuted findings only with "Praca agentów", the code smells of the changed buildings only with
+ * "Jakość kodu" (either while selected).
  */
-export function turnEventShown(e: Pick<TurnEvent, 'id' | 'source' | 'verdict'>, layers: Pick<MapLayers, 'agents'>, selectedId: string | null = null): boolean {
-  if (layers.agents || e.id === selectedId) return true;
+export function turnEventShown(e: Pick<TurnEvent, 'id' | 'source' | 'verdict'>, layers: Pick<MapLayers, 'agents' | 'quality'>, selectedId: string | null = null): boolean {
+  if (e.id === selectedId) return true;
+  if (e.source === 'smell') return layers.quality;
+  if (layers.agents) return true;
   return e.source !== 'agent' && e.verdict !== 'refuted';
+}
+
+/** The events a review lists (its table, its verdict, keyboard N/P): smells only with "Jakość kodu". */
+export function reviewEvents<E extends Pick<TurnEvent, 'source'>>(events: E[], layers: Pick<MapLayers, 'quality'>): E[] {
+  return layers.quality ? events : events.filter((e) => e.source !== 'smell');
 }

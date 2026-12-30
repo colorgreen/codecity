@@ -45,6 +45,28 @@ describe('the review of a PR (logic/review.ts)', () => {
     expect(primaryAction(t, { ...off, busy: true })).toMatchObject({ enabled: false, why: 'Trwa zapisywanie…' });
   });
 
+  it('code smells of the changed files never wait for a decision and never block the button', async () => {
+    const smell = { id: 'sm-1', source: 'smell', verdict: null };
+    const t = { events: [smell, { id: 'sm-2', source: 'smell', verdict: null }], decisions: {}, phase: 'inspect' } as unknown as Turn;
+    expect(needsDecision(t)).toEqual([]);
+    expect(undecided(t)).toBe(0);
+    // nothing to decide: the calm reason, not "Zdecyduj jeszcze o 2 uwagach"
+    expect(primaryAction(t, off)).toMatchObject({ enabled: false, why: 'Nie ma uwag do decyzji: nic do zapisania.' });
+    // a decision taken on a smell (with "Jakość kodu") is saved like any other
+    expect(primaryAction({ ...t, decisions: { 'sm-1': 'defer' } } as Turn, off)).toMatchObject({ enabled: true, why: null });
+    // in prod mode the answer to Friday goes out whatever the smells
+    expect(primaryAction(t, { prodOn: true, finish: plan('Odpowiedz na recenzję'), accept: null, busy: false })).toMatchObject({ enabled: true, friday: true });
+    // a review finding still waits
+    const mixed = { ...t, events: [...t.events, { id: 'r1-0', source: 'review', verdict: null }] } as unknown as Turn;
+    expect(primaryAction(mixed, off)).toMatchObject({ enabled: false, why: 'Zdecyduj jeszcze o 1 uwadze.' });
+    // the fixture's smell event needs no decision there either
+    const src = new FixtureSource(mem());
+    const ft = await src.turn('kramik', 'pr-42');
+    expect(ft.events.some((e) => e.source === 'smell')).toBe(true);
+    expect(needsDecision(ft).some((id) => ft.events.find((e) => e.id === id)!.source === 'smell')).toBe(false);
+    expect((await saveDecisions(api(src), await decideAll(src, 'defer'))).phase).toBe('result');
+  });
+
   it('in prod mode the button says it goes to Friday, and after saving offers the code map\'s approval', () => {
     const t = { events: [], decisions: {}, phase: 'inspect' } as unknown as Turn;
     expect(primaryAction(t, { prodOn: true, finish: plan('Odpowiedz na recenzję'), accept: null, busy: false }))

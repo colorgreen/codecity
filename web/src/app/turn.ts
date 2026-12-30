@@ -8,6 +8,7 @@ import type { App } from './app';
 import type { EntryHistory } from './nav';
 import { toast } from '../ui/dom';
 import { needsDecision } from '../logic/turnRules';
+import { reviewEvents } from '../logic/mapLayers';
 import { fixLimitReached, fixLimitText, reopenDecisions, saveDecisions, type ReviewApi, type SentTo } from '../logic/review';
 import { ApiError } from '../data/source';
 import { flyToBox, flyToSel } from './camera';
@@ -239,11 +240,11 @@ export class TurnController {
 
   // -- findings and decisions ------------------------------------------------------------------------------------------
 
-  /** Ordered findings for keyboard navigation: those needing a decision first, then the rest. */
+  /** Ordered findings for keyboard navigation: those needing a decision first, then the rest (smells with "Jakość kodu"). */
   ordered(): string[] {
     if (!this.turn) return [];
     const need = new Set(needsDecision(this.turn));
-    return [...this.turn.events].sort((a, b) => Number(need.has(b.id)) - Number(need.has(a.id))).map((e) => e.id);
+    return [...reviewEvents(this.turn.events, this.app.layers)].sort((a, b) => Number(need.has(b.id)) - Number(need.has(a.id))).map((e) => e.id);
   }
 
   cycleEvent(dir: number): void {

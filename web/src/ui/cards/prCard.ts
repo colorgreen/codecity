@@ -15,7 +15,7 @@ import { changeSize, sevScore } from '../../logic/brief';
 import { agentBlock } from './agent';
 import { planBlock } from './planBlock';
 import { boundsBlock } from './bounds';
-import { splitEvents } from '../../logic/turnRules';
+import { isSmell, splitEvents } from '../../logic/turnRules';
 import { CHANGE_STYLE, SHOWN, changeCounts } from '../../logic/changes';
 import { DECISION_LABEL, DECISION_WHY, fixLimitReached, fixLimitText, outcomeLine, primaryAction, prodNote, stageOf, statusFacts, undecided } from '../../logic/review';
 
@@ -75,7 +75,11 @@ export function prCard(app: App): void {
   const po = tc.view === 'po';
   const stage = stageOf(t.phase);
   const editable = stage === 'open';
-  const { findings } = splitEvents(t.events);
+  // what Friday raised (and a scenario's events); the code smells of the changed buildings only with "Jakość kodu",
+  // apart from them, never waiting for a decision
+  const { findings: events } = splitEvents(t.events);
+  const findings = events.filter((e) => !isSmell(e));
+  const smells = app.layers.quality ? events.filter(isSmell) : [];
   const site = app.insights.sites.get(t.pr.id) ?? null;
   // the status line: what the data says about CI, the review and merging, as coloured chips
   const facts = statusFacts(t.pr, t.review, site);
@@ -83,7 +87,7 @@ export function prCard(app: App): void {
   // the verdict: how many findings wait for the owner
   const open = undecided(t);
   const worst = findings.filter((e) => e.verdict !== 'refuted' && !t.decisions[e.id]).sort((a, b) => sevScore(b) - sevScore(a))[0];
-  const verdictLine = !findings.length ? verdict('Bez uwag recenzji', 'ok')
+  const verdictLine = !findings.length ? verdict('Recenzja bez uwag. Nic do zdecydowania.', 'ok')
     : open ? verdict(`${open} ${plural(open, 'uwaga czeka', 'uwagi czekają', 'uwag czeka')} na Twoją decyzję`, worst?.severity === 'bad' ? 'bad' : 'warn')
       : verdict(editable ? 'Każda uwaga ma decyzję' : `${findings.length} ${plural(findings.length, 'uwaga', 'uwagi', 'uwag')} z decyzją`, 'ok');
   // what the PR changes in the plan (at most three warnings) and, for a refactor proposal, its boundaries
@@ -98,6 +102,12 @@ export function prCard(app: App): void {
     h('h3', null, 'Uwagi', h('span', { class: 'wh-n' }, String(rows.length))),
     h('table', { class: 'rv-table' }, h('tbody', null, ...rows.map((e) => findingRow(app, e, editable)))),
     editable && fixes >= t.budget.crews ? h('p', { class: 'muted small' }, fixLimitText(t.budget.crews)) : null) : null;
+  const smellRows = [...smells].sort((a, b) => Number(!!t.decisions[a.id]) - Number(!!t.decisions[b.id]) || sevScore(b) - sevScore(a));
+  const smellTable = smellRows.length ? h('details', { class: 'rv-sec rv-smells', 'data-k': 'smells' },
+    h('summary', null, `Zapachy kodu w zmienionych plikach (${smellRows.length})`),
+    h('p', { class: 'muted small' }, 'Jakość kodu, nie uwagi recenzji: nie wymagają decyzji i nie idą do Friday.'),
+    h('table', { class: 'rv-table' }, h('tbody', null, ...smellRows.map((e) => findingRow(app, e, editable))))) : null;
+  const decidable = findings.length + smells.length;
   // the one primary button, the reason it waits, where it goes; after sending the outcome in one line
   const finish = app.prod.planFor('result'), accept = app.prod.planFor('accepted');
   const p = primaryAction(t, { prodOn: app.prod.on, finish, accept, busy: tc.busy || app.prod.busy });
@@ -107,10 +117,10 @@ export function prCard(app: App): void {
   const note = prodNote(app.prod.on, stage, finish, accept);
   const foot = h('div', { class: 'rv-foot' },
     outcome ? h('p', { class: 'rv-outcome' }, h('span', { class: 'ico-wrap', html: icon('accept') }), outcome) : null,
-    primary || (!editable && findings.length) ? h('div', { class: 'rv-btns' }, primary,
-      !editable && findings.length ? h('button', { class: 'btn', type: 'button', disabled: tc.busy, title: 'Decyzje znowu do zmiany, tak jak były', onclick: () => void tc.reopen() }, 'Zmień decyzje') : null) : null,
+    primary || (!editable && decidable) ? h('div', { class: 'rv-btns' }, primary,
+      !editable && decidable ? h('button', { class: 'btn', type: 'button', disabled: tc.busy, title: 'Decyzje znowu do zmiany, tak jak były', onclick: () => void tc.reopen() }, 'Zmień decyzje') : null) : null,
     p && p.why ? h('p', { class: 'rv-why' }, p.why) : null,
-    note && (findings.length || app.prod.on) ? h('p', { class: 'muted small rv-note' + (app.prod.on ? ' prod-note' : '') }, note) : null);
+    note && (decidable || app.prod.on) ? h('p', { class: 'muted small rv-note' + (app.prod.on ? ' prod-note' : '') }, note) : null);
   // folded: the changes, how the agent worked, the replay's steps, the rest of the plan and of the boundaries
   const placed = (c: Change) => (po ? !!app.world!.buildings.find((b) => b.path === c.path) : !!(c.buildingId && app.idx!.building(c.buildingId)) || !!c.site);
   const all = t.steps.flatMap((s) => s.changes);
@@ -127,7 +137,7 @@ export function prCard(app: App): void {
     h('p', { class: 'muted small' }, po ? 'Przeniesione budynki stoją na nowych miejscach (żółte), puste działki po nich mają żółty obrys.'
       : 'Zmienione pliki mają kolor zmiany; pliki bez budynku stoją jako półprzezroczyste duchy; reszta miasta jest przygaszona.'));
   app.panel.show(t.after ? (po ? 'Propozycja · po zmianie' : 'Propozycja refaktoru') : 'Przegląd PR-a', t.pr.title,
-    status, verdictLine, bounds.head, plan.head, review, table, foot, folded);
+    status, verdictLine, bounds.head, plan.head, review, table, smellTable, foot, folded);
 }
 
 export function groupCard(app: App, refs: string[]): boolean {

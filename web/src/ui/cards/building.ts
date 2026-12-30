@@ -19,6 +19,7 @@ import { UPGRADES, waiting } from '../../logic/assess';
 import { openAssessDialog } from '../assessDialog';
 import { decisionButtons } from '../decisions';
 import type { FileState } from '../../app/findings';
+import { reviewEvents } from '../../logic/mapLayers';
 
 /** Rows with their reason open, and whether the ignored ones show (kept while the card is drawn again). */
 const opened = new Set<string>();
@@ -100,7 +101,7 @@ export function buildingCard(app: App, id: string): boolean {
   if (!b) return false;
   const det = app.details.get(id);
   const turn = app.turnCtl.turn;
-  const events = turn?.events.filter((e) => e.buildingId === id) ?? [];
+  const events = reviewEvents(turn?.events.filter((e) => e.buildingId === id) ?? [], app.layers);
   // in "Po" of a refactor proposal the buildings are the after-world's: a change finds its building by path
   const po = app.turnCtl.view === 'po';
   const changes = turn?.steps.flatMap((s) => s.changes).filter((c) => (po ? c.path === b.path || b.annexes.some((a) => a.path === c.path) : c.buildingId === id)) ?? [];

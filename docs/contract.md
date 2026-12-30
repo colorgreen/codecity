@@ -578,7 +578,8 @@ folded as "w praktyce trafia do"). The import of B by C (usually needed to subcl
 not a "Używają go" street. The client draws the abstraction's building in one of three styles, chosen in "Sterowanie"
 ("Abstrakcje: Automatycznie / Brama / Krzyż targowy / Szkic"; automatically by role): `port` a gatehouse in a short
 wall at its estate's border, on the side of its users ("Brama"); `strategy` a small square with a market cross where it
-stands and its implementations as stalls of one colour ("Krzyż targowy"); `base` a translucent blueprint of the
+stands in the family's colour and its implementations as stall plots framed by a quiet neutral kerb (orange and red
+stay for signals; "Krzyż targowy"); `base` a translucent blueprint of the
 building ("Szkic"). In every style the implementations are linked to it by the "implementuje" arrows of a selection. An abstraction without a
 building is listed on the cards of its implementations and users only.
 
@@ -647,7 +648,8 @@ for that PR that has findings, joined with `finding_checks` verdicts (ids `r<rev
 the findings of the PR's newest finished code map (`code_maps`, one built for the PR's head preferred; ids
 `cm<mapId>-<findingId>`, `codeMap` names the map, the finding and the reaction Friday already has: `sent`, or `draft`
 while it waits for the map's review); `smell` events are the world's smells located in
-buildings the PR changes. `scenario`: JSON files `local/scenarios/<project key>/*.json` holding `{pr, steps?, events}`
+buildings the PR changes (code quality, not findings of Friday's review: the client shows them only with the layer
+"Jakość kodu"). `scenario`: JSON files `local/scenarios/<project key>/*.json` holding `{pr, steps?, events}`
 in the shapes above (ids prefixed `s-`), for hypothetical pull requests; steps are derived when omitted. A scenario has exactly its authored events (no `smell` events are added).
 
 A pull request is a change of the plan, not only of buildings. `Turn.plan` says what it changes in dependencies,
@@ -692,7 +694,8 @@ imports); the client shows the first three and folds the rest.
 
 Rules of the turn (enforced by the server). At most `budget.crews` events may be set to `fix` (default 3, configurable).
 `phase` moves `build → inspect → result → accepted`; moving to `result` requires a decision for every event whose
-verdict is not `refuted`. `reset` clears decisions and returns to `build`. Decisions can change only in `build` and `inspect`. Errors of the turn
+verdict is not `refuted`, except `smell` events (they may be decided, never need it, and nothing about them is sent to
+Friday) and the agent's observations. `reset` clears decisions and returns to `build`. Decisions can change only in `build` and `inspect`. Errors of the turn
 (409): `crew_limit`, `undecided`, `phase_locked`, `phase_order`; the client shows its own Polish text per code.
 
 The review in the client (`web/src/logic/review.ts`, `web/src/ui/cards/prCard.ts`). The turn API stays the server's;
@@ -703,7 +706,11 @@ replay step by step, optional; it ends on every change again). Every changed bui
 colour, the findings stand as bubbles from the start. The card („Przegląd PR-a”): the status line (CI, the review's
 verdict, a conflict, Friday waiting, draft; only what the data says), a verdict (how many findings wait), at most three
 plan warnings or boundary reasons, then one table „Uwagi” with a decision per row as three buttons „Popraw” (`fix`),
-„Odłóż” (`defer`), „Przyjmij” (`accept`); clicking the chosen one again clears it. The limit is said as a plain
+„Odłóż” (`defer`), „Przyjmij” (`accept`); clicking the chosen one again clears it. The table, the verdict and the
+bubbles hold what Friday raised (`review`, `codemap`) and scenario events; `smell` events (code smells of the changed
+buildings) show only with the layer "Jakość kodu", as a separate folded group under the table („Zapachy kodu w
+zmienionych plikach (12)”), are never counted as waiting and never block the button. A review with no finding says so
+calmly („Recenzja bez uwag. Nic do zdecydowania.”); the status chips (a red CI) carry what to act on. The limit is said as a plain
 constraint: „Najwyżej 3 uwagi do poprawy w jednym przeglądzie (jedna runda poprawek agenta).” („Popraw” of the other
 rows is disabled with it as the tooltip). One primary button says what happens: „Zapisz decyzje”, in prod mode „Wyślij
 decyzje do Friday” when Friday waits for them; it is disabled with the reason under it („Zdecyduj jeszcze o N uwagach.”,
@@ -1037,7 +1044,7 @@ going on now. Everything else is a layer he switches on himself (client only, `w
 - **Layers**, all off by default, remembered in the browser for all projects (`localStorage`, `codecity:layers`,
   `{quality, deps, agents}`), switched in the map tools ("Warstwy") and in the phone's "⋯":
   - "Jakość kodu": estate level markers (critical, bad, watch) and the ranking with keys 1-9, smell bubbles (close up or
-    with their estate selected), the lens "Krytyczność". Switching it on applies "Krytyczność" when the lens is `kind`;
+    with their estate selected), a PR review's `smell` events, the lens "Krytyczność". Switching it on applies "Krytyczność" when the lens is `kind`;
     switching it off returns from "Krytyczność" to `kind` (another lens the owner picked stays). "Krytyczność" is
     offered only with the layer.
   - "Zależności": the flows between estates with their seals and barriers, the plinths and banners of shared buildings
@@ -1048,7 +1055,7 @@ going on now. Everything else is a layer he switches on himself (client only, `w
   control "Kolory budynków" that shows the lens in use.
 - **A subject keeps its own things.** A selected smell shows its bubble, a selected flow (or the walk's flow stop) its
   flow and seal, a selected finding of a PR's review its bubble, whatever the layers.
-- **In a PR's review** the review findings always stand with their decision (undecided ones are the owner's steps); only the construction replay hides them while it plays.
+- **In a PR's review** the review findings always stand with their decision (undecided ones are the owner's steps); only the construction replay hides them while it plays. The code smells of the changed buildings (`smell` events) belong to "Jakość kodu": with the layer off they have no row, bubble or count.
 - **"Gdzie patrzeć"** lists by default only "Czeka na Ciebie" (decisions), "Problem na PR" and a compact "W toku"; with
   nothing to do one calm line ("Nic nie czeka. Mapa jest czysta."). "Najgorsze osiedla", the watch hint, the walk's
   invitation and the window's numbers need "Jakość kodu"; the plan (flows to decide) needs "Jakość kodu" or
