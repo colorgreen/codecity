@@ -25,9 +25,9 @@ export function installShortcuts(app: App): void {
       if (k === 'k' && app.source.chronicle) { app.chronicle.toggle(); return; }
       if (k === MODE_KEY) { app.setMode(otherMode(app.mode)); return; }
     }
-    // owner's view: g toggles "Gdzie patrzeć", 1..9 jump to the ranked estates (in a turn's inspect phase with an
-    // event selected the digits stay the decision keys)
-    const turnKeys = !!turn && turn.phase === 'inspect' && app.sel?.t === 'ev';
+    // owner's view: g toggles "Gdzie patrzeć", 1..9 jump to the ranked estates, only while the layer "Jakość kodu" shows
+    // them (in a turn's inspect phase with an event selected the digits stay the decision keys)
+    const turnKeys = (!!turn && turn.phase === 'inspect' && app.sel?.t === 'ev') || !app.layers.quality;
     if (app.insights.available && !app.prefab.open) {
       if (k === 'g') { app.where.toggle(); return; }
       const area = turnKeys ? null : rankKey(app.insights.data, k);

@@ -1505,3 +1505,27 @@ body.compact .mt-sec { display: none; }
 .cn-files { display: flex; flex-wrap: wrap; gap: 4px; padding: 3px 0 7px; } .cn-files .link.chip, .chips .link.chip { padding: 2px 8px; color: var(--ink); text-decoration: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .bc-api { list-style: none; margin: 0; padding: 0; } .bc-api li { display: flex; gap: 8px; align-items: baseline; padding: 2px 0; }
 body.compact .ups { grid-template-columns: 1fr 1fr; } body.compact .fx-b { min-height: 44px; } body.compact .fx-badge { min-height: 28px; } body.compact .cn > summary { min-height: 40px; }
+
+/* ---- the clean map: work in progress (calm markers), the layers and the folded building colours */
+.am-work { flex-direction: column; }
+.am-work .am-badge { width: 18px; height: 18px; border-radius: 5px; border-width: 1.5px; background: var(--info); }
+.am-work .am-badge .am-ico { width: 11px; height: 11px; }
+.am-work .am-tag { position: absolute; left: calc(50% + 7px); top: 1px; background: #fff; color: #4a5260; font-size: 10px; font-weight: 600; padding: 0 4px;
+  border-radius: 4px; line-height: 14px; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25); white-space: nowrap; }
+.am-work .am-stem { height: 6px; opacity: 0.7; }
+.wh-ico.site.work { width: 18px; height: 18px; margin: 2px; background: var(--info); }
+.wh-ico.site.work .ico { width: 11px; height: 11px; }
+.wh-work .wh-row { padding-top: 2px; padding-bottom: 2px; align-items: center; }
+.wh-work .wh-name { font-weight: 500; }
+.wh-clean { padding: 6px; }
+.lg-mk.site.work { width: 16px; height: 16px; margin: 2px; background: var(--info); }
+.lg-mk.site.work .ico { width: 10px; height: 10px; }
+.mt-layers .btn.mt-layer { flex: 1 1 auto; justify-content: center; }
+.mt-sub { margin-top: 4px; padding-left: 10px; border-left: 2px solid var(--line); }
+.mt-colours > summary { display: flex; align-items: baseline; gap: 6px; cursor: pointer; font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; color: var(--muted); list-style: none; }
+.mt-colours > summary::-webkit-details-marker { display: none; }
+.mt-colours > summary::before { content: "▸"; } .mt-colours[open] > summary::before { content: "▾"; }
+.mt-colours > summary .mt-col-now { text-transform: none; letter-spacing: 0; color: var(--ink); font-weight: 600; }
+.mt-colours > summary:hover .mt-col-t { color: var(--accent); }
+.mt-colours[open] > .mt-lenses { margin-top: 5px; }
+.mm-row.mm-sub-row { padding-left: 34px; }

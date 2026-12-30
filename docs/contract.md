@@ -943,7 +943,7 @@ building's code at that line.
 
 Purpose. The owner supervises agents that write and review the code. He has little time and thinks visually. The map
 must lead him to the few places that need a human, show why, and let him decide in one click. Everything that a rule can
-decide stays with the agents and is shown only as ambient colour. These rules are binding for every feature below:
+decide stays with the agents and is shown only as ambient colour in a layer he switches on ("The clean map" below). These rules are binding for every feature below:
 
 - **Attention budget.** At most 5% of the estates are `critical`, at most 20% are `critical` or `bad` and at most 40%
   are `critical`, `bad` or `watch`. The walk
@@ -961,6 +961,40 @@ decide stays with the agents and is shown only as ambient colour. These rules ar
 Estates. An *estate* in this section is an area with at least 3 buildings in its subtree whose parent is the city or a
 top-level area (depth 0 or 1); a top-level area with estates below it is not ranked itself when its children cover at
 least 80% of its buildings. Every building belongs to at most one ranked estate.
+
+### The clean map: the default view and the layers
+
+Every point on the default map that invites a click is a step in Friday the owner must take, or shows where work is
+going on now. Everything else is a layer he switches on himself (client only, `web/src/logic/mapLayers.ts`).
+
+- **Default** (no layer, no turn, no process): only three families of markers stand over the map. *Decision*: the gold
+  marker of an open `OwnerDecision`. *Problem on a PR*: a site with status `waiting-owner`, `ci-failing` or `conflict`
+  (a status badge with the PR number). *Work in progress*: a site with status `fixing`, `in-review`, `ready` ("gotowy")
+  or `open`, as a smaller calm badge in one neutral blue, no pulse; declutter priority decision > critical > site > bad
+  > work > watch. The scaffolding of open PRs (and the cranes of work ordered here) stays in the scene. No estate level
+  markers, no smell bubbles at any zoom, no flows, seals or barriers, no plinths and banners of shared buildings, no
+  criticality tint; the lens is the neutral `kind`, and insights arriving do not change it.
+- **Layers**, all off by default, remembered in the browser for all projects (`localStorage`, `codecity:layers`,
+  `{quality, deps, agents}`), switched in the map tools ("Warstwy") and in the phone's "⋯":
+  - "Jakość kodu": estate level markers (critical, bad, watch) and the ranking with keys 1-9, smell bubbles (close up or
+    with their estate selected), the lens "Krytyczność". Switching it on applies "Krytyczność" when the lens is `kind`;
+    switching it off returns from "Krytyczność" to `kind` (another lens the owner picked stays). "Krytyczność" is
+    offered only with the layer.
+  - "Zależności": the flows between estates with their seals and barriers, the plinths and banners of shared buildings
+    (also under the lens "Wspólne"), and inside the layer the switches "Między osiedlami" (the flows) and "W osiedlu".
+  - "Praca agentów": in a turn the agents' observations and refuted review findings; the chronicle's marks (trouble,
+    repeat work; the chronicle's ground tint stays without it).
+- The other lenses ("Rodzaj", "Złożoność", "Rozmiar", "Aktywność", "Wspólne", "Koszt agentów") sit folded under one
+  control "Kolory budynków" that shows the lens in use.
+- **A subject keeps its own things.** A selected smell shows its bubble, a selected flow (or the walk's flow stop) its
+  flow and seal, a selected event of a turn its bubble, whatever the layers.
+- **In a turn** review findings without a decision always stand: they are the owner's steps.
+- **"Gdzie patrzeć"** lists by default only "Czeka na Ciebie" (decisions), "Problem na PR" and a compact "W toku"; with
+  nothing to do one calm line ("Nic nie czeka. Mapa jest czysta."). "Najgorsze osiedla", the watch hint, the walk's
+  invitation and the window's numbers need "Jakość kodu"; the plan (flows to decide) needs "Jakość kodu" or
+  "Zależności". The header counts decisions and PRs with a problem (critical and bad estates with the layer).
+- **The walk** without "Jakość kodu" keeps only the stops of kinds `decision`, `site` and `agent-trouble` (filtered on
+  the client; the server's `tour` is unchanged), and its button is hidden when no stop is left.
 
 ### Insights
 
@@ -1331,7 +1365,8 @@ folded "Ignorowane", with "Przywróć". Undecided rows come first, the worst on 
 The frame is rigid: the top bar spans the window, the left column holds "Gdzie patrzeć" and the map tools, the card takes the
 right column while it is open, and the scene is drawn only in what is left (`--map-l`, `--map-r` in `style.css`); no panel lies
 over the map except the bars of a selection, a turn, the walk and the chronicle, centred in it. The map tools, bottom left:
-lenses as tiles with the key of the active one, layers ("Między osiedlami", "W osiedlu"), views with the compass, "Sterowanie",
+the layers ("Jakość kodu", "Praca agentów", "Zależności" with "Między osiedlami" and "W osiedlu" inside it), "Kolory budynków"
+folded (lenses as tiles) with the key of the active one, views with the compass, "Sterowanie",
 "Legenda", help and prod mode. The top bar has one toggle per kind of dependency ("Zależy od", "Używają go", "Implementacje"), on
 or off as a whole and remembered in the browser. Phones keep the bar over the map and sheets; the same switches are in "⋯".
 The building card has no "Więcej": gauges (complexity and lines against their limits, churn, tests), "Przebudowa", "Do

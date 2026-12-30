@@ -51,6 +51,8 @@ import { AskController } from './ask';
 import { WhatsNewController } from './whatsnew';
 import { readAbsStyle, writeAbsStyle, type AbsStyleSetting } from '../logic/abstractions';
 import { browserStore } from '../camera/prefs';
+import { lensForQuality, readLayers, walkStops, writeLayers, type MapLayer, type MapLayers } from '../logic/mapLayers';
+import type { Stop } from '../types';
 
 export class App {
   stage: Stage;
@@ -73,7 +75,7 @@ export class App {
   /** a class or function picked in the search: its building's card offers its code at that line */
   codeAt: { buildingId: string; line: number; name: string } | null = null;
   lens: Lens = 'kind';
-  /** the owner picked a lens himself: insights arriving do not switch it to "Krytyczność" any more */
+  /** the owner picked a lens himself: switching "Jakość kodu" on does not switch it to "Krytyczność" */
   lensChosen = false;
   insights: InsightsController;
   plan: PlanController;
@@ -108,8 +110,25 @@ export class App {
   mode: MapMode = readUrl().mode ?? 'plan';
   /** the map drawn now: a turn (a PR) is a change of the plan, so it always shows the plan */
   get shown(): MapMode { return shownMode(this.mode, !!this.turnCtl?.turn); }
-  /** map layers that can be switched off */
-  layers = { flows: true };
+  /**
+   * Map layers, all off by default and remembered in the browser for all projects (logic/mapLayers.ts): "Jakość kodu",
+   * "Zależności", "Praca agentów". `flows` is the "Między osiedlami" switch inside "Zależności" (not remembered).
+   */
+  layers: MapLayers & { flows: boolean } = { ...readLayers(browserStore()), flows: true };
+  setLayer(l: MapLayer, on: boolean): void {
+    if (this.layers[l] === on) return;
+    this.layers = { ...this.layers, [l]: on };
+    writeLayers(browserStore(), { quality: this.layers.quality, deps: this.layers.deps, agents: this.layers.agents });
+    if (l === 'quality') {
+      // "Jakość kodu" brings the criticality colouring (unless another lens was picked) and takes it away again
+      if (this.insights.available || !on) this.lens = lensForQuality(on, this.lens);
+      // a selection of a hidden thing (a smell) goes with the layer
+      if (!on && this.sel?.t === 'sm') { this.sel = null; this.streetContext = null; }
+    }
+    this.sync();
+  }
+  /** The walk's stops for the layers on now: without "Jakość kodu" only decisions and PRs in trouble. */
+  walkStops(): Stop[] { return this.insights.data ? walkStops(this.insights.data.tour, this.layers) : []; }
   /** the dependency groups of a selected building or estate drawn on the map (the toggles in the top bar), persisted */
   depShow: DepShow = readDepShow(browserStore());
   setDepShown(g: DepGroup, on: boolean): void { if (this.depShow[g] === on) return; this.depShow = { ...this.depShow, [g]: on }; writeDepShow(browserStore(), this.depShow); this.sync(); }
@@ -565,7 +584,8 @@ export class App {
     const has = this.insights.available;
     const first = has && !this.whereShown;
     this.whereShown = has;
-    if (has && !this.lensChosen && this.lens === 'kind') this.lens = 'critical';
+    // the criticality colouring belongs to "Jakość kodu": insights alone keep the neutral lens
+    if (has && this.layers.quality && !this.lensChosen && this.lens === 'kind') this.lens = 'critical';
     if (!has && isInsightLens(this.lens)) this.lens = 'kind';
     // a selected decision or site that is gone (answered, merged) closes its card
     if (this.sel && (this.sel.t === 'dec' || this.sel.t === 'site') && !this.exists(this.sel) && !this.tour.active) this.sel = null;
@@ -607,7 +627,7 @@ export class App {
     flyToBox(this, Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs), 30);
   }
 
-  /** Jump to the n-th ranked estate (keys 1..9 and the panel). */
+  /** Jump to the n-th ranked estate (keys 1..9 with "Jakość kodu", and the panel). */
   jumpToRank(areaId: string): void { this.select({ t: 'a', id: areaId }); }
 
   orderRefactor(areaId: string): void { void openRefactorDialog(this, areaId, () => this.tour.noteDraft(areaId)); }

@@ -99,7 +99,7 @@ export function reworkOf(r: Pick<AreaRaw, 'fixups' | 'failedWork' | 'revertedFil
 }
 
 /**
- * "Praca agentów" lens value 0..1: cost and rework of the PRs in the estate, each relative to the busiest estate,
+ * "Koszt agentów" lens value 0..1: cost and rework of the PRs in the estate, each relative to the busiest estate,
  * cost weighing a little more (it is what the owner pays).
  */
 export function agentWorkValues(list: AreaInsight[]): Map<string, number> {
@@ -115,9 +115,10 @@ export function agentWorkValues(list: AreaInsight[]): Map<string, number> {
 
 // ---- attention markers
 
-export type MarkerKind = 'decision' | 'critical' | 'site' | 'bad' | 'watch';
-/** Higher wins the declutter: decision > critical > site > bad > watch. */
-export const MARKER_PRIO: Record<MarkerKind, number> = { decision: 5, critical: 4, site: 3, bad: 2, watch: 1 };
+/** `site`: a PR with a problem (waiting for the owner, red CI, conflict); `work`: an open PR being worked on (calmer). */
+export type MarkerKind = 'decision' | 'critical' | 'site' | 'bad' | 'work' | 'watch';
+/** Higher wins the declutter: decision > critical > site > bad > work > watch. */
+export const MARKER_PRIO: Record<MarkerKind, number> = { decision: 6, critical: 5, site: 4, bad: 3, work: 2, watch: 1 };
 
 /** Marker kind of an estate level, or null when the level shows nothing (`ok`). */
 export function levelMarker(level: AttentionLevel): MarkerKind | null {
