@@ -461,7 +461,9 @@ export interface AreaInsight {
 export type SiteStatus = 'waiting-owner' | 'ci-failing' | 'conflict' | 'fixing' | 'in-review' | 'ready' | 'open';
 /** An open PR: a construction site that stands right now. */
 export interface Site {
-  prId: string; number: number | null; title: string; status: SiteStatus; ciState: string | null; draft: boolean; updatedAt: string;
+  prId: string; number: number | null; title: string; status: SiteStatus; ciState: string | null;
+  /** link to the failed CI job (or the PR's checks page on GitHub) while CI is red; null otherwise */
+  ciUrl: string | null; draft: boolean; updatedAt: string;
   areaIds: string[]; buildingIds: string[]; newFiles: number; files: number; costUsd: number; fixups: number; decisionIds: string[];
 }
 export interface DecisionOption { key: string; label: string }

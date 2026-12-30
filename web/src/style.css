@@ -47,6 +47,8 @@ kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--line); border-
 .sel { border: 1px solid var(--line); background: var(--card); border-radius: 7px; padding: 6px 8px; max-width: 220px; }
 .link { border: 0; background: none; padding: 0; color: var(--accent); cursor: pointer; text-align: left; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 30%, transparent); text-underline-offset: 2px; font: inherit; }
 .link:hover { text-decoration-color: currentColor; }
+a.ci-job.small { color: var(--bad); font-weight: 600; }
+a.ci-job.small::after, a.btn.ci-job::after { content: " ↗"; }
 .link.path { font-family: ui-monospace, monospace; font-size: 12.5px; word-break: break-all; }
 .link.sev-bad::before, .link.sev-warn::before, .link.sev-info::before { content: "●"; margin-right: 5px; }
 .link.sev-bad::before { color: var(--bad); } .link.sev-warn::before { color: var(--warn); } .link.sev-info::before { color: var(--info); }
@@ -570,6 +572,7 @@ body.touring .wh-loose, body.touring .selbar { display: none; } /* "Gdzie patrze
 .tour-card .opt-chip { display: inline-block; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tour-card { max-height: calc(100% - 84px); overflow: auto; }
 .tc-site { display: flex; align-items: center; gap: 8px; margin: 2px 0; font-size: 13px; }
+.tc-ci { margin: 2px 0 0 26px; font-size: 13px; }
 .tc-bottom { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; border-top: 1px solid var(--line); padding-top: 8px; }
 .tc-acts, .tc-judge { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .tc-judge kbd { margin-left: 5px; font-size: 10px; }

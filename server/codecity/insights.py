@@ -733,7 +733,7 @@ def _sites(cx: Ctx, pr_info: dict) -> list[dict]:
             continue
         bids, estates, new = _pr_buildings(cx, i["fileSet"])
         out.append({"prId": str(n), "number": n, "title": i["title"], "status": site_status(i),
-                    "ciState": i["ciState"], "draft": i["draft"], "updatedAt": i["updatedAt"], "areaIds": estates,
+                    "ciState": i["ciState"], "ciUrl": i.get("ciUrl"), "draft": i["draft"], "updatedAt": i["updatedAt"], "areaIds": estates,
                     "buildingIds": bids[:SITE_BUILDINGS_MAX], "newFiles": new, "files": len(i["fileSet"]),
                     "costUsd": round(i["cost"], 2), "fixups": i["fixups"],
                     "decisionIds": [str(d["id"]) for d in i["openQ"]]})

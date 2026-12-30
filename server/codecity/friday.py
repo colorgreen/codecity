@@ -2,7 +2,8 @@
 
 The database is opened read-only (`file:<path>?mode=ro`, plus `PRAGMA query_only`); nothing is ever written.
 Tables read: items, reviews, finding_checks, model_runs, work, decisions, risks, classifications, code_maps, sync_state,
-refactor_assessments, new_items (its `app` column for prod mode, the state of queued items).
+ci_runs (the checks of a failing head, for the link to the failed job), refactor_assessments, new_items (its `app`
+column for prod mode, the state of queued items).
 """
 from __future__ import annotations
 
@@ -400,13 +401,14 @@ class FridayDB:
                 w["pr"] = w.pop("prFromUrl") or to_pr(w["number"])
             prs = []
             for r in c.execute("SELECT number, title, state, draft, head_sha, ci_state, mergeable, additions, deletions, "
-                               "files, created_at, updated_at, closed_at FROM items WHERE repo=? AND kind='pr'",
+                               "files, created_at, updated_at, closed_at, url FROM items WHERE repo=? AND kind='pr'",
                                (repo,)):
                 prs.append({"number": r["number"], "title": r["title"] or "", "state": (r["state"] or "").upper(),
                             "draft": bool(r["draft"]), "headSha": r["head_sha"], "ciState": r["ci_state"],
                             "mergeable": r["mergeable"], "additions": r["additions"], "deletions": r["deletions"],
                             "files": _str_list(r["files"]), "createdAt": r["created_at"], "updatedAt": r["updated_at"],
-                            "closedAt": r["closed_at"]})
+                            "closedAt": r["closed_at"], "url": r["url"], "ciUrl": None})
+            _ci_urls(c, repo, prs)
             cost: dict[int, float] = {}
             unattributed = 0.0
             for r in c.execute("SELECT number, SUM(cost) AS s FROM model_runs WHERE repo=? AND cost IS NOT NULL "
@@ -475,6 +477,56 @@ class FridayDB:
         return {"prs": prs, "work": work, "costByPr": cost, "unattributedCost": unattributed,
                 "runCostWindow": float(window_cost or 0.0), "reviews": reviews, "decisions": decisions,
                 "risks": risks}
+
+
+# Check results that count as a failed job (CANCELLED does not); `ci-ok` is the summary check of the watched repos.
+CI_FAILED = ("FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ACTION_REQUIRED", "ERROR")
+CI_SUMMARY = "ci-ok"
+CI_RED = ("FAILURE", "ERROR")                     # `items.ci_state` of a PR whose CI is red
+_GITHUB_PR = re.compile(r"^https://github\.com/[^/\s]+/[^/\s]+/pull/\d+/?$")
+
+
+def _ci_urls(c: sqlite3.Connection, repo: str, prs: list[dict]) -> None:
+    """Fill `ciUrl` of the open PRs whose CI is red: the failed job from `ci_runs` of the head, else the PR's checks
+    page (only for a PR on GitHub, known from `items.url`). An older database without `ci_runs` gets the fallback."""
+    red = [p for p in prs if p["state"] == "OPEN" and (p["ciState"] or "").upper() in CI_RED]
+    heads = [p["headSha"] for p in red if p["headSha"]]
+    checks: dict[str, str] = {}
+    try:
+        for i in range(0, len(heads), 500):
+            chunk = heads[i:i + 500]
+            for r in c.execute(f"SELECT sha, checks FROM ci_runs WHERE repo=? AND sha IN ({','.join('?' * len(chunk))})",
+                               (repo, *chunk)):
+                checks[r["sha"]] = r["checks"]
+    except sqlite3.OperationalError:              # an older database without the table
+        checks = {}
+    for p in red:
+        p["ciUrl"] = failed_job_url(checks.get(p["headSha"])) or checks_page_url(p["url"])
+
+
+def failed_job_url(raw) -> str | None:
+    """Link of the failed job among the checks of one run (`ci_runs.checks`, a JSON list of `{name, result, url?}`):
+    the first failed check other than `ci-ok` with a url; `ci-ok` only when it is the only failed check."""
+    try:
+        data = json.loads(raw) if isinstance(raw, str) else raw
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(data, list):
+        return None
+    failed = [ch for ch in data if isinstance(ch, dict) and str(ch.get("result") or "").upper() in CI_FAILED]
+    jobs = [ch for ch in failed if ch.get("name") != CI_SUMMARY] or failed
+    for ch in jobs:
+        url = ch.get("url")
+        if isinstance(url, str) and url.startswith(("https://", "http://")):
+            return url
+    return None
+
+
+def checks_page_url(pr_url) -> str | None:
+    """`https://github.com/<repo>/pull/<number>/checks` for a PR on GitHub; None for other forges or no url."""
+    if not isinstance(pr_url, str) or not _GITHUB_PR.match(pr_url.strip()):
+        return None
+    return pr_url.strip().rstrip("/") + "/checks"
 
 
 # Risk kinds about agent behaviour (counted whatever the actor); any other kind counts when the actor is an agent.

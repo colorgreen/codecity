@@ -9,6 +9,7 @@ import { SPOT_CHECK_WHY, STOP_KIND_LABEL, hitRate, ratedLine, type TourMachine }
 import { dec1, LEVEL_LABEL, SITE_STATUS } from '../logic/insights';
 import { FLAG_LABEL, FLAG_WHY, flowTone } from '../logic/flows';
 import { flowTitle } from './cards/flow';
+import { ciJobLink } from './cards/insight';
 import { levelBadge, usdShort } from './where';
 
 export interface TourCallbacks {
@@ -86,7 +87,8 @@ function detail(app: App, s: Stop, cb: TourCallbacks): HTMLElement | null {
     const info = SITE_STATUS[st.status];
     return h('div', { class: 'tc-detail' }, h('p', { class: 'tc-site', style: `--st:${info.color}` },
       h('span', { class: 'wh-ico site', style: `--st:${info.color}`, html: icon(info.icon) }),
-      h('span', null, h('b', null, info.label), ` · ${st.files} plików · ${dec1(st.fixups)} ${plural(Math.round(st.fixups), 'poprawka', 'poprawki', 'poprawek')} · ${usdShort(st.costUsd)}`)));
+      h('span', null, h('b', null, info.label), ` · ${st.files} plików · ${dec1(st.fixups)} ${plural(Math.round(st.fixups), 'poprawka', 'poprawki', 'poprawek')} · ${usdShort(st.costUsd)}`)),
+      st.ciUrl ? h('p', { class: 'tc-ci' }, ciJobLink(st, true)) : null);
   }
   return null;
 }

@@ -38,7 +38,7 @@ def build_db(path, now, head):
         {"number": 7, "state": "OPEN", "head_sha": head, "ci_state": "SUCCESS", "created_at": ago(2),
          "updated_at": ago(0.5), "files": [API, "backend/app/services/tags.py"]},
         {"number": 8, "state": "OPEN", "head_sha": "h8", "ci_state": "FAILURE", "created_at": ago(5),
-         "updated_at": ago(3), "files": [SVC]},
+         "updated_at": ago(3), "files": [SVC], "url": "https://github.com/acme/demo/pull/8"},
         {"number": 9, "state": "OPEN", "head_sha": "h9", "ci_state": "SUCCESS", "mergeable": "CONFLICTING",
          "created_at": ago(1), "updated_at": ago(0.2), "files": [SVC]},
         {"number": 10, "state": "OPEN", "head_sha": "h10", "ci_state": "SUCCESS", "created_at": ago(1),
@@ -118,7 +118,12 @@ def build_db(path, now, head):
     classifications = [{"number": 40, "components": ["backend"], "created_at": ago(2)},
                        {"number": 40, "components": ["frontend", "nope"], "created_at": ago(1)}]   # newest wins
     return make_friday_db(path, prs, reviews, checks, runs, work=work, decisions=decisions, risks=risks,
-                          classifications=classifications)
+                          classifications=classifications, ci_runs=[
+                              {"sha": "h8", "number": 8, "checks": [
+                                  {"name": "ci-ok", "result": "FAILURE", "url": "https://github.com/acme/demo/runs/3"},
+                                  {"name": "server", "result": "FAILURE", "url": "https://github.com/acme/demo/runs/2"}]},
+                              {"sha": "h9", "number": 9, "state": "SUCCESS", "checks": [
+                                  {"name": "server", "result": "SUCCESS", "url": "https://github.com/acme/demo/runs/9"}]}])
 
 
 class ScoringTest(unittest.TestCase):
@@ -268,6 +273,8 @@ class InsightsTest(unittest.TestCase):
         self.assertEqual(len(s7["buildingIds"]), 1)
         s8 = next(s for s in ins["sites"] if s["number"] == 8)
         self.assertEqual((s8["fixups"], s8["costUsd"]), (3, 1.0))
+        self.assertEqual(s8["ciUrl"], "https://github.com/acme/demo/runs/2")     # the failed job, not ci-ok
+        self.assertEqual({s["number"] for s in ins["sites"] if s["ciUrl"]}, {8})  # only where CI is red
         ds = ins["decisions"]
         self.assertEqual([d["id"] for d in ds], ["101", "102"])        # oldest first, open only
         d = ds[0]
