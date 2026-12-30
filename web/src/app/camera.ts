@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { PITCH_MAX, type View } from '../camera/rig';
 import { freeArea, type Box } from '../logic/layout';
 import { modelScale, modelTop } from '../logic/kinds';
+import { visibleMapWidth } from '../ui/dom';
 
 /** UI that docks to a screen edge and covers the map (the top bar, the cards, the sheets, the bars). */
 const DOCKED = ['.topbar', '.ctxbar', '.where', '.wh-chips', '.panel', '.selbar', '.tour-card', '.chronicle', '.matrix'];
@@ -23,16 +24,32 @@ function freeRect(app: App, W: number, H: number): Box {
       boxes.push({ x0: r.left - c.left, y0: r.top - c.top, x1: r.right - c.left, y1: r.bottom - c.top });
     }
   }
-  const f = freeArea(W, H, boxes);
+  // the card covers the right side of the map: the free part is looked for in what it leaves visible
+  const f = freeArea(Math.min(W, visibleMapWidth(app.stage.renderer.domElement)), H, boxes);
   // phones, the top bar alone: keep a little air under it
   if (app.compact && f.y0 < 60) f.y0 = Math.min(f.y1 - 120, 60);
   return f;
 }
 
+/** A view whose target stands in the middle of the visible map, not of the canvas (part of which lies under the card). */
+export function centred(app: App, v: View): View {
+  const el = app.stage.renderer.domElement;
+  const hidden = (el.clientWidth || 1) - visibleMapWidth(el);
+  if (hidden < 1) return v;
+  const dx = (hidden / 2 / (el.clientHeight || 1)) * 2 * v.r * Math.tan((app.stage.camera.fov * Math.PI) / 360);
+  return { ...v, tx: v.tx + Math.cos(v.yaw) * dx, tz: v.tz - Math.sin(v.yaw) * dx };
+}
+
+/** The whole land as the rig frames it, for the visible part of the map (not yet centred in it). */
+function homeOf(app: App): View {
+  const el = app.stage.renderer.domElement;
+  return app.stage.rig.home(visibleMapWidth(el) / (el.clientHeight || 1));
+}
+
 /** The whole land, framed into the part of the screen the panels leave free. */
 export function homeView(app: App) {
   app.stage.resize();
-  const rig = app.stage.rig, h = rig.home();
+  const h = homeOf(app);
   const el = app.stage.renderer.domElement;
   const W = el.clientWidth || 1, H = el.clientHeight || 1;
   if (app.compact) {
@@ -43,7 +60,7 @@ export function homeView(app: App) {
     const wide = b.maxX - b.minX > (b.maxZ - b.minZ) * 1.5 && (f.x1 - f.x0) / (f.y1 - f.y0) < 0.8;
     return viewForBox(app, b.minX, b.minZ, b.maxX, b.maxZ, 0, wide ? Math.PI / 2 : 0, app.layout === 'land' ? 0.6 : 0.42, 1.02);
   }
-  return h;
+  return centred(app, h);
 }
 
 /**
@@ -228,12 +245,12 @@ export function flyToSel(app: App, sel: Sel): void {
 export const PRESETS = {
   land(app: App) { app.stage.rig.flyTo(homeView(app), app.reduced); },
   plan(app: App) {
-    const h = app.stage.rig.home();
-    app.stage.rig.flyTo({ ...h, tz: h.tz - h.r * 0.04, pitch: 0, yaw: 0, r: h.r * 1.05 }, app.reduced);
+    const h = homeOf(app);
+    app.stage.rig.flyTo(centred(app, { ...h, tz: h.tz - h.r * 0.04, pitch: 0, yaw: 0, r: h.r * 1.05 }), app.reduced);
   },
   iso(app: App) {
-    const h = app.stage.rig.home();
-    app.stage.rig.flyTo({ ...h, yaw: Math.PI / 4, pitch: 0.96, r: h.r * 0.95 }, app.reduced);
+    const h = homeOf(app);
+    app.stage.rig.flyTo(centred(app, { ...h, yaw: Math.PI / 4, pitch: 0.96, r: h.r * 0.95 }), app.reduced);
   },
   street(app: App) {
     const rig = app.stage.rig;
@@ -243,7 +260,7 @@ export const PRESETS = {
     const b = app.sel?.t === 'b' ? app.idx?.building(app.sel.id) : null;
     const r = b ? Math.min(40, Math.max(20, modelScale(b) * 6)) : 34;
     const eye = b ? Math.max(2.2, modelTop(b) * 0.35) : 2.6;
-    rig.flyTo({ tx, tz, r, pitch: Math.min(PITCH_MAX - 0.05, Math.acos(Math.min(1, eye / r))) }, app.reduced);
+    rig.flyTo(centred(app, { tx, tz, r, yaw: rig.goal.yaw, pitch: Math.min(PITCH_MAX - 0.05, Math.acos(Math.min(1, eye / r))) }), app.reduced);
   },
   north(app: App) { app.stage.rig.flyTo({ yaw: 0 }, app.reduced); },
 };

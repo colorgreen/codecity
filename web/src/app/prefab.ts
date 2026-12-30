@@ -4,6 +4,7 @@
 // "Wróć do miasta" or Escape (the Escape stack, app/escape.ts) returns to the exact camera position you came from.
 import type { App } from './app';
 import type { View } from '../camera/rig';
+import { centred } from './camera';
 import type { Sel } from './state';
 import { PrefabView } from '../ui/prefabView';
 import { modelTop } from '../logic/kinds';
@@ -91,7 +92,7 @@ export class PrefabController {
     if (already || instant || app.reduced) { show(); return; }
     // fly in: down to the roof and into the door, then switch views
     const rig = app.stage.rig;
-    rig.flyTo({ tx: b.x + b.w / 2, tz: b.z + b.d / 2, r: Math.max(8, modelTop(b) * 2.4), pitch: 1.1 }, false);
+    rig.flyTo(centred(app, { tx: b.x + b.w / 2, tz: b.z + b.d / 2, r: Math.max(8, modelTop(b) * 2.4), yaw: rig.goal.yaw, pitch: 1.1 }), false);
     app.stage.wake();
     app.sync();
     this.timer = window.setTimeout(show, FLY_MS);

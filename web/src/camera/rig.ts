@@ -33,11 +33,11 @@ export class CameraRig {
     this.camera.updateProjectionMatrix();
   }
 
-  /** Whole land, slightly tilted. */
-  home(): View {
+  /** Whole land, slightly tilted (`aspect`: of the visible part of the map). */
+  home(aspect = this.camera.aspect): View {
     const b = this.bounds;
     const span = Math.max(b.maxX - b.minX, (b.maxZ - b.minZ) * 1.3, 50);
-    const a = this.camera.aspect || 1.6;
+    const a = aspect || 1.6;
     const k = a < 1.4 ? Math.min(3.2, 1.4 / a) : 1; // narrow screens need more distance
     return { tx: (b.minX + b.maxX) / 2, tz: (b.minZ + b.maxZ) / 2 + span * 0.03, r: span * 0.82 * k, yaw: 0, pitch: 0.72 };
   }
