@@ -18,6 +18,11 @@ export function layoutMode(w: number, h: number): Layout {
 
 export interface Box { x0: number; y0: number; x1: number; y1: number }
 
+/** Width (px) of a map (its left and right edge in the window) that a card docked over its right side leaves visible. */
+export function visibleWidth(left: number, right: number, cardLeft: number | null): number {
+  return Math.max(1, (cardLeft === null ? right : Math.min(right, Math.max(left, cardLeft))) - left);
+}
+
 /** Distance (px) from a screen edge within which a box counts as docked to it. */
 const EDGE = 28;
 

@@ -107,7 +107,8 @@ export function decisionCard(app: App, id: string): boolean {
       const rec = d.recommendation !== null && (o.key === d.recommendation || o.label === d.recommendation);
       const inner = [rec ? h('span', { class: 'ico-wrap', html: icon('accept') }) : null, o.label, rec ? h('span', { class: 'rec-l' }, 'rekomendowane') : null];
       // prod mode: each option is an answer Friday carries out (after a confirmation, app/prod.ts)
-      if (app.prod.on) return h('button', { class: 'opt-chip prod-act' + (rec ? ' rec' : ''), type: 'button', disabled: app.prod.busy,
+      const taken = app.prod.answering?.id === d.id && app.prod.answering.key === o.key;
+      if (app.prod.on) return h('button', { class: 'opt-chip prod-act' + (rec ? ' rec' : '') + (taken ? ' taken' : ''), type: 'button', disabled: app.prod.busy, 'aria-busy': String(taken),
         title: 'Odpowiedz tak w Friday (po potwierdzeniu)', onclick: () => void app.prod.answerDecision(d, o.key) }, ...inner);
       return h('span', { class: 'opt-chip' + (rec ? ' rec' : ''), title: rec ? 'rekomendacja agenta' : undefined }, ...inner);
     })) : null,

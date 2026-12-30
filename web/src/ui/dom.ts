@@ -1,5 +1,6 @@
 // Tiny DOM helpers (no framework).
 import { ToastQueue } from '../logic/toasts';
+import { visibleWidth } from '../logic/layout';
 type Child = Node | string | number | null | undefined | false;
 type Attrs = Record<string, string | number | boolean | ((e: Event) => void) | undefined | null>;
 
@@ -42,6 +43,13 @@ export function dateShort(iso: string): string {
 
 const toasts = new ToastQueue();
 const toastEls = new Map<number, HTMLElement>();
+/** Width (px) of the map a box lies on that is not under the card (wide screens: the scene runs on under it). */
+export function visibleMapWidth(el: HTMLElement): number {
+  const r = el.getBoundingClientRect();
+  const card = document.body.classList.contains('compact') ? null : document.querySelector<HTMLElement>('.panel:not([hidden])');
+  return visibleWidth(r.left, r.right, card ? card.getBoundingClientRect().left : null);
+}
+
 let toastTimer = 0;
 
 function dropToast(id: number): void {

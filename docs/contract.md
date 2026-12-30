@@ -1620,8 +1620,9 @@ of "Do poprawy": "Zleciłeś: #980 – w kolejce, Friday zaraz zacznie" / "– F
 ## Frame of the window (wide screens)
 
 The frame is rigid: the top bar spans the window, the left column holds "Gdzie patrzeć" and the map tools, the card takes the
-right column while it is open, and the scene is drawn only in what is left (`--map-l`, `--map-r` in `style.css`); no panel lies
-over the map except the selection bar and the context bar of a view (a process, a PR, the walk, the chronicle; see
+right column while it is open, and the map shows in what is left (`--map-l`, `--map-r` in `style.css`). The scene keeps its size and
+runs on under the card: opening, closing or widening the card never moves the map, and a deliberate fly-to frames its subject
+into the visible part (`visibleMapWidth`). No other panel lies over the map except the selection bar and the context bar of a view (a process, a PR, the walk, the chronicle; see
 "Navigation: one way back"), centred in it. The left column shows "Procesy" or "Pull requesty" in place of "Gdzie patrzeć" while one is open. The map tools, bottom left:
 the layers ("Jakość kodu", "Praca agentów", "Zależności" with "Między osiedlami" and "W osiedlu" inside it), "Kolory budynków"
 folded (lenses as tiles) with the key of the active one, views with the compass, "Sterowanie",

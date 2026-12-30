@@ -5,7 +5,7 @@ import { normalizeChronicle } from '../src/data/normalizeInsights';
 import { BANNER_MIN_PX, bannerShown } from '../src/logic/banners';
 import { chronicleBars, chronicleGround, exactShares, outcomeShares, weekView } from '../src/logic/chronicle';
 import { decisionGroupLabel, groupByPlace, mainCluster } from '../src/logic/insights';
-import { freeArea, layoutMode, sheetRelease, swipeOf } from '../src/logic/layout';
+import { freeArea, layoutMode, sheetRelease, swipeOf, visibleWidth } from '../src/logic/layout';
 import { TOAST_MS, ToastQueue } from '../src/logic/toasts';
 import { TourMachine, ratedLine, walkMinutes } from '../src/logic/tour';
 import type { ChronicleWeek, Stop } from '../src/types';
@@ -193,5 +193,16 @@ describe('gate banners', () => {
     expect(bannerShown(10, true)).toBe(true);
     expect(bannerShown(55, false, true)).toBe(true);
     expect(bannerShown(50, false, true)).toBe(false);
+  });
+});
+
+describe('visibleWidth: what the card leaves of the map', () => {
+  it('is the whole map without a card, and the part left of it with one', () => {
+    expect(visibleWidth(296, 1600, null)).toBe(1304);
+    expect(visibleWidth(296, 1600, 1120)).toBe(824);
+  });
+  it('ignores a card beside the map and never gets empty', () => {
+    expect(visibleWidth(296, 1000, 1120)).toBe(704);
+    expect(visibleWidth(296, 1600, 100)).toBe(1);
   });
 });

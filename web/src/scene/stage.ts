@@ -138,13 +138,17 @@ export class Stage {
   /** Phones and tablets draw at most 1.5 device pixels per CSS pixel (with antialiasing that still looks sharp, at about half the fill cost of 2). */
   private pixelRatio(): number { return Math.min(this.small() ? 1.5 : 2, window.devicePixelRatio || 1); }
 
+  /** Fit the canvas to its host. Setting a canvas size clears it, so only a real change does, and it is drawn again at once (no blank frame). */
   resize(): void {
     const pr = this.pixelRatio();
+    const size = this.renderer.getSize(new THREE.Vector2());
+    if (this.renderer.getPixelRatio() === pr && size.x === (this.host.clientWidth || 1) && size.y === (this.host.clientHeight || 1)) return;
     if (this.renderer.getPixelRatio() !== pr) this.renderer.setPixelRatio(pr);
     const w = this.host.clientWidth || 1, h = this.host.clientHeight || 1;
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    if (this.buildings) this.renderer.render(this.scene, this.camera);
     this.wake();
   }
 
