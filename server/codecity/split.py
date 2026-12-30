@@ -173,7 +173,7 @@ class SplitService:
             got = self._notes(notes, parent)
             if not note and not got:
                 raise bad("Nowa wersja potrzebuje polecenia: notatki albo decyzji przy osiedlach.")
-            out["revise"] = revise
+            out["parent"] = revise                    # Friday's name of the field
             if got:
                 out["estateNotes"] = got
         elif notes not in (None, []):
@@ -241,12 +241,12 @@ class SplitService:
         if why is not None:
             raise ProdError(403 if not project.ask_friday else 409, "assess_off", why)
         payload = self.payload(project, body)
-        target = f"package:{payload['path']}" + (f"#v{payload['revise']}" if "revise" in payload else "")
+        target = f"package:{payload['path']}" + (f"#v{payload['parent']}" if "parent" in payload else "")
         with self.prod.lock:
             try:
                 _st, data, _sum, _aid = self.prod.send(
                     project, "assessment", target, "POST", "/api/refactor-assessments", payload,
-                    lambda d: (f"Nowa wersja planu podziału #{_id(d) or '?'} zlecona" if "revise" in payload
+                    lambda d: (f"Nowa wersja planu podziału #{_id(d) or '?'} zlecona" if "parent" in payload
                                else f"Ocena osiedla #{_id(d) or '?'} zlecona") + "; Friday zaczyna od razu.")
             except ProdError as e:
                 raise old_friday(e) from None

@@ -1434,7 +1434,7 @@ SplitIssue {id, state, number: int|null, title, url: string|null}
 
 Rules. `path` is an estate of the map (404 `not_found`), with 8 to 400 code files (400 `too_small` / `too_big`), not
 sensitive (403). `note` at most 2000 characters, an estate's note at most 1000 (400 `too_long`); control characters are
-removed; nothing else typed in the browser reaches Friday. `revise` names the version the new one is made from: done (409
+removed; nothing else typed in the browser reaches Friday. `revise` (sent to Friday as `parent`) names the version the new one is made from: done (409
 `not_ready`), the newest of its chain (409 `stale_version`), the same path; it needs a note or a decision; `estateNotes`
 only with `revise`, estates of that version (400 `bad_estate`), "Zmień" with a note, "Zmień" or "Usuń" not for an estate
 already ordered (409 `already_sent`). The final order takes the newest version only; `options` default to the estates not

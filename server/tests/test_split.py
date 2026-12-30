@@ -177,7 +177,7 @@ class SplitTest(unittest.TestCase):
                             "estateNotes": [{"estate": "web", "verdict": "change", "note": "bez users.py"}]})
         self.assertEqual(st, 200)
         self.assertEqual(self.fake.requests[1]["body"], {"repo": "acme/demo", "kind": "package", "path": PKG, "refresh": False,
-                                                         "revise": 2, "estateNotes": [{"estate": "web", "verdict": "change",
+                                                         "parent": 2, "estateNotes": [{"estate": "web", "verdict": "change",
                                                                                        "note": "bez users.py"}],
                                                          "note": "usługi  osobno"})
         log = self.app.prod.history(self.conf.projects[0])
