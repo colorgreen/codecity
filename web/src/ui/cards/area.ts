@@ -1,5 +1,5 @@
 // Card of an estate (area): its state (the ranking's level, score and up to three reasons, or what is flagged in it),
-// "Zleć refaktor" and "Przenieś"; the breadcrumb, values, smells, dependencies, PRs, sub-estates, buildings by role,
+// how embedded it is in one line, "Zleć refaktor" and "Przenieś"; the breadcrumb, values, smells, dependencies, PRs, sub-estates, buildings by role,
 // shared buildings and data shapes crossing its border wait in "Więcej".
 import type { App } from '../../app/app';
 import { h, num, plural } from '../dom';
@@ -16,6 +16,7 @@ import { estateInsight } from './insight';
 import { actions, allList, askButton, button, group, more, reasons, topList, verdict } from './brief';
 import { boundaryFacts, boundarySentence } from '../../logic/boundary';
 import { splitAction } from './split';
+import { estateWeb, webSentence } from '../../logic/web';
 
 export function areaCard(app: App, id: string): boolean {
   const idx = app.idx!, tree = idx.tree, a = tree.area(id);
@@ -55,7 +56,11 @@ export function areaCard(app: App, id: string): boolean {
   const lit = app.boundaryFocus === a.id;
   const bLine = bs ? h('p', { class: 'boundary-line' + (a.boundary!.sealed ? ' sealed' : '') + (lit ? ' on' : '') },
     link(bs, () => app.toggleBoundary(a.id), lit ? 'Zgaś wejścia' : 'Pokaż wejścia z zewnątrz na mapie')) : null;
-  const head = ins ? [ins.head, bLine, ins.why] : [own![0], bLine, ...own!.slice(1)];
+  // how embedded it is: the ends of its web on the map
+  const web = estateWeb(a.id, app.world!.roads, tree, idx.areaOf, (b) => idx.building(b)?.kind === 'entry');
+  const ws = webSentence({ out: web.out.size, in: web.in.size, both: web.both.size });
+  const wLine = ws ? h('p', { class: 'web-line' + (web.both.size ? ' both' : ''), title: 'Osiedla, z którymi łączą je importy (bez pliku startowego, który tylko składa aplikację)' }, ws) : null;
+  const head = ins ? [ins.head, bLine, wLine, ins.why] : [own![0], bLine, wLine, ...own!.slice(1)];
   const [splitBtn, splitErr] = splitAction(app, a.id, a.path, all.length);
   const content: (Node | null)[] = [
     ...head,

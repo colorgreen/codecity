@@ -301,15 +301,16 @@ export class Stage {
   private updateDetail(): boolean {
     if (!this.network) return false;
     const ppm = pixelsPerMetre(this.host.clientHeight || 800, this.rig.cur.r, this.camera.fov);
-    const a = this.network.setDetail(ppm), b = this.flows.setDetail(ppm), d = this.buildings.setDetail(ppm), e = this.traffic.setDetail(ppm), f = this.planChanges.setDetail(ppm);
-    const g = this.streets.setDetail(ppm), h = this.carts.setDetail(ppm), i = this.annexes.setDetail(ppm), j = this.walls.setDetail(ppm), k = this.abstractions.setDetail(ppm);
-    const w = this.work.setDetail(ppm);
+    // the streets first: the flows keep off the roads they cover
+    const g = this.streets.setDetail(ppm), a = this.network.setDetail(ppm), b = this.flows.setDetail(ppm), d = this.buildings.setDetail(ppm), e = this.traffic.setDetail(ppm), f = this.planChanges.setDetail(ppm);
+    const h = this.carts.setDetail(ppm), i = this.annexes.setDetail(ppm), j = this.walls.setDetail(ppm), k = this.abstractions.setDetail(ppm);
+    const w = this.work.setDetail(ppm), l = this.areas.setDetail(ppm);
     if (e) this.onLanes.forEach((fn) => fn());
     // the models or the road meshes were swapped: their shadow flags and the static shadow map follow
     if (d || i || j || k) this.shadowsStale = true;
     if (a && !this.shadowsStale) this.flagsStale = true;
     const c = this.gates.updateBanners(this.camera, this.host.clientHeight || 800, this.bannerFocus);
-    return a || b || c || d || e || f || g || h || i || j || k || w;
+    return a || b || c || d || e || f || g || h || i || j || k || w || l;
   }
 
   /** Draw the abstractions in another style: only their layer is built again (and the blueprints' models hidden). */

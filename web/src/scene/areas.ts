@@ -9,7 +9,8 @@ import { districtZones } from '../logic/zones';
 import { ringArea, roundedRect } from '../logic/coast';
 import { ribbon, type XZ } from '../logic/polyline';
 import { cobbleTexture } from './textures';
-import { flatGeometry } from './flat';
+import { roadScale } from '../logic/network';
+import { flatGeometry, polygonOffset, pushColor } from './flat';
 import { setTRS, unitBox } from './geometries';
 
 /** Top of an area's plot above the land; deeper estates sit a little higher (at most TILE_H). */
@@ -26,6 +27,9 @@ export const insetRect = (r: Rect, k: number): Rect => ({ x: r.x + k, z: r.z + k
 export function plotRing(a: Pick<Area, 'depth' | 'rect'>, k = 0): XZ[] {
   return roundedRect(insetRect(a.rect, k), Math.max(0.5, plotRadius(a) - k), 5);
 }
+
+/** Width of the outline of an estate at the end of a web, at road scale 1. */
+const WEB_LINE = 0.5;
 
 export class AreaLayer {
   group = new THREE.Group();
@@ -72,6 +76,7 @@ export class AreaLayer {
     this.plots.name = 'area-plots';
     this.paint(this.base);
     this.group.add(this.plots, this.borders(order, theme), this.lots(order, buildings, theme), this.paving(order.filter((a) => a.central), theme));
+    this.webMat = this.k(new THREE.MeshBasicMaterial({ vertexColors: true, fog: false, transparent: true, depthWrite: false, side: THREE.DoubleSide, ...polygonOffset(-4) }));
     this.outlineMat = this.k(new THREE.MeshBasicMaterial({ color: 0xffd21f, transparent: true, opacity: 0.95, depthTest: false, side: THREE.DoubleSide }));
   }
 
@@ -184,8 +189,47 @@ export class AreaLayer {
     this.group.add(this.outline);
   }
 
+  private webMesh: THREE.Mesh | null = null;
+  private webMat: THREE.MeshBasicMaterial;
+  private webEnds: { id: string; color: number }[] = [];
+  private webKey = '';
+  private scale = 1;
+
+  /** The estates at the ends of the selected estate's web (docs/contract.md, "Streets on demand"): a thin outline in the colour of its roads. */
+  web(ends: { id: string; color: number }[]): void {
+    const key = ends.map((e) => e.id + e.color).join('|') + '#' + this.scale;
+    if (key === this.webKey) return;
+    this.webKey = key;
+    this.webEnds = ends;
+    if (this.webMesh) { this.group.remove(this.webMesh); this.webMesh.geometry.dispose(); this.webMesh = null; }
+    const tris: XZ[] = [], rgba: number[] = [];
+    for (const e of ends) {
+      const a = this.areas.find((x) => x.id === e.id);
+      if (!a) continue;
+      const ring = plotRing(a, 0.1), t = ribbon([...ring, ring[0], ring[1]], WEB_LINE * this.scale);
+      tris.push(...t);
+      pushColor(rgba, e.color, 0.9, t.length);
+    }
+    if (!tris.length) return;
+    this.webMesh = new THREE.Mesh(flatGeometry(tris, plotTop(2) + 0.12, rgba), this.webMat);
+    this.webMesh.renderOrder = 5;
+    this.webMesh.name = 'web-ends';
+    this.webMesh.raycast = () => {};
+    this.group.add(this.webMesh);
+  }
+
+  /** From far away the outlines widen with the roads; true when they were built again. */
+  setDetail(ppm: number): boolean {
+    const scale = roadScale(ppm);
+    if (scale === this.scale) return false;
+    this.scale = scale;
+    this.web(this.webEnds);
+    return this.webEnds.length > 0;
+  }
+
   dispose(): void {
     this.select(null);
+    this.web([]);
     for (const d of this.keep) d.dispose();
   }
 }

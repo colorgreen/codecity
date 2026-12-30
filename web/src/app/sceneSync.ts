@@ -13,7 +13,8 @@ import type { StreetItem } from '../scene/streets';
 import { withTails } from '../logic/streetTails';
 import { dirShown, streetDir, type DepContext } from '../logic/deps';
 import { implLinks, implSelection, styleColor, withoutImplRoads } from '../logic/abstractions';
-import { insideRect, type FlowState } from '../scene/flows';
+import { mutualStreets, partnerArea } from '../logic/web';
+import { insideRect, planItems, type FlowState } from '../scene/flows';
 import { isStrongShared } from '../logic/shared';
 import { flowsBetween, flowsOfArea, onSide, routesOfFlow, streetsOfFlow } from '../logic/flows';
 import type { XZ } from '../logic/network';
@@ -90,21 +91,39 @@ export function streetItems(app: App, ctx: { t: string; id: string } | null, str
   }
   const dctx = depContext(app, ctx);
   const road = (id: string) => idx.roads.get(id);
-  // an implementation's import of its abstraction is drawn as an "implementuje" link, not as a street
-  if (dctx) list = withoutImplRoads(list, road, idx.abs);
+  // a building's import of an abstraction it implements is drawn as an "implementuje" link, not as a street (an estate
+  // has no such links: its web shows every import)
+  if (dctx?.t === 'b') list = withoutImplRoads(list, road, idx.abs);
   const out: StreetItem[] = [];
-  for (const s of list) {
-    let kind: StreetItem['kind'] = ctx.t === 'fl' ? 'flow' : 'cargo';
+  const both = dctx ? mutualStreets(dctx, list, (s) => streetDir(dctx, s, road, idx.areaOf), road, idx.areaOf, (id) => idx.building(id)?.kind === 'entry') : null;
+  for (const [i, s] of list.entries()) {
+    let kind: StreetItem['kind'] = ctx.t === 'fl' ? 'flow' : 'cargo', partner: string | null = null;
     if (dctx) {
       // a building or an estate: "Zależy od" and "Używają go", each switched on and off on its card
       const d = streetDir(dctx, s, road, idx.areaOf);
       if (!dirShown(d, app.depShow)) continue;
       kind = d;
+      partner = partnerArea(s, d);
     }
-    out.push({ id: s.id, kind, points: s.points, segments: s.segments ?? [], roadIds: s.roadIds, count: s.count, cargo: s.cargo });
+    out.push({ id: s.id, kind, points: s.points, segments: s.segments ?? [], roadIds: s.roadIds, count: s.count, cargo: s.cargo, ...(partner ? { partner } : {}), ...(both?.has(i) ? { mutual: true } : {}) });
   }
   // a building's bundles end at the far estate's entrance: their tails go on over its lanes to each file's door
   return dctx?.t === 'b' ? withTails(out, app.world!.network, road, dctx.id) : out;
+}
+
+/** The estates at the ends of a selected estate's web, each in the colour of its roads (the estate it stands in is no end). */
+export function webEnds(app: App, items: StreetItem[]): { id: string; color: number }[] {
+  const ctx = app.streetContext, tree = app.idx!.tree, theme = app.theme;
+  if (ctx?.t !== 'a') return [];
+  const ends = new Map<string, { out: number; in: number; mutual: boolean }>();
+  for (const i of items) {
+    if (!i.partner || (i.kind !== 'out' && i.kind !== 'in') || tree.contains(i.partner, ctx.id)) continue;
+    const e = ends.get(i.partner) ?? { out: 0, in: 0, mutual: false };
+    e[i.kind] += i.count;
+    e.mutual ||= !!i.mutual;
+    ends.set(i.partner, e);
+  }
+  return [...ends].map(([id, e]) => ({ id, color: e.mutual ? theme.mutual : theme.street[e.out >= e.in ? 0 : 1] }));
 }
 
 /** The "implementuje" links the map draws: a single selected building's, with the group on (none otherwise). */
@@ -300,12 +319,6 @@ export function syncScene(app: App): void {
   }
   // two maps of the same roads: the plan (dependencies as conduits, nothing moves) and Ruch (traffic lines and carts)
   const ruch = app.shown === 'ruch';
-  // in Ruch the traffic bands carry the selection themselves (an orange road would read as a write)
-  stage.network.highlight(uc ? uc.segs : ruch ? [] : segIds, uc ? uc.lines : ruch ? [] : legacy);
-  // flows: the layer "Zależności" with "Między osiedlami" on (a flow stop of the walk or a selected flow shows them
-  // even when the layer is off), coloured by the owner's plan
-  const fs = flowStyle(app);
-  const flowsOn = flowsShown(app);
   // resources: the uses of a selected resource, or of the selected estate's district, ride the same conduits (in Ruch
   // the reads and writes are traffic lines, so the plan's uses step aside)
   const topArea = sel?.t === 'a' ? idx.tree.chain(sel.id)[0]?.id ?? null : null;
@@ -313,7 +326,20 @@ export function syncScene(app: App): void {
   const links = ruch || uc ? [] : linksFor(world.resources, { resourceId: rsel, topAreaId: topArea });
   // inside the selected estate the lanes get only thin lines: its buildings and doors stay visible
   const inside = sel?.t === 'a' ? idx.area(sel.id)?.rect ?? null : null;
-  stage.flows.style(!ruch && !uc && flowsOn, fs.state, fs.selected, (f) => app.plan.state(f.id), links, inside);
+  // streets (shared shapes of data, a part of the plan) for the selection context, fetched from the server
+  if (!ruch) app.requestStreets();
+  const items = ruch ? [] : streetItems(app, app.streetContext, app.streetLoader.value ?? []);
+  stage.streets.set(items, inside, planItems([], links));
+  stage.areas.web(webEnds(app, items));
+  // in Ruch the traffic bands carry the selection themselves (an orange road would read as a write)
+  // the calls of a selected estate are context to its web of dependencies: a pale tint, and none under the web's roads
+  const covered = sel?.t === 'a' ? stage.streets.covered() : new Set<string>();
+  stage.network.highlight(uc ? uc.segs : ruch ? [] : segIds.filter((id) => !covered.has(id)), uc ? uc.lines : ruch ? [] : legacy, !uc && sel?.t === 'a');
+  // flows: the layer "Zależności" with "Między osiedlami" on (a flow stop of the walk or a selected flow shows them
+  // even when the layer is off), coloured by the owner's plan
+  const fs = flowStyle(app);
+  const flowsOn = flowsShown(app);
+  stage.flows.style(!ruch && !uc && flowsOn, fs.state, fs.selected, (f) => app.plan.state(f.id), links, inside, stage.streets);
   // shared buildings' plinths and banners with the number of estates using them are dependency information: the layer
   // "Zależności" (or the lens "Wspólne") shows them
   if (stage.shared) stage.shared.group.visible = app.layers.deps || app.lens === 'shared';
@@ -326,10 +352,6 @@ export function syncScene(app: App): void {
   // "Po": new estates outlined green, the lots moved and deleted buildings leave as empty lots
   const after = po && turn ? afterMarks(turn, po, world) : null;
   stage.after.set(after?.newAreas ?? sp?.newAreas ?? [], after?.empty ?? [], after ? undefined : sp?.areaColors);
-  // streets (shared shapes of data, a part of the plan) for the selection context, fetched from the server
-  if (!ruch) app.requestStreets();
-  const items = ruch ? [] : streetItems(app, app.streetContext, app.streetLoader.value ?? []);
-  stage.streets.set(items, inside);
   // "implementuje": along the roads from the implementations to the abstraction, for a selected building only
   const il = ruch ? [] : selectedImplLinks(app);
   stage.abstractions.setLinks(il, idx.bIndex, stage.netIdx?.net ?? null, sel?.t === 'b' ? sel.id : null);

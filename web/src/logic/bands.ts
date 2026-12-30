@@ -239,17 +239,3 @@ export function lanePath(item: BandItem, bands: Map<string, Band>, net: BandNet)
   }
   return out.length >= 2 ? out : item.points;
 }
-
-/**
- * The stretch an item's arrowhead points along: the drive into the door where the item ends on one (so the head points
- * into the lot, not along the lane it came by), else its whole lane path.
- */
-export function headLine(item: BandItem, bands: Map<string, Band>, net: BandNet): XZ[] {
-  const tr = travel(item, net), last = tr[tr.length - 1];
-  if (last && tr.length > 1 && last.seg.level === 'drive') {
-    const b = bands.get(`${last.seg.id}|${item.kind}|${last.dir}`);
-    const line = dedupePts(b ? bandLine(b, net) : (last.dir > 0 ? net.pts(last.seg) : [...net.pts(last.seg)].reverse()));
-    if (line.length >= 2 && polyLength(line) > 0.2) return line;
-  }
-  return lanePath(item, bands, net);
-}
