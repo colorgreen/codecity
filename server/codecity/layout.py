@@ -1,4 +1,4 @@
-"""Stable geography (layout version 8): islands, nested areas following the directory tree, building lots, bridges
+"""Stable geography (layout version 9): islands, nested areas following the directory tree, building lots, bridges
 and manual moves, persisted per project in the state DB (docs/contract.md, "Coordinates", "Areas and spacing").
 
 Areas. A directory forms an area when its subtree holds at least two buildings; chains of single-child directories
@@ -8,11 +8,16 @@ component root form the root area.
 Inside an area (a planned estate). Lots are footprint + BUILDING_GAP rectangles, about 25% of them spare (at least
 one), placed by the imports between their files (`placement`: rows facing each other across their streets, split by
 one spine in the middle, the most connected files in the middle, files that import each other side by side or across
-the street). The block of own lots and the child areas are packed greedily around the largest item (`_pack`, which
-also pulls items that import each other together) with SIBLING_GAP between them and BORDER_GAP inside the area's
-border. Once the districts stand (`_create_city`), or a new block has its place, every block of lots is refined for
-the imports that leave it (`refine_block`: pins at the other ends, the block's rectangle kept), so files with
-traffic to another estate stand on its side. `network.py` runs the lanes in the free ground.
+the street). The block of own lots and the child areas are the nodes of a graph weighted by the imports between them and
+are placed like one (`graph_place`), at every depth: the most tied item (the hub) in the middle, strong ties side by
+side, untied items at the edge, SIBLING_GAP (more between strongly tied ones, ROAD_ROOM) between them and GRAPH_PAD
+inside the area's border. The items tied to the hub, directly or through others, start from the graph layout described
+below for districts, without its pull to the river; then each item in turn moves to the free slot beside another one
+that costs least (`_Ground.cost`: the ways to its partners, the size of the ground, the hub off the middle), until none
+gets better. Once the districts stand (`_create_city`), or a new block has its place, every block is refined for the
+imports that leave it (`refine_block`): its items are mirrored towards the other ends (`_lean`), then its own lots are
+exchanged with pins at the other ends, the block's rectangle kept, so files with traffic to another estate stand on its
+side. `network.py` runs the lanes in the free ground.
 
 An island's districts (top-level areas). Their centres come from a graph layout of the districts weighted by the
 imports and calls between them: stress majorization (E. R. Gansner, Y. Koren, S. C. North, "Graph Drawing by Stress
@@ -70,7 +75,7 @@ from . import homestead, placement
 from .store import Store
 from .terrain import COAST_EXTRA, COAST_MARGIN, River, rect_gap
 
-LAYOUT_VERSION = 8
+LAYOUT_VERSION = 9
 BUILDING_GAP = 2.5   # contract: between neighbouring buildings at least 2.5 (lot edge = footprint + BUILDING_GAP)
 BORDER_GAP = 3.0     # contract: from a building to its area's border at least 3 (also a child area to its parent's)
 SIBLING_GAP = 7.0    # contract: between sibling sub-areas at least 7 (a lane with verges)
@@ -90,8 +95,16 @@ COMPACT_PULL_X = 0.12  # pull towards the middle along the river per round
 COMPACT_ASPECT = 1.3   # the island counts as wide when along-river extent >= this x its depth
 COMPACT_ALONG = 3.0    # while it is not, overlaps resolve along the river unless that is 3x the push across
 SPARE = 0.25         # spare lots per area at creation (at least one)
-GREEDY_LIMIT = 40    # more items than this are shelf-packed (the greedy packer is cubic)
-LINK_COST = 1.0      # `_pack`: square metres of bounding box worth one import-metre between two items
+GREEDY_LIMIT = 40    # more sub-areas than this keep the places of the graph layout (trying every slot is cubic)
+GRAPH_PAD = 4.5      # the planner keeps sub-areas this far from their parent's border (at least BORDER_GAP): room for a road
+TIE_EXTRA = 12.0     # as STRESS_EXTRA, between the sub-areas of one estate
+ROAD_ROOM = 3.0      # two sub-areas that exchange much stand up to this much farther apart than SIBLING_GAP
+SETTLE_PASSES = 6    # rounds of moving every sub-area to its best free slot
+TIE_POWER = 0.7      # share of a tie in the cost of a place: (imports / all imports of the estate) ** this
+MIDDLE = 0.3         # and the way it counts: the gap between two sub-areas + this x the distance of their middles
+GROUND_COST = 0.5   # metres of way worth a metre of width or depth of the estate
+HUB_COST = 0.5       # the same per metre the hub stands off the middle
+EDGE_PULL = 0.05     # and per metre an untied sub-area stands away from the hub
 MAX_BRIDGES = 14     # contract: at most about 14 bridges per pair of islands
 MAX_PIERS = 4
 BRIDGE_STEP = 14.0   # river distance between neighbouring bridges (centre lines)
@@ -376,46 +389,227 @@ def _shelf_rects(items: list[tuple[float, float]], gap: float) -> tuple[list[tup
     return pos, width, z + row_h
 
 
-def _pack(items: list[tuple[float, float]], gap: float,
-          link: dict[tuple[int, int], float] | None = None) -> tuple[list[tuple[float, float]], float, float]:
-    """Positions (normalised to a (0, 0) minimum corner) for rectangles in the given order: each one goes where the
-    bounding box stays smallest and most square, plus LINK_COST x its imports to the items placed before x the distance
-    of their centres (`link`, index pairs), so items that import each other stand side by side and later items wrap
-    around the first ones."""
-    if not items:
+@dataclass
+class _Ground:
+    """Sub-areas being placed inside their parent (centres in the parent's plane, any origin)."""
+    sizes: list[tuple[float, float]]
+    ties: dict[tuple[int, int], float]                         # (i, j), i < j -> imports between them
+    keys: list[str]
+    at: list[Rect | None] = field(default_factory=list)        # where each stands (None: not yet)
+
+    def __post_init__(self):
+        n = len(self.sizes)
+        self.at = self.at or [None] * n
+        self.nb: list[list[tuple[int, float]]] = [[] for _ in range(n)]
+        for (i, j), w in sorted(self.ties.items()):
+            self.nb[i].append((j, w))
+            self.nb[j].append((i, w))
+        self.degree = [sum(w for _j, w in nb) for nb in self.nb]
+        self.total = sum(self.ties.values()) or 1.0
+        self.hub = max(range(n), key=lambda i: (self.degree[i], len(self.nb[i]), sizes_area(self.sizes[i]), -i))
+
+    def gap(self, i: int, j: int) -> float:
+        """Least gap between two sub-areas: SIBLING_GAP, and room for the bends of the road between two that exchange
+        much (up to ROAD_ROOM more)."""
+        w = self.ties.get((i, j) if i < j else (j, i), 0.0)
+        return SIBLING_GAP + min(ROAD_ROOM, 0.5 * math.log1p(w)) if w > 0 else SIBLING_GAP
+
+    def slots(self, i: int) -> list[Rect]:
+        """Free places for item i touching (at the least gap) one that stands: flush with either end of the side or
+        centred on it, and as far along the side as the others let it."""
+        w, d = self.sizes[i]
+        # item i's corner may not lie inside any of these: what stands, grown by the gap and by the size of i
+        rows = [(r.x - g - w, r.z - g - d, r.x2 + g, r.z2 + g, r) for r, g in
+                ((r, self.gap(i, j)) for j, r in enumerate(self.at) if r is not None and j != i)]
+        cands: dict[tuple[float, float], tuple[float, float]] = {}
+        for x0, z0, x1, z1, r in rows:
+            for x in (x0, x1):
+                own = (r.z, r.z2 - d, r.z + (r.d - d) / 2)
+                for a, b in _stretches(z0, z1, [(q[1], q[3]) for q in rows if q[0] + EPS < x < q[2] - EPS]):
+                    cands.update({(round(x, 3), round(z, 3)): (x, z) for z in (a, b, *own) if a <= z <= b})
+            for z in (z0, z1):
+                own = (r.x, r.x2 - w, r.x + (r.w - w) / 2)
+                for a, b in _stretches(x0, x1, [(q[0], q[2]) for q in rows if q[1] + EPS < z < q[3] - EPS]):
+                    cands.update({(round(x, 3), round(z, 3)): (x, z) for x in (a, b, *own) if a <= x <= b})
+        return [Rect(x, z, w, d) for x, z in sorted(cands.values())]
+
+    def cost(self, i: int, r: Rect, rest: tuple[float, float, float, float], hub: Rect | None) -> float:
+        """What item i costs at r, in metres: the way to those it is tied to (each tie by its share of all ties, damped so
+        that weak ties still count), the size of the ground, and how far the hub is off its middle."""
+        c = 0.0
+        for j, w in self.nb[i]:
+            o = self.at[j]
+            if o is not None:
+                c += self.pull(w) * self.way(r, o)
+        x0, z0, x1, z1 = min(rest[0], r.x), min(rest[1], r.z), max(rest[2], r.x2), max(rest[3], r.z2)
+        c += GROUND_COST * (x1 - x0 + z1 - z0)
+        h = r if i == self.hub else hub
+        if h is not None and self.degree[self.hub] > 0:
+            c += HUB_COST * self.off((x0 + x1) / 2, (z0 + z1) / 2, h)
+            if self.degree[i] <= 0:                       # nothing ties it to the others: out at the edge
+                c -= EDGE_PULL * math.hypot(r.x + r.w / 2 - h.x - h.w / 2, r.z + r.d / 2 - h.z - h.d / 2)
+        return c
+
+    @staticmethod
+    def way(r: Rect, o: Rect) -> float:
+        gx, gz = max(o.x - r.x2, r.x - o.x2, 0.0), max(o.z - r.z2, r.z - o.z2, 0.0)
+        mid = math.hypot(o.x + o.w / 2 - r.x - r.w / 2, o.z + o.d / 2 - r.z - r.d / 2)
+        return math.hypot(gx, gz) + MIDDLE * mid
+
+    @staticmethod
+    def off(x: float, z: float, hub: Rect) -> float:
+        """How far the middle of the ground (x, z) lies outside the inner half of the hub."""
+        return math.hypot(max(abs(x - hub.x - hub.w / 2) - hub.w / 4, 0.0), max(abs(z - hub.z - hub.d / 2) - hub.d / 4, 0.0))
+
+    def pull(self, w: float) -> float:
+        return (w / self.total) ** TIE_POWER
+
+    def settle(self, i: int) -> bool:
+        """Move item i to its cheapest free slot (or place it there); True when it moved."""
+        others = [r for j, r in enumerate(self.at) if r is not None and j != i]
+        old = self.at[i]
+        if not others:
+            self.at[i] = old or Rect(0.0, 0.0, *self.sizes[i])
+            return old is None
+        rest = (min(r.x for r in others), min(r.z for r in others), max(r.x2 for r in others), max(r.z2 for r in others))
+        hub = self.at[self.hub] if i != self.hub else None
+        best = (self.cost(i, old, rest, hub) - 1e-3, old) if old is not None else (math.inf, None)
+        for r in self.slots(i):
+            c = self.cost(i, r, rest, hub)
+            if c < best[0] - EPS:
+                best = (c, r)
+        self.at[i] = best[1]
+        return best[1] is not old
+
+    def place(self, items: list[int]):
+        """Place items one after another, each time the one most tied to those that stand (then the most tied, the
+        largest) into its cheapest slot."""
+        left = set(items)
+        tied = {i: sum(w for j, w in self.nb[i] if self.at[j] is not None) for i in left}
+        while left:
+            i = max(left, key=lambda i: (tied[i], self.degree[i], sizes_area(self.sizes[i]), -i))
+            self.settle(i)
+            left.discard(i)
+            for j, w in self.nb[i]:
+                if j in left:
+                    tied[j] += w
+
+    def total_cost(self) -> float:
+        """The cost of the whole ground, as `cost` counts it, every tie once."""
+        at = self.at
+        x0, z0, x1, z1 = min(r.x for r in at), min(r.z for r in at), max(r.x2 for r in at), max(r.z2 for r in at)
+        c = GROUND_COST * (x1 - x0 + z1 - z0)
+        for (i, j), w in self.ties.items():
+            c += self.pull(w) * self.way(at[i], at[j])
+        if self.ties:
+            h = at[self.hub]
+            hx, hz = h.x + h.w / 2, h.z + h.d / 2
+            c += HUB_COST * self.off((x0 + x1) / 2, (z0 + z1) / 2, h)
+            c -= EDGE_PULL * sum(math.hypot(r.x + r.w / 2 - hx, r.z + r.d / 2 - hz)
+                                 for r, k in zip(at, self.degree) if k <= 0)
+        return c
+
+    def improve(self):
+        """Take a few neighbouring sub-areas off and place them again (`place`), kept when the whole gets cheaper: around
+        each of them in turn, first the most tied, until a round changes nothing."""
+        n = len(self.sizes)
+        best = self.total_cost()
+        order = sorted(range(n), key=lambda i: (-self.degree[i], i))
+        for _ in range(SETTLE_PASSES):
+            better = False
+            for i in order:
+                r = self.at[i]
+                near = sorted((j for j in range(n) if j != i), key=lambda j: (round(self.way(r, self.at[j]), 3), j))
+                strong = sorted(self.nb[i], key=lambda t: (-t[1], t[0]))
+                for off in ([i], [i] + near[:2], [i] + near[:4], [i] + [j for j, _w in strong[:3]]):
+                    if len(off) >= n:
+                        continue
+                    keep = list(self.at)
+                    for j in off:
+                        self.at[j] = None
+                    self.place(off)
+                    c = self.total_cost()
+                    if c < best - 1e-3:
+                        best, better = c, True
+                    else:
+                        self.at = keep
+            if not better:
+                break
+
+
+def _stretches(lo: float, hi: float, taken: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    """What is left of [lo, hi] without the open intervals `taken`."""
+    out = []
+    for a, b in sorted(taken):
+        if a >= lo:
+            out.append((lo, min(a, hi)))
+        lo = max(lo, b)
+        if lo > hi:
+            break
+    if lo <= hi:
+        out.append((lo, hi))
+    return out
+
+
+def sizes_area(s: tuple[float, float]) -> float:
+    return s[0] * s[1]
+
+
+def graph_place(sizes: list[tuple[float, float]], ties: dict[tuple[int, int], float],
+                keys: list[str]) -> tuple[list[tuple[float, float]], float, float]:
+    """Positions (minimum corner at (0, 0)) of the sub-areas of an estate and the ground they take, placed like a graph:
+    the most tied one (the hub) in the middle, strongly tied ones next to each other, those tied to nothing at the
+    edge. The tied ones by `stress_layout`, `separate` and `compact` around the hub, then each in turn moves to the free
+    slot beside another one where its ties are shortest (`_Ground.settle`) while that gets better; groups tied only among
+    themselves and single ones follow, the largest first, each to the slot that takes least new ground."""
+    n = len(sizes)
+    if n == 0:
         return [], 0.0, 0.0
-    if len(items) > GREEDY_LIMIT:
-        return _shelf_rects(items, gap)
-    nb: dict[int, list[tuple[int, float]]] = {}
-    for (i, j), wt in sorted((link or {}).items()):
-        nb.setdefault(i, []).append((j, wt))
-        nb.setdefault(j, []).append((i, wt))
-    placed: list[Rect] = [Rect(0.0, 0.0, items[0][0], items[0][1])]
-    bx0, bz0, bx1, bz1 = 0.0, 0.0, items[0][0], items[0][1]
-    for k, (w, d) in enumerate(items[1:], start=1):
-        cands = set()
-        for r in placed:
-            for cx, cz in ((r.x2 + gap, r.z), (r.x, r.z2 + gap), (r.x - gap - w, r.z), (r.x, r.z - gap - d),
-                           (r.x2 + gap, r.z2 - d), (r.x2 - w, r.z2 + gap), (r.x - gap - w, r.z2 - d),
-                           (r.x2 - w, r.z - gap - d)):
-                cands.add((round(cx, 6), round(cz, 6)))
-        ties = [(placed[j], wt) for j, wt in nb.get(k, ()) if j < k]
-        best, best_key = None, None
-        for cx, cz in sorted(cands, key=lambda c: (c[1], c[0])):
-            cand = Rect(cx, cz, w, d)
-            if any(cand.near(r, gap) for r in placed):
-                continue
-            nw = max(bx1, cx + w) - min(bx0, cx)
-            nd = max(bz1, cz + d) - min(bz0, cz)
-            key = nw * nd + 0.5 * (nw - nd) ** 2
-            for r, wt in ties:
-                key += LINK_COST * wt * (abs(r.x + r.w / 2 - cx - w / 2) + abs(r.z + r.d / 2 - cz - d / 2))
-            if best_key is None or key < best_key - EPS:
-                best, best_key = cand, key
-        placed.append(best)
-        bx0, bz0 = min(bx0, best.x), min(bz0, best.z)
-        bx1, bz1 = max(bx1, best.x2), max(bz1, best.z2)
-    return [(r.x - bx0, r.z - bz0) for r in placed], bx1 - bx0, bz1 - bz0
+    both: dict[tuple[int, int], float] = {}
+    for (i, j), w in sorted(ties.items()):
+        if i != j and w > 0:
+            k = (min(i, j), max(i, j))
+            both[k] = both.get(k, 0.0) + w
+    gr = _Ground(sizes, dict(sorted(both.items())), keys)
+    seen, groups = set(), []
+    for s in [gr.hub] + list(range(n)):                        # connected groups, the hub's first
+        if s in seen:
+            continue
+        seen.add(s)
+        group = [s]
+        for i in group:
+            for j, _w in gr.nb[i]:
+                if j not in seen:
+                    seen.add(j)
+                    group.append(j)
+        groups.append(sorted(group))
+    main = groups[0]
+    if len(main) > 1:
+        pos = {i: k for k, i in enumerate(main)}
+        sub = {(pos[i], pos[j]): w for (i, j), w in gr.ties.items() if i in pos and j in pos}
+        sz, ks, hub = [sizes[i] for i in main], [keys[i] for i in main], pos[gr.hub]
+        room = {(a, b): gr.gap(main[a], main[b]) for a in range(len(main)) for b in range(a + 1, len(main))}
+        c = stress_layout(sz, sub, [k == hub for k in range(len(main))], [0.0] * len(main), ks, SIBLING_GAP, TIE_EXTRA)
+        c = compact(separate(c, sz, ks, gap=room), sz, ks, [0.0] * len(main), gap=room, hub=hub)
+        for k, i in enumerate(main):
+            gr.at[i] = Rect(c[k][0] - sz[k][0] / 2, c[k][1] - sz[k][1] / 2, *sz[k])
+    else:
+        gr.settle(main[0])
+    late = [i for g in groups[1:] for i in g]
+    if n > GREEDY_LIMIT:                                       # very many: the others in rows below the hub's group
+        if late:
+            got, w, _d = _shelf_rects([sizes[i] for i in late], SIBLING_GAP)
+            on = [r for r in gr.at if r is not None]
+            x = (min(r.x for r in on) + max(r.x2 for r in on) - w) / 2
+            z = max(r.z2 for r in on) + SIBLING_GAP
+            for i, (rx, rz) in zip(late, got):
+                gr.at[i] = Rect(x + rx, z + rz, *sizes[i])
+    else:
+        gr.place(late)
+        gr.improve()
+    x0, z0 = min(r.x for r in gr.at), min(r.z for r in gr.at)
+    return ([(round(r.x - x0, 4), round(r.z - z0, 4)) for r in gr.at],
+            round(max(r.x2 for r in gr.at) - x0, 4), round(max(r.z2 for r in gr.at) - z0, 4))
 
 
 SPLIT_ASPECTS = (0.5, 0.8, 1.15, 1.7, 2.6, 4.0)   # shapes tried for a plate of a split estate (width / depth)
@@ -559,15 +753,9 @@ def pack_node(node: Node, fp: dict, deps: dict[str, dict[str, float]] | None = N
             gj = group.get(g)
             if gj is not None and gj > gi:
                 link[(gi, gj)] = link.get((gi, gj), 0.0) + wt
-    order = sorted(range(len(items)), key=lambda i: (-(items[i][0] * items[i][1]), i))
-    rank = {i: k for k, i in enumerate(order)}
-    olink = {(min(rank[i], rank[j]), max(rank[i], rank[j])): wt for (i, j), wt in link.items()}
-    pos_sorted, W, D = _pack([items[i] for i in order], SIBLING_GAP, olink)
-    pos = [None] * len(items)
-    for k, i in enumerate(order):
-        pos[i] = pos_sorted[k]
+    pos, W, D = graph_place(items, link, [""] + [c.path for c, _b in kids])
     ox, oz = pos[0]
-    pad = BORDER_GAP
+    pad = GRAPH_PAD if kids else BORDER_GAP
     placed_kids = [(c, b, pad + pos[i + 1][0], pad + pos[i + 1][1]) for i, (c, b) in enumerate(kids)]
     return Block(W + 2 * pad, D + 2 * pad, _plan_lots(plan, keys, pad + ox, pad + oz), placed_kids, plan,
                  (pad + ox, pad + oz), keys)
@@ -582,10 +770,42 @@ def _block_centres(block: Block, ox: float, oz: float, out: dict[str, tuple[floa
         _block_centres(b, ox + cx, oz + cz, out)
 
 
+def _lean(block: Block, ox: float, oz: float, pos: dict[str, tuple[float, float]],
+          deps: dict[str, dict[str, float]]):
+    """The sub-blocks and own lots of a block mirrored left to right, top to bottom or both, whichever brings the ones with
+    traffic to other areas nearest to it: the places among themselves stay as good as they were."""
+    if not block.kids or block.plan is None:
+        return
+    lw, ld, _spine, _rects = block.plan.rects()
+    items = [(*block.origin, lw, ld, [f for f in block.keys if f is not None])] + \
+        [(cx, cz, b.w, b.d, c.all_files()) for c, b, cx, cz in block.kids]
+    mine = {f for it in items for f in it[4]}
+    out: list[tuple[int, float, float, float]] = []            # item, the other end, imports
+    for i, it in enumerate(items):
+        for f in it[4]:
+            out += [(i, *pos[g], wt) for g, wt in sorted(deps.get(f, {}).items()) if g not in mine and g in pos]
+    best = None
+    for flip in ((False, False), (True, False), (False, True), (True, True)):
+        at = [(block.w - x - w if flip[0] else x, block.d - z - d if flip[1] else z) for x, z, w, d, _f in items]
+        mid = [(ox + x + it[2] / 2, oz + z + it[3] / 2) for (x, z), it in zip(at, items)]
+        cost = round(sum(wt * math.hypot(mid[i][0] - x, mid[i][1] - z) for i, x, z, wt in out), 3)
+        if best is None or cost < best[0]:
+            best = (cost, flip, at)
+    if best[1] == (False, False):
+        return
+    at = [(round(x, 4), round(z, 4)) for x, z in best[2]]
+    block.origin = at[0]
+    block.lots = _plan_lots(block.plan, block.keys, *at[0])
+    block.kids = [(c, b, *at[i]) for i, (c, b, _x, _z) in enumerate(block.kids, start=1)]
+    _block_centres(block, ox, oz, pos)
+
+
 def refine_block(block: Block, ox: float, oz: float, pos: dict[str, tuple[float, float]],
                  deps: dict[str, dict[str, float]]):
     """Refine the own lots of a block placed at (ox, oz) and of its sub-blocks for the imports that leave them
-    (`placement.refine`, pins at the lots of the other ends in `pos`, which is updated), never growing a block."""
+    (`placement.refine`, pins at the lots of the other ends in `pos`, which is updated), never growing a block; before
+    that a block with sub-blocks takes the mirror image in which their ways outside are shortest (`_lean`)."""
+    _lean(block, ox, oz, pos, deps)
     plan = block.plan
     if plan is not None:
         keys = block.keys
@@ -634,8 +854,9 @@ def _free_spot(region: Rect, obstacles: list[tuple[Rect, float]], w: float, d: f
 
 # ---------------------------------------------------------------------------------------------------- island layout
 def stress_layout(sizes: list[tuple[float, float]], weight: dict[tuple[int, int], float], central: list[bool],
-                  bank: list[float], keys: list[str]) -> list[tuple[float, float]]:
-    """Centres of districts by stress majorization with anchors (see the module docstring); +z is the bank side."""
+                  bank: list[float], keys: list[str], gap: float = TOP_GAP, extra: float = STRESS_EXTRA) -> list[tuple[float, float]]:
+    """Centres of districts by stress majorization with anchors (see the module docstring); +z is the bank side. For the
+    sub-areas of an estate: `central` marks the hub, no banks, their own `gap` and `extra` length of a weak tie."""
     n = len(sizes)
     if n == 0:
         return []
@@ -649,7 +870,7 @@ def stress_layout(sizes: list[tuple[float, float]], weight: dict[tuple[int, int]
     for (i, j), w in weight.items():
         if i == j or w <= 0:
             continue
-        ln = rad[i] + rad[j] + TOP_GAP + STRESS_EXTRA / (1.0 + math.log1p(w))
+        ln = rad[i] + rad[j] + gap + extra / (1.0 + math.log1p(w))
         if ln < D[i][j]:
             D[i][j] = D[j][i] = ln
     for k in range(n):                                  # Floyd-Warshall: graph-theoretic distances
@@ -667,8 +888,8 @@ def stress_layout(sizes: list[tuple[float, float]], weight: dict[tuple[int, int]
         for j in range(n):
             if i == j:
                 continue
-            floor = 0.8 * (rad[i] + rad[j]) + TOP_GAP
-            far = rad[i] + rad[j] + TOP_GAP + 0.6 * STRESS_EXTRA
+            floor = 0.8 * (rad[i] + rad[j]) + gap
+            far = rad[i] + rad[j] + gap + 0.6 * extra
             v = D[i][j] if D[i][j] < inf else far
             v = max(v, floor) * (0.94 + 0.12 * _h01(f"{keys[min(i, j)]}|{keys[max(i, j)]}"))
             D[i][j] = v
@@ -715,17 +936,24 @@ def stress_layout(sizes: list[tuple[float, float]], weight: dict[tuple[int, int]
 
 
 def compact(centres: list[tuple[float, float]], sizes: list[tuple[float, float]], keys: list[str],
-            bank: list[float]) -> list[tuple[float, float]]:
+            bank: list[float], gap: "float | dict" = TOP_GAP, hub: int | None = None) -> list[tuple[float, float]]:
     """Compaction after the stress layout (+z is the bank side): districts are pulled towards the river line (the
     bank-most edge, strongest pull for districts with endpoint traffic) and, weaker, towards the middle along the river,
     alternating with the overlap removal, which resolves along the river axis while the island is deeper than wide.
-    Result: one compact body whose long side lies along the river."""
+    Result: one compact body whose long side lies along the river. With `hub` (the sub-areas of an estate) everything is
+    pulled towards that one from all sides instead, keeping `gap`."""
     n = len(centres)
     if n < 2:
         return list(centres)
     pos = [list(c) for c in centres]
     bmax = max(bank) if bank and max(bank) > 0 else 1.0
     area = [w * d for w, d in sizes]
+    if hub is not None:
+        for _ in range(COMPACT_ITER):
+            hx, hz = pos[hub]
+            pos = [[x + COMPACT_PULL_X * (hx - x), z + COMPACT_PULL_X * (hz - z)] for x, z in pos]
+            pos = [list(p) for p in separate(pos, sizes, keys, gap=gap)]
+        return [(p[0], p[1]) for p in pos]
     for it in range(COMPACT_ITER):
         zb = max(p[1] + d / 2 for p, (_, d) in zip(pos, sizes))
         cx = sum(p[0] * a for p, a in zip(pos, area)) / sum(area)
@@ -743,15 +971,16 @@ def compact(centres: list[tuple[float, float]], sizes: list[tuple[float, float]]
 
 
 def separate(centres: list[tuple[float, float]], sizes: list[tuple[float, float]], keys: list[str],
-             gap: float = TOP_GAP, spread: float = TOP_SPREAD, along: float = 1.0) -> list[tuple[float, float]]:
-    """Remove overlaps keeping gap (+ a per-pair spread): pairwise projection along the axis of least penetration
-    (the x penetration counts `1 / along` times, so along > 1 prefers pushing along the river)."""
+             gap: "float | dict[tuple[int, int], float]" = TOP_GAP, along: float = 1.0) -> list[tuple[float, float]]:
+    """Remove overlaps keeping `gap` + a per-pair spread up to TOP_SPREAD, or the gap given per index pair: pairwise
+    projection along the axis of least penetration (the x penetration counts `1 / along` times, so along > 1 prefers
+    pushing along the river)."""
     n = len(centres)
     pos = [list(c) for c in centres]
     g = {}
     for i in range(n):
         for j in range(i + 1, n):
-            g[(i, j)] = gap + spread * _h01(f"gap:{keys[i]}|{keys[j]}")
+            g[(i, j)] = gap[(i, j)] if isinstance(gap, dict) else gap + TOP_SPREAD * _h01(f"gap:{keys[i]}|{keys[j]}")
     mass = [max(1.0, w * d) for w, d in sizes]
     for _round in range(4000):
         moved = False

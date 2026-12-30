@@ -126,8 +126,8 @@ the number of commits touching the file in the 60 days before the ref's commit (
 subtree has two or more buildings is an area, single-child chains collapse into one area named by the joined path
 (`deep/er`), a lone file stands in its parent's area, files in the component root form the root area. An area holds
 its own lots and its child areas; lots are the footprint plus 1 m, each area keeps about 25% spare lots (at least
-one), siblings are separated by 2 m lanes (4 m avenues between districts), and blocks are packed greedily around the largest
-one. Top-level areas whose buildings are mostly shared form the central quarter: at the first layout of a city they go
+one). The child areas and the block of own lots are placed like a graph: the one that exchanges most imports with the
+others in the middle, the strongest ties side by side, the untied at the edge, with curved roads between them. Top-level areas whose buildings are mostly shared form the central quarter: at the first layout of a city they go
 in the middle and the other districts in rows and columns around them (`Area.central`, never changed later). Growth
 never moves anything: a new file takes a never-used lot of its directory's area, then a lot left by a deleted file,
 then a new lot in free room of that area, then an annex area; two or more new files in a new directory get a new

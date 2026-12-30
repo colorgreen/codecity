@@ -1,4 +1,4 @@
-"""Terrain of layout version 5 (docs/contract.md, "The land"): the river, the coasts of the islands, the geometry of
+"""The terrain (docs/contract.md, "The land"): the river, the coasts of the islands, the geometry of
 bridges, piers and ferries. Pure functions of the persisted layout (area rectangles, bridge positions) and the
 project key; nothing here is persisted.
 
@@ -268,10 +268,12 @@ class Field:
     h: float
     f: list[float]                       # coast field (<= 0 on land)
     da: list[float]                      # distance to the nearest top-level area rectangle
-    rects: list[tuple[float, float, float, float]]
+    rects: list[tuple[float, float, float, float]]    # (x0, z0, x1, z1)
     pieces: list                         # field pieces, for exact evaluation off the grid
     bank: int
     river: River | None
+    level: str = "avenue"                # its roads (`roads.RULES`)
+    _close: dict[int, list] = field(default_factory=dict, repr=False)    # cell -> the rectangles nearest to it
 
     def idx(self, i: int, j: int) -> int:
         return j * self.nx + i
@@ -287,7 +289,20 @@ class Field:
         return None
 
     def area_dist(self, x: float, z: float) -> float:
-        return min((rect_dist(x, z, *r) for r in self.rects), default=math.inf)
+        c = self.cell(x, z)
+        rects = self.rects if c is None else self._close.get(c)
+        if rects is None:                    # which of them can be the nearest one anywhere in this cell
+            at = [(rect_dist(*self.xy(c), *r), r) for r in self.rects]
+            most = min((d for d, _r in at), default=0.0) + 1.5 * self.h
+            rects = self._close[c] = [r for d, r in at if d <= most]
+        best = math.inf
+        for x0, z0, x1, z1 in rects:
+            dx = x0 - x if x < x0 else x - x1 if x > x1 else 0.0
+            dz = z0 - z if z < z0 else z - z1 if z > z1 else 0.0
+            d = math.hypot(dx, dz)
+            if d < best:
+                best = d
+        return best
 
     def coast(self, x: float, z: float) -> float:
         """Field value at (x, z): bilinear on the grid (the closed field), the analytic field off the grid."""
@@ -383,6 +398,7 @@ def make_field(rects, strip, river: River | None, bank: int, pad: float = 6.0) -
     for j in range(nz):
         z = z0 + j * h
         near = [k for k, b in enumerate(boxes) if b[1] <= z <= b[3]]
+        far = [(max(r[1] - z, z - r[3], 0.0) ** 2, r[0], r[2]) for r in rects]
         for i in range(nx):
             x = x0 + i * h
             u = math.inf
@@ -404,7 +420,13 @@ def make_field(rects, strip, river: River | None, bank: int, pad: float = 6.0) -
                     bt[j * nx + i] = river.width / 2 - s
             k = j * nx + i
             f[k] = val
-            da[k] = min((rect_dist(x, z, *r) for r in rects), default=math.inf)
+            least = math.inf
+            for dz2, a, b in far:
+                dx = a - x if x < a else x - b if x > b else 0.0
+                d2 = dx * dx + dz2
+                if d2 < least:
+                    least = d2
+            da[k] = math.sqrt(least)
     f = _closing(f, nx, nz, h, CLOSE_R)
     for k in range(nx * nz):
         if bt[k] > -math.inf:

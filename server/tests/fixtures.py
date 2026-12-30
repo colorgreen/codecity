@@ -291,6 +291,36 @@ def make_repo(root: Path) -> Path:
     return repo
 
 
+# An estate with sub-estates tied like a star: every one imports `core`, `orders` and `stock` each other a lot, `bills`
+# only once, `ads` nobody and nobody imports it.
+STAR_KIDS = ("ads", "bills", "core", "mail", "orders", "plans", "stock", "users")
+
+
+def star_files() -> dict[str, str]:
+    files = {"backend/shop/__init__.py": "", "backend/shop/app.py": "from shop.core.m0 import f0\n\n\ndef app():\n    return f0()\n",
+             "backend/shop/conf.py": "A = 1\n"}
+    for k in STAR_KIDS:
+        files[f"backend/shop/{k}/__init__.py"] = ""
+        for i in range(8 if k == "core" else 5):
+            uses = [] if k in ("ads", "core") else [("core", i)] if k != "bills" else [("core", 0)][:1 - i]
+            if k in ("orders", "stock"):
+                other = "stock" if k == "orders" else "orders"
+                uses += [(other, m) for m in range(5) if (k == "orders") == (m > i) and m != i]
+            head = "".join(f"from shop.{o}.m{m} import f{m} as {o}_{m}\n" for o, m in uses)
+            call = " + ".join(f"{o}_{m}()" for o, m in uses) or str(i)
+            files[f"backend/shop/{k}/m{i}.py"] = f"{head}\n\ndef f{i}():\n    return {call}\n"
+    return files
+
+
+def make_star(root: Path) -> Path:
+    """A repository with the star estate `backend/shop` beside the usual frontend."""
+    repo = root / "star"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    commit(repo, "initial", {**star_files(), **FRONTEND})
+    return repo
+
+
 def make_config(root: Path, repo: Path, friday_db: Path | None = None, crews: int = 3,
                 preview: Path | None = None) -> cfg.Config:
     data = {

@@ -21,6 +21,8 @@ const samples = (s: Segment, trim = 0): XZ[] => {
   return out;
 };
 const river = w.terrain.river!;
+/** The estate whose sub-areas are placed like a graph, with curved roads between them. */
+const graphArea = w.areas.find((a) => a.path === 'web/src/features')!;
 
 describe('fixture land (layout v5)', () => {
   it('has three islands with smooth outlines, counter-clockwise seen from above, and a river between backend and frontend', () => {
@@ -101,16 +103,46 @@ describe('fixture road network obeys the contract', () => {
     }
   });
 
-  it('has curved avenues without corners sharper than the contract allows, lanes and drives axis-aligned', () => {
+  it('has curved avenues without corners sharper than the contract allows, lanes and drives axis-aligned except between graph-placed sub-areas', () => {
     const avenues = w.network.segments.filter((s) => s.level === 'avenue');
     expect(avenues.some((s) => s.points.length > 4)).toBe(true);
     // the contract asks 6 m; the fixture's grid router gets close but squeezes a little where legs are short
     // (short stubs that leave an entrance, a resource or a bridgehead bend tighter: they are 5 m long)
     const stub = (s: Segment) => ends(s).some((n) => n.kind !== 'junction');
     for (const s of avenues.filter((x) => !stub(x))) expect(minTurnRadius(s.points), s.id).toBeGreaterThanOrEqual(3.5);
-    for (const s of w.network.segments.filter((x) => x.level === 'lane' || x.level === 'drive')) {
+    // the roads between the sub-areas of a graph area are planned like avenues and carry its id
+    for (const s of w.network.segments.filter((x) => (x.level === 'lane' || x.level === 'drive') && x.areaId !== graphArea.id)) {
       const [a, b] = ends(s);
       expect(Math.abs(a.x - b.x) < E || Math.abs(a.z - b.z) < E, s.id).toBe(true);
+    }
+  });
+
+  it('places the sub-areas of one estate like a graph, with a bent road round the hub', () => {
+    const parent = graphArea, kids = w.areas.filter((a) => a.parentId === parent.id);
+    for (const a of kids) {
+      expect(a.rect.x >= parent.rect.x && a.rect.z >= parent.rect.z && a.rect.x + a.rect.w <= parent.rect.x + parent.rect.w && a.rect.z + a.rect.d <= parent.rect.z + parent.rect.d, a.path).toBe(true);
+      for (const b of kids) if (b.id < a.id) expect(rectGap(a.rect, b.rect), `${a.path} / ${b.path}`).toBeGreaterThanOrEqual(7 - E);
+    }
+    // the one nearest the middle has the most ties (no other has more)
+    const home = new Map(w.buildings.map((b) => [b.id, b.areaId])), ties = new Map<string, number>(kids.map((k) => [k.id, 0]));
+    for (const r of w.roads) {
+      const [a, b] = [home.get(r.from)!, home.get(r.to)!];
+      if (a !== b && ties.has(a) && ties.has(b)) for (const k of [a, b]) ties.set(k, ties.get(k)! + 1);
+    }
+    const mid: XZ = [parent.rect.x + parent.rect.w / 2, parent.rect.z + parent.rect.d / 2];
+    const off = (r: Rect) => dist([r.x + r.w / 2, r.z + r.d / 2], mid);
+    const middle = kids.reduce((m, k) => (off(k.rect) < off(m.rect) ? k : m));
+    expect(ties.get(middle.id)).toBeGreaterThan(0);
+    expect(ties.get(middle.id)).toBe(Math.max(...ties.values()));
+    const inner = w.network.segments.filter((s) => s.areaId === parent.id && s.level === 'lane');
+    expect(inner.some((s) => polyLength(s.points) > 1.05 * dist(s.points[0], s.points[s.points.length - 1]))).toBe(true);
+    for (const s of inner) {
+      const ent = ends(s).filter((n) => n.kind === 'entrance');
+      for (const p of samples(s)) {
+        if (ent.some((n) => dist(p, [n.x, n.z]) < 3)) continue;
+        expect(inRect(p, parent.rect), s.id).toBe(true);
+        for (const a of kids) expect(inRect(p, a.rect, -0.8), `${s.id} by ${a.path}`).toBe(false);
+      }
     }
   });
 

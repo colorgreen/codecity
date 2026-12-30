@@ -68,8 +68,16 @@ export function areasFromPaths(cityId: string, root: string, paths: string[]): {
 export type Placed = { kind: 'area'; id: string; rect: Rect } | { kind: 'lots'; files: string[]; rect: Rect };
 /** A row of a container: all items start at `top`; `bottom` is the bottom of the deepest one. */
 export interface Row { top: number; bottom: number; items: Placed[] }
-/** An area with the rows of things inside it (the fixture plans its lanes from these). */
-export interface Container { id: string; rect: Rect; pad: number; rows: Row[] }
+/** An area with the rows of things inside it (the fixture plans its lanes from these). With `graph` its sub-areas stand
+ * freely, like a graph, and curved roads are planned between them. */
+export interface Container { id: string; rect: Rect; pad: number; rows: Row[]; graph?: boolean }
+
+/** Sub-areas placed like a graph (the server's `graph_place`; here by hand): the corner of each inside the parent's
+ * content. The cart and the checkout, which import each other, stand next to one another with the cart in the middle;
+ * the others, tied to neither, stand round them, and the roads between the entrances bend round what is in the way. */
+const GRAPH: Record<string, Record<string, [number, number]>> = {
+  'web/src/features': { catalog: [0, 0], cart: [64, 25], orders: [105, 6], checkout: [64, 67], account: [12, 71] },
+};
 
 interface Box { w: number; d: number; place(x: number, z: number): Placed }
 
@@ -138,6 +146,18 @@ function areaBoxes(areas: AreaDraft[], rects: Map<string, Rect>, lots: Map<strin
       }
     }
     for (const k of kids.get(a.id) ?? []) items.push(boxOf(k));
+    const at = GRAPH[a.path], sub = kids.get(a.id) ?? [];
+    if (at && !files.length && sub.every((k) => at[k.name])) {
+      const w = Math.max(...items.map((b, i) => at[sub[i].name][0] + b.w)) + PAD * 2, d = Math.max(...items.map((b, i) => at[sub[i].name][1] + b.d)) + PAD * 2;
+      return { w, d, place: (x, z) => {
+        const rect = { x, z, w, d }, c: Container = { id: a.id, rect, pad: PAD, rows: [], graph: true };
+        rects.set(a.id, rect);
+        containers.push(c);
+        const placed = items.map((b, i) => b.place(x + PAD + at[sub[i].name][0], z + PAD + at[sub[i].name][1]));
+        c.rows.push({ top: z + PAD, bottom: z + d - PAD, items: placed });
+        return { kind: 'area', id: a.id, rect };
+      } };
+    }
     items.sort((p, q) => q.w * q.d - p.w * p.d);
     const area = items.reduce((s, b) => s + b.w * b.d, 0);
     const inner = stack(shelfRows(items, Math.max(...items.map((b) => b.w), Math.sqrt(area) * 1.3), GAP), GAP);
@@ -242,7 +262,7 @@ function moveSubtree(id: string, to: { x: number; z: number }, areas: AreaDraft[
     }
     // the parent: its rows are formed again from where the items stand now
     const item = c.rows.flatMap((row) => row.items).find((it) => it.kind === 'area' && it.id === id);
-    if (item) { item.rect = rects.get(id)!; c.rows = regroupRows(c.rows.flatMap((row) => row.items)); }
+    if (item) { item.rect = rects.get(id)!; if (!c.graph) c.rows = regroupRows(c.rows.flatMap((row) => row.items)); }
   }
 }
 

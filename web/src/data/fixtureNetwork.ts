@@ -92,7 +92,7 @@ export class NetAssembly {
     return id;
   }
   /** A segment along `pts` (its ends become nodes); returns its id. */
-  add(pts: XZ[], level: SegmentLevel, cityId: string | null): string | null {
+  add(pts: XZ[], level: SegmentLevel, cityId: string | null, areaId: string | null = null): string | null {
     const p = pts.map(([x, z]) => [r2(x), r2(z)] as XZ);
     if (p.length < 2 || polyLength(p) < 1e-3) return null;
     const a = this.node(p[0], 'junction', cityId), b = this.node(p[p.length - 1], 'junction', cityId);
@@ -101,7 +101,7 @@ export class NetAssembly {
     for (let k = 2; this.segs.has(id); k++) id = 's:' + [a, b].sort().join('|') + '#' + k;
     const A = this.nodes.get(a)!, B = this.nodes.get(b)!;
     p[0] = [A.x, A.z]; p[p.length - 1] = [B.x, B.z];
-    this.segs.set(id, { id, a, b, level, cityId, areaId: null, points: p, routes: 0, imports: 0 });
+    this.segs.set(id, { id, a, b, level, cityId, areaId, points: p, routes: 0, imports: 0 });
     return id;
   }
   build(): Network { return { nodes: [...this.nodes.values()], segments: [...this.segs.values()] }; }
@@ -224,12 +224,12 @@ function wayOut(c: Container, s: Spot): number {
   return zs.reduce((m, z, k) => (off(z) < off(zs[m]) ? k : m), 0);
 }
 
-/** Where an entrance stands and the point just outside it. */
-export function entranceAt(c: Container, s: Spot): { p: XZ; out: XZ } {
-  const r = c.rect, away = 5.5;
+/** Where an entrance stands and the point `away` outside it (inside it when negative). */
+export function entranceAt(c: Container, s: Spot, away = 5.5): { p: XZ; out: XZ } {
+  const r = c.rect;
   if (s.side === 'N') { const x = r.x + r.w * (s.at ?? 0.5); return { p: [x, r.z], out: [x, r.z - away] }; }
   if (s.side === 'S') { const x = r.x + r.w / 2; return { p: [x, r.z + r.d], out: [x, r.z + r.d + away] }; }
-  const x = s.side === 'W' ? r.x : r.x + r.w, z = laneRows(c)[wayOut(c, s)];
+  const x = s.side === 'W' ? r.x : r.x + r.w, z = c.graph ? r.z + r.d * (s.at ?? 0.5) : laneRows(c)[wayOut(c, s)];
   return { p: [x, z], out: [x + (s.side === 'W' ? -away : away), z] };
 }
 
@@ -277,7 +277,8 @@ export const entrancesOf = (net: Network, areaId: string): string[] => net.nodes
 /**
  * Lanes and drives inside every area of a city: a lane along the north edge, a spine down the west edge, one lane between
  * each pair of rows, a drive to every door and a connector from every sub-area's entrance (in the middle of its north
- * border) to the lane above its row. The entrances of the top-level areas are given (`spots`): the lanes run out to them.
+ * border) to the lane above its row. The entrances of the top-level areas are given (`spots`): the lanes run out to them;
+ * so are those of the sub-areas of a `graph` area, whose own roads are planned like avenues (`fixtureRoads.ts`).
  */
 export function planLanes(nb: NetBuilder, cityId: string, containers: Container[], buildings: Building[], spots: Map<string, Spot[]>): void {
   const byPath = new Map(buildings.map((b) => [b.path, b]));
@@ -287,6 +288,7 @@ export function planLanes(nb: NetBuilder, cityId: string, containers: Container[
     const mine = spots.get(c.id) ?? [{ side: 'N' as const }];
     const has = (s: Spot['side']) => mine.some((x) => x.side === s);
     if (spots.has(c.id)) for (const s of mine) nb.mark(entranceAt(c, s).p, 'entrance', c.id, cityId);
+    if (c.graph) continue;
     const laneZ = laneRows(c);
     const rowXs: number[][] = c.rows.map(() => []);
     c.rows.forEach((row, k) => {
