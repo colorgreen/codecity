@@ -13,6 +13,8 @@ import { changeDot, changeRow } from './common';
 import { group, more, topList, verdict } from './brief';
 import { changeSize, sevScore } from '../../logic/brief';
 import { agentBlock } from './agent';
+import { prDecisionBlock } from './insight';
+import { prDecisions } from '../../logic/prod';
 import { planBlock } from './planBlock';
 import { boundsBlock } from './bounds';
 import { isSmell, splitEvents } from '../../logic/turnRules';
@@ -87,7 +89,9 @@ export function prCard(app: App): void {
   // the verdict: how many findings wait for the owner
   const open = undecided(t);
   const worst = findings.filter((e) => e.verdict !== 'refuted' && !t.decisions[e.id]).sort((a, b) => sevScore(b) - sevScore(a))[0];
-  const verdictLine = !findings.length ? verdict('Recenzja bez uwag. Nic do zdecydowania.', 'ok')
+  // what Friday asks about the PR itself (the merge): answered here, not among the findings
+  const asked = prDecisions(app.insights.decisions.values(), t.pr.id);
+  const verdictLine = !findings.length ? verdict(asked.length ? 'Recenzja bez uwag. Friday czeka na Twoją decyzję.' : 'Recenzja bez uwag. Nic do zdecydowania.', asked.length ? 'warn' : 'ok')
     : open ? verdict(`${open} ${plural(open, 'uwaga czeka', 'uwagi czekają', 'uwag czeka')} na Twoją decyzję`, worst?.severity === 'bad' ? 'bad' : 'warn')
       : verdict(editable ? 'Każda uwaga ma decyzję' : `${findings.length} ${plural(findings.length, 'uwaga', 'uwagi', 'uwag')} z decyzją`, 'ok');
   // what the PR changes in the plan (at most three warnings) and, for a refactor proposal, its boundaries
@@ -111,16 +115,18 @@ export function prCard(app: App): void {
   // the one primary button, the reason it waits, where it goes; after sending the outcome in one line
   const finish = app.prod.planFor('result'), accept = app.prod.planFor('accepted');
   const p = primaryAction(t, { prodOn: app.prod.on, finish, accept, busy: tc.busy || app.prod.busy });
-  const primary = p ? h('button', { class: 'btn primary rv-go' + (p.friday ? ' prod-act' : app.prod.on ? ' local-only' : ''), type: 'button', disabled: !p.enabled,
+  // no finding to decide and nothing for Friday about them: no dead button beside the question that does wait
+  const idle = editable && !decidable && !finish?.steps.length && asked.length > 0;
+  const primary = p && !idle ? h('button', { class: 'btn primary rv-go' + (p.friday ? ' prod-act' : app.prod.on ? ' local-only' : ''), type: 'button', disabled: !p.enabled,
     onclick: () => void (p.action === 'save' ? tc.save() : tc.approve()) }, p.label) : null;
   const outcome = outcomeLine(t, tc.sentTo, tc.approvedTo);
   const note = prodNote(app.prod.on, stage, finish, accept);
-  const foot = h('div', { class: 'rv-foot' },
+  const foot = idle ? null : h('div', { class: 'rv-foot' },
     outcome ? h('p', { class: 'rv-outcome' }, h('span', { class: 'ico-wrap', html: icon('accept') }), outcome) : null,
     primary || (!editable && decidable) ? h('div', { class: 'rv-btns' }, primary,
       !editable && decidable ? h('button', { class: 'btn', type: 'button', disabled: tc.busy, title: 'Decyzje znowu do zmiany, tak jak były', onclick: () => void tc.reopen() }, 'Zmień decyzje') : null) : null,
-    p && p.why ? h('p', { class: 'rv-why' }, p.why) : null,
-    note && (decidable || app.prod.on) ? h('p', { class: 'muted small rv-note' + (app.prod.on ? ' prod-note' : '') }, note) : null);
+    p && p.why && !idle ? h('p', { class: 'rv-why' }, p.why) : null,
+    note && !idle && (decidable || app.prod.on) ? h('p', { class: 'muted small rv-note' + (app.prod.on ? ' prod-note' : '') }, note) : null);
   // folded: the changes, how the agent worked, the replay's steps, the rest of the plan and of the boundaries
   const placed = (c: Change) => (po ? !!app.world!.buildings.find((b) => b.path === c.path) : !!(c.buildingId && app.idx!.building(c.buildingId)) || !!c.site);
   const all = t.steps.flatMap((s) => s.changes);
@@ -137,7 +143,7 @@ export function prCard(app: App): void {
     h('p', { class: 'muted small' }, po ? 'Przeniesione budynki stoją na nowych miejscach (żółte), puste działki po nich mają żółty obrys.'
       : 'Zmienione pliki mają kolor zmiany; pliki bez budynku stoją jako półprzezroczyste duchy; reszta miasta jest przygaszona.'));
   app.panel.show(t.after ? (po ? 'Propozycja · po zmianie' : 'Propozycja refaktoru') : 'Przegląd PR-a', t.pr.title,
-    status, verdictLine, bounds.head, plan.head, review, table, smellTable, foot, folded);
+    status, verdictLine, prDecisionBlock(app, asked), bounds.head, plan.head, review, table, smellTable, foot, folded);
 }
 
 export function groupCard(app: App, refs: string[]): boolean {
