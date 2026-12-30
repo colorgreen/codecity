@@ -1449,7 +1449,7 @@ of another commit whose files moved since: 409 `plan_stale` ("Plan oceniono na c
 def5678: … Zleć nową ocenę osiedla."); a plan that keeps the estate: 404 `no_after_world`.
 
 Layout of "Po" (a split, see "The town after a pull request"). The estate being split keeps its corner and its outer
-size, and nothing outside it moves; its interior is laid out again: one plate per new sub-estate, in the order of the
+size when its plates fit, and then nothing outside it moves; its interior is laid out again: one plate per new sub-estate, in the order of the
 plan's steps, then the sub-estates it already had (moved whole, their insides as they were), then the files that stay
 (its own lots, one group), in rows read left to right, top to bottom, SIBLING_GAP between the plates and BORDER_GAP
 inside its border. A plate is sized by its buildings (no spare lots in the after-world) and comes in several shapes
@@ -1460,9 +1460,17 @@ not fit (separate estates need lanes between them, so a split estate usually nee
 estate grows as little as possible (least added area, then the least shift of its corner) where nothing stands: its
 ancestors grow with it just enough to keep BORDER_GAP, SIBLING_GAP from siblings and the parent's lots, TOP_GAP from
 other districts and resources and off the river; `project.warnings` says so ("Osiedle <dir> po podziale jest większe (41
-m wszerz): …"). When there is no such room, the files that stay and the old sub-estates are placed first, then the new
-plates while they fit; the rest are placed by the usual rules for a new area and named in `project.warnings` ("Nie
-zmieściły się w osiedlu <dir>: …").
+m wszerz): …"). Every new sub-estate always stands inside the estate being split. When there is no free land to grow
+into (the estate boxed in by its siblings and its district's edge), room is made in the after-world only: the estate
+grows east and away from the river, and at each level up to the island whatever stands wholly east of the grown area's
+old east edge moves east and whatever stands wholly beyond its old edge away from the river moves that way, by the same
+amounts (siblings whole with their sub-areas and lots, the parent's own lots, on the island the districts and
+resources), while the parent grows by them too. Inserting a strip along a line keeps every gap that was there, so no
+two areas come closer than before; the coast and the roads are planned again for the changed island as in any build.
+Of the sizes tried, the one moving the fewest districts outside the estate's district, then the smallest, that keeps
+ISLAND_GAP from the other islands and stays off the river (else the one growing away from the river only);
+`project.warnings` says it in one line ("Po podziale osiedle <dir> potrzebuje więcej miejsca: w tym widoku sąsiednie
+osiedla są przesunięte."). The persisted geography is never written.
 
 Older Friday. A Friday without package assessments answers 400 with its list of kinds: Code City says 502
 `friday_no_package` ("Friday nie ma jeszcze oceny osiedli: zna tylko oceny class, function, entity, module. …"), derived

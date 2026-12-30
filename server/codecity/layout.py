@@ -55,7 +55,8 @@ once and rebuilds it.
 
 The town after a split (`place(splits=...)`, only on an in-memory copy of the geography, refactor.py): the interior of
 the estate being split is laid out again, one plate per new sub-estate in reading order (`_split_area`, `_split_rows`),
-inside its rectangle, else grown as little as possible where nothing stands (`_split_room`).
+inside its rectangle, else grown as little as possible where nothing stands (`_split_room`), else grown with room
+made around it: what stands beyond its east edge and its edge away from the river moves that way (`_split_push`).
 """
 from __future__ import annotations
 
@@ -1302,9 +1303,9 @@ class Layout:
         new sub-estate of `kids` (component-relative directories, reading order), the sub-estates it already has moved
         whole, the files that stay directly in it as one group of its own lots last; in rows left to right, top to
         bottom, SIBLING_GAP apart, BORDER_GAP inside its border (`_split_rows`). The estate keeps its corner and size and
-        nothing outside it moves. When the plates do not fit, the estate grows as little as possible where its parent
-        has free room (`_split_room`); when that is not possible either, the new sub-estates that do not fit are left to
-        the usual rules for a new area. Both are said in `LayoutResult.warnings`."""
+        nothing outside it moves when the plates fit. When the plates do not fit, the estate grows as little as possible where its parent
+        has free room (`_split_room`); when that is not possible either, room is made around it (`_split_push`), so
+        every new sub-estate always stands inside it. Both are said in `LayoutResult.warnings`."""
         P = self._main_area(st, city.name, path)
         if P is None:
             return
@@ -1354,22 +1355,11 @@ class Layout:
                 self._warnings.append(f"Osiedle {label} po podziale jest większe ({', '.join(more)}): osobne osiedla "
                                       "potrzebują ulic między sobą. Budynki poza nim stoją, gdzie stały.")
             else:
-                # what must stay inside (its own files, its sub-estates) first, then the new ones while they fit
-                items = core_item + old_items + new_items
-                n = len(items)
-                while n > 0:
-                    pos, pick, W, D = rows(items[:n], inner.w)
-                    if W <= inner.w + EPS and D <= inner.d + EPS:
-                        break
-                    n -= 1
-                if n < len(core_item) + len(old_items):
-                    self._warnings.append(f"Osiedle {label} po podziale nie mieści się w swoim miejscu: nowe osiedla "
-                                          "stoją tam, gdzie wypadło wolne miejsce.")
-                    return
-                out = [it[2].name for it in items[n:]]
-                items = items[:n]
-                self._warnings.append(f"Nie zmieściły się w osiedlu {label}: {', '.join(out)}; stoją obok, gdzie "
-                                      "wypadło wolne miejsce.")
+                # no free land around it: make room in this view (the estate grows, what stands beyond it moves)
+                rect = self._split_push(conn, st, city, P, [[(w, d) for w, d, _b in it[3]] for it in items])
+                pos, pick, W, D = rows(items, rect.w - 2 * BORDER_GAP)
+                self._warnings.append(f"Po podziale osiedle {label} potrzebuje więcej miejsca: w tym widoku sąsiednie "
+                                      "osiedla są przesunięte.")
         # the old interior goes: its lots, the placements on them, sub-estates whose directory is not one any more
         conn.execute("DELETE FROM lots WHERE project=? AND area=?", (self.project, P.id))
         conn.execute("DELETE FROM placements WHERE project=? AND district=?", (self.project, P.id))
@@ -1453,6 +1443,103 @@ class Layout:
         x1, z1 = max(pr.x2, r.x2 + BORDER_GAP), max(pr.z2, r.z2 + BORDER_GAP)
         up = self._grown(st, city, parent, Rect(round(x0, 4), round(z0, 4), round(x1 - x0, 4), round(z1 - z0, 4)))
         return None if up is None else [(A, r)] + up
+
+    def _split_push(self, conn, st, city: City, P: Area, items: list[list[tuple[float, float]]]) -> Rect:
+        """Room for the plates of a split estate where no free land is next to it (only ever on an in-memory copy):
+        P grows by (dw, dd), east and away from the river, keeping its other corner; at each level up to the island,
+        whatever stands wholly east of the grown area's old east edge moves east by dw and whatever stands wholly beyond
+        its old edge away from the river moves that way by dd (siblings with their sub-areas and lots, the parent's own
+        lots, on the island its districts and resources), and the parent grows by the same (dw, dd). Inserting a strip
+        along a line keeps every gap that was there, so no two areas come closer than before. Of the sizes tried (as in
+        `_split_room`), the one moving the fewest districts outside P's district, then the smallest, that keeps clear
+        of the other islands and of the river; when none does, the one growing away from the river only. Returns P's
+        new rectangle (P itself is not changed here)."""
+        up = city.side <= 0                         # north of the river (and islands off it): grow north
+        base = P.rect.w - 2 * BORDER_GAP
+        widest = max(min(w for w, _d in it) for it in items)
+        best = fallback = None
+        for k in range(0, 41):
+            iw = max(base, widest) + k * max(1.0, base * 0.02)
+            _pos, _pick, W, D = _split_rows(items, iw, SIBLING_GAP)
+            dw = round(max(0.0, W + 2 * BORDER_GAP - P.rect.w), 4)
+            dd = round(max(0.0, D + 2 * BORDER_GAP - P.rect.d), 4)
+            plan = self._push_plan(st, city, P, dw, dd, up)
+            if fallback is None and dw <= EPS:
+                fallback = plan
+            if plan["ok"] and (best is None or plan["cost"] < best["cost"]):
+                best = plan
+        plan = best or fallback or plan
+        for aid, r in plan["grow"].items():
+            st.areas[aid].rect = r
+            self._save_area(conn, st.areas[aid])
+        for aid, (dx, dz) in plan["shift"].items():
+            self._shift(conn, st, st.areas[aid], dx, dz)
+        for (aid, i), (dx, dz) in plan["lots"].items():
+            lot = st.lots[aid][i]
+            lot.rect = lot.rect.moved(dx, dz)
+            self._save_lot(conn, lot)
+        for rid, (dx, dz) in plan["res"].items():
+            cname, r = st.resources[rid]
+            r = r.moved(dx, dz)
+            st.resources[rid] = (cname, r)
+            conn.execute("UPDATE resources SET x=?, z=? WHERE project=? AND id=?", (r.x, r.z, self.project, rid))
+        st.update_rects()
+        return plan["rect"]
+
+    def _push_plan(self, st, city: City, P: Area, dw: float, dd: float, up: bool) -> dict:
+        """What `_split_push` moves for P grown by (dw, dd): grown areas, shifted areas (whole), shifted lots and
+        resources, whether it keeps clear of the other islands and the river, and its cost."""
+        grow, shift, lots, res = {}, {}, {}, {}
+        A, r = P, Rect(P.rect.x, round(P.rect.z - dd, 4) if up else P.rect.z, round(P.rect.w + dw, 4),
+                       round(P.rect.d + dd, 4))
+        rect = r
+        while True:
+            lx = A.rect.x2
+            lz = A.rect.z if up else A.rect.z2
+
+            def by(b: Rect) -> tuple[float, float]:
+                dx = dw if b.x >= lx - EPS else 0.0
+                if up:
+                    dz = -dd if b.z2 <= lz + EPS else 0.0
+                else:
+                    dz = dd if b.z >= lz - EPS else 0.0
+                return dx, dz
+
+            if A is not P:
+                grow[A.id] = r
+            for s in st.areas.values():
+                if s.id != A.id and s.parent == A.parent and (A.parent is not None or s.city == city.name):
+                    m = by(s.rect)
+                    if m != (0.0, 0.0):
+                        shift[s.id] = m
+            if A.parent is None:
+                for rid, (cname, rr) in st.resources.items():
+                    m = by(rr)
+                    if cname == city.name and m != (0.0, 0.0):
+                        res[rid] = m
+                break
+            parent = st.areas[A.parent]
+            for i, lot in st.lots.get(parent.id, {}).items():
+                m = by(lot.rect)
+                if m != (0.0, 0.0):
+                    lots[(parent.id, i)] = m
+            pr = parent.rect
+            A, r = parent, Rect(pr.x, round(pr.z - dd, 4) if up else pr.z, round(pr.w + dw, 4), round(pr.d + dd, 4))
+        top = A                                     # P's district: what moves beyond it moves outside it
+        tops = {s.id: s.rect.moved(*shift[s.id]) for s in st.areas.values() if s.id in shift and s.parent is None}
+        tops[top.id] = grow.get(top.id, rect)
+        moved_out = sum(1 for aid in tops if aid != top.id)
+        ok = True
+        for aid, b in tops.items():
+            others = [a.rect for a in st.areas.values() if a.parent is None and a.city != city.name]
+            others += [rr for cname, rr in st.resources.values() if cname != city.name]
+            if any(rect_gap(b.box(), o.box()) < ISLAND_GAP - EPS for o in others) or \
+                    self.river.rect_clearance(b.x, b.z, b.w, b.d, city.side) < \
+                    self.river.width / 2 + BANK_CLEAR - 1e-3:
+                ok = False
+                break
+        return {"rect": rect, "grow": grow, "shift": shift, "lots": lots, "res": res, "ok": ok,
+                "cost": (moved_out, round(rect.w * rect.d, 2), dw)}
 
     def _subtree(self, st, a: Area) -> list[str]:
         out = [a.id]

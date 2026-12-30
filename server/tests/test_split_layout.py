@@ -1,13 +1,13 @@
 """The town after an estate split (docs/contract.md, "Estate split", "Po"): the new sub-estates are laid out inside the
 estate being split, one plate per sub-estate in step order, the files that stay as the estate's own lots, nothing
 outside it moved and nothing persisted; an estate too small for its plates grows where its parent has room, with a
-warning. Also the rows of plates (`_split_rows`) and which refactors count as a split (`refactor.splits`)."""
+warning, and a boxed-in one gets room made around it in this view (`BoxedInSplitTest`). Also the rows of plates (`_split_rows`) and which refactors count as a split (`refactor.splits`)."""
 import json
 import threading
 import unittest
 
 from codecity import refactor
-from codecity.layout import BORDER_GAP, SIBLING_GAP, Layout, Rect, _split_rows
+from codecity.layout import BORDER_GAP, SIBLING_GAP, TOP_GAP, Layout, Rect, _split_rows
 from codecity.store import Store
 from codecity.server import App, make_server
 from codecity.terrain import rect_gap
@@ -187,11 +187,11 @@ class SplitLayoutTest(unittest.TestCase):
         w = self.after("many")
         self.assertEqual(self.geography(), geo)
         self.assertEqual(len(w["project"]["warnings"]), 1, w["project"]["warnings"])
-        if "większe" in w["project"]["warnings"][0]:        # grown where its parent had room: all plates inside it
-            self.check_inside(w, [f"{PKG}/e{k}" for k in range(11)])
-        else:                                                # no room: the plates that did not fit are named
-            self.assertIn("Nie zmieściły się", w["project"]["warnings"][0])
-        self.check_rest_stands(w)
+        self.check_inside(w, [f"{PKG}/e{k}" for k in range(11)])   # always: every plate inside the estate
+        if "większe" in w["project"]["warnings"][0]:        # grown where its parent had room: nothing else moves
+            self.check_rest_stands(w)
+        else:                                                # no free land: room made in this view
+            self.assertIn("potrzebuje więcej miejsca", w["project"]["warnings"][0])
 
     def test_which_refactors_are_a_split(self):
         built, sc, _ = self.app.worlds.get(self.project)
@@ -246,6 +246,114 @@ class RoomInsideTest(unittest.TestCase):
         for aid, a in before.areas.items():
             if aid != st0.id:
                 self.assertEqual(res.areas[aid].rect, a.rect)
+
+
+class BoxedInSplitTest(unittest.TestCase):
+    """Layout.place on an in-memory geography built like the demo's pa_stages: the estate being split stands in the
+    bottom-right corner of its district (BORDER_GAP from its edge), a sibling above it and one to its left
+    (SIBLING_GAP), other districts right of and below the district (TOP_GAP): no free land to grow into. The split
+    still puts every new sub-estate inside the estate, which grows away from the river in this view only."""
+
+    KIDS = ("a", "b", "c", "d")
+    FILES = [(f"backend/app/st/f{i:02d}.py", 20 + i, []) for i in range(40)] + \
+        [(f"backend/app/n/g{i:02d}.py", 30, []) for i in range(14)] + \
+        [(f"backend/app/w/h{i:02d}.py", 30, []) for i in range(14)] + \
+        [(f"backend/east/q{i:02d}.py", 30, []) for i in range(10)] + \
+        [(f"backend/low/r{i:02d}.py", 30, []) for i in range(10)]
+
+    def boxed_store(self) -> Store:
+        store = Store(":memory:")
+        self.addCleanup(store.close)
+        lay = Layout(store, "p")
+        lay.place([("backend", "backend", "backend", self.FILES)])
+        with store.tx() as conn:                          # rearranged by hand, as the demo's geography grew
+            st = lay._load(conn)
+            A = {a.path: a for a in st.areas.values()}
+            bank = max(a.rect.z2 for a in A.values() if a.parent is None)
+            x0 = min(a.rect.x for a in A.values() if a.parent is None)
+            app, P, n, w, east, low = (A[k] for k in ("app", "app/st", "app/n", "app/w", "east", "low"))
+
+            def put(a, x, z):
+                lay._shift(conn, st, a, round(x - a.rect.x, 4), round(z - a.rect.z, 4))
+
+            az = bank - low.rect.d - TOP_GAP - BORDER_GAP - P.rect.d - SIBLING_GAP - n.rect.d - BORDER_GAP
+            put(n, x0 + BORDER_GAP + w.rect.w + SIBLING_GAP, az + BORDER_GAP)
+            put(P, n.rect.x, n.rect.z2 + SIBLING_GAP)
+            put(w, x0 + BORDER_GAP, P.rect.z)
+            app.rect = Rect(x0, az, round(P.rect.x2 + BORDER_GAP - x0, 4), round(P.rect.z2 + BORDER_GAP - az, 4))
+            lay._save_area(conn, app)
+            put(east, app.rect.x2 + TOP_GAP, app.rect.z)
+            put(low, app.rect.x, app.rect.z2 + TOP_GAP)
+            st.update_rects()
+            for k in ("app", "east", "low"):
+                self.assertIsNone(lay._top_error(st, st.cities["backend"], A[k].rect, exclude=A[k].id), k)
+        return store
+
+    def after(self, store: Store):
+        mem = refactor.copy_geography(store, "p")
+        self.addCleanup(mem.close)
+        moved = [i for k in range(len(self.KIDS)) for i in range(4 + 6 * k, 10 + 6 * k)]
+        kept = [f for f in self.FILES if not any(f[0] == f"backend/app/st/f{i:02d}.py" for i in moved)]
+        new = [(f"backend/app/st/{e}/f{i:02d}.py", 20 + i, []) for k, e in enumerate(self.KIDS)
+               for i in range(4 + 6 * k, 10 + 6 * k)]
+        return Layout(mem, "p").place([("backend", "backend", "backend", kept + new)],
+                                      splits={"backend/app/st": [f"backend/app/st/{e}" for e in self.KIDS]})
+
+    def test_boxed_in_estate_keeps_all_its_sub_estates(self):
+        store = self.boxed_store()
+        geo = {t: store.conn.execute(f"SELECT * FROM {t}").fetchall() for t in GEO + ("resources",)}
+        before = Layout(store, "p").load()
+        res = self.after(store)
+        self.assertEqual({t: store.conn.execute(f"SELECT * FROM {t}").fetchall() for t in GEO + ("resources",)}, geo)
+        self.assertEqual(res.warnings, ["Po podziale osiedle backend/app/st potrzebuje więcej miejsca: w tym widoku "
+                                        "sąsiednie osiedla są przesunięte."])
+        A = {a.path: a for a in res.areas.values()}
+        P, app = A["app/st"], A["app"]
+        pad = lambda r: Rect(r.x + BORDER_GAP, r.z + BORDER_GAP, r.w - 2 * BORDER_GAP, r.d - 2 * BORDER_GAP)  # noqa
+        for e in self.KIDS:                                # every new sub-estate inside the estate
+            a = A[f"app/st/{e}"]
+            self.assertEqual((a.parent, a.name), (P.id, e))
+            self.assertTrue(pad(P.rect).contains(a.rect), (e, a.rect, P.rect))
+        self.assertTrue(pad(app.rect).contains(P.rect), (P.rect, app.rect))
+        self.assertGreater(P.rect.d, before.areas[P.id].rect.d)
+        # no two sibling areas closer than their gap, every area inside its parent
+        for a in res.areas.values():
+            if a.parent is not None:
+                self.assertTrue(pad(res.areas[a.parent].rect).contains(a.rect), a.path)
+            for b in res.areas.values():
+                if a.id < b.id and a.parent == b.parent:
+                    gap = TOP_GAP if a.parent is None else SIBLING_GAP
+                    self.assertGreaterEqual(rect_gap(a.rect.box(), b.rect.box()), gap - 1e-6, (a.path, b.path))
+        # every building inside its area, clear of that area's sub-areas and of the other buildings there
+        for p, b in res.buildings.items():
+            area = res.areas[b.area_id]
+            self.assertTrue(area.rect.contains(b.lot), p)
+            for k in res.areas.values():
+                if k.parent == area.id:
+                    self.assertGreater(rect_gap(b.lot.box(), k.rect.box()), 0.0, (p, k.path))
+            if p.startswith("backend/app/st/") and p.count("/") == 3:
+                self.assertEqual(b.area_id, P.id, p)
+            for e in self.KIDS:
+                if p.startswith(f"backend/app/st/{e}/"):
+                    self.assertEqual(b.area_id, A[f"app/st/{e}"].id, p)
+        # outside the district nothing moved; inside it what stood north of the estate moved north whole
+        for aid, a in before.areas.items():
+            if a.path in ("east", "low", "app/w") or a.path.startswith(("east/", "low/")):
+                self.assertEqual(res.areas[aid].rect, a.rect, a.path)
+        dz = before.areas[P.id].rect.z - P.rect.z
+        self.assertGreater(dz, 0.0)
+        self.assertEqual(A["app/n"].rect, before.areas[A["app/n"].id].rect.moved(0.0, -dz))
+        for p, b in before.buildings.items():
+            if p.startswith("backend/app/n/"):
+                self.assertEqual(res.buildings[p].lot, b.lot.moved(0.0, -dz), p)
+            elif not p.startswith("backend/app/st/"):
+                self.assertEqual(res.buildings[p].lot, b.lot, p)
+        # deterministic: the same town from a fresh copy
+        res2 = self.after(store)
+        self.assertEqual(sorted((a.id, a.path, a.rect.box()) for a in res.areas.values()),
+                         sorted((a.id, a.path, a.rect.box()) for a in res2.areas.values()))
+        self.assertEqual({p: b.lot.box() for p, b in res.buildings.items()},
+                         {p: b.lot.box() for p, b in res2.buildings.items()})
 
 
 class SplitRowsTest(unittest.TestCase):
