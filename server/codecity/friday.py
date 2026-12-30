@@ -653,6 +653,8 @@ def _assessment_row(r, full: bool) -> dict:
     else:
         out["data"] = {k: data.get(k) for k in ("verdict", "summary", "reasons", "responsibilities", "matrix", "options")} \
             if data else None
+        if data and isinstance(data.get("cleanups"), list):       # not in assessments made before Friday judged each responsibility
+            out["data"]["cleanups"] = data["cleanups"]
     return out
 
 

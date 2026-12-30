@@ -18,6 +18,8 @@ RESULT = {"verdict": "change", "summary": "Dwie role.", "reasons": [{"text": "za
           "responsibilities": [{"id": "r1", "name": "Zapis", "description": ""}],
           "matrix": [{"name": "save", "line": 3, "cc": 2, "nloc": 5, "responsibilities": ["r1"], "evidence": "repo"}],
           "options": [{"id": "o1", "kind": "extract_class", "title": "Wydziel mail"}, {"id": "o2", "kind": "port", "title": "Port"}],
+          "cleanups": [{"id": "c1", "kind": "dead_code", "title": "Usuń old", "fix": "Usuń.", "lines": [9]},
+                       {"id": "c2", "kind": "magic_number", "title": "Próg 30", "fix": "Nazwij.", "lines": [4]}],
           "in_pr": False, "cost": 0.2}
 
 

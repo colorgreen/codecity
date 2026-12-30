@@ -1467,16 +1467,19 @@ preflight, which is never granted). The POST becomes Friday's `POST /api/refacto
 akcji" (kind `assessment`). Errors: 403 `assess_header`, 403 / 409 `assess_off`, 403 `sensitive`, 400 `bad_request`, then
 Friday's as in prod mode. Friday's own limits hold (cost per assessment, model calls per day).
 
-Client. The building card has four tiles, "Przebudowa": "Podziel budynek" (`extract_class`), "Przenieś do innej domeny"
-(`move_domain`), "Zamień na strategie" (`strategy`) and "Oceń całość" (empty focus). A click orders an assessment of the whole
-file (`kind: "module"`) at once; the tile shows "AI ocenia…" (polled every 2.5 s) and then its verdict, and a click on it opens
-the answer. Recommended options become rows of the table "Do poprawy" (see "Findings of a file"). "Oceń refaktor" on a data
-shape's card opens a window with the questions about that shape and its earlier assessments. A question answered for the
-current commit opens that answer instead of a new model call. In a turn of an open Friday PR that changes the file, the
-PR's code is assessed. Where assessments are off the tiles are disabled and the reason stands under them.
-The answer: verdict, reasons, options with cost, risk, data migration and the effect of a move, the recommended ones first;
-the matrix of parts and responsibilities is folded. Every option, recommended or not, has the buttons "Popraw", "Issue" and
-"Ignoruj" of the table "Do poprawy" (the same endpoints and keys, see "Findings of a file"); one already ordered shows its state.
+`data` besides what older assessments have: `responsibilities[]` with `fit` (`stay` | `extract` | `move`), `reason`, `parts`,
+`nloc`; `options[].lines` (what calls for a design pattern); `cleanups: [{id, kind, title, fix, lines}]`, ordered like options.
+
+Client. First the assessment, then the actions. The building card's section "Przebudowa" has one button, "Oceń refaktor"
+(`kind: "module"`, no `focus`); it shows "AI ocenia…" (polled every 2.5 s) and then the verdict with a row per responsibility: size
+and "zostaw" / "warto wydzielić" / "przenieś do innej domeny". "Szczegóły i akcje" opens the window: under each responsibility
+stand only the options Friday found for it, with a button that says what happens ("Wydziel", "Przenieś", "Podziel", "Zastosuj"
+for a pattern), "Issue" and "Ignoruj" (the endpoints and keys of "Findings of a file"); options that are not recommended
+are folded, the functions of a responsibility unfold from its size. "Porządki" are ticked and sent together as one order
+(one PR), or ignored one by one. An assessment without `cleanups` is an older one: it says so and offers "Oceń od nowa".
+"Oceń refaktor" on a data shape's card opens the same window for that shape. A question answered for the current commit opens that
+answer instead of a new model call. In a turn of an open Friday PR that changes the file, the PR's code is assessed. Where
+assessments are off the button is disabled and the reason stands under it. Recommended options are also rows of "Do poprawy".
 The action `assess-order` of prod mode (several options in one order, with a note) stays in the API.
 
 ## Estate split: a package plan from Friday
@@ -1585,7 +1588,7 @@ every use is confirmed in the browser. A project with `ask_friday = false` can n
 GET  /api/projects/{key}/findings?path=        -> {canOrder, reason: string|null, ignored: [key], issues: [Issue]}
 PUT  /api/projects/{key}/findings/ignored      {key, ignored: bool} -> {ignored: [key]}
 POST /api/projects/{key}/findings/orders       X-Codecity-Assess: 1
-     {smellId, implement} or {assessmentId, option, implement} -> {ok, summary}
+     {smellId, implement} or {assessmentId, options, implement} -> {ok, summary}   // several options: one issue, one PR
 Issue: {number: int|null, title, state: "open"|"closed"|"queued", url: string|null, implement: bool}
 ```
 
@@ -1599,7 +1602,7 @@ Issue: {number: int|null, title, state: "open"|"closed"|"queued", url: string|nu
 - Errors: 403 `assess_header`, 403 / 409 `orders_off`, 404 `not_found` (the smell is gone from the map), 409 `already_sent`
   (an open issue or a queued item has the same title), 409 `no_app`, 400 `bad_request` / `bad_path`, then Friday's.
 
-Client. "Popraw" sends `implement: true`, "Issue" `implement: false`, both after a confirmation; "Ignoruj" moves the row to the
+Client. "Popraw" (for a proposal the name of its change, as "Wydziel") sends `implement: true`, "Issue" `implement: false`, both after a confirmation; "Ignoruj" moves the row to the
 folded "Ignorowane", with "Przywróć". Undecided rows come first, the worst on top; a row already sent shows its issue number.
 
 ## Work on a building: what the owner ordered here

@@ -15,8 +15,10 @@ import { previewSection } from './preview';
 import { statusWord } from '../../logic/changes';
 import { abstractionSection } from './abstraction';
 import { byEstate, findingRows, ISSUE_STATE, type FindingRow } from '../../logic/findings';
-import { UPGRADES, waiting } from '../../logic/assess';
+import { fullOf, waiting } from '../../logic/assess';
 import { openAssessDialog } from '../assessDialog';
+import { responsibilityTable } from '../assessTable';
+import { ASSESSING } from '../../app/findings';
 import { decisionButtons } from '../decisions';
 import type { FileState } from '../../app/findings';
 import { WORK_STYLE, workLine } from '../../logic/work';
@@ -32,21 +34,24 @@ function gauge(g: Gauge): HTMLElement {
     h('span', { class: 'kpi-bar' + (g.limit ? ' lim' : '') }, h('i', { style: `width:${Math.round(g.fill * 100)}%` })), h('span', { class: 'kpi-s' }, g.sub));
 }
 
-/** One tile per question: a click orders the assessment, a finished one opens its answer. */
-function upgrades(app: App, path: string, st: FileState): HTMLElement | null {
+/** "Przebudowa": first the assessment of the whole file, the actions only come from its answer (in its window). */
+function rebuild(app: App, path: string, st: FileState): HTMLElement | null {
   if (!app.source.assessOrder || !app.source.assessments) return null;
   const off = st.loading ? 'Wczytuję…' : st.list?.enabled ? null : st.list?.reason ?? 'Oceny są niedostępne.';
+  const a = fullOf(st.list?.items ?? []), run = app.findings.busy === ASSESSING || (!!a && waiting(a));
   const cost = st.list?.avgUsd != null ? ` Koszt modelu: średnio ${usd(st.list.avgUsd)}.` : '';
-  const tiles = UPGRADES.map((u) => {
-    const a = st.list?.items.find((x) => x.focus === u.focus && (waiting(x) || x.atHead !== false));
-    const run = app.findings.busy === 'tile:' + u.focus || (!!a && waiting(a)), done = a?.state === 'done';
-    const say = run ? 'AI ocenia…' : done ? (a!.verdict === 'keep' ? 'nie warto' : 'warto') : a?.state === 'failed' ? 'nie udało się' : '';
-    return h('button', { class: `up${run ? ' run' : ''}${done ? (a!.verdict === 'keep' ? ' keep' : ' yes') : ''}`, type: 'button', disabled: run || (!!off && !done),
-      title: done ? `${a!.summary ?? ''} Kliknij: szczegóły oceny.` : off ?? `${u.hint} AI zaczyna od razu, niczego nie zmienia w kodzie.${cost}`,
-      onclick: () => (done ? void openAssessDialog(app, path, { id: a!.id }) : void app.findings.assess(path, u.focus)) },
-      h('span', { class: 'ico-wrap', html: icon(u.icon) }), h('span', { class: 'up-l' }, u.label), say ? h('span', { class: 'up-s' }, say) : null);
-  });
-  return section('Przebudowa', h('div', { class: 'ups' }, ...tiles), off && !st.loading ? h('p', { class: 'small muted' }, off) : null);
+  const ask = (label: string, again: boolean) => button(label, () => void app.findings.assess(path, again), { disabled: !!off, title: off ?? `AI ocenia każdą odpowiedzialność pliku. Niczego nie zmienia w kodzie.${cost}` });
+  const title = 'Przebudowa', why = off && !st.loading ? h('p', { class: 'small muted' }, off) : null;
+  if (run) return section(title, h('p', { class: 'rb-run', role: 'status' }, h('span', { class: 'ico-wrap', html: icon('eye') }), 'AI ocenia… wynik pojawi się tutaj.'));
+  if (!a || a.state !== 'done') return section(title, a ? h('p', { class: 'err' }, `Ocena się nie udała: ${a.error ?? 'brak powodu'}`) : null,
+    actions(ask(a ? 'Spróbuj ponownie' : 'Oceń refaktor', false)), why ?? (a ? null : h('p', { class: 'small muted' }, 'Najpierw ocena AI, potem akcje, które z niej wynikają.')));
+  const d = st.done.find((x) => x.id === a.id)?.data ?? null, clean = d?.cleanups?.length ?? 0, stale = a.atHead === false;
+  return section(title,
+    h('p', { class: 'rb-sum' }, h('span', { class: 'as-tag ' + (a.verdict === 'keep' ? 'ok' : 'warn') }, a.verdict === 'keep' ? 'zostaw' : 'warto zmienić'), ' ', a.summary),
+    stale ? h('p', { class: 'small muted' }, 'Plik zmienił się po tej ocenie.') : null,
+    d?.responsibilities.length ? responsibilityTable(d, a.kind) : null,
+    actions(button(clean ? `Szczegóły i akcje · porządki: ${clean}` : 'Szczegóły i akcje', () => void openAssessDialog(app, path, { id: a.id }), { primary: !stale }),
+      stale || !d?.cleanups ? ask('Oceń od nowa', !stale) : null), why);
 }
 
 function findingRow(app: App, id: string, path: string, r: FindingRow): HTMLElement[] {
@@ -138,7 +143,7 @@ export function buildingCard(app: App, id: string): boolean {
     po ? h('p', { class: 'small muted' }, 'Miasto po zmianie (propozycja): szczegóły pliku są w widoku „Przed”.')
       : actions(at ? button(`Kod: ${at.name} :${at.line}`, () => void app.prefab.openAt(id, at.line), { primary: true, title: `Wejdź do środka i pokaż kod w linii ${at.line}` }) : null,
         button('Wejdź do środka', () => void app.prefab.enter(id), { primary: !at, title: 'Cały kod pliku, jego funkcje i metryki' }), askButton(app)),
-    st ? upgrades(app, b.path, st) : null,
+    st ? rebuild(app, b.path, st) : null,
     st ? findings(app, id, b.path, st) : null,
     st ? issues(st) : null,
     abstractionSection(app, b.id),

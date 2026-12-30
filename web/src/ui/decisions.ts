@@ -10,6 +10,6 @@ export function decisionButtons(app: App, r: FindingRow, act: (a: FindingAction)
     'aria-label': `${label}: ${r.name}`, onclick: () => act(a) }, label);
   const mute = !!app.source.ignoreFinding;
   if (r.state === 'ignored') return mute ? [btn('Przywróć', 'Wróć do listy', 'ignore')] : [];
-  return [...(app.source.orderFinding ? [btn('Popraw', 'Friday założy issue i od razu zleci poprawkę', 'fix', 'go'), btn('Issue', 'Tylko issue na GitHubie', 'issue')] : []),
+  return [...(app.source.orderFinding ? [btn(r.go ?? 'Popraw', 'Friday założy issue i od razu zleci poprawkę', 'fix', 'go'), btn('Issue', 'Tylko issue na GitHubie', 'issue')] : []),
     ...(mute ? [btn('Ignoruj', 'Nie pokazuj tego więcej (tylko w Code City)', 'ignore', 'mute')] : [])];
 }
