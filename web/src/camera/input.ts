@@ -29,14 +29,13 @@ export class CameraInput {
   private grab: THREE.Vector3 | null = null;
   private down = { x: 0, y: 0, t: 0, moved: false, canvas: true };
   private keys = new Set<string>();
-  private vel = { yaw: 0, pitch: 0 };
   /** per-axis flips relative to the defaults; persisted in localStorage (camera/prefs.ts) */
   flips: CameraFlips = readFlips(browserStore());
   /** effective rotation and pan directions, always derived from `flips` */
   invert: RotateInvert = effectiveRotate(this.flips);
   panInvert: PanInvert = effectivePan(this.flips);
 
-  /** Flip one axis; applies at once to the live controller (and stops any inertia of the old direction). */
+  /** Flip one axis; applies at once to the live controller (and stops any movement still pending). */
   setFlip(axis: FlipAxis, v: boolean): void {
     this.flips = { ...this.flips, [axis]: v };
     writeFlip(browserStore(), axis, v);
@@ -51,7 +50,6 @@ export class CameraInput {
   private applyFlips(): void {
     this.invert = effectiveRotate(this.flips);
     this.panInvert = effectivePan(this.flips);
-    this.vel = { yaw: 0, pitch: 0 };
     this.rig.goal = { ...this.rig.cur };
   }
 
@@ -95,7 +93,6 @@ export class CameraInput {
     const p = this.local(e);
     this.pointers.set(e.pointerId, p);
     this.down = { x: p.x, y: p.y, t: performance.now(), moved: false, canvas: true };
-    this.vel = { yaw: 0, pitch: 0 };
     this.mode = e.button === 2 || e.button === 1 || e.shiftKey ? 'pan' : 'rotate';
     if (this.mode === 'pan') this.grab = this.ground(p.x, p.y);
     this.hooks.wake();
@@ -187,20 +184,19 @@ export class CameraInput {
     if (this.mode === 'rotate') {
       const { yaw: dyaw, pitch: dpitch } = dragRotation(p.x - prev.x, p.y - prev.y, this.invert);
       this.rig.nudge({ yaw: dyaw, pitch: dpitch });
-      this.vel = { yaw: dyaw, pitch: dpitch };
     } else if (this.mode === 'pan') {
       this.panTo(p.x, p.y);
     }
     this.hooks.wake();
   };
 
+  /** The view rests where the button is released: no glide, as on touch (the owner asked for none). */
   private onUp = (e: PointerEvent) => {
     if (e.pointerType === 'touch') return; // onTouchUp on the map container
     const p = this.pointers.get(e.pointerId);
     this.pointers.delete(e.pointerId);
     if (this.el.hasPointerCapture(e.pointerId)) this.el.releasePointerCapture(e.pointerId);
     if (p && !this.down.moved && performance.now() - this.down.t < 600 && e.button !== 2) this.hooks.click(p.x, p.y);
-    if (this.mode === 'rotate' && this.down.moved) this.rig.push({ yaw: this.vel.yaw * 8, pitch: this.vel.pitch * 8 });
     this.mode = 'none';
     this.grab = null;
     this.hooks.wake();
