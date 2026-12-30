@@ -14,6 +14,8 @@ export const ROAD_Y = 0.38;
 /** Width of the invisible ribbon that catches clicks on a road or street (generous on purpose). */
 export const PICK_W = 4.5;
 const KERB = 0.35;
+/** The highlighted roads beside the web of a selected estate: this much of the highlight in the road's own colour. */
+const QUIET = 0.38;
 
 export const widthOf = (s: Segment): number => segmentWidth(s.level, segLoad(s));
 
@@ -31,6 +33,7 @@ export class NetworkLayer {
   private hover: THREE.Mesh | null = null;
   private hoverId: string | null = null;
   private selMat: THREE.MeshBasicMaterial;
+  private quietMat: THREE.MeshBasicMaterial;
   private hoverMat: THREE.MeshBasicMaterial;
   private keep: { dispose(): void }[] = [];
   private detail = -1;
@@ -62,6 +65,10 @@ export class NetworkLayer {
     this.pick.name = 'roads-pick';
     this.group.add(this.pick);
     this.selMat = this.k(new THREE.MeshBasicMaterial({ color: theme.roadSel, side: THREE.DoubleSide, transparent: true, opacity: 0.9, depthWrite: false, ...polygonOffset(-4) }));
+    this.quietMat = this.k(this.selMat.clone());
+    // opaque: its round joints overlap
+    this.quietMat.opacity = 1;
+    this.quietMat.color.setHex(theme.net.avenue).lerp(new THREE.Color(theme.roadSel), QUIET);
     this.hoverMat = this.k(new THREE.MeshBasicMaterial({ color: 0xfff3c4, side: THREE.DoubleSide, transparent: true, opacity: 0.9, depthWrite: false, ...polygonOffset(-5) }));
   }
 
@@ -149,10 +156,10 @@ export class NetworkLayer {
     return m;
   }
 
-  /** Highlight segments (routes of the selection); `lines` are polylines of routes an older server sent without a network. */
-  highlight(ids: Iterable<string>, lines: XZ[][] = []): void {
+  /** Highlight segments (routes of the selection); `lines` are polylines of routes an older server sent without a network; `quiet`: a pale tint. */
+  highlight(ids: Iterable<string>, lines: XZ[][] = [], quiet = false): void {
     if (this.sel) { this.group.remove(this.sel); this.sel.geometry.dispose(); }
-    this.sel = this.overlay(ids, lines, this.selMat, 0.2, ROAD_Y + 0.03, 2);
+    this.sel = this.overlay(ids, lines, quiet ? this.quietMat : this.selMat, 0.2, ROAD_Y + 0.03, 2);
   }
 
   /** Hover state of a set of segments under a key (null clears). Returns true when something changed. */

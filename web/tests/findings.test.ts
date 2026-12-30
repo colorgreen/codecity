@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { byEstate, findingRows, normalizeFindings, optionKey, optionRow, smellKey } from '../src/logic/findings';
 import { normalizeAssessment } from '../src/logic/assess';
 import { gauges } from '../src/logic/brief';
-import { DEP_SHOW_DEFAULT, headSize, readDepShow, writeDepShow } from '../src/logic/deps';
+import { DEP_SHOW_DEFAULT, readDepShow, writeDepShow } from '../src/logic/deps';
 import type { Smell } from '../src/types';
 
 const P = 'app/items.py';
@@ -48,12 +48,6 @@ it('an older or broken answer becomes an empty list; only http links pass', () =
 it('gauges: against the limit, tests counted from the annexes', () => {
   const g = gauges({ nloc: 900, maxCc: 12, churn: 0, hasTests: null, annexes: [{ kind: 'tests', path: 't', nloc: 1, count: 7, x: 0, z: 0, w: 1, d: 1 }] }, [{ churn: 0 }]);
   expect(g.map((x) => [x.value, x.tone])).toEqual([['12', 'warn'], ['900', 'bad'], ['0', 'ok'], ['7', 'ok']]);
-});
-
-it('an arrowhead stays close to the width of its street', () => {
-  expect(headSize(0.5, 1).half).toBeLessThan(0.55);
-  expect(headSize(0, 1).half).toBeCloseTo(0.3);
-  expect(headSize(9, 1).half).toBeCloseTo(1.1);
 });
 
 it('the dependency switches are remembered', () => {

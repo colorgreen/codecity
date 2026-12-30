@@ -202,8 +202,19 @@ network, like the streets of a town that grew along its traffic, not one line pe
 - **Streets on demand.** Imports (`Road`) carry no geometry in the world. `GET .../streets` returns them routed on the
   same network and bundled (imports between the same pair of estates share one street). A bundle ends at the far
   estate's entrance; for a selected building the client continues it from there over that estate's lanes and the drive
-  to the door of every file it stands for (its arrowheads at those doors), and draws the selection's streets once more
-  without the depth test, fainter, so a house in front never hides them.
+  to the door of every file it stands for, and draws the selection's chevrons once more without the depth test,
+  fainter, so a house in front never hides them.
+- **The web of a selection.** A selected estate shows every road between it and the estates it touches, in both
+  directions and across islands, one bundle per partner estate; a sub-estate shows its own web, not its parent's, and a
+  building only its own roads. "Zależy od" and "Używają go" (both on by default) filter the two directions. The partner
+  estates carry a thin outline in the colour of their road (the signal colour when the dependency is mutual; an estate
+  the selection stands in has none). The calls of a selected estate are context there: their roads take a pale tint, and
+  none where the web runs. The estate card says how embedded the estate is in one line, counting those partners:
+  "Zależy od 4 osiedli · używa go 11 · w obie strony 2".
+- **Mutual dependencies.** One direction between two estates is the calm normal case, both directions are a signal. A
+  selection and a partner are mutual when streets run both ways between them (inside one estate: between two files); a
+  flow is mutual when it has a `reverse`. Imports made by `entry` buildings are wiring and never make a pair mutual, as
+  in the flags and in `boundary`; the card's line does not count them either, though their road is drawn.
 - **Flows.** `World.flows` aggregates all imports and calls between areas (between sibling top-level areas of an
   island and between islands), routed on avenues, bridges and ferries, with flags that mark suspicious architecture.
   The island-to-island flow of calls has no line of its own: its `segments` are the bridge segments that carry it.
@@ -230,7 +241,16 @@ The same town is read in two ways, and the client shows them as two modes of one
   `Resource.links`) and draws one band per segment and kind (plan: one per direction; traffic: request, response,
   write, read), never one line per pair. The bands of a segment together are never wider than the road they lie on,
   so lanes, doors and buildings stay visible; a selected flow, traffic line or entity is told apart by colour and
-  brightness, not by width. A traffic line without cargo is legitimate (a request without a body, a response without
+  brightness, not by width. A dependency (a flow; a street of a selection, "Zależy od" or "Używają go") is a road of
+  chevrons: a static, continuous run of V-shaped arrows along the whole road, through its curves, pointing from the
+  dependent to what it depends on, over a faint band of the same hue. One direction alone lies across the whole road, two
+  directions each on their own half. Their size and pitch follow the band's width and the zoom. The two directions of a
+  selection differ in colour and in where the chevrons point (away from it, towards it). A mutual pair is drawn in the
+  theme's signal colour (`mutual`) both ways, unless the owner allowed one of its two flows; a flow in a cycle or a
+  forbidden direction keeps its red. Where signalled and calm dependencies share a road, the signalled share of the
+  chevrons, at least every third, carries the signal colour. Flows are not drawn under the roads of a selection's own
+  web, and a resource use beside them keeps its own part of the road. Inside a selected estate the lanes carry only a
+  thin line. Resource uses, traffic and the streets of a shape or a flow are bands with sparse direction marks. A traffic line without cargo is legitimate (a request without a body, a response without
   a schema) and is shown as such, not as missing data.
 
 ## HTTP API (JSON, camelCase, UTF-8)
@@ -582,7 +602,7 @@ implements B is the arrow C → B ("implementuje", a hollow, UML-like arrowhead,
 in the top bar; drawn only while a single building is selected, along the roads from C's door to B's door,
 an arc only where the network does not connect the two); C never gets an arrow to A, although A reaches C at runtime (the card of A may name C
 folded as "w praktyce trafia do"). The import of B by C (usually needed to subclass it) is the implementation arrow,
-not a "Używają go" street. The client draws the abstraction's building in one of three styles, chosen in "Sterowanie"
+not a "Używają go" street; the web of a selected estate, which has no such arrows, shows it like any other import. The client draws the abstraction's building in one of three styles, chosen in "Sterowanie"
 ("Abstrakcje: Automatycznie / Brama / Krzyż targowy / Szkic"; automatically by role): `port` a gatehouse in a short
 wall at its estate's border, on the side of its users ("Brama"); `strategy` a small square with a market cross where it
 stands in the family's colour and its implementations as stall plots framed by a quiet neutral kerb (orange and red

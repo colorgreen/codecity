@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { arrowDir, arrowHead, dashRuns, DEP_GROUPS, DEP_SHOW_DEFAULT, depGroups, dirShown, streetDir, type DepContext } from '../src/logic/deps';
+import { DEP_GROUPS, DEP_SHOW_DEFAULT, depGroups, dirShown, streetDir, type DepContext } from '../src/logic/deps';
 import type { Road, Street } from '../src/types';
-import type { XZ } from '../src/logic/polyline';
 
 // buildings: b1 (the selection) in area A, b2 and b3 in B, b4 in A/sub (inside the estate A)
 const roads: Record<string, Pick<Road, 'from' | 'to'>> = {
@@ -62,37 +61,5 @@ describe('dependencies of a selection, in two groups', () => {
     expect(impl.label).toBe('Implementuje / Implementacje');
     expect(DEP_SHOW_DEFAULT.impl).toBe(true);
     expect(DEP_GROUPS.filter((g) => !g.hidden).map((g) => g.label)).toEqual(['Zależy od', 'Używają go', 'Wewnątrz osiedla', 'Implementuje / Implementacje']);
-  });
-});
-
-describe('arrows along a street', () => {
-  it('points from the first end of the line to its last', () => {
-    const line: XZ[] = [[0, 0], [10, 0], [10, 10]];
-    const t = arrowHead(line, 2, 1);
-    expect(t).toHaveLength(3);
-    expect(t[1]).toEqual([10, 10]);
-    expect(arrowDir(t)).toEqual([0, 1]);
-    const back = arrowHead([...line].reverse(), 2, 1);
-    expect(back[1]).toEqual([0, 0]);
-    expect(arrowDir(back)![0]).toBeCloseTo(-1);
-    // the base is `len` back and `half` to each side
-    expect(t[0]).toEqual([9, 8]);
-    expect(t[2]).toEqual([11, 8]);
-  });
-  it('looks back far enough on a curved end, and has nothing for a line without length', () => {
-    const curve: XZ[] = [[0, 0], [5, 0], [5.1, 0.05], [5.15, 0.1]];
-    const d = arrowDir(arrowHead(curve, 2, 0.5))!;
-    expect(d[0]).toBeGreaterThan(0.9);
-    expect(arrowHead([[1, 1], [1, 1]], 2, 1)).toEqual([]);
-  });
-  it('dashes a line, and a short one keeps one dash in its middle', () => {
-    const long = dashRuns([[0, 0], [20, 0]], 3, 2);
-    expect(long.length).toBe(4);
-    expect(long[0][0]).toEqual([1, 0]);
-    expect(long[0][long[0].length - 1]).toEqual([4, 0]);
-    const short = dashRuns([[0, 0], [2, 0]], 3, 2);
-    expect(short).toHaveLength(1);
-    expect(short[0][0][0]).toBeCloseTo(0.4);
-    expect(short[0][1][0]).toBeCloseTo(1.6);
   });
 });

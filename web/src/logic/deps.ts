@@ -4,7 +4,6 @@
 // the server marking the direction. A fourth group, "Implementuje / Implementacje" (interfaces and their
 // implementations, World.abstractions), is drawn by scene/abstractions.ts and listed only where there are some. Pure.
 import type { Road, Street } from '../types';
-import { dedupePts, type XZ } from './polyline';
 
 /** out: the selection depends on it, in: it uses the selection, internal: both ends inside the selected estate,
  *  impl: implements / is implemented. */
@@ -15,9 +14,9 @@ export type StreetDir = 'out' | 'in' | 'internal';
 export interface DepGroupInfo { id: DepGroup; label: string; hint: string; hidden: boolean }
 
 export const DEP_GROUPS: DepGroupInfo[] = [
-  { id: 'out', label: 'Zależy od', hint: 'pliki, które importuje: pełne pasmo, strzałki od niego', hidden: false },
-  { id: 'in', label: 'Używają go', hint: 'pliki, które go importują: pasmo przerywane, strzałki do niego', hidden: false },
-  // estates only: imports with both ends inside the estate (thin grey lines, no arrowheads)
+  { id: 'out', label: 'Zależy od', hint: 'pliki, które importuje: droga ze strzałek od niego', hidden: false },
+  { id: 'in', label: 'Używają go', hint: 'pliki, które go importują: droga ze strzałek do niego', hidden: false },
+  // estates only: imports with both ends inside the estate (thin grey lines)
   { id: 'internal', label: 'Wewnątrz osiedla', hint: 'importy między plikami tego osiedla: cienka szara linia', hidden: false },
   // interfaces and their implementations (logic/abstractions.ts): listed only where there are some
   { id: 'impl', label: 'Implementuje / Implementacje', hint: 'interfejsy i ich implementacje: wzdłuż dróg od implementacji do abstrakcji, pusty grot; po wybraniu budynku', hidden: false },
@@ -37,12 +36,6 @@ export function readDepShow(store: Pick<Storage, 'getItem'> | null): DepShow {
 export function writeDepShow(store: Pick<Storage, 'setItem'> | null, v: DepShow): void {
   try { store?.setItem(DEP_SHOW_KEY, JSON.stringify(v)); } catch { /* private mode */ }
 }
-/** Head of an arrow on a band `width` wide: a little wider than the band, so it stays on the street. */
-export function headSize(width: number, scale: number): { len: number; half: number } {
-  const half = Math.min(1.1 * scale, Math.max(0.3 * scale, width * 0.95));
-  return { len: half * 2.1, half };
-}
-
 /** The context whose dependencies are shown: a building or an estate (its whole subtree). */
 export type DepContext = { t: 'b'; id: string } | { t: 'a'; id: string; inside: Set<string> };
 
@@ -122,60 +115,4 @@ export function depGroups(ctx: DepContext, streets: Pick<Street, 'roadIds' | 'fr
 /** Whether a street of this direction is drawn under the owner's switches. */
 export function dirShown(d: StreetDir, show: DepShow): boolean {
   return show[d];
-}
-
-/**
- * An arrowhead at the end of a line, pointing the way the line runs (from its first point to its last): the tip on
- * the last point, the base `len` back along the last stretch, `half` to each side. Triangles; [] for a line that has
- * no length.
- */
-export function arrowHead(line: XZ[], len: number, half: number): XZ[] {
-  const p = dedupePts(line);
-  if (p.length < 2 || len <= 0) return [];
-  const tip = p[p.length - 1];
-  // the direction of the last `len` of the line (a curve's end bends: look back far enough to see its heading)
-  let back = p[p.length - 2];
-  for (let i = p.length - 2; i >= 0; i--) { back = p[i]; if (Math.hypot(tip[0] - back[0], tip[1] - back[1]) >= len) break; }
-  const dx = tip[0] - back[0], dz = tip[1] - back[1], l = Math.hypot(dx, dz);
-  if (l < 1e-9) return [];
-  const ux = dx / l, uz = dz / l, nx = -uz, nz = ux;
-  const bx = tip[0] - ux * len, bz = tip[1] - uz * len;
-  return [[bx + nx * half, bz + nz * half], [tip[0], tip[1]], [bx - nx * half, bz - nz * half]];
-}
-
-/** The heading of an arrowhead (unit vector from its base to its tip), for tests and labels. */
-export function arrowDir(tris: XZ[]): XZ | null {
-  if (tris.length < 3) return null;
-  const [a, tip, c] = tris;
-  const bx = (a[0] + c[0]) / 2, bz = (a[1] + c[1]) / 2, dx = tip[0] - bx, dz = tip[1] - bz, l = Math.hypot(dx, dz);
-  return l < 1e-9 ? null : [dx / l, dz / l];
-}
-
-/**
- * Dashes along a line for the "Używają go" pattern: `dash` drawn, `gap` left out; a line shorter than one period
- * still gets one dash in its middle, so no street vanishes. Returns the sub-lines (the caller makes ribbons).
- */
-export function dashRuns(line: XZ[], dash: number, gap: number): XZ[][] {
-  const p = dedupePts(line);
-  if (p.length < 2 || dash <= 0) return [];
-  const cum = [0];
-  for (let i = 1; i < p.length; i++) cum.push(cum[i - 1] + Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]));
-  const total = cum[cum.length - 1];
-  if (total <= 0) return [];
-  const cut = (s0: number, s1: number): XZ[] => {
-    const at = (s: number): XZ => {
-      let i = 1;
-      while (i < cum.length - 1 && cum[i] < s) i++;
-      const f = (s - cum[i - 1]) / ((cum[i] - cum[i - 1]) || 1);
-      return [p[i - 1][0] + (p[i][0] - p[i - 1][0]) * f, p[i - 1][1] + (p[i][1] - p[i - 1][1]) * f];
-    };
-    const out: XZ[] = [at(s0)];
-    for (let i = 1; i < p.length - 1; i++) if (cum[i] > s0 && cum[i] < s1) out.push(p[i]);
-    out.push(at(s1));
-    return out;
-  };
-  if (total < dash + gap) { const d = Math.min(dash, total * 0.6); return [cut((total - d) / 2, (total + d) / 2)]; }
-  const out: XZ[][] = [];
-  for (let s = gap / 2; s + dash <= total + 1e-9; s += dash + gap) out.push(cut(s, Math.min(total, s + dash)));
-  return out;
 }

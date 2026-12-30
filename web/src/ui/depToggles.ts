@@ -7,15 +7,15 @@ import { STREET_COL } from '../scene/streets';
 import type { DepGroup } from '../logic/deps';
 
 export const DEP_TOGGLE: Record<DepGroup, { label: string; title: string }> = {
-  out: { label: 'Zależy od', title: 'pliki, które zaznaczony budynek importuje (pełne pasmo)' },
-  in: { label: 'Używają go', title: 'pliki, które go importują (pasmo przerywane)' },
+  out: { label: 'Zależy od', title: 'od czego zależy zaznaczony budynek lub osiedle: strzałki biegną od niego' },
+  in: { label: 'Używają go', title: 'kto zależy od zaznaczonego budynku lub osiedla: strzałki biegną do niego' },
   impl: { label: 'Implementacje', title: 'interfejsy i klasy, które je implementują (pusty grot)' },
   internal: { label: 'Wewnątrz osiedla', title: 'importy między plikami zaznaczonego osiedla (cienka szara linia)' },
 };
 
-/** The look of a group on the map: its colour, solid or dashed, with an arrowhead. */
-export function depSwatch(app: App, id: DepGroup): HTMLElement {
-  const c = id === 'impl' ? null : id === 'internal' ? STREET_COL.internal : app.theme.street[id === 'out' ? 0 : 1];
+/** The look of a group on the map: a short run of chevrons in its colour (`both`: dependencies in both directions). */
+export function depSwatch(app: App, id: DepGroup | 'both'): HTMLElement {
+  const c = id === 'impl' ? null : id === 'internal' ? STREET_COL.internal : id === 'both' ? app.theme.mutual : app.theme.street[id === 'out' ? 0 : 1];
   return h('span', { class: 'dep-sw dep-sw-' + id, 'aria-hidden': 'true', style: c === null ? null : `--c:${toCss(c)}` });
 }
 

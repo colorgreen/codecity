@@ -2,8 +2,6 @@ import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { netPathsFrom, netRoutesFrom } from '../src/logic/netPath';
 import { withTails, type TailItem } from '../src/logic/streetTails';
-import { headLine, laneBands, type BandNet } from '../src/logic/bands';
-import { arrowDir, arrowHead } from '../src/logic/deps';
 import { NetIndex } from '../src/logic/network';
 import { StreetLayer, XRAY_OPACITY, type StreetItem } from '../src/scene/streets';
 import { DAY } from '../src/scene/theme';
@@ -94,24 +92,6 @@ describe('tails of a building\'s bundles inside the far estate', () => {
     // no door reachable: the bundle keeps its own head
     const lost = { ...OUT, roadIds: ['r3'] };
     expect(withTails([lost], NET, road, 'S')).toEqual([lost]);
-  });
-});
-
-describe('arrowheads at a door', () => {
-  const net = new NetIndex(NET) as unknown as BandNet;
-  const wide = { order: ['out', 'in'], roadWidth: () => 1.2, want: () => 0.4 };
-
-  it('point along the drive into the lot, not along the lane the arrow came by', () => {
-    const tail = { id: 't', kind: 'out', weight: 1, segments: ['l1', 'dr1'], points: [[20, 0], [30, 0], [30, 2]] as [number, number][] };
-    const bands = new Map(laneBands([tail], net, wide).map((b) => [b.key, b]));
-    const line = headLine(tail, bands, net);
-    const d = arrowDir(arrowHead(line, 2.4, 1.1))!;
-    expect(d[0]).toBeCloseTo(0, 5);
-    expect(d[1]).toBeCloseTo(1, 5);
-    // an arrow that ends on a lane: its whole path
-    const lane = { ...tail, segments: ['l1', 'l2'], points: [[20, 0], [30, 0], [40, 0]] as [number, number][] };
-    const ld = arrowDir(arrowHead(headLine(lane, new Map(laneBands([lane], net, wide).map((b) => [b.key, b])), net), 2.4, 1.1))!;
-    expect(ld[0]).toBeCloseTo(1, 5);
   });
 });
 
