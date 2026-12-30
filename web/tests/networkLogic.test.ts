@@ -125,6 +125,10 @@ describe('normalisation of the road network, flows and streets', () => {
     expect(n.nodes[1].kind).toBe('junction');
     expect(n.segments).toHaveLength(1);
     expect(n.segments[0]).toMatchObject({ level: 'lane', routes: 0, imports: 0 });
+    // the area of a lane passes through; an older server's segment says nothing (undefined, not "outside every area")
+    expect(n.segments[0].areaId).toBeUndefined();
+    const of = (areaId: unknown) => normalizeNetwork({ nodes: [{ id: 'a', x: 0, z: 0 }, { id: 'b', x: 1, z: 0 }], segments: [{ id: 's', a: 'a', b: 'b', areaId }] }).segments[0].areaId;
+    expect([of('a-1'), of(null)]).toEqual(['a-1', null]);
   });
 
   it('flow: defaults and unknown flags dropped; points as pairs or objects', () => {

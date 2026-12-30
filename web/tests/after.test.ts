@@ -140,8 +140,8 @@ describe('"one gate" of an estate', () => {
     const links = gateLinks(after, na, inside);
     expect(links).toHaveLength(1);
     expect(links[0].bridge?.id).toBe(links[0].gate.bridgeId);
-    const ent = after.network.nodes.find((n) => n.kind === 'entrance' && n.refId === NEW_AREA)!;
+    const ents = after.network.nodes.filter((n) => n.kind === 'entrance' && n.refId === NEW_AREA).map((n) => [n.x, n.z]);
     expect(links[0].points.length).toBeGreaterThan(1);
-    expect(links[0].points[0]).toEqual([ent.x, ent.z]);
+    expect(ents).toContainEqual(links[0].points[0]);
   });
 });

@@ -25,7 +25,13 @@ Rules (key: what is counted):
   of the given plans of PRs (`Turn.plan`, "plans").
 - plansWithoutPath: plan dependencies and resource uses between two areas (or an area and a resource) without points.
 - routesMissingGate: routes that do not cross the bridge of their gate.
-- unreachable: buildings whose door is not connected to the entrance of their district.
+- unreachable: buildings whose door is not connected to every entrance of their district.
+- idleEntrances: entrances no route, flow, link, traffic line or street passes, unless they are the only one of their
+  area (counted only when `streets` are all streets of the world: `complete`).
+- throughTraffic: routes, flows, links, traffic lines and streets driving inside an area that holds neither end.
+- flowDetours: flows between sibling areas longer than DETOUR x the shortest way between their two ends over the free
+  ground (+ DETOUR_SLACK for the straight stubs): round the areas for avenues, along the axes round the areas and
+  buildings for lanes. A way an obstacle forces is long on the free ground too, so it does not count.
 - flowsWithoutPath: flows with no points.
 - resourcesUnlinked: resources without their network node, and links without segments.
 - annexPlots: homesteads (docs/contract.md, "Homesteads") whose house or annex plots are not inside the footprint, or
@@ -38,6 +44,7 @@ checked like routes (offNetwork / unknownSegmentIds "links").
 """
 from __future__ import annotations
 
+import heapq
 import json
 import math
 import sys
@@ -49,6 +56,8 @@ EPS = 1e-6
 TOL = 0.05          # rounding of published coordinates (2 decimals) and smoothing
 CELL = 8.0
 EXEMPT = 10.0       # radius around a port node where its own clearances do not apply
+DETOUR = 1.25
+DETOUR_SLACK = 12.0
 
 
 def _seg_dist(px, pz, ax, az, bx, bz) -> float:
@@ -179,7 +188,51 @@ def _turn(ax, az, vx, vz, bx, bz) -> float:
     return math.acos(max(-1.0, min(1.0, c)))
 
 
-def check(world: dict, streets: list[dict] | None = None, plans: list[dict] | None = None) -> dict:
+def _free_way(p, q, rects, gap: float, axes: bool) -> float:
+    """Length of the shortest way from p to q keeping `gap` from the rectangles (p and q may stand on their borders):
+    straight pieces between the corners, or (`axes`) pieces along the axes on the lines through corners and ends."""
+    grown = [{"x": r["x"] - gap, "z": r["z"] - gap, "w": r["w"] + 2 * gap, "d": r["d"] + 2 * gap} for r in rects]
+
+    def free(a, b):
+        for r, g in zip(rects, grown):
+            own = any(_inside_rect(*e, g, -EPS) for e in (a, b) if e in (p, q))     # leaving its own border
+            if _piece_hits_rect(*a, *b, r if own else g, 1e-6):
+                return False
+        return True
+
+    def corners():
+        return [(x, z) for g in grown for x in (g["x"], g["x"] + g["w"]) for z in (g["z"], g["z"] + g["d"])]
+
+    pts = [p, q] + corners()
+    if axes:
+        xs, zs = sorted({x for x, _z in pts}), sorted({z for _x, z in pts})
+        at = {x: i for i, x in enumerate(xs)}, {z: j for j, z in enumerate(zs)}
+
+        def nexts(a):
+            i, j = at[0][a[0]], at[1][a[1]]
+            return [(xs[k], a[1]) for k in (i - 1, i + 1) if 0 <= k < len(xs)] + \
+                [(a[0], zs[k]) for k in (j - 1, j + 1) if 0 <= k < len(zs)]
+    else:
+        def nexts(_a):
+            return pts
+    dist, done = {p: 0.0}, set()
+    heap = [(math.dist(p, q), p)]
+    while heap:
+        _f, a = heapq.heappop(heap)
+        if a == q:
+            return dist[a]
+        if a in done:
+            continue
+        done.add(a)
+        for b in nexts(a):
+            d = dist[a] + math.dist(a, b)
+            if b not in done and d < dist.get(b, math.inf) - 1e-9 and free(a, b):
+                dist[b] = d
+                heapq.heappush(heap, (d + math.dist(b, q), b))
+    return math.inf
+
+
+def check(world: dict, streets: list[dict] | None = None, plans: list[dict] | None = None, complete: bool = False) -> dict:
     net = world["network"]
     nodes = {n["id"]: n for n in net["nodes"]}
     segs = net["segments"]
@@ -497,16 +550,63 @@ def check(world: dict, streets: list[dict] | None = None, plans: list[dict] | No
         if ra != rb:
             parent[ra] = rb
     door = {n["refId"]: nid for nid, n in nodes.items() if n["kind"] == "door"}
-    entrance = {n["refId"]: nid for nid, n in nodes.items() if n["kind"] == "entrance"}
+    entrance = defaultdict(list)
+    for nid, n in nodes.items():
+        if n["kind"] == "entrance":
+            entrance[n["refId"]].append(nid)
     unreach = 0
     for b in blds:
         a = area_by.get(b["areaId"])
         while a is not None and a["parentId"]:
             a = area_by.get(a["parentId"])
-        d, e = door.get(b["id"]), entrance.get(a["id"]) if a else None
-        if d is None or e is None or find(d) != find(e):
+        d, es = door.get(b["id"]), entrance.get(a["id"], []) if a else []
+        if d is None or not es or any(find(d) != find(e) for e in es):
             unreach += 1
     res["unreachable"] = unreach
+
+    # ---- entrances in use, no way through an area that holds neither end, no long detours
+    def chain(aid):
+        out = set()
+        while aid:
+            out.add(aid)
+            aid = area_by[aid]["parentId"]
+        return out
+
+    b_area = {b["id"]: b["areaId"] for b in blds}
+
+    def around(area=None, building=None):          # the areas a way with this end may drive in
+        if building:
+            return chain(b_area[building])
+        return chain(area_by[area]["parentId"]) if area else set()
+
+    ways = [(r, around(building=r["fromBuildingId"]) | around(building=r["toBuildingId"])) for r in world["routes"]] + \
+        [(x, around(x["fromAreaId"]) | around(x["toAreaId"])) for x in world["flows"] + (world.get("traffic") or [])] + \
+        [(ln, around(ln["areaId"])) for ln in links] + \
+        [(s, around(s["fromAreaId"], s["fromBuildingId"]) | around(s["toAreaId"], s["toBuildingId"])) for s in streets or []]
+    seg_area = {s["id"]: s.get("areaId") for s in segs}
+    res["throughTraffic"] = sum(1 for w, ok in ways if any(seg_area.get(x) and seg_area[x] not in ok for x in w["segments"]))
+    if complete:
+        seen = {tuple(p) for w, _ok in ways for p in w["points"]}
+        res["idleEntrances"] = sum(1 for es in entrance.values() if len(es) > 1 for e in es if npos(e) not in seen)
+    else:
+        res["idleEntrances"] = 0
+    detours = []
+    for f in world["flows"]:
+        if not f["fromAreaId"] or len(f["points"]) < 2:
+            continue
+        a, b = area_by[f["fromAreaId"]], area_by[f["toAreaId"]]
+        inner = a["depth"] > 0
+        rects = [x["rect"] for x in areas if x["parentId"] == a["parentId"] and x["cityId"] == a["cityId"]] + (
+            [{k: x[k] for k in ("x", "z", "w", "d")} for x in blds if x["areaId"] == a["parentId"]] if inner else
+            [x["rect"] for x in rsites if x["cityId"] == a["cityId"]])
+        got = sum(math.dist(p, q) for p, q in zip(f["points"], f["points"][1:]))
+        p, q = tuple(f["points"][0]), tuple(f["points"][-1])
+        if got <= DETOUR * math.dist(p, q) + DETOUR_SLACK:
+            continue
+        way = _free_way(p, q, rects, 1.0 if inner else 2.0, inner)
+        if got > DETOUR * way + DETOUR_SLACK:
+            detours.append({"from": a["path"], "to": b["path"], "network": round(got, 1), "free": round(way, 1)})
+    res["flowDetours"], res["detours"] = len(detours), detours
     res["flowsWithoutPath"] = sum(1 for f in world["flows"] if not f["points"])
     rnodes = {n["refId"] for n in nodes.values() if n["kind"] == "resource"}
     res["resourcesUnlinked"] = sum(1 for r in world.get("resources", []) if r["id"] not in rnodes) + \
@@ -550,7 +650,8 @@ def check(world: dict, streets: list[dict] | None = None, plans: list[dict] | No
 
 KEYS = ("missingNodes", "nearBuilding", "crossingArea", "avenueArea", "avenueCoast", "areaGaps", "areaCoast", "banks",
         "bridgeLand", "bridgeEnds", "bridgeCrossings", "joinOffNode", "sharpCorners", "parallelClose",
-        "routesMissingGate", "unreachable", "flowsWithoutPath", "resourcesUnlinked", "plansWithoutPath", "annexPlots",
+        "routesMissingGate", "unreachable", "flowsWithoutPath", "resourcesUnlinked", "plansWithoutPath", "idleEntrances", "throughTraffic",
+        "flowDetours", "annexPlots",
         "annexDoorSide")
 
 

@@ -1,7 +1,7 @@
 // The last stretch of a selected building's streets inside the other estate. The server bundles the imports between
-// one pair of estates into one street that ends at the far estate's entrance (docs/contract.md, "Streets on demand"),
+// one pair of estates into one street that ends at an entrance of the far estate (docs/contract.md, "Streets on demand"),
 // so a "Zależy od" street stopped at the gate and a "Używają go" street began there: inside the estate, up to the doors
-// of the files it stands for, nothing was drawn. A tail continues the street from the entrance over the estate's lanes
+// of the files it stands for, nothing was drawn. A tail continues the street from that very entrance over the estate's lanes
 // and the drive to each of those doors ("Zależy od": entrance -> door, "Używają go": door -> entrance), so every arrow
 // reaches its building. Pure.
 import type { Network, Road } from '../types';
@@ -32,7 +32,7 @@ function nodeAt(net: Network, p: XZ | undefined): Network['nodes'][number] | nul
 /**
  * The streets of the selected building `selId` with the tails of its bundles: a bundle whose far end (the end of a
  * "Zależy od", the start of a "Używają go") is not a door gets one tail per building it stands for, routed on the
- * network from that end to the building's door (drives only at the door). The bundle loses its arrowhead to its "Zależy
+ * network from that end to the building's door (drives only at the door, never out of the estate again). The bundle loses its arrowhead to its "Zależy
  * od" tails (they carry it to the doors); "Używają go" tails have none (the bundle carries it to the selection). Other
  * kinds, bundles that end at a door and buildings with no road to them stay as they are. Tails keep the bundle's id,
  * so picking or lighting one is the bundle.
@@ -65,7 +65,7 @@ export function withTails<T extends TailItem>(items: T[], net: Network | null | 
     for (const b of p.ends.keys()) { const d = doors.get(b); if (d) t.add(d); }
   }
   const routes = new Map<string, ReturnType<typeof netRoutesFrom>>();
-  for (const [n, t] of targets) routes.set(n, netRoutesFrom(net, n, t));
+  for (const [n, t] of targets) routes.set(n, netRoutesFrom(net, n, t, true));
   const out: T[] = [];
   items.forEach((it, i) => {
     const p = plan[i];

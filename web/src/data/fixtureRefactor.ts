@@ -1,5 +1,5 @@
 // A refactor proposal for fixture mode (docs/contract.md, "The town after a pull request"): the admin panel and the
-// daily report leave their estates for a new estate `superadmin` behind a wall with one gate and one entrance. The
+// daily report leave their estates for a new estate `superadmin` behind a wall with one gate and one facade. The
 // fixture plays the server: the town after the PR is laid out by the same pipeline, the existing estates pinned
 // where they stand, the new one on the first free spot near the estate the admin panel leaves.
 import type { Boundary, Change, Context, PlanChanges, PlanDependency, Turn, World } from '../types';
@@ -7,7 +7,7 @@ import { buildFixtureWorld, idOf, type FixtureOptions, type FixtureRefactor } fr
 import { moveCheck } from '../logic/move';
 import { inRing, ringDist } from '../logic/coast';
 import { contextOrder } from '../logic/boundary';
-import { netPath } from './fixturePlan';
+import { entrancesOf, shortestBetween } from './fixtureNetwork';
 
 export const REFACTOR_PR = 'pr-superadmin';
 export const NEW_AREA = 'a-c-api-api-app-superadmin';
@@ -110,7 +110,6 @@ export function refactorPlan(before: World, after: World): PlanChanges {
     const a = lift(f.fromAreaId), b = lift(f.toAreaId);
     if (a && b && a.id !== b.id) was.set(a.id + '>' + b.id, (was.get(a.id + '>' + b.id) ?? 0) + f.imports);
   }
-  const entrance = (id: string) => after.network.nodes.find((n) => n.kind === 'entrance' && n.refId === id)?.id ?? null;
   const city = (id: string) => after.areas.find((a) => a.id === id)?.cityId ?? '';
   const deps: PlanDependency[] = [];
   const seen = new Set<string>();
@@ -126,8 +125,7 @@ export function refactorPlan(before: World, after: World): PlanChanges {
   for (const [k, n0] of was) {
     if (seen.has(k)) continue;
     const [from, to] = k.split('>');
-    const a = entrance(from), b = entrance(to);
-    const path = a && b ? netPath(after.network, a, b) : null;
+    const path = shortestBetween(after.network, entrancesOf(after.network, from), entrancesOf(after.network, to));
     deps.push({ status: 'removed', fromAreaId: from, toAreaId: to, fromCityId: city(from), toCityId: city(to), importsBefore: n0, importsAfter: 0,
       flowId: null, flags: [], examples: [], points: path?.points ?? [], segments: path?.segments ?? [] });
   }

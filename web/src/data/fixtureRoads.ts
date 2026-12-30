@@ -4,7 +4,7 @@
 // every area is connected, unused mesh edges are dropped, and the result is simplified and smoothed into arcs.
 import type { Rect } from '../types';
 import { inRing, pointRectDist, ringDist } from '../logic/coast';
-import { roundCorners, simplifyDP, type XZ } from '../logic/polyline';
+import { polyLength, roundCorners, simplifyDP, type XZ } from '../logic/polyline';
 
 export interface Terminal {
   id: string;
@@ -207,7 +207,8 @@ export function planRoads(inp: PlanInput): PlannedRoad[] {
   const out: PlannedRoad[] = [];
   for (const ch of chains) {
     const pts = ch.map((i): XZ => [cx(i), cz(i)]);
-    const smooth = roundCorners(simplifyDP(pts, h * 0.7), radius, 2.5);
+    // a short link between two junctions has no room for a bend: straight
+    const smooth = polyLength(pts) < 4 * h ? [pts[0], pts[pts.length - 1]] : roundCorners(simplifyDP(pts, h * 0.7), radius, 2.5);
     out.push({ a: jKey(ch[0]), b: jKey(ch[ch.length - 1]), pts: smooth.map(([x, z]) => [Math.round(x * 100) / 100, Math.round(z * 100) / 100] as XZ) });
   }
   // stubs from every terminal to the mesh

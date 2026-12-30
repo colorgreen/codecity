@@ -173,37 +173,51 @@ network, like the streets of a town that grew along its traffic, not one line pe
 - **Levels.** `bridge`: over the river (and piers). `ferry`: over water, for imports between islands. `avenue`: on an
   island, in the green between top-level areas, from the bridgeheads through the island. `lane`: inside an area,
   between its sub-areas and rows of buildings. `drive`: the short stub from a lane to one building's door.
-- **Planning.** Roads are planned by an algorithm on the free ground, not drawn by rule, with one objective: **the
-  shortest total length of road that still serves the traffic well**. Avenues: connect all terminals of an island
-  (area entrances, bridgeheads, resources) with an approximately minimal Steiner tree on a mesh of the free space
-  (e.g. Takahashi-Matsuyama 1980 or Kou-Markowsky-Berman 1981), then add a shortcut only where a demand (a flow
-  between areas, routes to a bridge) would otherwise detour too far: a shortcut is worth building when traffic x saved
-  distance outweighs its length (a greedy reading of the length-versus-travel trade-off of Gastner & Newman, Phys.
-  Rev. E 74, 016117, 2006); roads sharing a direction are one road. Lanes inside an area are planned like the
-  streets of a town quarter, from the rows of its lots rather than from its trips: the fewest **streets** along the
-  rows that every lot fronts, two rows facing each other sharing the street between them (doors on the north or south
-  side, a short straight drive; a west or east door only where a lot fronts no street), one **spine** across the
-  streets where the rows are split (the vertical line crossing most streets with the least way from their doors);
-  an entrance stands at the spine's end (or the middle street's end) when that side faces the estate's traffic; no
-  two streets closer than 8 where the rows allow. Of the lane grid only a tree reaching every door, the child areas'
-  entrances and the area's entrance along these streets is kept, so lanes do not zig-zag between the lots, run
-  doubled or close loops. Dead ends that serve nothing are removed.
-  Paths are pulled taut (no needless bends) before they are smoothed into arcs. `World.stats.roads` reports the result
-  (`lengthByLevel`, `meanDetour` = traffic-weighted network distance / free-space distance).
+- **Planning.** Roads are planned by an algorithm on the free ground, not drawn by rule, with one objective at every
+  level: **every dependency travels nearly its shortest way, on as little road as that allows**. Ways in the same
+  direction share one trunk and fork from it (a Y) instead of running side by side, and no road stands that carries
+  nothing. So all the roads of an estate together show everything it touches, and the densest web of short roads
+  shows the most interconnected cluster.
+  - *Entrances.* An area opens on every side that faces a partner (an area, building, gate, bridgehead, landing or
+    resource it exchanges imports, calls or uses with), and twice on a side where its partners stand in two groups
+    clearly apart along it (about 24); at most 6 entrances. Each stands where its partners pull it, at the end of the
+    spine or of a street when that is close, else at the nearest point that fits. An entrance nothing passes is taken
+    away; an area without traffic keeps one.
+  - *Avenues.* Every demand (a flow between areas, routes to a bridge, a resource link) is routed between the two
+    entrances with the least way between them over a mesh of the free space, at most about 1.1 times its shortest way
+    over that ground; within this bound it uses the roads that are already there, however many others do.
+  - *Lanes* inside an area are planned like the streets of a town quarter, from the rows of its lots: the fewest
+    **streets** along the rows that every lot fronts, two rows facing each other sharing the street between them (doors
+    on the north or south side, a short straight drive; a west or east door only where a lot fronts no street), one
+    **spine** across the streets where the rows are split (the vertical line crossing most streets with the least way
+    from their doors); no two streets closer than 8 where the rows allow. Of the lane grid a tree along these streets
+    reaching every door, the child areas' entrances and all the area's entrances is kept, and a shortcut wherever a trip
+    between two child areas, or between one of them or a door and an entrance, would detour too far on it. Lanes run
+    along the axes, so a diagonal trip inside an area is longer than its straight line by nature.
+  A road that carries nothing stands only where it joins a building, an area or a resource nobody uses to the rest; dead
+  ends that serve nothing are removed. Paths are pulled taut (no needless bends) before they are smoothed into
+  arcs. `World.stats.roads` reports the result: `lengthByLevel`, `entrances` (of all areas together), `meanDetour` =
+  traffic-weighted network distance / straight-line distance of the routes and the flows between areas, `maxDetour` =
+  the largest such ratio of one flow between areas.
 - **Rules.** Segments are polylines (`Segment.points`, already smoothed; a straight segment has two points). Avenues,
   bridges and ferries are curved where they turn: no corner sharper than a 6 m radius. Segments cross or join only at
   nodes. They never pass through a building footprint and keep at least 1 from it. They never cut across an area: a
-  segment lies in the free ground between areas, and enters an area only through that area's entrance (a node on its
-  border). Avenues keep at least 2 from area borders and 4 from the coast. Parallel roads do not run closer than 5 to
-  each other: they merge instead. Bridges cross only water and meet land only at their two bridgeheads.
+  segment lies in the free ground between areas, and enters an area only through one of that area's entrances (nodes on
+  its border). `Segment.areaId` names the area whose lanes a segment belongs to. Avenues keep at least 2 from area
+  borders and 4 from the coast. Parallel roads do not run closer than 5 to each other: they merge instead. Bridges
+  cross only water and meet land only at their two bridgeheads.
 - **Routes ride the network.** `Route.points` follows network segments exactly, from the caller's door over its
   island's avenues, the bridge and the gate to the handler's door; `Route.segments` lists the segment ids in order.
   Each segment carries its load (`routes`, `imports`) so the client can draw busy roads wider.
+- **No through traffic.** A path takes the entrances that make its whole way shortest, the same way in both directions,
+  but never drives through an area that holds neither of its ends: an area is left only by a path that began in it and
+  entered only by one that ends in it. This holds for routes, flows, streets, resource links and planned dependencies,
+  and for every path the client finds on the network itself.
 - **Streets on demand.** Imports (`Road`) carry no geometry in the world. `GET .../streets` returns them routed on the
-  same network and bundled (imports between the same pair of estates share one street). A bundle ends at the far
-  estate's entrance; for a selected building the client continues it from there over that estate's lanes and the drive
-  to the door of every file it stands for, and draws the selection's chevrons once more without the depth test,
-  fainter, so a house in front never hides them.
+  same network and bundled (imports between the same pair of estates share one street). A bundle ends at the entrance
+  of the far estate that is nearest by road; for a selected building the client continues it from that entrance over the
+  estate's lanes (never out of the estate again) and the drive to the door of every file it stands for, and draws the
+  selection's chevrons once more without the depth test, fainter, so a house in front never hides them.
 - **The web of a selection.** A selected estate shows every road between it and the estates it touches, in both
   directions and across islands, one bundle per partner estate; a sub-estate shows its own web, not its parent's, and a
   building only its own roads. "Zależy od" and "Używają go" (both on by default) filter the two directions. The partner
@@ -354,7 +368,8 @@ World {
   resources: [Resource], traffic: [Traffic],
   abstractions: [Abstraction],                 // interfaces, strategies, ports; see "Abstractions"
   stats: {files, nloc, functions, endpoints, shapes, entities, routes, overCc,
-         roads: {lengthByLevel: {avenue, lane, drive, bridge, ferry}, meanDetour: number|null}}   // metres; see Planning
+         roads: {lengthByLevel: {avenue, lane, drive, bridge, ferry},                 // metres; see Planning
+                 entrances: int, meanDetour: number|null, maxDetour: number|null}}
 }
 City      {id, name, role: "backend"|"frontend"|"infra"|"other", stack, rect, stats: {buildings, nloc}}   // rect = bounding box of the built-up ground
 Resource  {id, cityId, kind: "database"|"files"|"cache"|"queue"|"mail"|"external"|"storage",
@@ -410,6 +425,7 @@ Road      {id, from: buildingId, to: buildingId, scope: "area"|"city"|"cross-cit
 Node      {id, x, z, kind: "junction"|"gate"|"bridgehead"|"entrance"|"door"|"resource", cityId: id|null,
            refId: id|null}                   // gateId (gate: the first gate of its bridge), bridgeId (bridgehead: the far end of a bridge), areaId (entrance), buildingId (door) or resourceId
 Segment   {id, a: nodeId, b: nodeId, level: "bridge"|"ferry"|"avenue"|"lane"|"drive", cityId: id|null,
+           areaId: id|null,                  // the area whose lanes and drives it belongs to; null outside the areas
            points: [[x, z], ...],            // from node a to node b, smoothed; two points when straight
            routes: int, imports: int}        // load: endpoint calls and imports routed over this segment
 Flow      {id, fromAreaId: id|null, toAreaId: id|null, fromCityId, toCityId,   // area ids null for a city-to-city flow
@@ -531,7 +547,8 @@ its buildings (`wired`); and everything coming in lands on one building: `entran
 most one building, unless the estate has a gate (registering a gate's handler in the startup file is how the gate
 is mounted, it never opens the estate). An estate nobody reaches is not sealed, it is merely unused from outside,
 and gets no wall. Wiring imports made by `entry` buildings are no entrance and do not count in `inbound`; they are
-listed in `wired`. Calls over a bridge come in through the gate, not through an import. The client draws a sealed estate with a wall and one gatehouse, and
+listed in `wired`. Calls over a bridge come in through the gate, not through an import. The client draws a sealed
+estate with a wall and a gatehouse at each of its road entrances (nodes of kind `entrance`, not to be confused with `boundary.entrances`), and
 says in its card in one line how it meets the rest ("1 brama, 1 wejście, wychodzi do 4 osiedli").
 
 Imports are resolved the way the project's own tooling resolves them: besides relative paths and the common `@/`
@@ -714,7 +731,7 @@ segments); on a new router it forms a new gate: `gateId` and `bridgeId` are null
 `dependencies`, `endpoints` and `resources` are complete (never cut; only `examples` is capped). Every dependency and
 resource use rides segments of the current `World.network` (`segments` are ids that exist there, `points` follow
 them exactly, as for flows): the flow's own path when the pair has a flow, else the shortest path over the shown
-segments between the two areas' entrances (or the area's entrance and the resource). The agent's `flagged-flow`
+segments between the two areas' entrances (or an entrance of the area and the resource). The agent's `flagged-flow`
 observation of a turn whose plan was computed names exactly the flagged dependencies that gain imports, one observation
 each and all of them, worst first (`forbidden`, then `cycle`, `mutual`, `upward`, `cross-city`, then the most added
 imports); the client shows the first three and folds the rest.

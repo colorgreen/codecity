@@ -1,5 +1,5 @@
 // Sealed estates behind a wall (docs/contract.md, "Boundaries"): a low stone wall just inside the plot's border with
-// merlons, one gatehouse at the estate's entrance (two squat towers and a lintel over the opening the lane comes in
+// merlons, a gatehouse at each of the estate's entrances (two squat towers and a lintel over the opening the lane comes in
 // through), and a thin light stone line on the ground that keeps about a pixel on screen, so a walled estate still
 // reads from the overview without shouting (the wall itself only from mid zoom). Open estates keep their plain border. Four draw calls in all.
 import * as THREE from 'three';
@@ -7,7 +7,7 @@ import type { Area, Network } from '../types';
 import type { Theme } from './theme';
 import { plotRing, plotTop } from './areas';
 import { ribbonEdges, pointAtLength, polyLength, type XZ } from '../logic/polyline';
-import { wallPlan } from '../logic/wall';
+import { wallPlan, type WallGate } from '../logic/wall';
 import { ModelBuilder } from './models';
 import { LOD_PPM } from './buildings';
 
@@ -19,12 +19,12 @@ const MERLON_STEP = 1.5;
 export const WALL_LOD = 3;
 const MERLON_LOD = 6;
 
-export interface SealedWall { areaId: string; path: XZ[]; ring: XZ[]; gate: { x: number; z: number; nx: number; nz: number }; y: number }
+export interface SealedWall { areaId: string; paths: XZ[][]; ring: XZ[]; gates: WallGate[]; y: number }
 
-/** Walls of the sealed estates: the outline with its opening at the area's entrance node (or the middle of its north edge). */
+/** Walls of the sealed estates: the outline with an opening at each of the area's entrance nodes (or the middle of its north edge). */
 export function sealedWalls(areas: readonly Area[], network: Network | null): SealedWall[] {
-  const entrance = new Map<string, XZ>();
-  for (const n of network?.nodes ?? []) if (n.kind === 'entrance' && n.refId && !entrance.has(n.refId)) entrance.set(n.refId, [n.x, n.z]);
+  const entrances = new Map<string, XZ[]>();
+  for (const n of network?.nodes ?? []) if (n.kind === 'entrance' && n.refId) entrances.set(n.refId, [...(entrances.get(n.refId) ?? []), [n.x, n.z]]);
   const out: SealedWall[] = [];
   // a sealed estate inside a sealed estate: the outer wall already says it (its card still does)
   const byId = new Map(areas.map((a) => [a.id, a]));
@@ -32,9 +32,9 @@ export function sealedWalls(areas: readonly Area[], network: Network | null): Se
   for (const a of areas) {
     if (!a.boundary?.sealed || inSealed(a)) continue;
     const ring = plotRing(a, WALL.inset);
-    const e = entrance.get(a.id) ?? [a.rect.x + a.rect.w / 2, a.rect.z];
-    const plan = wallPlan(ring, e, [a.rect.x + a.rect.w / 2, a.rect.z + a.rect.d / 2], WALL.gap);
-    if (plan) out.push({ areaId: a.id, path: plan.path, ring, gate: plan.gate, y: plotTop(a.depth) });
+    const at: XZ[] = entrances.get(a.id) ?? [[a.rect.x + a.rect.w / 2, a.rect.z]];
+    const plan = wallPlan(ring, at, [a.rect.x + a.rect.w / 2, a.rect.z + a.rect.d / 2], WALL.gap);
+    if (plan) out.push({ areaId: a.id, paths: plan.paths, ring, gates: plan.gates, y: plotTop(a.depth) });
   }
   return out;
 }
@@ -76,8 +76,8 @@ export class WallLayer {
       for (let i = 0; i < 6; i++) col.push(k.r, k.g, k.b);
     };
     const merl: THREE.Matrix4[] = [];
-    for (const w of this.walls) {
-      const { left, right } = ribbonEdges(w.path, WALL.t);
+    for (const w of this.walls) for (const path of w.paths) {
+      const { left, right } = ribbonEdges(path, WALL.t);
       const y0 = w.y - 0.02, y1 = w.y + WALL.h;
       for (let i = 1; i < left.length; i++) {
         const l0 = left[i - 1], l1 = left[i], r0 = right[i - 1], r1 = right[i];
@@ -88,9 +88,9 @@ export class WallLayer {
       for (const [l, r] of [[left[0], right[0]], [right[right.length - 1], left[left.length - 1]]] as const) {
         quad([l[0], y0, l[1]], [l[0], y1, l[1]], [r[0], y1, r[1]], [r[0], y0, r[1]], cw);
       }
-      const L = polyLength(w.path);
+      const L = polyLength(path);
       for (let s = MERLON_STEP / 2; s < L - 0.3; s += MERLON_STEP) {
-        const p = pointAtLength(w.path, s);
+        const p = pointAtLength(path, s);
         merl.push(new THREE.Matrix4().compose(new THREE.Vector3(p.x, y1, p.z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.atan2(-p.dz, p.dx)), new THREE.Vector3(0.55, 0.28, WALL.t + 0.04)));
       }
     }
@@ -114,10 +114,11 @@ export class WallLayer {
       this.merlons.computeBoundingSphere();
       this.group.add(this.merlons);
     }
-    // gatehouses, one per sealed estate, facing out of the estate
-    const gh = new THREE.InstancedMesh(this.k(gatehouseGeometry(theme)), this.k(new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true })), this.walls.length);
-    this.walls.forEach((w, i) => gh.setMatrixAt(i, new THREE.Matrix4().compose(new THREE.Vector3(w.gate.x, w.y - 0.02, w.gate.z),
-      new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.atan2(w.gate.nx, w.gate.nz)), new THREE.Vector3(1, 1, 1))));
+    // gatehouses, one per entrance of a sealed estate, facing out of the estate
+    const gates = this.walls.flatMap((w) => w.gates.map((g) => ({ ...g, y: w.y })));
+    const gh = new THREE.InstancedMesh(this.k(gatehouseGeometry(theme)), this.k(new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true })), gates.length);
+    gates.forEach((g, i) => gh.setMatrixAt(i, new THREE.Matrix4().compose(new THREE.Vector3(g.x, g.y - 0.02, g.z),
+      new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.atan2(g.nx, g.nz)), new THREE.Vector3(1, 1, 1))));
     gh.name = 'gatehouses';
     gh.raycast = () => {};
     gh.computeBoundingSphere();
@@ -129,7 +130,7 @@ export class WallLayer {
   private k<T extends { dispose(): void }>(x: T): T { this.keep.push(x); return x; }
 
   /**
-   * The far outline: the whole outline (also across the opening) as a thin light stone line that is never thinner than
+   * The far outline: the whole outline (also across the openings) as a thin light stone line that is never thinner than
    * about a pixel, so a walled estate reads from the overview without a heavy edge. Close up it hides under the wall.
    */
   private outline(theme: Theme): THREE.Mesh {
@@ -171,7 +172,7 @@ export class WallLayer {
     return m;
   }
 
-  /** The overview keeps only the thin outline; the wall and its gatehouse from mid zoom, merlons close up. True when it changed. */
+  /** The overview keeps only the thin outline; the wall and its gatehouses from mid zoom, merlons close up. True when it changed. */
   setDetail(ppm: number): boolean {
     // the merlons are a close-up detail (more than half the wall's triangles, sub-pixel from afar)
     const far = ppm < LOD_PPM * MERLON_LOD, mid = ppm >= LOD_PPM * WALL_LOD;
@@ -186,7 +187,7 @@ export class WallLayer {
   private links: THREE.Mesh | null = null;
   private linkKey = '';
   /**
-   * "One gate" of a selected estate: the road from its gatehouse to its gate at the river, and the bridge that gate
+   * "One gate" of a selected estate: the road from a gatehouse of it to its gate at the river, and the bridge that gate
    * guards, as clear lines in the estate's accent colour that keep a few pixels on screen (empty clears them).
    */
   setLinks(lines: { points: XZ[]; color: number; width: number }[], y: number): void {
