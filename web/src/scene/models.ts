@@ -8,7 +8,6 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { AnnexKind, BuildingKind, ShapeKind } from '../types';
 import { KIND_INFO } from '../logic/kinds';
-import { LOOK, LOOKS } from '../logic/look';
 
 // source palette (materials by lightness; massTone turns them into the model's greys)
 const P = {
@@ -27,7 +26,7 @@ const PAPER = new THREE.Color(0xf7f5f0), CARD = new THREE.Color(0x8c8882);
 export const MASS_WINDOW = 0xaab0b6;
 const tone = new THREE.Color(), wash = new THREE.Color();
 /** How much of the kind's colour the walls take: enough to tell a street of services from one of screens. */
-const WALL_WASH = LOOKS[LOOK].wash;
+const WALL_WASH = 0.08;
 
 /**
  * The massing-model tone of a material colour: kind accents stay, glowing parts become the window grey, everything

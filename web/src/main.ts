@@ -1,17 +1,11 @@
 // Entry point: pick the data source (API or fixture), check WebGL, start the app.
 import './style.css';
-import './looks.css';
 import { App } from './app/app';
 import { apiHealthy, HttpSource, type DataSource } from './data/source';
 import { FixtureSource } from './data/fixtureSource';
 import { buildCatalogWorld } from './data/catalogWorld';
 import { readUrl } from './app/state';
 import { h } from './ui/dom';
-import { chooseLook, LOOK, LOOK_IDS, LOOKS } from './logic/look';
-
-document.documentElement.dataset.look = LOOK;
-document.body.append(h('div', { class: 'looks', role: 'group', 'aria-label': 'Wygląd' }, 'Wygląd:',
-  ...LOOK_IDS.map((l) => h('button', { class: 'btn', type: 'button', 'aria-pressed': String(l === LOOK), onclick: () => chooseLook(l) }, LOOKS[l].label))));
 import { WebGLUnavailable } from './scene/stage';
 
 function webglAvailable(): boolean {

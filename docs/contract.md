@@ -28,16 +28,17 @@ Friday's own HTTP API (see "Prod mode: actions executed by Friday").
 | pull request | a construction site: changed buildings are coloured by what happens to them (blue = modified, green = new, red = removed, yellow = renamed or moved) |
 | review finding, code smell, architecture violation | a clickable notification bubble above the building |
 
-The town is drawn like a coloured town plan with simple models on it: teal water, soft green islands, light roads,
-slab bridges, one static sun shadow map; no greenery. Colour on the ground is zoning only: every district has its own
-pastel (`web/src/logic/zones.ts`: eight zones, chosen by the path so a new directory does not recolour the others),
+The town is drawn like a quiet town plan with simple models on it, in earth colours ("sage and sand", the owner's choice
+of 2026-12-30 over a stronger and a monochrome palette): sand islands, grey-green water, light roads, slab bridges, one
+static sun shadow map; no greenery. Colour on the ground is zoning only: every district has its own muted sage, sand or
+clay tint (`web/src/logic/zones.ts`: eight zones, chosen by the path so a new directory does not recolour the others),
 its estates the same hue, lighter; a district that only wraps three or more estates (`src`) is neutral and gives each
-its own zone. Each kind of building keeps its silhouette, a roof in its kind's colour and walls with a wash of it. A lens,
-"Krytyczność" or a PR's review turns the zoning down to a hint, so their colours read. Signals stand above the map as
-badges: gold = a decision waits, red and orange = a problem, blue = work in progress, pink = somebody else's.
+its own zone. Each kind of building keeps its silhouette, a muted roof in its kind's colour and walls with a hint of it.
+A lens, "Krytyczność" or a PR's review turns the zoning down to a hint, so their colours read. Signals stand above the
+map as badges: gold = a decision waits, red and orange = a problem, blue = work in progress, pink = somebody else's.
 
-The window: a petrol top bar with yellow for the active view, an aqua-tinted left column, petrol as the accent; each
-layer has its own colour on its button (orange, violet, teal, pink). Dark mode has its own set of the same colours.
+The window: warm white cards on sand with sage as the one accent; each layer has its own muted colour on its button
+(orange, violet, teal, pink). Dark mode is a neutral graphite window and map without zones.
 
 ## Hard rules
 
