@@ -1,6 +1,7 @@
-// "Gdzie patrzeć": the owner's short list, docked left under the top bar (wide screens: the left column of the frame). Two sections in view (decisions waiting for
-// him, the worst estates, three of each), then one fold with the construction sites, the plan and the totals of the
-// window. Collapsible, remembers its state. The lenses stand under it, in the map tools (ui/tools.ts). Hover lights the place on the map, a click flies there and opens the card.
+// "Gdzie patrzeć": the owner's short list, docked left under the top bar (wide screens: the left column of the frame).
+// By default only his steps: decisions waiting for him, PRs with a problem, and a compact "W toku" (the other open
+// PRs); one calm line when there is nothing. The layer "Jakość kodu" adds the worst estates, the watch hint and the
+// walk's invitation; with it (or "Zależności") one fold holds the plan and the totals of the window. Collapsible, remembers its state. The lenses stand under it, in the map tools (ui/tools.ts). Hover lights the place on the map, a click flies there and opens the card.
 // Built as one "view" of the owner's panel so later rounds (the walk, the plan, the chronicle) can add theirs.
 import type { App } from '../app/app';
 import type { Sel } from '../app/state';
@@ -14,6 +15,7 @@ import { flowTitle } from './cards/flow';
 import { MARKER_COLORS, toCss } from '../logic/lens';
 import { dragToClose } from './sheet';
 import { walkMinutes } from '../logic/tour';
+import { siteFamily, walkStops } from '../logic/mapLayers';
 
 const KEY = 'codecity:where:collapsed';
 const INVITE_KEY = 'codecity:invite:seen';
@@ -41,7 +43,7 @@ export class WherePanel {
   private loose: HTMLElement;
   private tourBtn: HTMLButtonElement;
   collapsed: boolean;
-  /** the state the owner had before a turn or the walk folded the panel (restored afterwards) */
+  /** the state the owner had before a view over the map folded the panel (restored afterwards) */
   private saved: boolean | null = null;
   /** phones: the list is open as a bottom sheet (else only the chip row shows) */
   sheetOpen = false;
@@ -82,7 +84,7 @@ export class WherePanel {
   toggle(): void {
     if (this.app.compact) { if (this.sheetOpen) this.closeSheet(); else this.openSheet(); return; }
     this.collapsed = !this.collapsed;
-    // folded by a turn or the walk: the owner's choice now is what comes back afterwards
+    // folded by a view over the map: the owner's choice now is what comes back afterwards
     if (this.saved !== null) this.saved = this.collapsed;
     else try { localStorage.setItem(KEY, this.collapsed ? '1' : '0'); } catch { /* private mode */ }
     this.render(true);
@@ -103,8 +105,9 @@ export class WherePanel {
   private renderInvite(ins: Insights): void {
     let seen = false;
     try { seen = localStorage.getItem(INVITE_KEY) === '1'; } catch { seen = true; }
-    const n = ins.tour.length;
-    const show = !seen && n > 0 && !this.app.tour.active && !this.app.turnCtl.turn && !this.app.help.shown && !this.app.sel;
+    const n = walkStops(ins.tour, this.app.layers).length;
+    // the promotion of the walk belongs to "Jakość kodu": the clean map does not advertise
+    const show = !seen && n > 0 && this.app.layers.quality && !this.app.nav.active && !this.app.help.shown && !this.app.sel;
     this.invite.hidden = !show;
     document.body.classList.toggle('has-invite', show);
     if (!show) return;
@@ -119,7 +122,7 @@ export class WherePanel {
   /** Phones: the chip row with the counts and the walk. */
   private renderChips(ins: Insights | null, show: boolean): void {
     const app = this.app;
-    const on = show && app.compact && !this.sheetOpen && !app.turnCtl.turn && !app.tour.walking && !app.chronicle.open && !(app.matrix.open && !app.matrix.min) && !app.panel.isOpen;
+    const on = show && app.compact && !this.sheetOpen && !app.nav.active && !app.side.current && !(app.matrix.open && !app.matrix.min) && !app.panel.isOpen;
     this.chips.hidden = !on;
     document.body.classList.toggle('has-chips', on);
     if (!on || !ins) { document.body.style.setProperty('--chips-h', '0px'); return; }
@@ -127,7 +130,8 @@ export class WherePanel {
     this.chipSum.replaceChildren(h('span', { class: 'wh-title' }, 'Gdzie patrzeć'), h('span', { class: 'wh-sum' }, ...this.summary(ins)),
       h('span', { class: 'wh-chev', 'aria-hidden': 'true' }, '▴'));
     this.chipSum.setAttribute('aria-label', 'Gdzie patrzeć: ' + this.summaryText(ins) + '. Otwórz listę.');
-    const n = ins.tour.length;
+    const n = app.walkStops().length;
+    this.chipWalk.hidden = !n && !app.tour.m.paused;
     this.chipWalk.replaceChildren(h('span', { class: 'ico-wrap', html: icon('walk') }), app.tour.m.paused ? 'Wróć do obchodu' : 'Obchód');
     this.chipWalk.classList.toggle('quiet', !n && !app.tour.m.paused);
     this.chipWalk.title = app.tour.m.paused ? 'Wróć do obchodu' : n ? `Obchód: ${n} ${plural(n, 'przystanek', 'przystanki', 'przystanków')}, ok. ${walkMinutes(n)} min` : 'Nic dziś nie wymaga obchodu';
@@ -135,18 +139,22 @@ export class WherePanel {
 
   private summaryText(ins: Insights): string {
     const crit = ins.areas.filter((a) => a.level === 'critical').length, bad = ins.areas.filter((a) => a.level === 'bad').length;
+    const probs = ins.sites.filter((s) => siteFamily(s.status) === 'problem').length;
     return [`${ins.decisions.length} ${plural(ins.decisions.length, 'decyzja czeka', 'decyzje czekają', 'decyzji czeka')}`,
-      `${crit} ${plural(crit, 'krytyczne osiedle', 'krytyczne osiedla', 'krytycznych osiedli')}`, `${bad} ${plural(bad, 'złe osiedle', 'złe osiedla', 'złych osiedli')}`].join(', ');
+      `${probs} ${plural(probs, 'PR z problemem', 'PR-y z problemem', 'PR-ów z problemem')}`,
+      ...(this.app.layers.quality ? [`${crit} ${plural(crit, 'krytyczne osiedle', 'krytyczne osiedla', 'krytycznych osiedli')}`, `${bad} ${plural(bad, 'złe osiedle', 'złe osiedla', 'złych osiedli')}`] : [])].join(', ');
   }
 
   render(force = false): void {
     const app = this.app, ins = app.insights.data;
     const avail = !!ins && !!app.world && !app.prefab.open;
-    // a turn or the walk folds the panel to its header; afterwards it comes back as the owner had it
-    const busy = !!app.turnCtl.turn || app.tour.walking;
+    // a view over the map (a PR, a process, the walk, the chronicle) folds the panel to its header; afterwards it
+    // comes back as the owner had it
+    const busy = app.nav.active;
     if (busy && this.saved === null) { this.saved = this.collapsed; this.collapsed = true; this.sheetOpen = false; }
     else if (!busy && this.saved !== null) { this.collapsed = this.saved; this.saved = null; }
-    const show = avail && (!app.compact || this.sheetOpen);
+    // a list of the left column ("Procesy", "Pull requesty", ui/sideList.ts) stands in its place
+    const show = avail && !app.side.current && (!app.compact || this.sheetOpen);
     this.el.hidden = !show;
     this.el.classList.toggle('sheet', app.compact);
     document.body.classList.toggle('has-where', show);
@@ -157,7 +165,9 @@ export class WherePanel {
     else { this.invite.hidden = true; document.body.classList.remove('has-invite'); }
     if (!show || !ins) { this.loose.hidden = true; return; }
     const sel = app.sel ? `${app.sel.t}:${app.sel.id}` : '';
-    const n = ins.tour.length;
+    const n = app.walkStops().length;
+    // no stops (and no walk to come back to): no button
+    (this.tourBtn.parentElement as HTMLElement).hidden = !n && !app.tour.active;
     this.tourBtn.replaceChildren(h('span', { class: 'ico-wrap', html: icon('walk') }),
       app.tour.walking ? 'Zakończ obchód' : app.tour.m.paused ? 'Wróć do obchodu' : n ? `Obchód · ${n} ${plural(n, 'przystanek', 'przystanki', 'przystanków')}` : 'Obchód · dziś spokojnie',
       h('kbd', null, 'O'));
@@ -165,7 +175,7 @@ export class WherePanel {
     this.tourBtn.title = n ? 'Przejdź po miejscach, które dziś potrzebują Twojego oka (O)' : 'Nic dziś nie wymaga obchodu (O)';
     const plan = app.plan.data;
     const folded = this.collapsed && !app.compact;
-    const sig = `${ins.generatedAt}|${ins.sha}|${app.lens}|${folded}|${sel}|${app.key}|${!!app.turnCtl.turn}|${plan ? plan.rules.map((r) => r.id + r.verdict).join(',') + plan.undecided.length : '-'}|${window.innerHeight < 820}|${app.layout}`;
+    const sig = `${ins.generatedAt}|${ins.sha}|${app.lens}|${app.layers.quality}|${app.layers.deps}|${folded}|${sel}|${app.key}|${app.nav.active}|${plan ? plan.rules.map((r) => r.id + r.verdict).join(',') + plan.undecided.length : '-'}|${window.innerHeight < 820}|${app.layout}`;
     if (!force && sig === this.sig) return;
     this.sig = sig;
     this.el.classList.toggle('collapsed', folded);
@@ -197,8 +207,11 @@ export class WherePanel {
   /** Counts shown in the header (also when collapsed). */
   private summary(ins: Insights): Node[] {
     const crit = ins.areas.filter((a) => a.level === 'critical').length, bad = ins.areas.filter((a) => a.level === 'bad').length;
+    const probs = ins.sites.filter((s) => siteFamily(s.status) === 'problem').length;
     const out: Node[] = [];
     if (ins.decisions.length) out.push(h('span', { class: 'sum-dec', title: 'decyzje czekają na Ciebie' }, h('span', { class: 'ico-wrap', html: icon('ask') }), String(ins.decisions.length)));
+    if (probs) out.push(h('span', { class: 'sum-prob', title: 'PR-y z problemem' }, h('span', { class: 'ico-wrap', html: icon('cross') }), String(probs)));
+    if (!this.app.layers.quality) return out;
     if (crit) out.push(h('span', { class: 'sum-crit', title: 'krytyczne osiedla' }, levelBadge('critical', null), String(crit)));
     if (bad) out.push(h('span', { class: 'sum-bad', title: 'złe osiedla' }, levelBadge('bad', null), String(bad)));
     return out;
@@ -208,7 +221,8 @@ export class WherePanel {
     const on = this.app.sel?.t === sel.t && this.app.sel.id === sel.id;
     return h('li', null, h('button', {
       class: 'wh-row ' + cls + (on ? ' on' : ''), type: 'button',
-      onclick: () => { if (this.app.compact) this.sheetOpen = false; this.app.select(sel); },
+      // a PR opens its review, like its marker on the map and its row in "Pull requesty"
+      onclick: () => { if (this.app.compact) this.sheetOpen = false; if (sel.t === 'site') void this.app.openPr(sel.id); else this.app.select(sel); },
       onpointerenter: () => this.app.hoverMarker(sel), onpointerleave: () => this.app.hoverMarker(null),
       onfocus: () => this.app.hoverMarker(sel), onblur: () => this.app.hoverMarker(null),
     }, ...children));
@@ -236,16 +250,34 @@ export class WherePanel {
         h('span', { title: 'decyzje podjęte przez Ciebie / rozstrzygnięte automatycznie przez agentów' }, `decyzje: Twoje ${dec1(t.ownerDecisions)} · auto ${dec1(t.autoDecisions)}`))
       : h('p', { class: 'wh-totals quiet' }, 'Dane frameworku niepodłączone: wynik liczony tylko z kodu.');
     const decs = app.insights.decisionList();
-    const decSec = h('section', { class: 'wh-sec' }, h('h3', null, 'Czeka na Ciebie', decs.length ? h('span', { class: 'wh-n' }, String(decs.length)) : null),
-      ...(decs.length ? this.capped('dec', decs.map((d) => this.row({ t: 'dec', id: d.id }, 'dec',
+    const quality = app.layers.quality;
+    const problems = ins.sites.filter((st) => siteFamily(st.status) === 'problem');
+    const working = ins.sites.filter((st) => siteFamily(st.status) === 'work');
+    const decSec = decs.length ? h('section', { class: 'wh-sec' }, h('h3', null, 'Czeka na Ciebie', h('span', { class: 'wh-n' }, String(decs.length))),
+      ...this.capped('dec', decs.map((d) => this.row({ t: 'dec', id: d.id }, 'dec',
         h('span', { class: 'wh-ico dec', html: icon('ask') }),
         h('span', { class: 'wh-main' }, h('span', { class: 'wh-name' + (caps.compact ? '' : ' clamp2'), title: d.question }, d.question || d.summary || d.kind),
           h('span', { class: 'wh-meta' }, [d.prNumber !== null ? `PR #${d.prNumber}` : (d.areaIds.length || d.buildingIds.length || d.cityIds.length ? '' : 'bez miejsca na mapie'), d.kind].filter(Boolean).join(' · '))),
-        h('span', { class: 'wh-side' }, h('span', { class: 'wh-age', title: 'czeka od' }, ageLabel(d.ageHours))))), caps.dec)
-        : [h('p', { class: 'wh-empty' }, 'Nic nie czeka. Agenci nie mają do Ciebie pytań.')]));
+        h('span', { class: 'wh-side' }, h('span', { class: 'wh-age', title: 'czeka od' }, ageLabel(d.ageHours))))), caps.dec)) : null;
+    const siteRow = (st: Insights['sites'][number], small: boolean) => {
+      const info = SITE_STATUS[st.status];
+      return this.row({ t: 'site', id: st.prId }, 'site st-' + st.status + (small ? ' work' : ''),
+        h('span', { class: 'wh-ico site' + (small ? ' work' : ''), style: small ? null : `--st:${info.color}`, html: icon(info.icon) }),
+        h('span', { class: 'wh-main' }, h('span', { class: 'wh-name' }, st.number !== null ? h('span', { class: 'pr-num' }, `#${st.number} `) : null, st.title),
+          caps.compact || small ? null : h('span', { class: 'wh-meta' }, info.label + (st.draft ? ' · szkic' : ''))),
+        caps.compact || small ? h('span', { class: 'wh-side' }, h('span', { class: 'wh-age' }, info.label)) : null);
+    };
+    const probSec = problems.length ? h('section', { class: 'wh-sec' }, h('h3', null, 'Problem na PR', h('span', { class: 'wh-n' }, String(problems.length))),
+      ...this.capped('site', problems.map((st) => siteRow(st, false)), caps.site)) : null;
+    // nothing for the owner to do: one calm line (work going on is listed under it)
+    const calm = !decs.length && !problems.length
+      ? h('p', { class: 'wh-empty wh-clean' }, working.length ? 'Nic nie czeka na Ciebie.' : 'Nic nie czeka. Mapa jest czysta.') : null;
+    const workSec = working.length ? h('section', { class: 'wh-sec wh-work' }, h('h3', null, 'W toku', h('span', { class: 'wh-n' }, String(working.length))),
+      ...this.capped('work', working.map((st) => siteRow(st, true)), caps.site)) : null;
+    // the layer "Jakość kodu": the worst estates and the watch hint
     const ranked = ins.ranking.map((id) => app.insights.byArea.get(id)).filter((a): a is NonNullable<typeof a> => !!a);
     const watch = ins.areas.filter((a) => a.level === 'watch').length;
-    const rankSec = h('section', { class: 'wh-sec' }, h('h3', null, 'Najgorsze osiedla', ranked.length ? h('span', { class: 'wh-n' }, String(ranked.length)) : null,
+    const rankSec = !quality ? null : h('section', { class: 'wh-sec' }, h('h3', null, 'Najgorsze osiedla', ranked.length ? h('span', { class: 'wh-n' }, String(ranked.length)) : null,
       ranked.length ? h('span', { class: 'wh-keys rank-keys', title: 'klawisze 1–9 skaczą do osiedli z rankingu' }, h('kbd', null, '1'), '–', h('kbd', null, String(Math.min(9, ranked.length)))) : null),
       ...(ranked.length ? this.capped('rank', ranked.map((a, i) => {
         const ar = idx.area(a.areaId);
@@ -258,23 +290,14 @@ export class WherePanel {
             null));
       }), caps.rank, 'ol') : [h('p', { class: 'wh-empty' }, 'Żadne osiedle nie wymaga teraz uwagi.')]),
       watch ? h('p', { class: 'wh-foot' }, `${watch} ${plural(watch, 'osiedle', 'osiedla', 'osiedli')} do obserwacji: mała kropka na mapie.`) : null);
-    const siteSec = h('section', { class: 'wh-sec' }, h('h3', null, 'Place budowy', ins.sites.length ? h('span', { class: 'wh-n' }, String(ins.sites.length)) : null),
-      ...(ins.sites.length ? this.capped('site', ins.sites.map((st) => {
-        const info = SITE_STATUS[st.status];
-        return this.row({ t: 'site', id: st.prId }, 'site st-' + st.status,
-          h('span', { class: 'wh-ico site', style: `--st:${info.color}`, html: icon(info.icon) }),
-          h('span', { class: 'wh-main' }, h('span', { class: 'wh-name' }, st.number !== null ? h('span', { class: 'pr-num' }, `#${st.number} `) : null, st.title),
-            caps.compact ? null : h('span', { class: 'wh-meta' }, info.label + (st.draft ? ' · szkic' : ''))),
-          caps.compact ? h('span', { class: 'wh-side' }, h('span', { class: 'wh-age' }, info.label)) : null);
-      }), caps.site) : [h('p', { class: 'wh-empty' }, 'Żaden PR nie jest teraz otwarty.')]));
-    // construction sites, the plan and the window's numbers: one fold under the two lists that need the owner
-    const plan = this.planSection(caps.plan);
+    // the plan ("Zależności" or "Jakość kodu") and the window's numbers ("Jakość kodu"): one fold under the lists
+    const plan = quality || app.layers.deps ? this.planSection(caps.plan) : null;
     const undecided = app.plan.data && app.world ? planSummary(app.world.flows, app.plan.data).undecided.length : 0;
-    const label = [`place budowy ${ins.sites.length}`, plan ? `plan: do decyzji ${undecided}` : '', ins.hasFriday ? `${ins.days} dni w liczbach` : ''].filter(Boolean).join(' · ');
-    const fold = h('details', { class: 'wh-fold', open: this.foldOpen, ontoggle: (e: Event) => { this.foldOpen = (e.target as HTMLDetailsElement).open; } },
+    const label = [plan ? `plan: do decyzji ${undecided}` : '', quality && ins.hasFriday ? `${ins.days} dni w liczbach` : ''].filter(Boolean).join(' · ');
+    const fold = plan || quality ? h('details', { class: 'wh-fold', open: this.foldOpen, ontoggle: (e: Event) => { this.foldOpen = (e.target as HTMLDetailsElement).open; } },
       h('summary', null, h('span', { class: 'wh-fold-t' }, 'Więcej'), h('span', { class: 'wh-fold-sum' }, label)),
-      siteSec, plan, totals);
-    return [decSec, rankSec, fold].filter((x): x is HTMLElement => !!x);
+      plan, quality ? totals : null) : null;
+    return [decSec, probSec, calm, workSec, rankSec, fold].filter((x): x is HTMLElement => !!x);
   }
 
   /** The land-use plan: what the owner allowed, forbade (and still stands), and the flagged flows still to decide. */
@@ -303,7 +326,7 @@ export class WherePanel {
   /** Decisions with no place on the map: a small stack next to the panel. */
   private renderLoose(ins: Insights): void {
     const list = ins.decisions.filter((d) => !d.areaIds.length && !d.buildingIds.length && !d.cityIds.length);
-    this.loose.hidden = !list.length || !!this.app.turnCtl.turn;
+    this.loose.hidden = !list.length || this.app.nav.active || !!this.app.side.current;
     if (this.loose.hidden) return;
     this.loose.replaceChildren(h('div', { class: 'wl-title' }, 'Bez miejsca na mapie'),
       ...list.map((d) => h('button', { class: 'wl-item', type: 'button', title: d.question, onclick: () => { this.sheetOpen = false; this.app.select({ t: 'dec', id: d.id }); } },

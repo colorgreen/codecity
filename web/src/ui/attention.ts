@@ -1,6 +1,6 @@
-// Attention markers over the 3D scene (owner's view): one marker per ranked estate by level, a gold marker per open
-// owner decision at the place it is about, one status marker per construction site. Screen-space declutter with the
-// priority decision > critical > site > bad > watch; what loses collapses into a "+N" chip on the winner.
+// Attention markers over the 3D scene (owner's view): a gold marker per open owner decision at the place it is about,
+// one status marker per PR with a problem, a small calm one per PR being worked on, and (layer "Jakość kodu") one marker
+// per ranked estate by level. Screen-space declutter with the priority decision > critical > site > bad > work > watch; what loses collapses into a "+N" chip on the winner.
 // Shape and icon differ per level and status, not only colour (colour-vision deficiency).
 import type { Stage } from '../scene/stage';
 import type { SiteStatus } from '../types';
@@ -43,6 +43,7 @@ export function markerSize(m: Pick<Marker, 'kind' | 'tag' | 'group'>, wide = tru
     case 'critical': return { w: 36, h: 46 };
     case 'bad': return { w: 30, h: 38 };
     case 'site': return { w: 28 + (m.tag ? m.tag.length * 7 + 8 : 0), h: 34 };
+    case 'work': return { w: 20 + (m.tag ? m.tag.length * 6 + 6 : 0), h: 26 };
     case 'watch': return { w: 12, h: 16 };
   }
 }
@@ -221,6 +222,12 @@ export class AttentionOverlay {
         const text = k ? (wide ? `<span>Czeka na Ciebie · ${k}</span>` : `<span class="am-n">${k}</span>`) : wide ? '<span>Czeka na Ciebie</span>' : '';
         n.innerHTML = `<span class="am-pill${k ? ' many' : ''}">${icon('ask', 'am-ico')}${text}</span><span class="am-stem"></span>`;
         if (k) n.setAttribute('aria-haspopup', 'menu');
+        break;
+      }
+      case 'work': {
+        // work going on: a small calm badge in one colour, the status only as its icon (problems and decisions stand out)
+        const st = SITE_STATUS[m.status ?? 'open'];
+        n.innerHTML = `<span class="am-badge">${icon(st.icon, 'am-ico')}</span>${m.tag ? `<span class="am-tag">${escapeHtml(m.tag)}</span>` : ''}<span class="am-stem"></span>`;
         break;
       }
       case 'site': {

@@ -411,6 +411,7 @@ class BuiltWorld:
     stamp: str = ""                                                      # content hash of `raw` (ETag)
     annex_of: dict[str, tuple[str, str]] = field(default_factory=dict)   # satellite path -> (building id, annex kind)
     sem: SimpleNamespace | None = None                                   # the semantic pass it was built from
+    geo: dict | None = None              # coast fields and avenue plans it was built with (an after-world starts from a copy)
 
     def locate(self, path: str) -> tuple[str | None, str | None]:
         """(building id, annex kind) of a path: its own building (annex None), the building whose annex it is, or,
@@ -795,8 +796,9 @@ class WorldBuilder:
         endpoints, routes_raw, path_of_bid = s.endpoints, s.routes_raw, s.path_of_bid
         layout = Layout(self.store, p.key)
         anchors = self.refactor.anchors if self.refactor is not None else None
+        splits = self.refactor.splits if self.refactor is not None else None
         lay: LayoutResult = layout.place(s.cities_files, s.central, s.traffic, s.bank_w, anchors,
-                                         getattr(s, "deps", None))
+                                         getattr(s, "deps", None), splits)
         lots = lay.buildings
         area_of = {path: pb.area_id for path, pb in lots.items()}
         live = {c.name: c for c in p.components}
@@ -1300,7 +1302,7 @@ class WorldBuilder:
             "project": {"key": p.key, "name": p.name, "ref": p.ref, "sha": sc.sha,
                         "scannedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(sc.scanned_at)),
                         "preview": pv.meta(sc.sha) if pv is not None else None, "hypothetical": self.hypothetical,
-                        "revision": self.revision},
+                        "revision": self.revision, "warnings": list(lay.warnings)},
             "bounds": bounds, "cities": cities_out, "areas": areas_out, "buildings": buildings,
             "gates": gates_out, "shapes": shapes_out, "roads": roads, "routes": routes, "smells": smells,
             "network": network, "flows": flows, "terrain": terrain, "resources": resources_out, "traffic": traffic,
@@ -1322,7 +1324,7 @@ class WorldBuilder:
                           comp_paths={"c-" + c.name: c.path for c in p.components}, kinds=dict(s.kinds),
                           stamp=hashlib.sha1(raw).hexdigest()[:12],
                           annex_of={x: (bid[m], k) for x, (m, k) in s.hs.owner.items() if m in placed},
-                          sem=s)
+                          sem=s, geo=cache)
 
     def _annexes(self, main: str, by_kind: dict[str, list[str]]) -> list[dict]:
         """`Annex` facts of a homestead (one per kind, without plots): its files (primary first), lines of code and

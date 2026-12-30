@@ -94,7 +94,7 @@ export class ChangeController {
   select(path: string, fly = true): void {
     const tc = this.app.turnCtl, t = tc.turn;
     const item = this.walk.find((w) => w.path === path);
-    if (t && item && t.phase === 'build' && !tc.whole && tc.view !== 'po' && item.step !== tc.step) { tc.stopAuto(); tc.step = item.step; }
+    if (t && item && !tc.whole && tc.view !== 'po' && item.step !== tc.step) { tc.stopAuto(); tc.step = item.step; }
     this.app.select({ t: 'ch', id: path }, false);
     if (fly) this.flyTo(path);
   }

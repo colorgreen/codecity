@@ -14,6 +14,7 @@ import { depSwatch } from './depToggles';
 import { LEVEL_COLORS } from '../logic/lens';
 import { LEVEL_LABEL, SITE_STATUS } from '../logic/insights';
 import { levelBadge } from './where';
+import { siteFamily } from '../logic/mapLayers';
 import { icon } from './icons';
 import type { AttentionLevel, SiteStatus } from '../types';
 import { CHANGE_STYLE, SHOWN } from '../logic/changes';
@@ -72,14 +73,15 @@ export class Legend {
         h('span', { class: 'ramp-l' }, h('span', null, LENS_LEGEND[lens][0]), h('span', null, LENS_LEGEND[lens][1])));
     const owner = this.app.insights.available ? [
       h('h3', null, 'Gdzie patrzeć'),
-      h('p', { class: 'muted' }, 'Jeden znacznik na osiedle w rankingu; kształt i kolor mówią, jak pilne. Dymki zapachów pojawiają się z bliska albo po zaznaczeniu osiedla. Klawisze 1–9 skaczą do osiedli z rankingu, G zwija listę.'),
+      h('p', { class: 'muted' }, 'Domyślnie na mapie stoją tylko decyzje, PR-y z problemem i praca w toku. Resztę włączasz w „Warstwach”: „Jakość kodu” (znaki i ranking osiedli, kolory krytyczności, dymki uwag z bliska, klawisze 1–9), „Zależności” (przewody, pieczęcie, szlabany), „Praca agentów” (obserwacje w turze, znaki kroniki, odrzucone uwagi). G zwija listę.'),
       h('ul', { class: 'lg-list lg-marks' },
         h('li', null, h('span', { class: 'lg-mk dec', html: icon('ask') }), 'czeka na Ciebie (decyzja)'),
-        h('li', null, levelBadge('critical', 1), 'krytyczne, z numerem w rankingu'),
-        h('li', null, levelBadge('bad', 2), 'złe, z numerem'),
-        h('li', null, levelBadge('watch', null), 'do obserwacji (bez numeru)'),
-        ...(Object.keys(SITE_STATUS) as SiteStatus[]).map((k) => h('li', null,
-          h('span', { class: 'lg-mk site', style: `--st:${SITE_STATUS[k].color}`, html: icon(SITE_STATUS[k].icon) }), 'plac budowy: ' + SITE_STATUS[k].label)),
+        ...(Object.keys(SITE_STATUS) as SiteStatus[]).map((k) => h('li', null, siteFamily(k) === 'problem'
+          ? h('span', { class: 'lg-mk site', style: `--st:${SITE_STATUS[k].color}`, html: icon(SITE_STATUS[k].icon) })
+          : h('span', { class: 'lg-mk site work', html: icon(SITE_STATUS[k].icon) }), (siteFamily(k) === 'problem' ? 'problem na PR: ' : 'w toku: ') + SITE_STATUS[k].label)),
+        h('li', null, levelBadge('critical', 1), 'Jakość kodu: krytyczne, z numerem w rankingu'),
+        h('li', null, levelBadge('bad', 2), 'Jakość kodu: złe, z numerem'),
+        h('li', null, levelBadge('watch', null), 'Jakość kodu: do obserwacji'),
         h('li', null, h('span', { class: 'lg-mk more' }, '+2'), 'więcej znaczników w tym miejscu')),
       h('p', { class: 'muted' }, 'Obchód (O) prowadzi po kilku miejscach, które dziś potrzebują człowieka. Oceń każde („przydatne” albo „szum”): tak obchód uczy się, co pomijać.'),
     ] : [];
@@ -103,14 +105,14 @@ export class Legend {
       h('ul', { class: 'lg-list' },
         sw(this.app.theme.plots[0], 'dzielnica (katalog główny)'), sw(this.app.theme.plots[1], 'osiedle (podkatalog)'),
         sw(this.app.theme.plots[2], 'mini-osiedle (głębiej)'), sw(this.app.theme.paved[0], 'centrum: wspólne budynki', 'paved'),
-        sw(this.app.theme.hedge, 'zielony brzeg: granica dzielnicy'), sw(this.app.theme.border, 'cienka linia: granica osiedla'),
-        sw(this.app.theme.lot, 'jasna działka pod budynkiem'), sw(this.app.theme.bush, 'krzewy i drzewa: zieleń między osiedlami'),
+        sw(this.app.theme.hedge, 'ciemniejsza linia: granica dzielnicy'), sw(this.app.theme.border, 'cienka linia: granica osiedla'),
+        sw(this.app.theme.lot, 'jasna działka pod budynkiem'),
         sw(this.app.theme.wall, 'niski mur z jedną bramą: osiedle zamknięte (z zewnątrz wchodzi się tylko przez jedno wejście)')),
       h('p', { class: 'muted' }, 'Przybudówki na działce budynku to jego pliki towarzyszące: ogródek z grządkami = historyjki (stories, jedna grządka na historyjkę), strażnica = testy, farbiarnia = style, skrzynie = dane testowe, tablica = dokumentacja, szyld przy drzwiach = plik index. Zmiana takiego pliku barwi tylko przybudówkę.'),
       h('p', { class: 'muted' }, 'Osiedle możesz przestawić ręką: zaznacz je i wybierz „Przenieś”, potem kliknij (lub stuknij) nowe miejsce i „Postaw tutaj”. Zielony obrys: można, czerwony: za blisko innego osiedla, rzeki albo poza wyspą. Toast pozwala cofnąć.'),
       h('h3', null, 'Kraina'),
       h('ul', { class: 'lg-list' },
-        sw(this.app.theme.ground, 'wyspa: jeden komponent (backend, frontend, infrastruktura) z plażą dookoła'),
+        sw(this.app.theme.ground, 'wyspa: jeden komponent (backend, frontend, infrastruktura), jasny cokół nad wodą'),
         sw(this.app.theme.river, 'rzeka: oddziela front (jeden brzeg) od backendu (drugi brzeg)'),
         sw(this.app.theme.deck, 'most: kontrakt API, którym front woła backend; szerszy = więcej dróg; jeden most może nieść kilka bram'),
         sw(this.app.theme.deck, 'pomost: API, którego nikt na mapie nie woła (kończy się nad wodą)'),
@@ -119,7 +121,7 @@ export class Legend {
       h('h3', null, 'Dwie mapy: Plan i Ruch'),
       h('p', { class: 'muted' }, 'Te same drogi, dwie mapy (przełącznik „Plan | Ruch” na górnym pasku, na telefonie w lewym dolnym rogu, klawisz T). Plan pokazuje zależności: kto bez kogo nie zadziała. Ruch pokazuje, którędy jadą dane: zapytania przez mosty i dostawy do zasobów.'),
       h('h3', null, 'Plan: zależności'),
-      h('p', { class: 'muted' }, 'Przewód (kolorowe pasmo w ciemnej osłonie) = wszystkie importy i wywołania z jednego osiedla (lub miasta) do drugiego, ułożone prawą stroną drogi. Nieruchome strzałki wskazują od zależnego do tego, od czego zależy. Szerszy przewód = więcej importów. Na planie nic nie jeździ: to przyłącza, nie ruch. Przełącznik „Zależności” chowa przewody.'),
+      h('p', { class: 'muted' }, 'Przewód (kolorowe pasmo w ciemnej osłonie) = wszystkie importy i wywołania z jednego osiedla (lub miasta) do drugiego, ułożone prawą stroną drogi. Nieruchome strzałki wskazują od zależnego do tego, od czego zależy. Szerszy przewód = więcej importów. Na planie nic nie jeździ: to przyłącza, nie ruch. Przewody pokazuje warstwa „Zależności” (domyślnie wyłączona).'),
       h('ul', { class: 'lg-list' },
         sw(FLOW_COL.clean, 'czysta zależność', 'band'),
         sw(FLOW_COL.warn, 'podejrzana: importy w obie strony albo w górę warstw', 'band'),
@@ -147,20 +149,20 @@ export class Legend {
       h('h3', null, 'Drogi'),
       h('p', { class: 'muted' }, 'Jedna zaplanowana sieć dróg z łukami, o możliwie najmniejszej łącznej długości; zależności (na planie) i ruch (na mapie Ruch) leżą na tych samych drogach. Z daleka widać tylko aleje, mosty i prom; uliczki i dojazdy pojawiają się z bliska.'),
       h('ul', { class: 'lg-list' },
-        sw(this.app.theme.net.avenue, 'aleja: przez wyspę, w zieleni między dzielnicami, od mostów', 'road-w'), sw(this.app.theme.deck, 'most i pomost: przez rzekę', 'road-w'),
+        sw(this.app.theme.net.avenue, 'aleja: przez wyspę, między dzielnicami, od mostów', 'road-w'), sw(this.app.theme.deck, 'most i pomost: przez rzekę', 'road-w'),
         sw(this.app.theme.net.lane, 'uliczka: wewnątrz osiedla', 'road-w'), sw(this.app.theme.net.drive, 'dojazd: do drzwi budynku', 'road-w'),
         sw(this.app.theme.roadSel, 'podświetlona droga: wywołania zaznaczonego obiektu', 'road-w')),
       h('h3', null, 'Znaki na budynkach'),
       h('ul', { class: 'lg-list' },
-        sw(this.app.theme.plinth, 'cokół i chorągiew z liczbą osiedli: budynek współdzielony'),
+        sw(this.app.theme.plinth, 'cokół i chorągiew z liczbą osiedli: budynek współdzielony (warstwa „Zależności” albo kolory „Wspólne”)'),
         sw(COL.writer, 'pisze encję', 'ring'), sw(COL.reader, 'czyta encję', 'ring'), sw(COL.user, 'używa kształtu danych', 'ring'),
-        sw(COL.caller, 'woła wybrany endpoint', 'ring'), sw('#f0a02a', 'rusztowanie i dźwig: otwarty PR (poza turą)'),
+        sw(COL.caller, 'woła wybrany endpoint', 'ring'), sw('#3b78c4', 'rusztowanie i dźwig: otwarty PR (poza przeglądem PR-a)'),
         sw('#d9433a', 'dymek: poważne'), sw('#f0b429', 'dymek: ostrzeżenie'), sw('#6b8fb5', 'dymek: informacja')),
-      h('h3', null, 'Zmiany w PR (tura)'),
-      h('p', { class: 'muted' }, 'Tura zawsze pokazuje plan: PR to zmiana planu. Zmienione pliki mają kolor i znaczek nad budynkiem; reszta miasta jest przygaszona. Pliki bez budynku stoją jako półprzezroczyste duchy na tymczasowej działce, przerywana żółta strzałka łączy dwa końce przeniesienia między osiedlami.'),
+      h('h3', null, 'Zmiany w PR (przegląd PR-a)'),
+      h('p', { class: 'muted' }, 'Przegląd PR-a zawsze pokazuje plan: PR to zmiana planu. Wszystkie zmienione pliki od razu mają kolor i znaczek nad budynkiem; reszta miasta jest przygaszona. Pliki bez budynku stoją jako półprzezroczyste duchy na tymczasowej działce, przerywana żółta strzałka łączy dwa końce przeniesienia między osiedlami.'),
       h('ul', { class: 'lg-list lg-changes' }, ...SHOWN.map((s) => h('li', null, changeDot(s), CHANGE_STYLE[s].label))),
       h('p', { class: 'muted' }, 'Propozycja przebudowy ma przełącznik „Przed | Po” (P): „Przed” to dzisiejsze miasto ze zmianami, „Po” to miasto po zmianie, w tych samych kolorach. Nowe osiedle ma zielony obrys, puste działki po przeniesionych budynkach żółty.'),
-      h('p', { class: 'muted' }, 'Zmiany planu: nowe, usunięte (przerywane) i zmienione zależności oraz nowe użycia zasobów jako przewody w tych samych kolorach, furtki przy swoich bramach. Nowa zależność, która zamyka cykl albo idzie w zakazanym kierunku, leży w czerwonej poświacie z czerwonym znakiem i zdaniem po polsku; blok „Zmiany planu” w karcie tury wymienia ją na początku.'),
+      h('p', { class: 'muted' }, 'Zmiany planu: nowe, usunięte (przerywane) i zmienione zależności oraz nowe użycia zasobów jako przewody w tych samych kolorach, furtki przy swoich bramach. Nowa zależność, która zamyka cykl albo idzie w zakazanym kierunku, leży w czerwonej poświacie z czerwonym znakiem i zdaniem po polsku; blok „Zmiany planu” w karcie PR-a wymienia ją na początku.'),
       h('ul', { class: 'lg-list' }, h('li', null, h('span', { class: 'sign sg-plan pl-added warn static' }, h('span', { class: 'sg-ico', html: icon('alert') }), h('span', { class: 'sg-t' }, 'zamyka cykl')), 'ostrzeżenie planu')),
       h('h3', null, 'Klawisze'),
       h('ul', { class: 'keys' },
@@ -172,6 +174,7 @@ export class Legend {
         h('li', null, h('kbd', null, '1'), '…', h('kbd', null, '9'), ' osiedla z rankingu, ', h('kbd', null, 'G'), ' lista „Gdzie patrzeć”'),
         h('li', null, h('kbd', null, 'O'), ' obchód (', h('kbd', null, '→'), '/', h('kbd', null, 'Spacja'), ' dalej, ', h('kbd', null, '←'), ' wstecz, ', h('kbd', null, 'U'), ' przydatne, ', h('kbd', null, 'N'), ' szum), ',
           h('kbd', null, 'M'), ' macierz, ', h('kbd', null, 'K'), ' kronika, ', h('kbd', null, '?'), ' pomoc, ', h('kbd', null, 'L'), ' legenda'),
-        h('li', null, 'Tura: ', h('kbd', null, 'C'), ' cały PR, ', h('kbd', null, 'N'), '/', h('kbd', null, 'P'), ' następny/poprzedni (w propozycji ', h('kbd', null, 'P'), ' to „Przed | Po”, wstecz ', h('kbd', null, '['), '), ', h('kbd', null, '1'), ' ekipa, ', h('kbd', null, '2'), ' remont, ', h('kbd', null, '3'), ' przyjmij, ', h('kbd', null, '0'), ' cofnij, ', h('kbd', null, 'Spacja'), ' auto; w karcie zmiany ', h('kbd', null, '['), '/', h('kbd', null, ']'), ' poprzednia/następna zmiana')));
+        h('li', null, 'Przegląd PR-a: ', h('kbd', null, 'N'), '/', h('kbd', null, 'P'), ' następna/poprzednia uwaga (w propozycji ', h('kbd', null, 'P'), ' to „Przed | Po”, wstecz ', h('kbd', null, '['), '), ', h('kbd', null, '1'), ' popraw, ', h('kbd', null, '2'), ' odłóż, ', h('kbd', null, '3'), ' przyjmij, ', h('kbd', null, '0'), ' cofnij, ', h('kbd', null, 'Spacja'), ' odtwórz budowę, ', h('kbd', null, 'C'), ' wszystkie zmiany; w karcie zmiany ', h('kbd', null, '['), '/', h('kbd', null, ']'), ' poprzednia/następna zmiana'),
+        h('li', null, h('kbd', null, 'Esc'), ' albo „← Mapa” na pasku u góry: z procesu, PR-a, obchodu i kroniki z powrotem do mapy, tak jak była')));
   }
 }

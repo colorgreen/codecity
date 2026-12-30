@@ -24,7 +24,7 @@ export interface TourCallbacks {
 }
 
 const ACTION_LABEL: Record<StopAction, string> = {
-  'open-decision': 'Pokaż decyzję', 'open-turn': 'Otwórz turę PR-a', 'order-refactor': 'Zleć refaktor',
+  'open-decision': 'Pokaż decyzję', 'open-turn': 'Otwórz przegląd PR-a', 'order-refactor': 'Zleć refaktor',
   'allow-flow': 'Dopuszczam', 'forbid-flow': 'Zakazuję', look: 'Rozejrzyj się',
 };
 const ACTION_ICON: Partial<Record<StopAction, string>> = {
@@ -110,8 +110,7 @@ export function stopCard(app: App, m: TourMachine, cb: TourCallbacks): HTMLEleme
     h('div', { class: 'tc-top' },
       h('span', { class: 'tc-kind k-' + s.kind }, kind),
       h('span', { class: 'tc-step' }, `${m.index + 1}/${m.stops.length}`),
-      dots(m, cb),
-      h('button', { class: 'icon-btn tc-close', type: 'button', title: 'Zakończ obchód (Esc)', 'aria-label': 'Zakończ obchód', html: icon('close'), onclick: () => cb.leave() })),
+      dots(m, cb)),
     h('h2', { class: 'tc-title', title: s.title }, title),
     s.reason ? h('p', { class: 'tc-reason' }, s.reason) : null,
     detail(app, s, cb),

@@ -54,8 +54,9 @@ class Plan:
     outwards."""
 
     def __init__(self, sizes: list[tuple[float, float]], edges: dict[tuple[int, int], float],
-                 keyed: list[bool] | None = None):
+                 keyed: list[bool] | None = None, aspect: float = ASPECT):
         self.n = len(sizes)
+        self.aspect = aspect
         self.w = [s[0] for s in sizes]
         self.d = [s[1] for s in sizes]
         self.keyed = keyed if keyed is not None else [True] * self.n
@@ -135,34 +136,66 @@ class Plan:
         return c + AREA_COST * self._area(self.hw, self.rh)
 
     # -- construction ---------------------------------------------------------------------------------------------
+    def _options(self, aspect: float) -> list[int]:
+        r0 = max(1, round(math.sqrt(sum(self.w) / max(self.hbar, EPS) / aspect)))
+        return sorted({k for k in (r0 - 2, r0 - 1, r0, r0 + 1, r0 + 2) if 1 <= k <= self.n and (k == 1 or k % 2 == 0)})
+
+    def _caps(self, rows: int) -> list[float]:
+        base = max(max(self.w), sum(self.w) / (2 * rows))
+        mw = min(self.w)
+        return sorted({round(max(max(self.w), base + k * 0.5 * mw), 4) for k in range(-1, 5)})
+
+    def _tries(self, aspects: list[float]) -> dict[float, tuple | None]:
+        """Per wanted aspect, the construction that gives the smallest near-square block of that aspect (see `build`):
+        (score, rows, half-row capacities, size), None when no construction fitted. Constructions are shared."""
+        done: dict[tuple, tuple | None] = {}
+        best: dict[float, tuple | None] = {}
+        for asp in aspects:
+            got = None
+            for rows in self._options(asp):
+                for cw in self._caps(rows):
+                    for ce in self._caps(rows):
+                        k = (rows, cw, ce)
+                        if k not in done:
+                            done[k] = ([[list(h[0]), list(h[1])] for h in self.rows], self.hcap, self.size()) \
+                                if self._construct(rows, (cw, ce)) else None
+                        if done[k] is None:
+                            continue
+                        lay, hcap, (w, d) = done[k]
+                        score = w * d * (1.0 + 0.5 * abs(math.log(max(w, EPS) / max(d, EPS) / asp)))
+                        if got is None or score < got[0] - EPS:
+                            got = (score, lay, hcap, (w, d))
+            best[asp] = got
+        return best
+
     def build(self):
         """Construction for the row count and half-row capacity that give the smallest near-square block: even row
         counts around sqrt(total width / mean depth), the tightest capacity (from the mean half-row width up) at
         which every lot fits."""
-        n = self.n
-        if n == 0:
+        if self.n == 0:
             return
-        sw = sum(self.w)
-        r0 = max(1, round(math.sqrt(sw / max(self.hbar, EPS) / ASPECT)))
-        options = sorted({k for k in (r0 - 2, r0 - 1, r0, r0 + 1, r0 + 2) if 1 <= k <= n and (k == 1 or k % 2 == 0)})
-        best = None
-        mw = min(self.w)
-        for rows in options:
-            base = max(max(self.w), sw / (2 * rows))
-            caps = sorted({round(max(max(self.w), base + k * 0.5 * mw), 4) for k in range(-1, 5)})
-            for cw in caps:
-                for ce in caps:
-                    if not self._construct(rows, (cw, ce)):
-                        continue
-                    w, d = self.size()
-                    score = w * d * (1.0 + 0.5 * abs(math.log(max(w, EPS) / max(d, EPS) / ASPECT)))
-                    if best is None or score < best[0] - EPS:
-                        best = (score, [[list(h[0]), list(h[1])] for h in self.rows], self.hcap)
+        best = self._tries([self.aspect])[self.aspect]
         if best is None:                          # nothing fitted: the loosest try as it came out
-            self._construct(options[-1], (math.inf, math.inf))
-            best = (0.0, [[list(h[0]), list(h[1])] for h in self.rows], self.hcap)
-        _score, self.rows, self.hcap = best
+            self._construct(self._options(self.aspect)[-1], (math.inf, math.inf))
+            best = (0.0, [[list(h[0]), list(h[1])] for h in self.rows], self.hcap, None)
+        _score, self.rows, self.hcap, _size = best
         self._drop_empty()
+
+    def shapes(self, aspects: list[float]) -> dict[float, tuple[float, float]]:
+        """The size (w, d) `build` gives for each wanted aspect (an improvement inside it never grows it)."""
+        out = {}
+        for asp, got in self._tries(list(aspects)).items():
+            if got is None:
+                self._construct(self._options(asp)[-1], (math.inf, math.inf))
+                self._drop_empty()
+                self._sync()
+                out[asp] = self.size()
+            else:
+                self.rows = [[list(h[0]), list(h[1])] for h in got[1]]
+                self._drop_empty()
+                self._sync()
+                out[asp] = self.size()
+        return out
 
     def _construct(self, rows: int, caps: tuple[float, float]) -> bool:
         """CORELAP-like construction into `rows` rows whose west and east halves are at most `caps` wide; False when
@@ -381,12 +414,29 @@ class Plan:
 
 
 def arrange(sizes: list[tuple[float, float]], edges: dict[tuple[int, int], float],
-            keyed: list[bool] | None = None) -> Plan:
-    """A new plan for lots of the given sizes (w, d) and import weights between them (index pairs)."""
-    p = Plan(sizes, edges, keyed)
+            keyed: list[bool] | None = None, aspect: float = ASPECT, improve: bool = True,
+            capped: bool = False) -> Plan:
+    """A new plan for lots of the given sizes (w, d) and import weights between them (index pairs). `aspect`: the
+    wanted width / depth of the block; `improve=False`: the construction alone; `capped`: the improvement stays inside
+    the constructed rectangle (the plates of a split estate try several shapes by their construction, then the chosen
+    one is improved without growing)."""
+    p = Plan(sizes, edges, keyed, aspect)
     p.build()
-    p.improve()
+    if improve:
+        if capped:
+            p._sync()
+            p.cap_w, p.cap_d = p.size()
+        p.improve()
+        p.cap_w = p.cap_d = None
     return p
+
+
+def shapes(sizes: list[tuple[float, float]], edges: dict[tuple[int, int], float], keyed: list[bool] | None,
+           aspects: list[float]) -> dict[float, tuple[float, float]]:
+    """The size of the block `arrange(..., aspect, capped=True)` makes at most, for each wanted aspect."""
+    if not sizes:
+        return {a: (0.0, 0.0) for a in aspects}
+    return Plan(sizes, edges, keyed).shapes(aspects)
 
 
 def refine(p: Plan, pins: dict[int, list[tuple[float, float, float]]]) -> bool:

@@ -275,6 +275,8 @@ export interface World {
     hypothetical: boolean;
     /** the freshness revision this world was built at (docs/contract.md "Freshness"); 0 from older servers */
     revision?: number;
+    /** what the planner could not do in a hypothetical world (Polish), e.g. a split estate that had to grow */
+    warnings?: string[];
   };
   bounds: { minX: number; minZ: number; maxX: number; maxZ: number };
   cities: City[]; areas: Area[]; buildings: Building[]; gates: Gate[];

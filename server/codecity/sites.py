@@ -1,4 +1,4 @@
-"""Provisional construction sites of a turn (docs/contract.md, "Pull requests and the turn").
+"""Provisional construction sites of a turn (docs/contract.md, "Pull requests: the review").
 
 A changed file with no building at the scanned ref (a file an open PR adds, one a merged PR removed, the far end of a
 rename into another area) gets a `Site`: a free lot of the persisted layout where the client draws a ghost building.

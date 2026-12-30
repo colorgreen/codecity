@@ -39,7 +39,7 @@ export function sealedWalls(areas: readonly Area[], network: Network | null): Se
   return out;
 }
 
-/** A gatehouse at the origin facing +z (outwards): two squat towers with roofs flanking the opening, a lintel with a banner. */
+/** A gatehouse at the origin facing +z (outwards): two squat towers with roofs flanking the opening, a lintel with a plaque. */
 export function gatehouseGeometry(theme: Theme): THREE.BufferGeometry {
   const m = new ModelBuilder();
   const g = WALL.gap, tw = 1.25, x = g / 2 + tw / 2 - 0.1;
@@ -47,12 +47,11 @@ export function gatehouseGeometry(theme: Theme): THREE.BufferGeometry {
     m.box(sx * x, 0, 0, tw, 2.1, tw, theme.tower);
     m.box(sx * x, 2.1, 0, tw + 0.12, 0.14, tw + 0.12, theme.wallTop);
     m.pyramid(sx * x, 2.24, 0, tw + 0.1, tw + 0.1, 0.9, theme.roofTower);
-    m.box(sx * x, 1.2, tw / 2 + 0.005, 0.18, 0.34, 0.01, 0x3b3d46, 1);
+    m.box(sx * x, 1.2, tw / 2 + 0.005, 0.18, 0.34, 0.01, 0x8f949a, 1);
   }
   m.box(0, 1.45, 0, g + 0.3, 0.55, 0.85, theme.wall);
   m.box(0, 2.0, 0, g + 0.3, 0.1, 0.95, theme.wallTop);
-  m.box(0, 1.25, 0.43, 0.7, 0.62, 0.02, 0x8c3b2e);
-  m.box(0, 1.5, 0.44, 0.3, 0.2, 0.01, 0xd9ad2a);
+  m.box(0, 1.25, 0.43, 0.7, 0.62, 0.02, theme.roofTower);
   return m.build();
 }
 
@@ -152,7 +151,7 @@ export class WallLayer {
     if (g.boundingSphere) g.boundingSphere.radius += 30;
     this.outlineMat = this.k(new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3,
-      uniforms: { color: { value: new THREE.Color(theme.name === 'night' ? 0x9a917f : 0xe2d9c3) }, opacity: { value: theme.name === 'night' ? 0.7 : 0.9 } },
+      uniforms: { color: { value: new THREE.Color(theme.name === 'night' ? 0x8c9096 : 0xa29e96) }, opacity: { value: theme.name === 'night' ? 0.7 : 0.9 } },
       vertexShader: `attribute vec2 offset;
         void main() {
           vec4 c = modelMatrix * vec4(position, 1.0);

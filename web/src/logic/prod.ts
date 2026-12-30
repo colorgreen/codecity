@@ -17,7 +17,11 @@ export interface FridayTargets {
   codeMap: FridayCodeMap | null; costs: Record<string, number>; guiUrl: string | null;
 }
 /** One request Code City's server sends to Friday, with what the owner is told before he confirms it. */
-export interface ProdStep { kind: ProdKind; body: Record<string, unknown>; title: string; effect: string; cost: string | null; link: string | null }
+export interface ProdStep {
+  kind: ProdKind; body: Record<string, unknown>; title: string; effect: string; cost: string | null; link: string | null;
+  /** what the step makes, in order (the issues of an estate split) */
+  list?: string[];
+}
 /** What a click does in prod mode: the steps for Friday (empty: it stays in Code City, `localReason` says why). */
 export interface ProdPlan { title: string; steps: ProdStep[]; localReason: string | null }
 
@@ -25,8 +29,7 @@ export const PROD_OFF_TIP = 'Tryb prod wyłączony w konfiguracji';
 export const PROD_LABEL = 'PROD: akcje idą do Friday';
 export const LOCAL_ONLY = 'tylko w Code City';
 export const NOT_WAITING = 'Friday nie czeka teraz na decyzję w tym PR.';
-export const NOTE_OFF = 'Decyzje zapisują się tylko tutaj, nie trafiają do Friday.';
-/** Code City's choice for a code map finding as Friday's reaction: a remont later is an issue, accepted is ignored. */
+/** Code City's choice for a code map finding as Friday's reaction: "Odłóż" (later) is an issue, "Przyjmij" is ignored. */
 export const REACTION: Record<Action, 'fix' | 'issue' | 'ignore'> = { fix: 'fix', defer: 'issue', accept: 'ignore' };
 const REACTION_PL: Record<string, string> = { fix: 'popraw', issue: 'zgłoś jako issue', ignore: 'ignoruj' };
 
@@ -60,22 +63,14 @@ export function frame(on: boolean): { cls: string | null; label: string | null }
   return on ? { cls: 'prod-on', label: PROD_LABEL } : { cls: null, label: null };
 }
 
-/** The note in the turn bar: where the decisions of this turn go (after "Zakończ turę": where the acceptance goes). */
-export function turnNote(on: boolean, finish: ProdPlan | null, accept: ProdPlan | null = null): string {
-  if (!on) return NOTE_OFF;
-  if (accept) return accept.steps.length ? `Tryb prod: „Odbierz budowę” wyśle do Friday: ${accept.steps[0].title} (po potwierdzeniu).`
-    : `Tryb prod: ${accept.localReason ?? NOT_WAITING} Odbiór zostaje tylko tutaj.`;
-  if (finish && finish.steps.length) return 'Tryb prod: „Zakończ turę” wyśle decyzje do Friday (po potwierdzeniu). Do tego czasu zapisują się tylko tutaj.';
-  return `Tryb prod: ${finish?.localReason ?? NOT_WAITING} Decyzje tej tury zostają tylko tutaj.`;
-}
-
-// -- the turn -----------------------------------------------------------------------------------------------------
+// -- the review of a PR ------------------------------------------------------------------------------------------
 const reviewIndex = (e: TurnEvent): number | null => { const m = /^r\d+-(\d+)$/.exec(e.id); return e.source === 'review' && m ? Number(m[1]) : null; };
 
-/** "Zakończ turę": the review findings chosen for a fix answer Friday's open review decision (`fix` with them, or
- *  `ignore` when none was chosen); each decided code map finding becomes a reaction (a draft until "Odbierz budowę"). */
+/** "Wyślij decyzje do Friday": the review findings set to "Popraw" answer Friday's open review decision (`fix` with
+ *  them, or `ignore` when none was chosen); each decided code map finding becomes a reaction (a draft until the code
+ *  map's approval, "Zatwierdź mapę kodu w Friday"). */
 export function finishPlan(turn: Turn, t: FridayTargets | null): ProdPlan {
-  const title = 'Zakończ turę';
+  const title = 'Wyślij decyzje do Friday';
   if (!t || !t.available) return { title, steps: [], localReason: t?.reason ?? PROD_OFF_TIP };
   const steps: ProdStep[] = [];
   const n = turn.pr.number !== null ? '#' + turn.pr.number : turn.pr.id;
@@ -105,7 +100,7 @@ export function finishPlan(turn: Turn, t: FridayTargets | null): ProdPlan {
       const action = REACTION[turn.decisions[e.id]];
       steps.push({ kind: 'codemap-reaction', body: { codeMapId: cm.id, finding: e.codeMap!.finding, action },
         title: `Mapa kodu #${cm.id}, uwaga „${e.title}”: ${REACTION_PL[action]}`,
-        effect: 'Szkic reakcji w mapie kodu Friday: nic się jeszcze nie dzieje, Friday wyśle go dopiero przy „Odbierz budowę”.',
+        effect: 'Szkic reakcji w mapie kodu Friday: nic się jeszcze nie dzieje, Friday wyśle go dopiero przy „Zatwierdź mapę kodu w Friday”.',
         cost: 'Bez kosztu modelu (na razie).', link: cm.guiUrl });
     }
   } else if (mapEvents.length && !steps.length) {
@@ -114,12 +109,13 @@ export function finishPlan(turn: Turn, t: FridayTargets | null): ProdPlan {
   return { title, steps, localReason: steps.length ? null : reason ?? NOT_WAITING };
 }
 
-/** "Odbierz budowę": the PR's newest code map is approved (with waiting drafts: the map's review is sent). */
+/** "Zatwierdź mapę kodu w Friday" (after the decisions were sent): the PR's newest code map is approved (with waiting
+ *  drafts: the map's review is sent). */
 export function acceptPlan(turn: Turn, t: FridayTargets | null): ProdPlan {
-  const title = 'Odbierz budowę';
+  const title = 'Zatwierdź mapę kodu w Friday';
   if (!t || !t.available) return { title, steps: [], localReason: t?.reason ?? PROD_OFF_TIP };
   const cm = t.codeMap;
-  if (!cm) return { title, steps: [], localReason: 'Ten PR nie ma mapy kodu w Friday: odbiór zostaje tutaj.' };
+  if (!cm) return { title, steps: [], localReason: 'Ten PR nie ma mapy kodu w Friday: nie ma czego zatwierdzać.' };
   if (cm.state !== 'done') return { title, steps: [], localReason: 'Mapa kodu w Friday jeszcze się liczy.' };
   if (!cm.current) return { title, steps: [], localReason: 'Mapa kodu w Friday dotyczy starszego commita: poczekaj na nową.' };
   if (!cm.open) return { title, steps: [], localReason: 'PR nie jest otwarty.' };
@@ -151,7 +147,7 @@ export function decisionPlan(d: OwnerDecision, key: string, s: ProdStatus | null
   const stage = STAGE_OF_KIND[d.kind];
   const cost = PASSIVE.test(key) ? 'Bez kosztu modelu (odpowiedź niczego nie zleca agentom).'
     : stage ? costText(s.costs, stage[0], stage[1]) ?? null : 'Koszt zależy od tego, co ta odpowiedź zleci agentom.';
-  const extra = d.kind === 'review' && key === 'fix' ? ' Bez wyboru uwag fixer weźmie wszystkie, które uzna za do poprawy (wybór uwag: otwórz turę PR-a).' : '';
+  const extra = d.kind === 'review' && key === 'fix' ? ' Bez wyboru uwag fixer weźmie wszystkie, które uzna za do poprawy (wybór uwag: otwórz przegląd PR-a).' : '';
   return { title, localReason: null, steps: [{ kind: 'decision-answer', body: { decisionId: d.id, option: key },
     title: `Decyzja #${d.id}: „${opt.label}”`,
     effect: `Friday zapisze Twoją odpowiedź na „${d.question}” i wykona ją runner w najbliższym cyklu${d.prNumber !== null ? ` (PR #${d.prNumber})` : ''}.${extra}`,
@@ -206,9 +202,9 @@ export const KIND_PL: Record<string, string> = {
 
 /** The line under the decision buttons of a finding in prod mode: does this choice reach Friday, and as what. */
 export function eventHint(e: TurnEvent, t: FridayTargets | null): string {
-  if (e.source === 'review' && t?.review?.matches) return 'Tryb prod: „Wyślij ekipę” trafi do Friday jako uwaga do poprawki przy „Zakończ turę”; „Odłóż” i „Przyjmij” są dla Friday odpowiedzią „Zostaw”.';
+  if (e.source === 'review' && t?.review?.matches) return 'Tryb prod: „Popraw” trafi do Friday jako uwaga do poprawki przy „Wyślij decyzje do Friday”; „Odłóż” i „Przyjmij” są dla Friday odpowiedzią „Zostaw”.';
   if (e.source === 'codemap' && e.codeMap?.sent) return `Friday ma już reakcję „${REACTION_PL[e.codeMap.sent] ?? e.codeMap.sent}” na tę uwagę: ten wybór zostaje ${LOCAL_ONLY}.`;
   if (e.source === 'codemap' && e.codeMap && t?.codeMap && t.codeMap.id === e.codeMap.id && t.codeMap.current)
-    return 'Tryb prod: przy „Zakończ turę” Friday dostanie reakcję w mapie kodu: ekipa = popraw, remont = zgłoś jako issue, przyjmij = ignoruj.';
+    return 'Tryb prod: przy „Wyślij decyzje do Friday” Friday dostanie reakcję w mapie kodu: Popraw = popraw, Odłóż = zgłoś jako issue, Przyjmij = ignoruj.';
   return `Tryb prod: ten wybór zostaje ${LOCAL_ONLY} (Friday nie czeka na niego).`;
 }

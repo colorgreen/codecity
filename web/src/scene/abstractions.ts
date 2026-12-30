@@ -1,7 +1,7 @@
 // Abstractions on the map (docs/contract.md "Abstractions"), in three styles the owner compares ("Sterowanie"):
 // "Brama" (a port): a gatehouse in a short wall on its estate's border, on the side of its users, with a path to the
 // building; "Krzyż targowy" (a strategy): a paved square with a market cross at the building, its implementations
-// on stall plots of the family's colour; "Szkic" (a base): the building as a translucent blueprint with outlined edges
+// on stall plots framed by a quiet kerb; "Szkic" (a base): the building as a translucent blueprint with outlined edges
 // (its solid model is hidden). The "implementuje" links show only for a selected building: they run along the roads,
 // door to door, with a hollow, UML-like arrowhead at the abstraction (an arc where no road connects the two). A
 // handful of draw calls: one merged mesh for the squares, crosses, plots and wall stubs, one instanced mesh of
@@ -132,17 +132,18 @@ export class AbstractionLayer {
         decor.box(px, y, pz, 0.7, 0.25, 0.7, this.theme.wallTop);
         decor.box(px, y + 0.25, pz, 0.26, 2.5, 0.26, col);
         decor.box(px, y + 2.0, pz, 1.1, 0.2, 0.2, col);
-        decor.box(px, y + 2.75, pz, 0.34, 0.2, 0.34, 0xd9ad2a);
+        decor.box(px, y + 2.75, pz, 0.34, 0.2, 0.34, this.theme.roofTower);
         for (const i of a.implementations) {
           const ib = i.buildingId ? bIndex.get(i.buildingId) : undefined;
           if (ib === undefined || i.buildingId === bid) continue;
           const c = buildings[ib], ch = houseRect(c), [ix2, iz2] = centre(c);
-          // a stall plot: a frame of the family's colour around the implementation's house
-          const fy = TILE_H + 0.015, t = 0.35, e = 0.5;
-          decor.box(ix2, fy, ch.z - e, ch.w + 2 * e, 0.05, t, col);
-          decor.box(ix2, fy, ch.z + ch.d + e, ch.w + 2 * e, 0.05, t, col);
-          decor.box(ch.x - e, fy, iz2, t, 0.05, ch.d + 2 * e, col);
-          decor.box(ch.x + ch.w + e, fy, iz2, t, 0.05, ch.d + 2 * e, col);
+          // a stall plot: a quiet kerb frame around the implementation's house (structure, not a signal: the family's
+          // colour stays on the cross and on the "implementuje" links of a selection; orange and red are for signals)
+          const fy = TILE_H + 0.015, t = 0.35, e = 0.5, kerb = this.theme.kerb;
+          decor.box(ix2, fy, ch.z - e, ch.w + 2 * e, 0.05, t, kerb);
+          decor.box(ix2, fy, ch.z + ch.d + e, ch.w + 2 * e, 0.05, t, kerb);
+          decor.box(ch.x - e, fy, iz2, t, 0.05, ch.d + 2 * e, kerb);
+          decor.box(ch.x + ch.w + e, fy, iz2, t, 0.05, ch.d + 2 * e, kerb);
         }
       } else {
         // a port: the gate on the estate's border towards its users (an estate already walled keeps its own gatehouse)

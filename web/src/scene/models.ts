@@ -2,12 +2,14 @@
 // Every model stands in a unit footprint (x, z in -0.5..0.5, base on y = 0, front facing +z) and is merged into one
 // geometry with vertex colours (`color`) and a window glow weight (`glow`, lit at night). The scene scales a model
 // uniformly to the building's footprint, so its height never encodes a metric.
+// The models are drawn like an architect's massing model: every part is turned into a warm grey by its lightness
+// (`massTone`), only the roofs keep a muted hint of their kind's colour (shown as is by the "Rodzaj" lens).
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { AnnexKind, BuildingKind, ShapeKind } from '../types';
 import { KIND_INFO } from '../logic/kinds';
 
-// restrained medieval palette
+// source palette (materials by lightness; massTone turns them into the model's greys)
 const P = {
   stone: 0xa9a296, stoneD: 0x7f7a70, stoneL: 0xcbc2b0, plaster: 0xebe0c8, timber: 0x4f3826, wood: 0x8a6440,
   woodL: 0xb88b58, woodG: 0x9a8468, dark: 0x2b2420, win: 0x3b3d46, brick: 0xa65b3e, brickD: 0x7d3f2b,
@@ -17,12 +19,34 @@ const P = {
 
 type V3 = [number, number, number];
 
+/** Kind colours pass massTone unchanged (the roofs' accent). */
+const ACCENTS = new Set(Object.values(KIND_INFO).map((i) => i.color));
+const PAPER = new THREE.Color(0xf7f5f0), CARD = new THREE.Color(0x8c8882);
+/** Windows and other glowing parts: a cool light grey by day (they glow at night). */
+export const MASS_WINDOW = 0xaab0b6;
+const tone = new THREE.Color();
+
+/**
+ * The massing-model tone of a material colour: kind accents stay, glowing parts become the window grey, everything
+ * else a warm grey between card and paper by its lightness (light plaster near white, timber and openings mid grey).
+ */
+export function massTone(hex: number, glow = 0): number {
+  if (ACCENTS.has(hex)) return hex;
+  if (glow >= 0.5) return MASS_WINDOW;
+  const l = (0.2126 * ((hex >> 16) & 255) + 0.7152 * ((hex >> 8) & 255) + 0.0722 * (hex & 255)) / 255;
+  return tone.copy(CARD).lerp(PAPER, Math.pow(l, 0.45)).getHex();
+}
+
 export class ModelBuilder {
   private parts: THREE.BufferGeometry[] = [];
   private col = new THREE.Color();
 
+  /** `massing`: colours go through massTone (the town's models); off for parts drawn in theme colours. */
+  constructor(private massing = false) {}
+
   /** Add a geometry with one colour; `m` places it in the model. */
   add(g: THREE.BufferGeometry, color: number, m?: THREE.Matrix4, glow = 0): void {
+    if (this.massing) color = massTone(color, glow);
     const geo = g.index ? g.toNonIndexed() : g;
     if (g.index) g.dispose();
     for (const name of Object.keys(geo.attributes)) if (name !== 'position' && name !== 'normal') geo.deleteAttribute(name);
@@ -175,16 +199,11 @@ function arch(m: ModelBuilder, x: number, y0: number, z: number, w: number, h: n
   m.disc(x, y0 + h - w / 2, z, w / 2, 0.02, color);
 }
 
-function flag(m: ModelBuilder, x: number, z: number, y0: number, pole: number, color: number, fw = 0.26, fh = 0.16): void {
-  m.cyl(x, y0, z, 0.014, 0.012, pole, P.timber, 5);
-  m.box(x + fw / 2 + 0.01, y0 + pole - fh - 0.02, z, fw, fh, 0.014, color);
-}
-
 const K = (k: BuildingKind) => KIND_INFO[k].color;
 
 // ---- the twenty models ----------------------------------------------------------------------------------------
 
-/** controller: komora celna, stone customs house with an arch, a hip roof, a flag and a toll barrier. */
+/** controller: komora celna, stone customs house with an arch, a hip roof and a toll barrier. */
 function customs(m: ModelBuilder): void {
   m.box(0, 0, -0.06, 0.92, 0.06, 0.7, P.stoneD);
   m.box(0, 0.06, -0.06, 0.84, 0.46, 0.6, P.stone);
@@ -193,10 +212,9 @@ function customs(m: ModelBuilder): void {
   arch(m, 0, 0.06, 0.27, 0.26, 0.32);
   m.windows(0, 0.3, -0.06, 0.84, 0.6, 4, 3, 0.07, 0.12, 'nwe');
   m.pyramid(0, 0.52, -0.06, 0.94, 0.7, 0.26, K('controller'));
-  flag(m, -0.3, -0.24, 0.6, 0.62, 0xc6362f, 0.28, 0.17);
-  // toll barrier: two posts and a striped boom
-  m.box(-0.4, 0, 0.42, 0.05, 0.2, 0.05, P.timber).box(0.36, 0, 0.42, 0.04, 0.14, 0.04, P.timber);
-  for (let i = 0; i < 6; i++) m.box(-0.36 + i * 0.12 + 0.06, 0.16, 0.42, 0.12, 0.035, 0.035, i % 2 ? P.white : 0xc6362f);
+  // toll barrier: two posts and a boom
+  m.box(-0.4, 0, 0.42, 0.05, 0.2, 0.05, P.stoneD).box(0.36, 0, 0.42, 0.04, 0.14, 0.04, P.stoneD);
+  m.box(0, 0.16, 0.42, 0.74, 0.035, 0.035, P.white);
 }
 
 /** service: manufaktura, brick factory hall with a sawtooth roof of glazed teeth and a tall chimney. */
@@ -255,7 +273,6 @@ function warehouse(m: ModelBuilder): void {
   m.box(0, 0, 0, 0.98, 0.05, 0.66, P.stoneD);
   m.box(0, 0.05, 0, 0.92, 0.28, 0.6, 0xb5aa98);
   m.barrel(0, 0.33, 0, 0.96, 0.32, K('repository'), 12);
-  for (const x of [-0.34, 0, 0.34]) m.barrel(x, 0.33, 0, 0.05, 0.335, 0x2c5268, 12);
   m.box(0, 0.05, 0.305, 0.3, 0.24, 0.02, P.dark);
   m.box(-0.08, 0.05, 0.318, 0.13, 0.23, 0.012, P.wood).box(0.08, 0.05, 0.318, 0.13, 0.23, 0.012, P.wood);
   m.windows(0, 0.2, 0, 0.92, 0.6, 4, 2, 0.06, 0.07, 'ewn');
@@ -294,7 +311,7 @@ function windmill(m: ModelBuilder): void {
 
 /** Sails in the hub frame (rotate about local Z). */
 export function sailsGeometry(): THREE.BufferGeometry {
-  const m = new ModelBuilder();
+  const m = new ModelBuilder(true);
   for (let i = 0; i < 4; i++) {
     const a = (i * Math.PI) / 2 + Math.PI / 4;
     const rot = (p: V3, s: V3, color: number) => m.add(new THREE.BoxGeometry(...s), color,
@@ -306,7 +323,7 @@ export function sailsGeometry(): THREE.BufferGeometry {
   return m.build();
 }
 
-/** security: strażnica, slender square stone tower with a corbelled parapet, battlements, slits and a banner. */
+/** security: strażnica, slender square stone tower with a corbelled parapet, battlements and slits. */
 function watchtower(m: ModelBuilder): void {
   m.box(0, 0, 0, 0.6, 0.08, 0.6, P.stoneD);
   m.box(0, 0.08, 0, 0.46, 1.36, 0.46, 0x8d877d);
@@ -316,18 +333,14 @@ function watchtower(m: ModelBuilder): void {
   m.windows(0, 0.62, 0, 0.46, 0.46, 1, 1, 0.04, 0.16, 'nwe');
   m.windows(0, 1.05, 0, 0.46, 0.46, 1, 1, 0.04, 0.16);
   m.box(0, 0.08, 0.232, 0.12, 0.2, 0.02, P.dark);
-  // banner on the front face
-  m.box(0, 0.62, 0.236, 0.22, 0.48, 0.014, K('security'));
-  m.profile([[-0.11, 0], [0.11, 0], [0, -0.08]], 0.014, K('security'), tr([0, 0.62, 0.236]));
-  m.box(0, 0.86, 0.245, 0.08, 0.08, 0.008, P.gold);
+  // a cap in the kind's colour over the parapet floor (the roof seen from above)
+  m.box(0, 1.52, 0, 0.32, 0.03, 0.32, K('security'));
 }
 
 /** config: ratusz, long town hall under a slate roof with a central clock tower (clock faces on all sides). */
 function townHall(m: ModelBuilder): void {
   m.box(0, 0, 0, 0.96, 0.05, 0.66, P.stoneD);
   m.box(0, 0.05, 0, 0.92, 0.42, 0.6, P.plaster);
-  for (let i = 0; i < 6; i++) m.box(-0.45 + i * 0.18, 0.05, 0.305, 0.03, 0.42, 0.012, P.timber);
-  m.box(0, 0.26, 0.305, 0.92, 0.03, 0.012, P.timber);
   m.windows(0, 0.3, 0, 0.92, 0.6, 5, 3, 0.07, 0.1, 'swen');
   arch(m, 0, 0.05, 0.312, 0.14, 0.2);
   m.gable(0, 0.47, 0, 0.98, 0.68, 0.26, K('config'), true);
@@ -337,54 +350,40 @@ function townHall(m: ModelBuilder): void {
   for (let i = 0; i < 4; i++) {
     const a = (i * Math.PI) / 2, ox = Math.sin(a) * 0.122, oz = Math.cos(a) * 0.122;
     m.disc(ox, 1.0, oz, 0.085, 0.02, 0xf6f0dc, a, 0.5);
-    const hx = Math.sin(a) * 0.134, hz = Math.cos(a) * 0.134;
-    m.box(hx, 1.0, hz, 0.014, 0.06, 0.006, P.dark, 0, a);
-    m.add(new THREE.BoxGeometry(0.05, 0.012, 0.006), P.dark, tr([hx + Math.cos(a) * 0.02, 1.0, hz - Math.sin(a) * 0.02], [0, a, 0]));
   }
   m.pyramid(0, 1.2, 0, 0.3, 0.3, 0.3, K('config'));
 }
 
-/** entry: zamek, massive keep with battlements, four round corner turrets with cone roofs and a banner. */
+/** entry: zamek, massive keep with battlements and four round corner turrets with cone roofs. */
 function keep(m: ModelBuilder): void {
   m.box(0, 0, 0, 0.84, 0.06, 0.84, P.stoneD);
   m.box(0, 0.06, 0, 0.7, 0.96, 0.7, 0xc4b9a4);
   m.merlons(0, 1.02, 0, 0.7, 0.7, 4, 0.1, 0.12, 0xc4b9a4);
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
     m.cyl(sx * 0.36, 0, sz * 0.36, 0.13, 0.12, 1.16, 0xb3a891, 10);
-    m.cone(sx * 0.36, 1.16, sz * 0.36, 0.155, 0.3, 0x9b3a2e, 10);
+    m.cone(sx * 0.36, 1.16, sz * 0.36, 0.155, 0.3, K('entry'), 10);
   }
   arch(m, 0, 0.06, 0.355, 0.2, 0.3);
   m.box(0, 0.36, 0.356, 0.24, 0.03, 0.012, P.stoneD);
   m.windows(0, 0.55, 0, 0.7, 0.7, 2, 2, 0.05, 0.12);
   m.windows(0, 0.8, 0, 0.7, 0.7, 3, 3, 0.04, 0.1);
-  flag(m, 0, 0, 1.02, 0.76, K('entry'), 0.26, 0.16);
 }
 
-/** util: szopa, small plank shed with a lean-to roof, a workbench, a chopping block and a barrel. */
+/** util: szopa, small shed with a lean-to roof, a workbench and a barrel. */
 function toolShed(m: ModelBuilder): void {
-  m.box(-0.08, 0, -0.1, 0.6, 0.32, 0.44, P.woodG);
-  for (let i = 0; i < 7; i++) m.box(-0.36 + i * 0.09, 0, 0.122, 0.012, 0.32, 0.012, 0x6c5a45);
+  m.box(-0.08, 0, -0.1, 0.6, 0.32, 0.44, P.plaster);
   m.box(-0.16, 0, 0.126, 0.14, 0.24, 0.012, P.dark);
   slope(m, -0.08, 0.7, -0.38, 0.2, 0.46, 0.33, 0.03, K('util'));
-  // workbench with a saw
-  m.box(0.3, 0.13, 0.28, 0.26, 0.03, 0.12, P.wood);
-  for (const x of [0.19, 0.41]) m.box(x, 0, 0.28, 0.025, 0.13, 0.1, P.timber);
-  m.box(0.3, 0.16, 0.28, 0.14, 0.04, 0.005, 0xc8ccd0);
-  // chopping block, barrel
-  m.cyl(0.06, 0, 0.34, 0.06, 0.06, 0.08, 0x7a5434, 7);
-  m.box(0.08, 0.08, 0.34, 0.012, 0.012, 0.12, P.timber, 0, 0.6);
-  m.cyl(0.36, 0, -0.2, 0.07, 0.07, 0.16, P.wood, 8);
+  // workbench, barrel
+  m.box(0.3, 0.13, 0.28, 0.26, 0.03, 0.12, P.stoneL);
+  for (const x of [0.19, 0.41]) m.box(x, 0, 0.28, 0.025, 0.13, 0.1, P.stone);
+  m.cyl(0.36, 0, -0.2, 0.07, 0.07, 0.16, P.stoneL, 8);
 }
 
-/** page: gospoda, two-storey half-timbered inn with a jettied upper floor, a steep roof and a hanging signboard. */
+/** page: gospoda, two-storey inn with a jettied upper floor, a steep roof and a hanging signboard. */
 function inn(m: ModelBuilder): void {
   m.box(0, 0, -0.04, 0.82, 0.3, 0.62, P.stoneL);
   m.box(0, 0.3, -0.04, 0.88, 0.3, 0.68, P.plaster);
-  for (let i = 0; i < 6; i++) {
-    const x = -0.43 + i * 0.172;
-    m.box(x, 0.3, 0.302, 0.025, 0.3, 0.012, P.timber).box(x, 0.3, -0.382, 0.025, 0.3, 0.012, P.timber);
-  }
-  m.box(0, 0.3, 0.302, 0.88, 0.025, 0.014, P.timber).box(0, 0.575, 0.302, 0.88, 0.025, 0.014, P.timber);
   m.windows(0, 0.38, -0.04, 0.88, 0.68, 4, 3, 0.07, 0.11, 'swen');
   m.windows(0.1, 0.08, -0.04, 0.6, 0.62, 3, 2, 0.08, 0.12, 's');
   m.box(-0.3, 0, 0.276, 0.13, 0.22, 0.012, P.timber);
@@ -392,27 +391,17 @@ function inn(m: ModelBuilder): void {
   m.box(-0.26, 0.7, -0.14, 0.1, 0.32, 0.1, P.brickD);
   // signboard on an iron bracket sticking out of the front
   m.box(0.3, 0.5, 0.36, 0.02, 0.02, 0.14, P.iron);
-  m.box(0.3, 0.29, 0.43, 0.22, 0.18, 0.02, 0xe2b13c);
-  m.box(0.3, 0.29, 0.441, 0.16, 0.12, 0.006, 0x8a3a24);
-  for (const x of [0.22, 0.38]) m.box(x, 0.47, 0.43, 0.008, 0.035, 0.008, P.iron);
-  m.cyl(-0.12, 0, 0.4, 0.05, 0.05, 0.1, P.wood, 8);
+  m.box(0.3, 0.29, 0.43, 0.22, 0.18, 0.02, K('page'));
 }
 
-/** component: kram, market stall with a striped sloping awning, a counter with goods and a cloth back wall. */
+/** component: kram, market stall with a sloping awning, a counter and a cloth back wall. */
 function stall(m: ModelBuilder): void {
   m.box(0, 0, 0.1, 0.8, 0.22, 0.3, 0x9a6a3e);
   m.box(0, 0.22, 0.1, 0.84, 0.025, 0.34, P.woodL);
   m.box(0, 0, -0.22, 0.82, 0.5, 0.025, P.cloth);
   for (const x of [-0.41, 0.41]) { m.box(x, 0, -0.22, 0.03, 0.58, 0.03, P.timber); m.box(x, 0, 0.4, 0.03, 0.45, 0.03, P.timber); }
-  const n = 7, sw = 0.92 / n;
-  for (let i = 0; i < n; i++) {
-    const x = -0.46 + sw * (i + 0.5), c = i % 2 ? P.white : K('component');
-    slope(m, x, sw + 0.002, -0.26, 0.46, 0.6, 0.44, 0.02, c);
-    m.box(x, 0.37, 0.46, sw, 0.07, 0.012, c);
-  }
-  const goods = [0xc0392b, 0xe0a030, 0x6a9a3a, 0xc0392b, 0x8e5aa8, 0xe0a030];
-  goods.forEach((c, i) => m.box(-0.3 + i * 0.12, 0.245, 0.1 + (i % 2) * 0.06, 0.08, 0.06, 0.08, c));
-  m.cyl(0.28, 0, 0.38, 0.06, 0.05, 0.09, P.woodL, 8);
+  slope(m, 0, 0.922, -0.26, 0.46, 0.6, 0.44, 0.02, K('component'));
+  m.box(0, 0.37, 0.46, 0.92, 0.07, 0.012, K('component'));
 }
 
 /** layout: kościół, white nave with an apse and a front tower with bell openings and a tall slate spire. */
@@ -527,7 +516,7 @@ const BUILDERS: Record<BuildingKind, (m: ModelBuilder) => void> = {
 
 /** Merged geometry of one kind's model in its unit footprint. */
 export function modelGeometry(kind: BuildingKind): THREE.BufferGeometry {
-  const m = new ModelBuilder();
+  const m = new ModelBuilder(true);
   (BUILDERS[kind] ?? BUILDERS.other)(m);
   return m.build();
 }
@@ -542,7 +531,7 @@ const CARGO: Record<ShapeKind, (m: ModelBuilder) => void> = { entity: granary, s
  * type = library. Unit footprint like the building models.
  */
 export function cargoGeometry(kind: ShapeKind): THREE.BufferGeometry {
-  const m = new ModelBuilder();
+  const m = new ModelBuilder(true);
   (CARGO[kind] ?? crateShed)(m);
   return m.build();
 }
@@ -566,7 +555,7 @@ function garden(m: ModelBuilder): void {
 
 /** One garden bed (unit box): a dark soil mound with a green top. Scaled to the bed's rectangle. */
 export function bedGeometry(): THREE.BufferGeometry {
-  const m = new ModelBuilder();
+  const m = new ModelBuilder(true);
   m.slab(0, 0, 0, 1, 0.55, 1, 0x7a5534);
   m.slab(0, 0.55, 0, 0.86, 0.4, 0.8, 0x5c9a3a);
   return m.build();
@@ -634,7 +623,7 @@ export const ANNEX_TOP: Record<AnnexKind, number> = { stories: 0.19, tests: 2.08
 
 /** Merged geometry of one annex kind's model in its unit footprint. */
 export function annexGeometry(kind: AnnexKind): THREE.BufferGeometry {
-  const m = new ModelBuilder();
+  const m = new ModelBuilder(true);
   ANNEX_BUILDERS[kind](m);
   return m.build();
 }
