@@ -59,6 +59,7 @@ export class FindingsController {
     const pr = prOf(this.app, path);
     try {
       await this.app.source.assessOrder!(this.app.key, { kind: 'module', path, symbol: '', line: null, focus, refresh: false, ...(pr ? { prId: pr.id } : {}) });
+      void this.app.orders.load();
     } catch (e) { toast((e as Error).message, 'error'); }
     this.busy = null;
     await this.load(path);
@@ -86,7 +87,7 @@ export class FindingsController {
     } catch (e) { sent = false; toast((e as Error).message, 'error'); }
     this.busy = null;
     // an order stands on the map at once (its mark follows Friday on every new revision)
-    if (sent && action !== 'ignore') void this.app.work.load();
+    if (sent && action !== 'ignore') { void this.app.work.load(); void this.app.orders.load(); }
     await this.load(path);
     return sent;
   }

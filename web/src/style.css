@@ -1544,6 +1544,20 @@ body.compact .sidelist.sheet .sl-back { min-height: 40px; }
 body.compact .sidelist .wh-row, body.compact .sidelist .uc-row { min-height: 48px; }
 body.compact .sidelist .sl-search { min-height: 44px; font-size: 16px; }
 
+/* ---- "Zlecenia" (ui/lists/orderList.ts) and the count of outcomes to look at */
+.count-badge { display: inline-block; min-width: 18px; margin-left: 6px; padding: 0 5px; box-sizing: border-box; border-radius: 9px; background: var(--bad); color: #fff; font-size: 11.5px; font-weight: 700; line-height: 18px; text-align: center; }
+.count-badge[hidden] { display: none; }
+body.compact .more-btn.has-news { position: relative; }
+body.compact .more-btn.has-news::after { content: ""; position: absolute; top: 9px; right: 8px; width: 9px; height: 9px; border-radius: 50%; background: var(--bad); }
+.ord-sec + .ord-sec { margin-top: 14px; }
+.ord-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
+.ord-head h3 { margin: 0; font-size: 13px; white-space: nowrap; }
+.ord .wh-name { overflow-wrap: anywhere; }
+.ord-phase { display: block; font-size: 12.5px; font-weight: 600; }
+.ord-ico.t-bad, .ord-phase.t-bad { color: var(--bad); } .ord-ico.t-warn { color: var(--warn); }
+.ord-ico.t-info { color: var(--info); } .ord-ico.t-ok { color: var(--ok); }
+.ord-link { display: inline-block; margin: 0 0 6px 38px; }
+
 /* ---- a PR's review card (ui/cards/prCard.ts) */
 .rv-status { display: flex; flex-wrap: wrap; gap: 4px; margin: 2px 0 8px; }
 .rv-st { display: inline-flex; align-items: center; gap: 5px; }

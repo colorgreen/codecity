@@ -106,7 +106,7 @@ class FridayDB:
     # -- freshness --------------------------------------------------------------------------------------------------
     def freshness(self, repo: str) -> tuple[str, dict | None]:
         """A cheap fingerprint of everything the turns, PR lists and insights of `repo` read (newest timestamps and
-        row counts of items, reviews, finding_checks, code_maps and decisions, implement work, the queue and issues,
+        row counts of items, reviews, finding_checks, code_maps and decisions, implement work, the queue, issues, assessments,
         plus the GitHub head of the default branch in `sync_state`), and that head: `{ref, sha, syncedAt}`, None
         without a row. A table missing in an older database counts as empty."""
         queries = (
@@ -121,6 +121,9 @@ class FridayDB:
             "SELECT MAX(updated_at), COUNT(*), MAX(id || state) FROM work WHERE repo=? AND kind='implement'",
             "SELECT MAX(id), SUM(state='queued'), COUNT(number) FROM new_items WHERE repo=?",
             "SELECT MAX(updated_at), COUNT(*), SUM(upper(state)='OPEN') FROM items WHERE repo=? AND kind='issue'",
+            # the assessments ordered here ("Zlecenia")
+            "SELECT MAX(id), MAX(finished_at), SUM(state='running'), SUM(state='done'), SUM(state='failed') "
+            "FROM refactor_assessments WHERE repo=?",
         )
         parts: list[str] = []
         upstream = None

@@ -105,6 +105,14 @@ class OrderProgressTest(unittest.TestCase):
         self.assertEqual(self.db.queue_id_by_title(REPO, "Refaktor: stara funkcja"), 15)
         self.assertIsNone(self.db.queue_id_by_title(REPO, "Nie ma"))
 
+    def test_fingerprint_follows_the_assessments(self):
+        before = self.db.freshness(REPO)[0]
+        con = sqlite3.connect(self.db.path)
+        con.execute("UPDATE refactor_assessments SET state='failed' WHERE id=3")
+        con.commit()
+        con.close()
+        self.assertNotEqual(self.db.freshness(REPO)[0], before)
+
     def test_fingerprint_follows_the_work(self):
         before = self.db.freshness(REPO)[0]
         con = sqlite3.connect(self.db.path)

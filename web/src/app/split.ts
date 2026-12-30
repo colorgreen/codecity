@@ -96,6 +96,7 @@ export class SplitController {
     this.app.sync();
     try {
       const id = await this.app.source.splitOrder!(this.app.key, { kind: 'package', path: a.path });
+      void this.app.orders.load();
       if (this.st) this.st.error = null;
       this.busy = null;
       this.reset();
@@ -192,6 +193,7 @@ export class SplitController {
     try {
       const notes = estateNotes(this.draft, p.data.estates);
       const id = await this.app.source.splitOrder!(this.app.key, { kind: 'package', path: p.path, revise: Number(p.id), note: this.draft.note.trim(), estateNotes: notes });
+      void this.app.orders.load();
       this.busy = null;
       this.draft = emptyDraft();
       this.leaveAfter();
@@ -222,6 +224,7 @@ export class SplitController {
     try {
       const r = await this.app.source.splitApprove!(this.app.key, p.id, { options: b.options, implement: this.implement, note: '' });
       toast(r.summary || 'Friday przyjął zlecenie.');
+      void this.app.orders.load();
       this.busy = null;
       this.draft = emptyDraft();
       await this.load(p.id, false);
