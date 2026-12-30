@@ -17,7 +17,11 @@ export interface FridayTargets {
   codeMap: FridayCodeMap | null; costs: Record<string, number>; guiUrl: string | null;
 }
 /** One request Code City's server sends to Friday, with what the owner is told before he confirms it. */
-export interface ProdStep { kind: ProdKind; body: Record<string, unknown>; title: string; effect: string; cost: string | null; link: string | null }
+export interface ProdStep {
+  kind: ProdKind; body: Record<string, unknown>; title: string; effect: string; cost: string | null; link: string | null;
+  /** what the step makes, in order (the issues of an estate split) */
+  list?: string[];
+}
 /** What a click does in prod mode: the steps for Friday (empty: it stays in Code City, `localReason` says why). */
 export interface ProdPlan { title: string; steps: ProdStep[]; localReason: string | null }
 

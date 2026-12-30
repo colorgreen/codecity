@@ -871,7 +871,7 @@ wychodzi do 4 osiedli").
 ## Navigation: one way back
 
 Everything that takes over the map is a *view*: a process (`uc`), a pull request's review (`pr`), the walk („Obchód”,
-`tour`), the chronicle (`chronicle`); later the estate split plan. Client only (`web/src/logic/nav.ts` pure,
+`tour`), the chronicle (`chronicle`), the plan of an estate split (`split`, see "Estate split"). Client only (`web/src/logic/nav.ts` pure,
 `web/src/app/nav.ts`, `web/src/ui/contextBar.ts`, `web/src/ui/sideList.ts`).
 
 - **The context bar.** While a view is on, one bar stands at the top of the map, centred (phones: full width under the
@@ -1398,6 +1398,73 @@ The answer: verdict, reasons, options with cost, risk, data migration and the ef
 the matrix of parts and responsibilities is folded. Every option, recommended or not, has the buttons "Popraw", "Issue" and
 "Ignoruj" of the table "Do poprawy" (the same endpoints and keys, see "Findings of a file"); one already ordered shows its state.
 The action `assess-order` of prod mode (several options in one order, with a note) stays in the API.
+
+## Estate split: a package plan from Friday
+
+Purpose. An estate (a directory of 8 to 400 code files) grew too many roles. Friday's assessment of `kind: "package"`
+proposes smaller estates (sub-packages), the files of each, what stays in the package, the steps in a safe order and the
+imports to rewrite; the owner decides per proposed estate, asks for a new version, and approves the plan, which Friday
+turns into one issue per estate, in step order. Code City orders and shows; it never calls a model.
+
+Switches. Ordering a plan or a new version: those of "Refactor assessments" (`[friday] assess`, never with
+`ask_friday = false`, header `X-Codecity-Assess: 1`). The final order: those of "Findings of a file" (`[friday] orders`).
+Both are checked by the server before anything is sent and recorded in "Historia akcji" (kinds `assessment`, target
+`package:<path>[#v<id>]`, and `split-order`, target `assessment:<id>`).
+
+```
+GET  /api/projects/{key}/assessments?path=<dir>  -> {enabled, reason, ordersEnabled, ordersReason, avgUsd, items: [AssessRow]}
+GET  /api/projects/{key}/assessments/{id}        -> AssessRow + {data: PackagePlan|null, revision, revisions: [id], newest,
+                                                    request: {note, estateNotes}, issues: {estateId: SplitIssue}, example}
+POST /api/projects/{key}/assessments             X-Codecity-Assess: 1
+     {kind: "package", path, refresh?, revise?: id, note?, estateNotes?: [{estate, verdict: "keep"|"change"|"drop", note?}]} -> {id}
+POST /api/projects/{key}/assessments/{id}/orders X-Codecity-Assess: 1
+     {options?: [estateId], implement: bool, note?}  -> {ok, summary, issues: [newItemId], sequence}
+GET  /api/projects/{key}/assessments/{id}/world  -> World (the town after the plan, `project.hypothetical: true`)
+PackagePlan {verdict: "keep"|"change", summary, reasons, estates: [{id, name, dir, responsibility, files, gate, why, origin,
+             fileCount, nloc, importsToRewrite, dependsOn}], core: {files, reason, fileCount, nloc},
+             steps: [{step, estate, risk: "low"|"medium"|"high", why, after}], moves: [{from, to, estate}], cycles: [[id]],
+             warnings, unassigned, dropped, facts: {path, files, nloc, edges, cochangePairs, commits, langs, module, ...}}
+SplitIssue {id, state, number: int|null, title, url: string|null}
+```
+
+Rules. `path` is an estate of the map (404 `not_found`), with 8 to 400 code files (400 `too_small` / `too_big`), not
+sensitive (403). `note` at most 2000 characters, an estate's note at most 1000 (400 `too_long`); control characters are
+removed; nothing else typed in the browser reaches Friday. `revise` names the version the new one is made from: done (409
+`not_ready`), the newest of its chain (409 `stale_version`), the same path; it needs a note or a decision; `estateNotes`
+only with `revise`, estates of that version (400 `bad_estate`), "Zmień" with a note, "Zmień" or "Usuń" not for an estate
+already ordered (409 `already_sent`). The final order takes the newest version only; `options` default to the estates not
+ordered yet; they are sent in step order with `destination: "issue"`. The plan's data is Friday's result in camelCase; the
+versions are Friday's chain (`parent_id`: up to the first, down the newest child that did not fail); `request` and
+`parent` are read only when Friday's table has those columns. `issues`: the queue items the orders made, with the GitHub
+issue's number and state once the runner filed it.
+
+"Po". The plan's `moves` (plus an `__init__.py` for each new Python package) are a refactor proposal laid out by the same
+pipeline as "The town after a pull request", in memory. A plan of another commit whose files moved since: 409
+`plan_stale` ("Plan oceniono na commicie abc1234, a mapa pokazuje def5678: … Zleć nową ocenę osiedla."); a plan that keeps
+the estate: 404 `no_after_world`.
+
+Older Friday. A Friday without package assessments answers 400 with its list of kinds: Code City says 502
+`friday_no_package` ("Friday nie ma jeszcze oceny osiedli: zna tylko oceny class, function, entity, module. …"), derived
+from that answer; a Friday waiting for its database migration: 502 `friday_migration`. Never a stack trace.
+
+Examples. A file `local/scenarios/<key>/*.json` with a top-level `assessment` ({kind: "package", path, sha, at, data}) is
+an example plan of that project: listed for its path with `example: true` and id `x-<file name>`, shown as "przykład (bez
+Friday)", also where assessments are off or Friday is absent. It is read-only: "Popraw propozycję" and "Zatwierdź plan"
+are disabled and the server answers 409 `example`. "Po" works as for Friday's plans.
+
+Client (`web/src/logic/split.ts` pure, `web/src/app/split.ts`, `web/src/ui/cards/split.ts`). The estate card has
+"Podziel osiedle" from 4 files: enabled from 8 code files where assessments are on, otherwise disabled with the reason; while
+Friday works it says "AI ocenia…" (polled every 2.5 s); a plan there is (being made, or done for the current files) opens
+instead of a new model call; a cost confirmation comes first. The plan is a view of the navigation (`split`): the context
+bar "Podział osiedla: <dir>" with "Przed | Po"; "← Mapa", Esc and Back return the map as it was. Its card: "Wersja 1 · 2 ·
+3" (older ones read-only), the verdict line, at most three reasons, ONE table in step order (name and responsibility, a size
+bar with the files, imports to rewrite, risk as colour and shape, the decision "Zostaw / Zmień / Usuń", a note field under
+"Zmień"), "Zostaje w <package>" folded, the warnings one line each, a note to the whole plan, "Popraw propozycję" (any
+decision or note) and "Zatwierdź plan" (no pending change, at least one estate not removed and not ordered; a confirmation
+lists the issues in order; "Od razu implementuj" with its cost). A plan that keeps the estate shows "Zostaw jak jest" and
+its reasons, no table. A row under the pointer (a tap on phones) keeps only its buildings in colour: "Przed" paints the
+files in the colour of the estate they go to, "Po" the new estates (outlined). An estate already ordered shows its issue in
+place of the decision. Under 520 px the rows become stacked cells.
 
 ## Findings of a file: fix, issue, ignore
 

@@ -2,7 +2,7 @@
 
 The database is opened read-only (`file:<path>?mode=ro`, plus `PRAGMA query_only`); nothing is ever written.
 Tables read: items, reviews, finding_checks, model_runs, work, decisions, risks, classifications, code_maps, sync_state,
-new_items (only its `app` column, for prod mode).
+refactor_assessments, new_items (its `app` column for prod mode, the state of queued items).
 """
 from __future__ import annotations
 
@@ -249,11 +249,62 @@ class FridayDB:
     def _assessments(self, where: str, args: tuple, full: bool) -> list[dict]:
         try:
             with closing(self.connect()) as c:
+                # `parent_id` and `request` (versions of a package plan) only in a newer Friday: read when they exist
+                cols = {r[1] for r in c.execute("PRAGMA table_info(refactor_assessments)")}
+                extra = "".join(f", {x}" for x in ("parent_id", "request") if x in cols)
                 rows = c.execute("SELECT id, repo, number, kind, path, symbol, line, focus, state, requested_at, finished_at, "
-                                 "sha, error, orders, result FROM refactor_assessments WHERE " + where, args).fetchall()
+                                 "sha, error, orders, result" + extra + " FROM refactor_assessments WHERE " + where,
+                                 args).fetchall()
         except sqlite3.OperationalError:
             return []
         return [_assessment_row(r, full) for r in rows]
+
+    def assessment_chain(self, aid: int) -> list[dict]:
+        """The versions of a package plan through `aid`, first to newest (Friday's `pa_db.refactor_assessments.chain`):
+        its parents, itself, and then down the newest child that did not fail. [`aid` alone] from an older Friday."""
+        me = self.assessment(aid)
+        if me is None:
+            return []
+        if "parent" not in me:
+            return [me]
+        up, seen = [me], {aid}
+        while up[0]["parent"] is not None and up[0]["parent"] not in seen:
+            p = self.assessment(up[0]["parent"])
+            if p is None:
+                break
+            seen.add(p["id"])
+            up.insert(0, p)
+        while True:
+            kids = [k for k in self._assessments("parent_id=? ORDER BY id", (up[-1]["id"],), full=True)
+                    if k["state"] != "failed" and k["id"] not in seen]
+            if not kids:
+                return up
+            seen.add(kids[-1]["id"])
+            up.append(kids[-1])
+
+    def queued_items(self, ids: list[int]) -> dict[int, dict]:
+        """Items of Friday's queue by id (`new_items`): `{id: {state, number, title}}`, with the GitHub issue's state
+        and URL once the runner filed it; {} from an older database."""
+        ids = [i for i in ids if isinstance(i, int) and not isinstance(i, bool)][:200]
+        if not ids:
+            return {}
+        out: dict[int, dict] = {}
+        try:
+            with closing(self.connect()) as c:
+                for r in c.execute(f"SELECT id, repo, state, number, title FROM new_items WHERE id IN ({','.join('?' * len(ids))})", ids):
+                    out[r["id"]] = {"state": str(r["state"] or "").lower(), "number": r["number"], "title": r["title"] or "",
+                                    "url": None, "repo": r["repo"]}
+                for v in out.values():
+                    if v["number"] is not None:
+                        i = c.execute("SELECT state, url FROM items WHERE repo=? AND number=? AND kind='issue'",
+                                      (v["repo"], v["number"])).fetchone()
+                        if i is not None:
+                            v["state"], v["url"] = str(i["state"] or "").lower(), i["url"]
+        except sqlite3.OperationalError:
+            return out
+        for v in out.values():
+            v.pop("repo", None)
+        return out
 
     def issues_naming(self, repo: str, path: str, limit: int = 30) -> list[dict]:
         """GitHub issues whose text names the file (open first, then the newest closed ones) and items still waiting in
@@ -471,11 +522,37 @@ def _assessment_row(r, full: bool) -> dict:
            "symbol": r["symbol"], "line": r["line"], "focus": r["focus"], "state": r["state"],
            "requestedAt": r["requested_at"], "finishedAt": r["finished_at"], "sha": r["sha"], "error": r["error"],
            "verdict": data.get("verdict"), "summary": data.get("summary"),
-           "orders": [{k: o.get(k) for k in ("id", "options", "destination", "draft", "work", "issue")} for o in orders]}
-    if full:                    # the shape of `data` is Friday's (its docs/api.md); keys in camelCase like its API
+           "orders": [{k: o.get(k) for k in ("id", "options", "destination", "draft", "work", "issue", "issues")} for o in orders]}
+    keys = r.keys()
+    if "parent_id" in keys:     # a newer Friday: versions of a package plan and the owner's instructions of this one
+        out["parent"] = r["parent_id"]
+        out["request"] = camel(_json_obj(r["request"])) if "request" in keys else {}
+    if not full:
+        return out
+    # the shape of `data` is Friday's (its docs/api.md); keys in camelCase like its API (the database keeps snake_case)
+    if r["kind"] == "package":
+        out["data"] = camel(data) if data else None
+    else:
         out["data"] = {k: data.get(k) for k in ("verdict", "summary", "reasons", "responsibilities", "matrix", "options")} \
             if data else None
     return out
+
+
+def to_camel(key: str) -> str:
+    """Friday's convention at its HTTP boundary (`routing.to_camel`): snake_case keys become camelCase."""
+    if "_" not in key or key.startswith("_") or "/" in key:
+        return key
+    head, *rest = key.split("_")
+    return head + "".join(p[:1].upper() + p[1:] for p in rest)
+
+
+def camel(v):
+    """A JSON value with every dict key in camelCase (Friday's database keeps the result in snake_case)."""
+    if isinstance(v, dict):
+        return {to_camel(k) if isinstance(k, str) else k: camel(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [camel(x) for x in v]
+    return v
 
 
 def _decision_row(r) -> dict:
