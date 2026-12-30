@@ -71,17 +71,25 @@ describe('contexts of a PR ("Granice")', () => {
 describe('the wall of a sealed estate', () => {
   const ring: XZ[] = [[0, 0], [20, 0], [20, 10], [0, 10]];
   it('leaves one opening at the entrance, the gate facing out', () => {
-    const p = wallPlan(ring, [10, -3], [10, 5], 3.4)!;
-    expect(p.gate.x).toBeCloseTo(10);
-    expect(p.gate.z).toBeCloseTo(0);
-    expect(p.gate.nz).toBeCloseTo(-1);
-    expect(polyLength(p.path)).toBeCloseTo(60 - 3.4, 5);
-    const [a, b] = [p.path[0], p.path[p.path.length - 1]];
+    const { paths: [path], gates: [gate], ...rest } = wallPlan(ring, [[10, -3]], [10, 5], 3.4)!;
+    expect(rest).toEqual({});
+    expect(gate.x).toBeCloseTo(10);
+    expect(gate.z).toBeCloseTo(0);
+    expect(gate.nz).toBeCloseTo(-1);
+    expect(polyLength(path)).toBeCloseTo(60 - 3.4, 5);
+    const [a, b] = [path[0], path[path.length - 1]];
     expect(Math.hypot(a[0] - b[0], a[1] - b[1])).toBeCloseTo(3.4, 5);
   });
+  it('leaves an opening with a gate at every entrance; two that would overlap are one', () => {
+    const p = wallPlan(ring, [[21, 5], [10, -1], [10, 11]], [10, 5], 3.4)!;
+    expect(p.gates.map((g) => [g.x, g.z, g.nx, g.nz].map((v) => Math.round(v) + 0))).toEqual([[10, 0, 0, -1], [20, 5, 1, 0], [10, 10, 0, 1]]);
+    expect(p.paths).toHaveLength(3);
+    expect(p.paths.reduce((s, x) => s + polyLength(x), 0)).toBeCloseTo(60 - 3 * 3.4, 5);
+    expect(wallPlan(ring, [[10, 0], [11, 0]], [10, 5], 3.4)!.gates).toHaveLength(1);
+  });
   it('no wall for a degenerate ring', () => {
-    expect(wallPlan([[0, 0], [1, 0]], [0, 0], [0, 0], 3)).toBeNull();
-    expect(wallPlan([[0, 0], [1, 0], [1, 1]], [0, 0], [0.5, 0.5], 3)).toBeNull();
+    expect(wallPlan([[0, 0], [1, 0]], [[0, 0]], [0, 0], 3)).toBeNull();
+    expect(wallPlan([[0, 0], [1, 0], [1, 1]], [[0, 0]], [0.5, 0.5], 3)).toBeNull();
   });
 });
 

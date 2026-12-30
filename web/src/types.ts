@@ -142,6 +142,8 @@ export interface NetNode {
 export type SegmentLevel = 'bridge' | 'ferry' | 'avenue' | 'lane' | 'drive';
 export interface Segment {
   id: string; a: string; b: string; level: SegmentLevel; cityId: string | null;
+  /** the area whose lanes it belongs to (null: outside the areas; undefined from an older server) */
+  areaId?: string | null;
   /** from node a to node b, smoothed; two points when straight (filled from the nodes for an older server) */
   points: [number, number][];
   /** load: endpoint calls and imports routed over this segment */
@@ -185,7 +187,7 @@ export interface Smell {
 export interface WorldStats {
   files: number; nloc: number; functions: number; endpoints: number; shapes: number; entities: number; routes: number; overCc: number;
   /** what the road planner built (newer servers): metres of road per level and the traffic-weighted detour */
-  roads?: { lengthByLevel: Partial<Record<SegmentLevel, number>>; meanDetour: number | null } | null;
+  roads?: { lengthByLevel: Partial<Record<SegmentLevel, number>>; meanDetour: number | null; maxDetour?: number | null; entrances?: number | null } | null;
 }
 
 export type TrafficKind = 'request' | 'response' | 'write' | 'read';

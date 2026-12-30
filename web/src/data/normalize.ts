@@ -59,7 +59,7 @@ export function normalizeNetwork(v: unknown): Network {
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const segments: Segment[] = arr<Loose>(raw.segments).filter((s) => byId.has(str(s.a)) && byId.has(str(s.b)) && s.a !== s.b && str(s.id)).map((s) => ({
     id: str(s.id), a: str(s.a), b: str(s.b), level: levelOf(s.level),
-    cityId: strOrNull(s.cityId), points: segmentPoints(s.points, byId.get(str(s.a))!, byId.get(str(s.b))!),
+    cityId: strOrNull(s.cityId), ...('areaId' in s ? { areaId: strOrNull(s.areaId) } : {}), points: segmentPoints(s.points, byId.get(str(s.a))!, byId.get(str(s.b))!),
     routes: num(s.routes), imports: num(s.imports),
   }));
   return { nodes, segments };
@@ -361,7 +361,8 @@ export function normalizeRoadStats(v: unknown): NonNullable<World['stats']['road
   const l = (r.lengthByLevel ?? {}) as Loose;
   for (const k of LEVELS) if (typeof l[k] === 'number' && Number.isFinite(l[k] as number)) by[k] = l[k] as number;
   if (!Object.keys(by).length) return null;
-  return { lengthByLevel: by, meanDetour: typeof r.meanDetour === 'number' && Number.isFinite(r.meanDetour) ? r.meanDetour : null };
+  const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+  return { lengthByLevel: by, meanDetour: n(r.meanDetour), ...('maxDetour' in r ? { maxDetour: n(r.maxDetour) } : {}), ...('entrances' in r ? { entrances: n(r.entrances) } : {}) };
 }
 
 export function normalizeDetail(input: BuildingDetail): BuildingDetail {

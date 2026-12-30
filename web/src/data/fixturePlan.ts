@@ -3,12 +3,10 @@
 // added or changed at the gates, and a new use of a resource.
 import type { PlanChanges, PlanDependency, PlanResource, World } from '../types';
 
-export { netPath } from '../logic/netPath';
-import { netPath } from '../logic/netPath';
+import { entrancesOf, shortestBetween } from './fixtureNetwork';
 
 type W = Pick<World, 'areas' | 'buildings' | 'flows' | 'network' | 'gates' | 'resources'>;
 
-const entrance = (w: W, areaId: string) => w.network.nodes.find((n) => n.kind === 'entrance' && n.refId === areaId)?.id ?? null;
 const A = (s: string) => 'a-c-api-api-app-' + s;
 
 /** The plan changes of the colours sample (#44): two new dependencies (one flagged), one removed, one more import on an existing one, a new and a changed contract, and a new use of the export files straight from a controller. */
@@ -16,8 +14,7 @@ export function coloursPlan(w: W | null): PlanChanges {
   if (!w?.network?.nodes?.length) return { basis: 'scenario', note: null, dependencies: [], endpoints: [], resources: [] };
   const dep = (status: PlanDependency['status'], from: string, to: string, before: number, after: number, flags: PlanDependency['flags'], examples: PlanDependency['examples']): PlanDependency | null => {
     const flow = w.flows.find((f) => f.fromAreaId === A(from) && f.toAreaId === A(to)) ?? null;
-    const a = entrance(w, A(from)), b = entrance(w, A(to));
-    const path = flow ? { points: flow.points, segments: flow.segments } : a && b ? netPath(w.network, a, b) : null;
+    const path = flow ? { points: flow.points, segments: flow.segments } : shortestBetween(w.network, entrancesOf(w.network, A(from)), entrancesOf(w.network, A(to)));
     if (!path) return null;
     return { status, fromAreaId: A(from), toAreaId: A(to), fromCityId: 'c-api', toCityId: 'c-api', importsBefore: before, importsAfter: after,
       flowId: flow?.id ?? null, flags, examples, points: path.points, segments: path.segments };
@@ -40,8 +37,7 @@ export function coloursPlan(w: W | null): PlanChanges {
   const resources: PlanResource[] = [];
   const files = w.resources.find((r) => r.id === 'r-files');
   const rn = files ? w.network.nodes.find((n) => n.kind === 'resource' && n.refId === files.id)?.id : undefined;
-  const pe = entrance(w, A('payments'));
-  const rp = rn && pe ? netPath(w.network, pe, rn) : null;
+  const rp = rn ? shortestBetween(w.network, entrancesOf(w.network, A('payments')), [rn]) : null;
   if (files && rp) resources.push({ status: 'added', resourceId: files.id, kind: files.kind, name: files.name, areaId: A('payments'), buildingId: routerOf('payments'),
     flags: ['bypass'], points: rp.points, segments: rp.segments });
   return { basis: 'scenario', note: null, dependencies, endpoints, resources };

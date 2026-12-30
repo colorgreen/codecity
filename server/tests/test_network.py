@@ -156,7 +156,7 @@ class TownTest(unittest.TestCase):
         cls._tmp.__exit__(None, None, None)
 
     def test_geometry_rules(self):
-        res = check(self.w, all_streets(self.built))
+        res = check(self.w, all_streets(self.built), complete=True)
         self.assertEqual(violations(res), 0, res)
         self.assertEqual(self.built.net.unattached, [])
         levels = {s["level"] for s in self.w["network"]["segments"]}
@@ -168,13 +168,13 @@ class TownTest(unittest.TestCase):
             self.assertEqual(sg["cityId"] is None, sg["level"] == "bridge", sg)
             self.assertGreaterEqual(len(sg["points"]), 2)
 
-    def test_shortest_roads_reach_every_door(self):
-        # the planner of round 2 (A* per demand with bundling, rings of lanes in every area) built 507.3 m of avenues
-        # and 384.8 m of lanes on this town; the Steiner trees with paid-for shortcuts must stay below both
+    def test_direct_roads_reach_every_door(self):
+        # the least road that joins this town is about 481 m of avenues and 283 m of lanes, and a dependency then travels
+        # 1.58 times its straight line; direct ways may cost at most this much more road
         roads = self.w["stats"]["roads"]
         lengths = roads["lengthByLevel"]
-        self.assertLess(lengths["avenue"], 507.3 * 0.97)
-        self.assertLess(lengths["lane"], 384.8 * 0.9)
+        self.assertLess(lengths["avenue"], 481.4 * 1.25)
+        self.assertLess(lengths["lane"], 283.2 * 1.75)
         measured = {}
         for sg in self.w["network"]["segments"]:
             measured[sg["level"]] = measured.get(sg["level"], 0.0) + sum(
@@ -182,14 +182,20 @@ class TownTest(unittest.TestCase):
         for level, length in measured.items():
             self.assertAlmostEqual(lengths[level], length, delta=0.5)
         self.assertGreaterEqual(roads["meanDetour"], 1.0)
-        self.assertLess(roads["meanDetour"], 2.0)
+        self.assertLess(roads["meanDetour"], 1.3)
+        self.assertGreaterEqual(roads["maxDetour"], roads["meanDetour"])
+        self.assertLess(roads["maxDetour"], 1.5)
         net = self.built.net
+        nodes = [n for n in self.w["network"]["nodes"] if n["kind"] == "entrance"]
+        self.assertEqual(roads["entrances"], len(nodes))
+        self.assertEqual({n["refId"] for n in nodes}, self.area_ids)
+        self.assertGreater(len(nodes), len(self.area_ids))
         for b in self.w["buildings"]:
             district = next(a for a in self.w["areas"] if a["id"] == self.built.index.bchain(b["id"])[0])
             p = net.path(("building", b["id"]), ("area", district["id"]))
             self.assertIsNotNone(p, b["path"])
             self.assertTrue(p.segs or b["areaId"] == district["id"])
-        # lanes form trees: in every area, at most a few loops (a ladder closing long streets)
+        # lanes form trees: in every area, at most a few loops (shortcuts for its traffic)
         lane_segs = [s for s in range(len(net.sa)) if net.slevel[s] == "lane"]
         for box, adj in net.adj.items():
             if box not in self.area_ids:
@@ -393,7 +399,7 @@ class GrowthTest(unittest.TestCase):
             commit(repo, "grow", files)
             built = WorldService(store).get(conf.projects[0])[0]
             w2 = built.world
-            res = check(w2, all_streets(built))
+            res = check(w2, all_streets(built), complete=True)
             self.assertEqual(violations(res), 0, res)
             self.assertTrue(any("(aneks)" in a["name"] for a in w2["areas"]))
             gates2 = {n["refId"]: (n["x"], n["z"]) for n in w2["network"]["nodes"] if n["kind"] == "gate"}

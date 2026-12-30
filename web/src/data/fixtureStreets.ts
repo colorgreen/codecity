@@ -29,12 +29,11 @@ export function fixtureStreets(w: World, graph: Graph, q: StreetQuery): Street[]
     const froms = new Set(list.map((r) => r.from)), tos = new Set(list.map((r) => r.to));
     const fromB = froms.size === 1 ? byId.get(list[0].from)! : null, toB = tos.size === 1 ? byId.get(list[0].to)! : null;
     const fromArea = byId.get(list[0].from)!.areaId, toArea = byId.get(list[0].to)!.areaId;
-    const anchor = (b: Building | null, areaId: string) => (b ? graph.find('door', b.id) : graph.find('entrance', areaId) ?? graph.find('door', list[0].from));
+    const anchor = (b: Building | null, areaId: string) => graph.all(b ? 'door' : 'entrance', b ? b.id : areaId);
     let path;
     if (list.length === 1) path = importPath(graph, list[0]);
     else {
-      const a = anchor(fromB, fromArea), b = anchor(toB, toArea);
-      path = a && b ? graph.path(a, b, { through: (n) => n.kind !== 'gate' }) : null;
+      path = graph.best(anchor(fromB, fromArea), anchor(toB, toArea), { through: (n) => n.kind !== 'gate' });
     }
     if (!path || path.points.length < 2) continue;
     const cargo = new Map<string, number>();

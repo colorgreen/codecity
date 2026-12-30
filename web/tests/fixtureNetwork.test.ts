@@ -138,7 +138,36 @@ describe('fixture road network obeys the contract', () => {
         for (const a of w.areas) expect(inRect(p, a.rect, 0.5), `${s.id} inside ${a.path}`).toBe(false);
       }
     }
-    for (const a of w.areas) expect(w.network.nodes.filter((n) => n.kind === 'entrance' && n.refId === a.id), a.path).toHaveLength(1);
+  });
+
+  it('opens an estate on the sides of its partners, on one side twice when they stand far apart, and keeps no idle entrance', () => {
+    const used = new Set([...w.routes, ...w.flows, ...w.resources.flatMap((r) => r.links)].flatMap((x) => x.segments));
+    for (const s of w.network.segments) if (s.imports) used.add(s.id);
+    const busy = new Set(w.network.segments.filter((s) => used.has(s.id)).flatMap((s) => [s.a, s.b]));
+    const sides = w.areas.map((a) => {
+      const at = w.network.nodes.filter((n) => n.kind === 'entrance' && n.refId === a.id);
+      expect(at.length, a.path).toBeGreaterThan(0);
+      if (at.length > 1) for (const n of at) expect(busy.has(n.id), `${a.path} ${n.id}`).toBe(true);
+      return at.map((n) => (n.z === a.rect.z ? 'N' : n.z === a.rect.z + a.rect.d ? 'S' : n.x === a.rect.x ? 'W' : 'E'));
+    });
+    expect(sides.some((s) => new Set(s).size > 1)).toBe(true);
+    expect(sides.some((s) => new Set(s).size < s.length)).toBe(true);
+    expect(w.stats.roads!.entrances).toBe(sides.flat().length);
+    expect(w.stats.roads!.maxDetour).toBeGreaterThanOrEqual(w.stats.roads!.meanDetour!);
+  });
+
+  it('drives through no estate that holds neither end of a route, flow or street', async () => {
+    const parent = new Map(w.areas.map((a) => [a.id, a.parentId]));
+    const chain = (id: string | null | undefined) => { const out = new Set<string>(); for (let x = id; x; x = parent.get(x)) out.add(x); return out; };
+    const home = new Map(w.buildings.map((b) => [b.id, b.areaId]));
+    const inside = (segments: string[], from: string | null | undefined, to: string | null | undefined) => {
+      const ok = new Set([...chain(from), ...chain(to)]);
+      for (const id of segments) { const a = segs.get(id)!.areaId; expect(a === null || ok.has(a!), `${id} in ${a}`).toBe(true); }
+    };
+    for (const r of w.routes) inside(r.segments, home.get(r.fromBuildingId), home.get(r.toBuildingId));
+    for (const f of w.flows) inside(f.segments, f.fromAreaId, f.toAreaId);
+    const src = new FixtureSource();
+    for (const a of w.areas) for (const s of await src.streets('kramik', { areaId: a.id })) inside(s.segments, s.fromAreaId, s.toAreaId);
   });
 
   it('gives every building a door and lets routes ride the network door to door over the bridge and through the gate', () => {

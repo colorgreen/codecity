@@ -146,7 +146,7 @@ export class AbstractionLayer {
           decor.box(ch.x + ch.w + e, fy, iz2, t, 0.05, ch.d + 2 * e, kerb);
         }
       } else {
-        // a port: the gate on the estate's border towards its users (an estate already walled keeps its own gatehouse)
+        // a port: the gate on the estate's border towards its users (an estate already walled keeps its own gatehouses: the one nearest to the users)
         const area = areaById.get(b.areaId);
         if (!area) continue;
         let walled: SealedWall | undefined;
@@ -154,7 +154,10 @@ export class AbstractionLayer {
         const users = a.users.map((u) => bIndex.get(u)).filter((i): i is number => i !== undefined).map((i) => centre(buildings[i]));
         const toward: XZ = users.length ? [users.reduce((s, p) => s + p[0], 0) / users.length, users.reduce((s, p) => s + p[1], 0) / users.length] : [cx, area.rect.z - 10];
         let gx: number, gz: number;
-        if (walled) { gx = walled.gate.x; gz = walled.gate.z; }
+        if (walled) {
+          const far = (g: { x: number; z: number }) => Math.hypot(g.x - toward[0], g.z - toward[1]);
+          ({ x: gx, z: gz } = walled.gates.reduce((m, g) => (far(g) < far(m) ? g : m)));
+        }
         else {
           const g = gateSpot(area.rect, toward);
           gx = g.x; gz = g.z;

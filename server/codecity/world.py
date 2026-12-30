@@ -31,7 +31,7 @@ from .network import FerryIn, Network, Path, BridgeIn
 from .terrain import bridge_geo, make_field, outline, strip_rect
 from .store import Store
 
-WORLD_VERSION = 14         # format of the served world (part of its ETag); bump when the world changes for one sha
+WORLD_VERSION = 15         # format of the served world (part of its ETag); bump when the world changes for one sha
 RIVER_RUN_OUT = 120.0      # the published river reaches at least this far beyond the land on both sides
 CC_LIMIT = 10
 SIZE_LIMIT = 400
@@ -473,27 +473,58 @@ class BuiltWorld:
         return out
 
 
+def _ways(idx: AreaIndex, roads: list[dict], routes: list[dict], bridge_of_gate: dict, district: dict,
+          links: list[tuple[str, str]]) -> list[tuple]:
+    """Everything the map ever draws on the network, as `Network.settle` wants it: the routes, the traffic between their
+    districts, the resource links, and the streets of every import as asked for by the plain view, either building
+    or any estate holding one end only (`street_groups`)."""
+    out: dict[tuple, None] = {}
+    for r in roads:
+        u, v = r["from"], r["to"]
+        su, sv = idx.sides(u, v)
+        for a in [su, ("building", u)] + [("area", x) for x in idx.bchain(u) if not idx.inside(v, x)]:
+            out[(a, sv, None)] = None
+        for b in [("building", v)] + [("area", x) for x in idx.bchain(v) if not idx.inside(u, x)]:
+            out[(su, b, None)] = None
+    for r in routes:
+        u, v, br = r["fromBuildingId"], r["toBuildingId"], bridge_of_gate.get(r["gateId"])
+        out[(("building", u), ("building", v), br)] = None
+        du, dv = district.get(u), district.get(v)
+        if du is not None and dv is not None and du != dv:
+            out[(("area", du), ("area", dv), br)] = None
+    for d, rid in links:
+        out[(("area", d), ("resource", rid), None)] = None
+    return list(out)
+
+
 def _plen(pts) -> float:
     return sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(pts, pts[1:]))
 
 
 def road_stats(network: dict, routes: list[dict], flows: list[dict]) -> dict:
-    """`World.stats.roads`: total length per level, and meanDetour = traffic-weighted network distance over
-    straight-line distance (routes weigh 1 each, flows between areas their imports + calls)."""
+    """`World.stats.roads`: total length per level, the number of entrances of the areas, meanDetour = traffic-weighted
+    network distance over straight-line distance (routes weigh 1 each, flows between areas their imports + calls) and
+    maxDetour = the largest such ratio of one flow between areas."""
     length = {k: 0.0 for k in ("avenue", "lane", "drive", "bridge", "ferry")}
     for sg in network["segments"]:
         length[sg["level"]] = length.get(sg["level"], 0.0) + _plen(sg["points"])
     num = den = 0.0
-    for w, pts in [(1.0, r["points"]) for r in routes] + \
-            [(float(f["imports"] + f["calls"]), f["points"]) for f in flows if f["fromAreaId"] is not None]:
+    worst = None
+    for w, pts, flow in [(1.0, r["points"], False) for r in routes] + \
+            [(float(f["imports"] + f["calls"]), f["points"], True) for f in flows if f["fromAreaId"] is not None]:
         if len(pts) < 2:
             continue
         d = math.hypot(pts[-1][0] - pts[0][0], pts[-1][1] - pts[0][1])
         if d > 1.0 and w > 0:
-            num += w * _plen(pts)
+            ln = _plen(pts)
+            num += w * ln
             den += w * d
+            if flow and (worst is None or ln / d > worst):
+                worst = ln / d
     return {"lengthByLevel": {k: round(v, 1) for k, v in length.items()},
-            "meanDetour": round(num / den, 3) if den else None}
+            "entrances": sum(1 for n in network["nodes"] if n["kind"] == "entrance"),
+            "meanDetour": round(num / den, 3) if den else None,
+            "maxDetour": round(worst, 3) if worst is not None else None}
 
 
 # A file of shape definitions is data-only while the code outside its shape classes (module-level statements, functions
@@ -957,64 +988,45 @@ class WorldBuilder:
                     ferries.append(FerryIn("fe-" + short_hash(f"{ca}|{cb}"), ca, cb, *land))
         ferry_of = {frozenset((fe.a, fe.b)): fe for fe in ferries}
 
-        # ---- traffic of the islands: port demands for the avenues and the point each district entrance faces
+        # ---- trips on the islands, from door to door or to the edge of the island: what the roads are planned for
         centre = {a["id"]: (a["rect"]["x"] + a["rect"]["w"] / 2, a["rect"]["z"] + a["rect"]["d"] / 2)
                   for a in areas_out if a["depth"] == 0}
-        demand: dict[str, dict[tuple[str, str], float]] = {}
-        pull: dict[str, list[tuple[float, float, float]]] = {}
+        trips: dict[tuple, float] = {}
 
-        def want(city, ka, kb, w=1.0):
-            if ka != kb:
-                k = (min(ka, kb), max(ka, kb))
-                dd = demand.setdefault(city, {})
-                dd[k] = dd.get(k, 0.0) + w
-
-        def face(d, pt, w=1.0):
-            if d is not None and pt is not None:
-                pull.setdefault(d, []).append((pt[0], pt[1], w))
+        def trip(a, b, w=1.0):
+            k = (a, b) if a <= b else (b, a)
+            trips[k] = trips.get(k, 0.0) + w
 
         for r in roads:
-            da, db = district.get(r["from"]), district.get(r["to"])
-            if da is None or db is None or da == db:
-                continue
-            ca, cb = bcity[r["from"]], bcity[r["to"]]
+            u, v, ca, cb = r["from"], r["to"], bcity[r["from"]], bcity[r["to"]]
             if ca == cb:
-                want(ca, "a:" + da, "a:" + db)
-                face(da, centre.get(db))
-                face(db, centre.get(da))
-            else:
-                fe = ferry_of.get(frozenset((ca, cb)))
-                if fe is not None:
-                    for d, cx in ((da, ca), (db, cb)):
-                        want(cx, "a:" + d, "f:" + fe.key)
-                        face(d, fe.pa if cx == fe.a else fe.pb)
+                trip(("building", u), ("building", v))
+                continue
+            fe = ferry_of.get(frozenset((ca, cb)))
+            if fe is not None:
+                trip(("building", u), ("landing", (fe.key, ca)))
+                trip(("building", v), ("landing", (fe.key, cb)))
         for r in routes_raw:
             hp = path_of_bid.get(r["toBuildingId"])
             if r["fromBuildingId"] not in path_by_id or hp is None or hp not in lots:
                 continue
-            dc, dh = district.get(r["fromBuildingId"]), district.get(r["toBuildingId"])
+            u, v = ("building", r["fromBuildingId"]), ("building", r["toBuildingId"])
             cc, hc = bcity[r["fromBuildingId"]], bcity[r["toBuildingId"]]
             brid = bridge_of_gate.get(r["gateId"])
             if brid is not None:
-                g = geo[brid]
-                want(hc, "g:" + brid, "a:" + dh)
-                face(dh, g.gate)
+                trip(("gate", brid), v)
                 if cc == hc:
-                    want(cc, "a:" + dc, "g:" + brid)
-                    face(dc, g.gate)
+                    trip(u, ("gate", brid))
                     continue
                 if "c-" + (recs[brid].to_city or "") == cc:
-                    want(cc, "a:" + dc, "h:" + brid)
-                    face(dc, g.far)
+                    trip(u, ("head", brid))
                     continue
             fe = ferry_of.get(frozenset((cc, hc)))
-            if fe is not None and cc != hc:
-                want(cc, "a:" + dc, "f:" + fe.key)
-                face(dc, fe.pa if cc == fe.a else fe.pb)
-                if brid is not None:
-                    want(hc, "f:" + fe.key, "g:" + brid)
-                else:
-                    want(hc, "f:" + fe.key, "a:" + dh)
+            if cc == hc:
+                trip(u, v)
+            elif fe is not None:
+                trip(u, ("landing", (fe.key, cc)))
+                trip(("landing", (fe.key, hc)), ("gate", brid) if brid is not None else v)
         res_live = [r for r in s.res_raw if r["id"] in res_rect and r["city"] in cities]
         res_users: dict[str, dict[str, list[str]]] = {}          # resource id -> district -> user building ids
         for r in res_live:
@@ -1033,15 +1045,12 @@ class WorldBuilder:
             else:
                 cr = cities[r["city"]].rect
                 res_target[r["id"]] = (cr.x + cr.w / 2, cr.z + cr.d / 2)
-            for d, v in res_users.get(r["id"], {}).items():
-                want("c-" + r["city"], "a:" + d, "r:" + r["id"], float(len(v)))
-                face(d, (rr.x + rr.w / 2, rr.z + rr.d / 2), 0.5 * len(v))
+            for v in res_users.get(r["id"], {}).values():
+                for b_id in v:
+                    trip(("building", b_id), ("resource", r["id"]))
         targets = {}
-        for d, pts in pull.items():
-            sw = sum(w for _x, _z, w in pts)
-            targets[d] = (sum(x * w for x, _z, w in pts) / sw, sum(z * w for _x, z, w in pts) / sw)
-        for a in areas_out:                       # no traffic: face the middle of the island
-            if a["depth"] == 0 and a["id"] not in targets:
+        for a in areas_out:                       # the entrance of a district without traffic: face the middle of the island
+            if a["depth"] == 0:
                 cr = cities[a["cityId"][2:]].rect
                 cx, cz = cr.x + cr.w / 2, cr.z + cr.d / 2
                 ax, az = centre[a["id"]]
@@ -1055,7 +1064,7 @@ class WorldBuilder:
                       [BridgeIn(r.id, "c-" + r.city, ("c-" + r.to_city) if r.to_city else None, r.gates[0], geo[r.id])
                        for r in recs.values() if r.gates],
                       ferries,
-                      {c: [(a, b2, w) for (a, b2), w in sorted(dd.items())] for c, dd in demand.items()},
+                      [(a, b2, w) for (a, b2), w in sorted(trips.items())],
                       plan_cache=cache.setdefault("plans", {}),
                       resources=[(r["id"], "c-" + r["city"], res_rect[r["id"]], res_target[r["id"]]) for r in res_live],
                       houses={b["id"]: lots[path_by_id[b["id"]]].house for b in buildings if b["annexes"]})
@@ -1070,6 +1079,8 @@ class WorldBuilder:
             b["house"].update(zip(("x", "z", "w", "d"), (round(v, 2) for v in hr)))
             for a, pr in zip(b["annexes"], plots):
                 a.update(zip(("x", "z", "w", "d"), (round(v, 2) for v in pr)))
+        net.settle(_ways(idx, roads, routes_raw, bridge_of_gate, district,
+                         [(d, r["id"]) for r in res_live for d in sorted(res_users.get(r["id"], {}))]))
         load_r: dict[int, int] = {}
         load_i: dict[int, int] = {}
         used: set[int] = set()
@@ -1176,7 +1187,7 @@ class WorldBuilder:
                     traffic_raw.append((kind, d if kind == "write" else None, None if kind == "write" else d,
                                         r["id"], None, cid, cid, n, cargo, tp))
         used |= net.skeleton()
-        keep = set(net.entrance.values()) | set(net.gate_node.values()) | set(net.head_node.values()) | \
+        keep = {n for ns in net.entrances.values() for n in ns} | set(net.gate_node.values()) | set(net.head_node.values()) | \
             set(net.landing.values()) | set(net.resource.values())
         network, seg_of, _node_ids = net.emit(used, load_r, load_i, keep)
         for r, rp in zip(routes, route_paths):

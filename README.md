@@ -139,13 +139,14 @@ discarded and rebuilt once (decisions and turns are kept). Cities stand side by 
 the gates are spread along the N wall in the order of their handler buildings (persisted; a later gate takes the middle
 between its neighbours).
 
-**Road network** (`network.py`, rebuilt with every world, deterministic). Every city and area is a box; its roads are
-the centre lines of its free ground (a ring inside the border and the middle of each gap between neighbouring areas or
-buildings), merged when closer than 1 m, cut 0.3 m before any obstacle, with a node at every crossing. Boxes connect
-only through ports: an area's entrance on its border, a building's door with a drive, gates and one postern per city
-on the N wall. Outside the walls the highway is a comb: one trunk north of all cities and one spur per gate and
-postern. Routes, flows and streets are shortest paths (with a turn penalty) climbing the box tree and descending again;
-the world carries the used segments with their load plus each city's main avenues. Flows, their flags and `tangle`
+**Road network** (`network.py`, `roads.py`, rebuilt with every world, deterministic). Every island and area is a box.
+Inside an area the candidate roads are the centre lines of its free ground (a ring inside the border and the middle of
+each gap between neighbouring areas or buildings); on an island the avenues are routed over a mesh of the ground between
+the areas. Boxes connect only through ports: an area's entrances on its border (one per side that faces a partner, two
+when the partners there stand far apart), a building's door with a drive, gates, bridgeheads, ferry landings and
+resources. Every dependency goes nearly its shortest way and shares the roads it can; what carries nothing is not built.
+Routes, flows and streets are shortest paths (with a turn penalty) climbing the box tree and descending again, never
+through an area that holds neither end; the world carries the segments with their load. Flows, their flags and `tangle`
 smells: `flows.py`. The geometry rules are checked by `server/tests/netcheck.py` (also runnable against a server).
 
 **Detectors** (heuristic, degrade gracefully; an unknown stack still gives buildings with line counts):

@@ -227,7 +227,7 @@ class StreetsOfAPlacedEstateTest(unittest.TestCase):
         west = sum(1 for x in xs if x < spine)
         self.assertGreaterEqual(min(west, len(xs) - west), len(xs) // 3)    # houses on both sides of the spine
         # the entrance faces north: it stands at the spine's end
-        self.assertAlmostEqual(net.xy[net.entrance["a-e"]][0], spine)
+        self.assertAlmostEqual(net.xy[net.entrances["a-e"][0]][0], spine)
 
 
 if __name__ == "__main__":

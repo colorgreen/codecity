@@ -43,6 +43,40 @@ describe('routes over the network with their segments', () => {
   });
 });
 
+// An estate E with a west and an east entrance and a lane between them; roads lead from both out to X and Y, and a longer
+// way goes round it. D's door is inside.
+describe('no through traffic', () => {
+  const X = node('x', -10, 0), Y = node('y', 50, 0), w = node('w', 0, 0, 'entrance', 'E'), e = node('e', 40, 0, 'entrance', 'E');
+  const m = node('m', 20, 0), d = node('d', 20, 3, 'door', 'D'), n1 = node('n1', -10, -30), n2 = node('n2', 50, -30);
+  const at = (s: Segment, areaId: string | null): Segment => ({ ...s, areaId });
+  const net = (known: boolean): Network => ({
+    nodes: [X, Y, w, e, m, d, n1, n2],
+    segments: [at(seg('xw', X, w, 'avenue'), null), at(seg('ey', e, Y, 'avenue'), null), at(seg('wm', w, m), 'E'), at(seg('me', m, e), 'E'), at(seg('dr', m, d, 'drive'), 'E'),
+      at(seg('r1', X, n1, 'avenue'), null), at(seg('r2', n1, n2, 'avenue'), null), at(seg('r3', n2, Y, 'avenue'), null)].map((s) => (known ? s : { ...s, areaId: undefined })),
+  });
+  const ids = (n: Network, a: string, b: string, inside = false) => netRoutesFrom(n, a, [b], inside).get(b)?.segments;
+
+  it('goes round an estate that holds neither end, and into or out of one that holds an end by the nearer entrance', () => {
+    expect(ids(net(true), 'x', 'y')).toEqual(['r1', 'r2', 'r3']);
+    expect(ids(net(true), 'x', 'd')).toEqual(['xw', 'wm', 'dr']);
+    expect(ids(net(true), 'd', 'y')).toEqual(['dr', 'me', 'ey']);
+    // seen from outside, the two entrances are joined round the estate; a path that starts inside goes straight
+    expect(ids(net(true), 'w', 'y')).toEqual(['xw', 'r1', 'r2', 'r3']);
+    expect(ids(net(true), 'w', 'd', true)).toEqual(['wm', 'dr']);
+    expect(ids(net(true), 'w', 'y', true)).toBeUndefined();
+  });
+
+  it('knows no limit when the server does not say whose lanes they are', () => {
+    expect(ids(net(false), 'x', 'y')).toEqual(['xw', 'wm', 'me', 'ey']);
+  });
+
+  it('continues a bundle from the entrance it ends at', () => {
+    const out = withTails([item('st', 'out', [[50, 0], [40, 0]], ['ey'], ['z'])], net(true), () => ({ from: 'S', to: 'D' }), 'S');
+    expect(out[1].segments).toEqual(['me', 'dr']);
+    expect(out[1].points[0]).toEqual([40, 0]);
+  });
+});
+
 describe('tails of a building\'s bundles inside the far estate', () => {
   it('goes on from the entrance to each file\'s door; the arrowheads move to the doors', () => {
     const out = withTails([OUT], NET, road, 'S');

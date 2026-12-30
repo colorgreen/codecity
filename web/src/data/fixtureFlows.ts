@@ -64,16 +64,16 @@ export function buildFlows(w: { areas: Area[]; buildings: Building[]; roads: Roa
     if (g.imports && reaches(g.to, g.from, [g.to, g.from])) flags.push('cycle');
     if (g.imports && g.fromCity !== g.toCity) flags.push('cross-city');
     if (g.upward) flags.push('upward');
-    const a = w.graph.find('entrance', g.from)!, b = w.graph.find('entrance', g.to)!;
+    const a = w.graph.all('entrance', g.from), b = w.graph.all('entrance', g.to);
     let path = null;
     if (g.calls && g.fromCity !== g.toCity) {
       // calls enter through the gate most of them use
       const gate = [...g.gates].sort((x, y) => y[1] - x[1])[0][0];
       const gn = w.graph.find('gate', gate)!;
-      const l1 = w.graph.path(a, gn, { seg: (s) => major(s) && s.cityId !== g.toCity, through: (n) => n.kind !== 'gate' });
-      const l2 = w.graph.path(gn, b, { seg: (s) => major(s) && s.cityId === g.toCity });
+      const l1 = w.graph.best(a, [gn], { seg: (s) => major(s) && s.cityId !== g.toCity, through: (n) => n.kind !== 'gate' });
+      const l2 = w.graph.best([gn], b, { seg: (s) => major(s) && s.cityId === g.toCity });
       path = l1 && l2 ? joinPaths(l1, l2) : null;
-    } else path = w.graph.path(a, b, { seg: major, through: (n) => n.kind !== 'gate' });
+    } else path = w.graph.best(a, b, { seg: major, through: (n) => n.kind !== 'gate' });
     if (!path) continue;
     out.push({
       id: `f:${g.from}>${g.to}`, fromAreaId: g.from, toAreaId: g.to, fromCityId: g.fromCity, toCityId: g.toCity,

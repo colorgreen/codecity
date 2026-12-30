@@ -6,7 +6,7 @@ import type { Area, Bridge, Building, BuildingKind, City, Gate, Island, Rect, Re
 import { rng, hashStr } from '../logic/rng';
 import { CITIES, ENTITIES, GATES, IMPORTS, SCHEMAS, TYPES, type FileSpec } from './fixtureCatalog';
 import { LOT, SPACING, areasFromPaths, layoutCity, type Container } from './fixtureLayout';
-import { Graph, NetAssembly, NetBuilder, entranceOf, joinPaths, nodeId, planLanes } from './fixtureNetwork';
+import { Graph, NetAssembly, NetBuilder, entranceAt, joinPaths, nodeId, planLanes, spotsFor, type Spot } from './fixtureNetwork';
 import { buildFlows, tangleSmells } from './fixtureFlows';
 import { ferryLine, islandOutline, makeRiver, riverFrame, riverX, spreadAlong } from './fixtureLand';
 import { planRoads, type Demand, type Terminal } from './fixtureRoads';
@@ -212,85 +212,113 @@ export function buildFixtureWorld(opt: FixtureOptions = {}): World {
     { id: 'i-web', cityId: web.id, outline: islandOutline(groundOf(web, bridges.filter((b) => b.toCityId).map((b) => b.points[b.points.length - 1])), { seed: 23, side: -1, river }) },
     { id: 'i-ops', cityId: ops.id, outline: islandOutline(groundOf(ops, [l1]), { seed: 37 }) },
   ];
-  // the road network: lanes and drives inside the areas, then bridges, the ferry and the planned avenues
-  const nb = new NetBuilder();
-  for (const c of cities) planLanes(nb, c.id, containers.get(c.id)!, buildings.filter((b) => b.cityId === c.id), new Set(tops(c.id).map((a) => a.id)));
-  const asm = new NetAssembly(nb.build());
-  for (const g of gates) asm.node([g.x, g.z], 'gate', g.cityId, g.id);
-  for (const br of bridges) {
-    const w = br.points[0], far = br.points[br.points.length - 1];
-    asm.node(w, 'junction', null);
-    asm.node(far, 'bridgehead', br.toCityId, br.id);
-    br.segmentId = asm.add(br.points, 'bridge', null);
-    // the road from each toll house onto the bridge
-    for (const gid of br.gateIds) { const g = gates.find((x) => x.id === gid)!; asm.add([[g.x, g.z], w], 'avenue', null); }
-  }
-  asm.node(l1, 'junction', ops.id);
-  asm.node(l2, 'junction', api.id);
-  asm.add(ferry, 'ferry', null);
-  const entrance = (a: Area) => nodeId(entranceOf(a.rect));
-  const topOf = (areaId: string): Area => { let a = areas.find((x) => x.id === areaId)!; while (a.parentId) a = areas.find((x) => x.id === a.parentId)!; return a; };
-  for (const c of cities) {
-    const island = islands.find((i) => i.cityId === c.id)!;
-    const terms: Terminal[] = tops(c.id).map((a) => { const e = entranceOf(a.rect); return { id: entrance(a), p: e, out: [e[0], e[1] - 5.5] as XZ }; });
-    const demands: Demand[] = [];
-    const add = (a: string, b: string, w: number) => { if (a !== b) demands.push({ a, b, w }); };
-    if (c.id === api.id) {
-      for (const g of gates) { terms.push({ id: nodeId([g.x, g.z]), p: [g.x, g.z] }); add(nodeId([g.x, g.z]), entrance(topOf(byId.get(g.buildingId)!.areaId)), 1 + g.endpoints.reduce((s, e) => s + e.callers.length, 0)); }
-      terms.push({ id: nodeId(l2), p: l2, out: [l2[0] + 6, l2[1]] });
-    }
-    if (c.id === web.id) {
-      for (const br of bridges.filter((b) => b.toCityId)) {
-        const far = br.points[br.points.length - 1], fr = riverFrame(river, far[1]);
-        terms.push({ id: nodeId(far), p: far, out: [far[0] + fr.n[0] * 6, far[1] + fr.n[1] * 6] });
-        const per = new Map<string, number>();
-        for (const g of gates.filter((x) => br.gateIds.includes(x.id))) for (const e of g.endpoints) for (const cid of e.callers) {
-          const t = entrance(topOf(byId.get(cid)!.areaId));
-          per.set(t, (per.get(t) ?? 0) + 1);
-        }
-        for (const [t, w] of per) add(nodeId(far), t, w * 2);
-      }
-    }
-    if (c.id === ops.id) terms.push({ id: nodeId(l1), p: l1, out: [l1[0] + 6, l1[1]] });
-    // the access track of every resource, to each top-level area that uses it
-    for (const r of res.filter((x) => x.cityId === c.id)) {
-      terms.push({ id: nodeId(r.door), p: r.door, out: r.out });
-      const per = new Map<string, number>();
-      for (const id of r.users) { const t = entrance(topOf(byId.get(id)!.areaId)); per.set(t, (per.get(t) ?? 0) + 1); }
-      for (const [t, w] of per) add(nodeId(r.door), t, w);
-    }
-    // imports between top-level areas, and the ones that leave over the ferry
-    const between = new Map<string, number>();
-    for (const r of roads) {
-      const a = byId.get(r.from)!, b = byId.get(r.to)!;
-      const ea = a.cityId === c.id ? entrance(topOf(a.areaId)) : c.id === api.id ? nodeId(l2) : c.id === ops.id ? nodeId(l1) : null;
-      const eb = b.cityId === c.id ? entrance(topOf(b.areaId)) : c.id === api.id ? nodeId(l2) : c.id === ops.id ? nodeId(l1) : null;
-      if (!ea || !eb || ea === eb || (a.cityId !== c.id && b.cityId !== c.id)) continue;
-      const k = [ea, eb].sort().join('>');
-      between.set(k, (between.get(k) ?? 0) + 1);
-    }
-    for (const [k, w] of between) { const [a, b] = k.split('>'); add(a, b, w); }
-    const planned = planRoads({ coast: island.outline, blocks: [...tops(c.id).map((a) => a.rect), ...res.filter((r) => r.cityId === c.id)], terminals: terms, demands });
-    for (const road of planned) {
-      for (const end of [road.a, road.b]) if (end.startsWith('j:')) asm.node(end.slice(2).split(',').map(Number) as XZ, 'junction', c.id);
-      asm.add(road.pts, 'avenue', c.id);
-    }
-  }
-  for (const r of res) asm.node(r.door, 'resource', r.cityId, r.id);
-  const network = asm.build();
-  const graph = new Graph(network);
-  const segById = new Map(network.segments.map((x) => [x.id, x]));
-  const routes = buildRoutes(gates, graph, api.id, byPath);
-  for (const r of routes) for (const id of r.segments) segById.get(id)!.routes++;
-  for (const br of bridges) br.routes = br.segmentId ? segById.get(br.segmentId)!.routes : 0;
-  for (const br of bridges) br.width = Math.round((4.2 + Math.min(2.2, 0.55 * Math.log2(1 + br.routes))) * 10) / 10;
   const shapes = buildShapes(gates, byPath);
   // road cargo: shapes referenced by both ends
   const usersOf = new Map<string, Set<string>>();
   for (const s of shapes) for (const u of s.users) usersOf.set(u, (usersOf.get(u) ?? new Set()).add(s.id));
   for (const r of roads) r.cargo = [...(usersOf.get(r.from) ?? [])].filter((s) => usersOf.get(r.to)?.has(s));
-  for (const r of roads) for (const id of importPath(graph, r)?.segs ?? []) segById.get(id)!.imports++;
-  const flows = buildFlows({ areas, buildings, roads, routes, graph, byId });
+  // what travels on each island: between its top-level areas, and between them and the gates, bridgeheads, landings and resources
+  const topOf = (areaId: string): Area => { let a = areas.find((x) => x.id === areaId)!; while (a.parentId) a = areas.find((x) => x.id === a.parentId)!; return a; };
+  type End = Area | XZ;
+  const isArea = (e: End): e is Area => !Array.isArray(e);
+  const endKey = (e: End) => (isArea(e) ? e.id : nodeId(e));
+  const wants = new Map<string, { a: End; b: End; w: number }[]>(cities.map((c) => [c.id, []]));
+  const want = (cityId: string, a: End, b: End, w: number) => {
+    if (endKey(a) === endKey(b)) return;
+    const l = wants.get(cityId)!, had = l.find((x) => endKey(x.a) === endKey(a) && endKey(x.b) === endKey(b));
+    if (had) had.w += w; else l.push({ a, b, w });
+  };
+  for (const g of gates) {
+    const far = bridges.find((b) => b.id === g.bridgeId)!.points[1];
+    want(api.id, [g.x, g.z], topOf(byId.get(g.buildingId)!.areaId), 1 + g.endpoints.reduce((s, e) => s + e.callers.length, 0));
+    for (const e of g.endpoints) for (const cid of e.callers) want(web.id, far, topOf(byId.get(cid)!.areaId), 2);
+  }
+  for (const r of res) for (const id of r.users) want(r.cityId, r.door, topOf(byId.get(id)!.areaId), 1);
+  for (const r of roads) {
+    const a = byId.get(r.from)!, b = byId.get(r.to)!;
+    for (const c of new Set([a.cityId, b.cityId])) {
+      // an import that leaves the island goes to the ferry
+      const end = (x: Building): End | null => (x.cityId === c ? topOf(x.areaId) : c === api.id ? l2 : c === ops.id ? l1 : null);
+      const [ea, eb] = [end(a), end(b)].sort((x, y) => (x && y && endKey(x) < endKey(y) ? -1 : 1));
+      if (ea && eb) want(c, ea, eb, 1);
+    }
+  }
+  const containerOf = new Map([...containers.values()].flat().map((c) => [c.id, c]));
+  let spots = new Map<string, Spot[]>(cities.flatMap((c) => tops(c.id)).map((a) => [a.id, spotsFor(containerOf.get(a.id)!, wants.get(a.cityId)!
+    .filter((x) => x.a === a || x.b === a).map((x): End => (x.a === a ? x.b : x.a)).map((e) => (isArea(e) ? e.rect : { x: e[0], z: e[1], w: 0, d: 0 })))]));
+  // the road network: lanes and drives inside the areas, then bridges, the ferry and the planned avenues
+  const layRoads = () => {
+    const nb = new NetBuilder();
+    for (const c of cities) planLanes(nb, c.id, containers.get(c.id)!, buildings.filter((b) => b.cityId === c.id), spots);
+    const asm = new NetAssembly(nb.build());
+    for (const g of gates) asm.node([g.x, g.z], 'gate', g.cityId, g.id);
+    for (const br of bridges) {
+      const w = br.points[0], far = br.points[br.points.length - 1];
+      asm.node(w, 'junction', null);
+      asm.node(far, 'bridgehead', br.toCityId, br.id);
+      br.segmentId = asm.add(br.points, 'bridge', null);
+      // the road from each toll house onto the bridge
+      for (const gid of br.gateIds) { const g = gates.find((x) => x.id === gid)!; asm.add([[g.x, g.z], w], 'avenue', null); }
+    }
+    asm.node(l1, 'junction', ops.id);
+    asm.node(l2, 'junction', api.id);
+    asm.add(ferry, 'ferry', null);
+    for (const c of cities) {
+      const island = islands.find((i) => i.cityId === c.id)!;
+      const doorsOf = (e: End) => (isArea(e) ? spots.get(e.id)!.map((s) => entranceAt(containerOf.get(e.id)!, s)) : [{ p: e, out: e }]);
+      const terms: Terminal[] = tops(c.id).flatMap((a) => doorsOf(a).map(({ p, out }) => ({ id: nodeId(p), p, out })));
+      if (c.id === api.id) {
+        for (const g of gates) terms.push({ id: nodeId([g.x, g.z]), p: [g.x, g.z] });
+        terms.push({ id: nodeId(l2), p: l2, out: [l2[0] + 6, l2[1]] });
+      }
+      if (c.id === web.id) for (const br of bridges.filter((b) => b.toCityId)) {
+        const far = br.points[br.points.length - 1], fr = riverFrame(river, far[1]);
+        terms.push({ id: nodeId(far), p: far, out: [far[0] + fr.n[0] * 6, far[1] + fr.n[1] * 6] });
+      }
+      if (c.id === ops.id) terms.push({ id: nodeId(l1), p: l1, out: [l1[0] + 6, l1[1]] });
+      // the access track of every resource
+      for (const r of res.filter((x) => x.cityId === c.id)) terms.push({ id: nodeId(r.door), p: r.door, out: r.out });
+      // every demand between the two entrances with the shortest way between them
+      const demands: Demand[] = wants.get(c.id)!.map(({ a, b, w }) => {
+        const pairs = doorsOf(a).flatMap((x) => doorsOf(b).map((y) => ({ a: nodeId(x.p), b: nodeId(y.p), l: Math.hypot(x.out[0] - y.out[0], x.out[1] - y.out[1]) })));
+        const best = pairs.reduce((m, x) => (x.l < m.l ? x : m));
+        return { a: best.a, b: best.b, w };
+      });
+      const planned = planRoads({ coast: island.outline, blocks: [...tops(c.id).map((a) => a.rect), ...res.filter((r) => r.cityId === c.id)], terminals: terms, demands });
+      for (const road of planned) {
+        for (const end of [road.a, road.b]) if (end.startsWith('j:')) asm.node(end.slice(2).split(',').map(Number) as XZ, 'junction', c.id);
+        asm.add(road.pts, 'avenue', c.id);
+      }
+    }
+    for (const r of res) asm.node(r.door, 'resource', r.cityId, r.id);
+    const network = asm.build(), graph = new Graph(network);
+    const routes = buildRoutes(gates, graph, api.id, byPath);
+    const imports = roads.flatMap((r) => importPath(graph, r)?.segs ?? []);
+    const flows = buildFlows({ areas, buildings, roads, routes, graph, byId });
+    const resources = resourceLinks(res, graph, areas, byId, topOf);
+    const used = new Set([...imports, ...routes.flatMap((r) => r.segments), ...flows.flatMap((f) => f.segments), ...resources.flatMap((r) => r.links.flatMap((l) => l.segments))]);
+    const busy = new Set(network.segments.filter((x) => used.has(x.id)).flatMap((x) => [x.a, x.b]));
+    return { network, routes, imports, flows, resources, busy };
+  };
+  // an entrance nobody passes goes away (an area keeps one), and the roads are laid again without it
+  let laid = layRoads();
+  for (let k = 0; k < 3; k++) {
+    let idle = false;
+    spots = new Map([...spots].map(([id, l]) => {
+      const left = l.filter((s) => laid.busy.has(nodeId(entranceAt(containerOf.get(id)!, s).p)));
+      if (left.length === l.length || l.length === 1) return [id, l];
+      idle = true;
+      return [id, left.length ? left : l.slice(0, 1)];
+    }));
+    if (!idle) break;
+    laid = layRoads();
+  }
+  const { network, routes, flows, resources } = laid;
+  const segById = new Map(network.segments.map((x) => [x.id, x]));
+  for (const r of routes) for (const id of r.segments) segById.get(id)!.routes++;
+  for (const id of laid.imports) segById.get(id)!.imports++;
+  for (const br of bridges) br.routes = br.segmentId ? segById.get(br.segmentId)!.routes : 0;
+  for (const br of bridges) br.width = Math.round((4.2 + Math.min(2.2, 0.55 * Math.log2(1 + br.routes))) * 10) / 10;
   const smells = [...buildSmells(byPath), ...tangleSmells(flows, areas)];
   for (const s of smells) for (const id of s.buildingIds) {
     const b = byId.get(id)!;
@@ -298,19 +326,23 @@ export function buildFixtureWorld(opt: FixtureOptions = {}): World {
     if (s.kind === 'layer' && !b.flags.includes('layer')) b.flags.push('layer');
   }
   fixtureBoundaries(areas, buildings, roads, gates);
-  const resources = resourceLinks(res, graph, areas, byId, topOf);
   for (const r of resources) if (r.kind === 'database') r.shapes = shapes.filter((x) => x.kind === 'entity').map((x) => x.id);
   const pts = islands.flatMap((i) => i.outline);
   const traffic = fixtureTraffic({ areas, buildings, gates, routes, resources, shapes, cities });
   const lengthByLevel: Partial<Record<SegmentLevel, number>> = {};
   for (const sg of network.segments) lengthByLevel[sg.level] = Math.round((lengthByLevel[sg.level] ?? 0) + polyLength(sg.points));
+  // how much longer than a straight line the dependencies between areas travel (weighted, and the worst one)
+  const trips = flows.map((f) => ({ w: f.imports + f.calls, way: polyLength(f.points), line: Math.hypot(f.points[0][0] - f.points[f.points.length - 1][0], f.points[0][1] - f.points[f.points.length - 1][1]) })).filter((t) => t.line > 1);
+  const r3 = (v: number) => Math.round(v * 1000) / 1000;
+  const meanDetour = r3(trips.reduce((s, t) => s + t.w * t.way, 0) / trips.reduce((s, t) => s + t.w * t.line, 0)), maxDetour = r3(Math.max(...trips.map((t) => t.way / t.line)));
+  const entrances = network.nodes.filter((n) => n.kind === 'entrance').length;
   return {
     project: { key: 'kramik', name: 'Kramik (sklep demo)', ref: 'main', sha: 'f1x7ur3a0c0de', scannedAt: '2026-12-20T10:00:00Z',
       preview: { sha: 'f1x7ur3a0c0de', builtAt: '2026-12-20T10:05:00Z', stale: false }, hypothetical: false },
     bounds: { minX: Math.min(...pts.map((p) => p[0])) - 20, minZ: Math.min(...pts.map((p) => p[1])) - 20, maxX: Math.max(...pts.map((p) => p[0])) + 20, maxZ: Math.max(...pts.map((p) => p[1])) + 20 },
     cities, areas, buildings, gates, shapes, roads, routes, smells, network, flows,
     terrain: { islands, river, bridges }, resources, traffic, abstractions: fixtureAbstractions(byPath),
-    stats: { roads: { lengthByLevel, meanDetour: 1.18 }, files: buildings.length, nloc: buildings.reduce((s, b) => s + b.nloc, 0),
+    stats: { roads: { lengthByLevel, entrances, meanDetour, maxDetour }, files: buildings.length, nloc: buildings.reduce((s, b) => s + b.nloc, 0),
       functions: buildings.reduce((s, b) => s + b.functions, 0), endpoints: gates.reduce((s, g) => s + g.endpoints.length, 0),
       shapes: shapes.length, entities: shapes.filter((s) => s.kind === 'entity').length, routes: routes.length,
       overCc: buildings.filter((b) => b.maxCc > 10).length },
@@ -366,7 +398,7 @@ function placeResources(cities: City[], areas: Area[], byPath: ByPath): Resource
   return list;
 }
 
-/** One link per top-level area that uses a resource, routed on the network from the resource to the area's entrance. */
+/** One link per top-level area that uses a resource, routed on the network from the resource to the area's nearest entrance. */
 function resourceLinks(drafts: ResourceDraft[], graph: Graph, areas: Area[], byId: Map<string, Building>, topOf: (id: string) => Area): Resource[] {
   const LAYER = new Set(['controller', 'page', 'component', 'layout']);
   return drafts.map(({ door: _d, out: _o, ...r }) => {
@@ -375,8 +407,7 @@ function resourceLinks(drafts: ResourceDraft[], graph: Graph, areas: Area[], byI
     const tops = [...new Set(r.users.map((id) => topOf(byId.get(id)!.areaId).id))];
     const links = tops.map((areaId) => {
       const mine = r.users.filter((id) => topOf(byId.get(id)!.areaId).id === areaId);
-      const to = graph.find('entrance', areaId);
-      const p = from && to ? graph.path(from, to, { through: (n) => n.kind !== 'gate' && n.kind !== 'door' }) : null;
+      const p = from ? graph.best([from], graph.all('entrance', areaId), { through: (n) => n.kind !== 'gate' && n.kind !== 'door' }) : null;
       return { areaId, buildings: mine.length, reads: mine.filter((id) => r.readers.includes(id)).length, writes: mine.filter((id) => r.writers.includes(id)).length,
         points: p?.points ?? [], segments: p?.segs ?? [], flags: mine.some((id) => LAYER.has(byId.get(id)!.kind)) ? ['bypass' as const] : [] };
     });
