@@ -14,14 +14,15 @@ const LINES: [string, string][] = [
   ['Wyspa to komponent,', 'osiedle to katalog, budynek to plik: kształt mówi o roli pliku, wielkość o rozmiarze. Rzeka dzieli front od backendu, most to API.'],
   ['Na mapie stoją tylko sprawy dla Ciebie:', 'złoty „?” to decyzja, kolorowy znak nad budową to PR z problemem (pytanie, czerwone CI, konflikt), mały niebieski to praca w toku. Jakość kodu, zależności i pracę agentów włączasz w „Warstwach”.'],
   ['Kliknij cokolwiek:', 'karta mówi, co to jest, czy coś jest nie tak i co możesz zrobić. Na budynku każdą uwagę poprawiasz, zgłaszasz jako issue albo ignorujesz.'],
-  ['Obchód', '(klawisz O) prowadzi po miejscach, które dziś potrzebują człowieka; „Pull requesty” otwierają budowę PR-a krok po kroku.'],
+  ['Obchód', '(klawisz O) prowadzi po miejscach, które dziś potrzebują człowieka; „Procesy” i „Pull requesty” to listy po lewej: PR pokazuje od razu wszystkie zmiany i uwagi do decyzji.'],
+  ['← Mapa', 'na pasku u góry (albo Esc, albo „Wstecz” przeglądarki) wraca z procesu, PR-a, obchodu i kroniki do mapy, tak jak była.'],
 ];
 const TOUCH: [string, string][] = [
   ['Plan | Ruch', 'przełącznik w lewym dolnym rogu'], ['Jeden palec', 'przesuwa mapę'], ['Dwa palce', 'rozsunięcie przybliża, przesunięcie obraca i pochyla, skręt obraca'], ['Stuknięcie', 'wybiera budynek, osiedle, znak albo ikonę zmiany'],
-  ['Obchód', 'przycisk na dole: przystanek po przystanku'], ['Na karcie obchodu', 'przesuń w lewo: dalej, w prawo: wstecz'], ['⋯', 'menu: warstwy, kolory budynków, PR-y, macierz, kronika'], ['✕ na pasku PR', 'kończy przegląd i wraca do mapy'],
+  ['Obchód', 'przycisk na dole: przystanek po przystanku'], ['Na karcie obchodu', 'przesuń w lewo: dalej, w prawo: wstecz'], ['⋯', 'menu: warstwy, kolory budynków, procesy, PR-y, macierz, kronika'], ['← Mapa', 'na pasku u góry wraca do mapy, tak jak była'],
 ];
 const KEYS: [string, string][] = [
-  ['Esc', 'zamyka po kolei: okno, diff, wnętrze budynku, kartę; w PR jeszcze dwa razy kończy przegląd'],
+  ['Esc', 'zamyka okno, diff, wnętrze budynku albo kartę; w procesie, PR-ze, obchodzie i kronice jedno Esc wraca do mapy'],
   ['T', 'plan albo ruch'], ['O', 'obchód'], ['G', 'lista „Gdzie patrzeć”'], ['M', 'macierz zależności'], ['K', 'kronika tygodni'], ['Z', 'zgłoś do Friday'], ['1–9', 'osiedla z rankingu (warstwa „Jakość kodu”)'], ['[ ]', 'poprzednia, następna zmiana PR (w karcie zmiany)'], ['/', 'szukaj'],
 ];
 

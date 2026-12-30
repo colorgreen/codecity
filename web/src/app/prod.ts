@@ -7,7 +7,7 @@ import { toast } from '../ui/dom';
 import { ProdUi } from '../ui/prodMode';
 import {
   acceptPlan, availability, decisionPlan, dropToken, finishPlan, readOn, readToken, refactorPlan, saveOn, saveToken,
-  turnNote, type FridayTargets, type KV, type ProdPlan, type ProdStatus,
+  type FridayTargets, type KV, type ProdPlan, type ProdStatus,
 } from '../logic/prod';
 
 const store = (which: 'localStorage' | 'sessionStorage'): KV | null => { try { return window[which]; } catch { return null; } };
@@ -105,11 +105,12 @@ export class ProdController {
       return null;
     } finally {
       if (this.loading === id) this.loading = null;
-      this.app.turnbar.render();
+      this.app.sync();
     }
   }
 
-  /** What "Zakończ turę" / "Odbierz budowę" would make Friday do now (from the last targets; null when prod is off). */
+  /** What saving the review's decisions (`result`) or approving it (`accepted`) would make Friday do now (from the last
+   *  targets; null when prod mode is off). */
   planFor(phase: Phase): ProdPlan | null {
     const t = this.app.turnCtl.turn;
     if (!this.on || !t) return null;
@@ -119,18 +120,16 @@ export class ProdController {
     return null;
   }
 
-  /** The turn bar's note about where the decisions go. */
-  note(): string {
-    return turnNote(this.on, this.planFor('result'), this.app.turnCtl.turn?.phase === 'result' ? this.planFor('accepted') : null);
-  }
-
-  /** Before the turn moves to `phase`: in prod mode the plan for Friday is confirmed and run first. False: stop. */
-  async beforePhase(phase: Phase): Promise<boolean> {
-    if (!this.on || (phase !== 'result' && phase !== 'accepted')) return true;
+  /**
+   * Before the review moves to `phase`: in prod mode the plan for Friday is confirmed and run first. Returns where the
+   * step went ('friday' sent, 'local' nothing for Friday) or null to stop (cancelled or failed: nothing moves).
+   */
+  async beforePhase(phase: Phase): Promise<'friday' | 'local' | null> {
+    if (!this.on || (phase !== 'result' && phase !== 'accepted')) return 'local';
     await this.refreshTargets();                   // the plan from Friday's current state, not from the last look
     const plan = this.planFor(phase);
-    if (!plan || !plan.steps.length) return true;
-    return this.run(plan);
+    if (!plan || !plan.steps.length) return 'local';
+    return (await this.run(plan)) ? 'friday' : null;
   }
 
   async answerDecision(d: OwnerDecision, key: string): Promise<void> {

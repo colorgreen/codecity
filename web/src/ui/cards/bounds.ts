@@ -1,4 +1,4 @@
-// "Granice" of a PR card (docs/contract.md, "Pull requests and the turn": `Turn.contexts`): one line per estate whose
+// "Granice" of a PR card (docs/contract.md, "Pull requests: the review": `Turn.contexts`): one line per estate whose
 // boundary the PR changes, new estates first, at most three in view and the rest in "Więcej"; a line flies to its
 // estate in the current view ("Przed" or "Po") and lights its gate. A refactor proposal says plainly that it is one, with its note.
 import type { App } from '../../app/app';

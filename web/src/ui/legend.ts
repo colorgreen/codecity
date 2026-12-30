@@ -156,13 +156,13 @@ export class Legend {
       h('ul', { class: 'lg-list' },
         sw(this.app.theme.plinth, 'cokół i chorągiew z liczbą osiedli: budynek współdzielony (warstwa „Zależności” albo kolory „Wspólne”)'),
         sw(COL.writer, 'pisze encję', 'ring'), sw(COL.reader, 'czyta encję', 'ring'), sw(COL.user, 'używa kształtu danych', 'ring'),
-        sw(COL.caller, 'woła wybrany endpoint', 'ring'), sw('#3b78c4', 'rusztowanie i dźwig: otwarty PR (poza turą)'),
+        sw(COL.caller, 'woła wybrany endpoint', 'ring'), sw('#3b78c4', 'rusztowanie i dźwig: otwarty PR (poza przeglądem PR-a)'),
         sw('#d9433a', 'dymek: poważne'), sw('#f0b429', 'dymek: ostrzeżenie'), sw('#6b8fb5', 'dymek: informacja')),
-      h('h3', null, 'Zmiany w PR (tura)'),
-      h('p', { class: 'muted' }, 'Tura zawsze pokazuje plan: PR to zmiana planu. Zmienione pliki mają kolor i znaczek nad budynkiem; reszta miasta jest przygaszona. Pliki bez budynku stoją jako półprzezroczyste duchy na tymczasowej działce, przerywana żółta strzałka łączy dwa końce przeniesienia między osiedlami.'),
+      h('h3', null, 'Zmiany w PR (przegląd PR-a)'),
+      h('p', { class: 'muted' }, 'Przegląd PR-a zawsze pokazuje plan: PR to zmiana planu. Wszystkie zmienione pliki od razu mają kolor i znaczek nad budynkiem; reszta miasta jest przygaszona. Pliki bez budynku stoją jako półprzezroczyste duchy na tymczasowej działce, przerywana żółta strzałka łączy dwa końce przeniesienia między osiedlami.'),
       h('ul', { class: 'lg-list lg-changes' }, ...SHOWN.map((s) => h('li', null, changeDot(s), CHANGE_STYLE[s].label))),
       h('p', { class: 'muted' }, 'Propozycja przebudowy ma przełącznik „Przed | Po” (P): „Przed” to dzisiejsze miasto ze zmianami, „Po” to miasto po zmianie, w tych samych kolorach. Nowe osiedle ma zielony obrys, puste działki po przeniesionych budynkach żółty.'),
-      h('p', { class: 'muted' }, 'Zmiany planu: nowe, usunięte (przerywane) i zmienione zależności oraz nowe użycia zasobów jako przewody w tych samych kolorach, furtki przy swoich bramach. Nowa zależność, która zamyka cykl albo idzie w zakazanym kierunku, leży w czerwonej poświacie z czerwonym znakiem i zdaniem po polsku; blok „Zmiany planu” w karcie tury wymienia ją na początku.'),
+      h('p', { class: 'muted' }, 'Zmiany planu: nowe, usunięte (przerywane) i zmienione zależności oraz nowe użycia zasobów jako przewody w tych samych kolorach, furtki przy swoich bramach. Nowa zależność, która zamyka cykl albo idzie w zakazanym kierunku, leży w czerwonej poświacie z czerwonym znakiem i zdaniem po polsku; blok „Zmiany planu” w karcie PR-a wymienia ją na początku.'),
       h('ul', { class: 'lg-list' }, h('li', null, h('span', { class: 'sign sg-plan pl-added warn static' }, h('span', { class: 'sg-ico', html: icon('alert') }), h('span', { class: 'sg-t' }, 'zamyka cykl')), 'ostrzeżenie planu')),
       h('h3', null, 'Klawisze'),
       h('ul', { class: 'keys' },
@@ -174,6 +174,7 @@ export class Legend {
         h('li', null, h('kbd', null, '1'), '…', h('kbd', null, '9'), ' osiedla z rankingu, ', h('kbd', null, 'G'), ' lista „Gdzie patrzeć”'),
         h('li', null, h('kbd', null, 'O'), ' obchód (', h('kbd', null, '→'), '/', h('kbd', null, 'Spacja'), ' dalej, ', h('kbd', null, '←'), ' wstecz, ', h('kbd', null, 'U'), ' przydatne, ', h('kbd', null, 'N'), ' szum), ',
           h('kbd', null, 'M'), ' macierz, ', h('kbd', null, 'K'), ' kronika, ', h('kbd', null, '?'), ' pomoc, ', h('kbd', null, 'L'), ' legenda'),
-        h('li', null, 'Tura: ', h('kbd', null, 'C'), ' cały PR, ', h('kbd', null, 'N'), '/', h('kbd', null, 'P'), ' następny/poprzedni (w propozycji ', h('kbd', null, 'P'), ' to „Przed | Po”, wstecz ', h('kbd', null, '['), '), ', h('kbd', null, '1'), ' ekipa, ', h('kbd', null, '2'), ' remont, ', h('kbd', null, '3'), ' przyjmij, ', h('kbd', null, '0'), ' cofnij, ', h('kbd', null, 'Spacja'), ' auto; w karcie zmiany ', h('kbd', null, '['), '/', h('kbd', null, ']'), ' poprzednia/następna zmiana')));
+        h('li', null, 'Przegląd PR-a: ', h('kbd', null, 'N'), '/', h('kbd', null, 'P'), ' następna/poprzednia uwaga (w propozycji ', h('kbd', null, 'P'), ' to „Przed | Po”, wstecz ', h('kbd', null, '['), '), ', h('kbd', null, '1'), ' popraw, ', h('kbd', null, '2'), ' odłóż, ', h('kbd', null, '3'), ' przyjmij, ', h('kbd', null, '0'), ' cofnij, ', h('kbd', null, 'Spacja'), ' odtwórz budowę, ', h('kbd', null, 'C'), ' wszystkie zmiany; w karcie zmiany ', h('kbd', null, '['), '/', h('kbd', null, ']'), ' poprzednia/następna zmiana'),
+        h('li', null, h('kbd', null, 'Esc'), ' albo „← Mapa” na pasku u góry: z procesu, PR-a, obchodu i kroniki z powrotem do mapy, tak jak była')));
   }
 }

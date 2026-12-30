@@ -6,7 +6,6 @@ import { h } from './dom';
 import { icon } from './icons';
 import { trackPopover } from './popovers';
 import { INSIGHT_LENSES, LENSES, type Lens } from '../logic/lens';
-import { openPrPicker } from './prPicker';
 import { DEP_GROUPS } from '../logic/deps';
 import { DEP_TOGGLE } from './depToggles';
 import { LAYER_INFO, LAYER_ORDER, offeredLenses } from '../logic/mapLayers';
@@ -48,7 +47,6 @@ export class MoreMenu {
     const lenses = offeredLenses(INSIGHT_LENSES, LENSES, app.insights.available, app.layers);
     const lens = h('select', { class: 'sel mm-lens', 'aria-label': 'Kolory budynków', onchange: (e: Event) => { app.setLens((e.target as HTMLSelectElement).value as Lens); this.close(); } },
       ...lenses.map((l) => h('option', { value: l.id, selected: l.id === app.lens }, l.label)));
-    const pr = app.turnCtl.turn?.pr;
     const canRescan = !app.fixtureMode && !!app.source.rescan;
     this.el.replaceChildren(...[
       // the layers, all off by default (the clean map); "Między osiedlami" only inside "Zależności"
@@ -57,8 +55,9 @@ export class MoreMenu {
       app.layers.deps && app.world?.flows.length && app.shown === 'plan' ? row('flow', 'Między osiedlami', () => { app.layers.flows = !app.layers.flows; app.sync(); }, { pressed: app.layers.flows, cls: 'mm-compact mm-sub-row' }) : null,
       h('label', { class: 'mm-row mm-lens-row mm-compact' }, h('span', { class: 'ico-wrap', html: icon('lens') }), h('span', { class: 'mm-l' }, 'Kolory budynków'), lens),
       ...(app.shown === 'plan' ? DEP_GROUPS.map((g) => row('street', DEP_TOGGLE[g.id].label, () => app.setDepShown(g.id, !app.depShow[g.id]), { pressed: app.depShow[g.id], cls: 'mm-compact' })) : []),
-      row('pr', pr ? `Tura: ${pr.number ? '#' + pr.number : pr.title.slice(0, 24)}` : 'Pull requesty', () => openPrPicker(app),
-        { sub: pr ? 'wybierz inny PR' : undefined, cls: 'mm-compact' }),
+      // the two lists of the left column (on phones a sheet from the bottom)
+      app.usecases.available ? row('flow', 'Procesy', () => app.usecases.toggle(), { pressed: app.side.is('uc'), sub: 'jak ekrany, API i zadania przechodzą przez kod', cls: 'mm-compact' }) : null,
+      row('pr', 'Pull requesty', () => app.togglePrList(), { pressed: app.side.is('pr'), cls: 'mm-compact' }),
       canRescan ? row('rescan', app.rescanning ? 'Przeliczam…' : 'Przelicz mapę', () => void app.rescan(), { sub: inf.scan || undefined, disabled: app.rescanning }) : null,
       app.whatsnew.available ? row('repeat', 'Co się zmieniło', () => app.whatsnew.open(), { sub: 'przeniesienia, nowe klasy i zależności' }) : null,
       row('grid', 'Macierz zależności', () => app.matrix.toggle()),

@@ -47,14 +47,14 @@ export function decide(turn: Turn, eventId: string, action: Action | null): Turn
   if (!ev) throw new RuleError('not_found', 'Nie ma takiego zdarzenia.');
   if (isObservation(ev)) throw new RuleError('observation', 'To obserwacja pracy agenta: nie wymaga decyzji.');
   if (turn.phase === 'result' || turn.phase === 'accepted') {
-    throw new RuleError('phase', 'Tura jest zakończona: decyzji nie można już zmienić.');
+    throw new RuleError('phase', 'Decyzje są już zapisane: kliknij „Zmień decyzje”, żeby je poprawić.');
   }
   const decisions = { ...turn.decisions };
   if (action === null) {
     delete decisions[eventId];
   } else {
     if (action === 'fix' && decisions[eventId] !== 'fix' && crewsLeft(turn) <= 0) {
-      throw new RuleError('no_crews', `Brak wolnych ekip (limit ${turn.budget.crews}).`);
+      throw new RuleError('no_crews', `Najwyżej ${turn.budget.crews} uwagi do poprawy w jednym przeglądzie.`);
     }
     decisions[eventId] = action;
   }

@@ -1,15 +1,20 @@
-// "Procesy": business processes traced from the code (docs/contract.md, "Use cases"). The list in the panel (a bottom
-// sheet on phones), one process drawn on the map as a journey with numbered stops, previous/next stop and play.
+// "Procesy": business processes traced from the code (docs/contract.md, "Use cases"). The list in the left column (a
+// bottom sheet on phones), one process drawn on the map as a view (app/nav.ts) with the context bar: a journey with
+// numbered stops, previous/next stop and play; "← Mapa" brings the map back as it was.
 import type { App } from './app';
-import { toast } from '../ui/dom';
+import type { BarContent, EntryHistory } from './nav';
+import type { SideListView } from '../ui/sideList';
+import { h, toast } from '../ui/dom';
+import { icon } from '../ui/icons';
+import { processList } from '../ui/lists/processList';
 import { flyToBox } from './camera';
 import type { UseCase } from '../logic/usecases';
 
 const PLAY_MS = 2600;
 
 export class UseCaseController {
-  /** the panel shows the processes (the list, or the one chosen) */
-  open = false;
+  /** the list of the left column (ui/lists/processList.ts) */
+  readonly listView: SideListView;
   list: UseCase[] | null = null;
   loading = false;
   error: string | null = null;
@@ -27,45 +32,28 @@ export class UseCaseController {
   constructor(private app: App) {
     // the stops' keys win over the camera's arrows while a process is shown
     window.addEventListener('keydown', (e) => this.key(e), true);
+    this.listView = processList(app);
+    app.nav.register('uc', {
+      bar: () => this.bar(),
+      backLabel: 'Proces',
+      exit: () => { this.current = null; this.stop = -1; this.pendingId = null; this.pause(); },
+    });
   }
 
   /** the server offers processes */
   get available(): boolean { return !!this.app.source.useCases && !this.app.hypothetical; }
   /** the process the scene draws */
-  get shown(): UseCase | null { return this.open && !this.app.turnCtl.turn ? this.current : null; }
+  get shown(): UseCase | null { return this.app.nav.is('uc') ? this.current : null; }
   /** `uc=` of the URL */
-  get urlId(): string | null { return this.open ? this.current?.id ?? this.pendingId : null; }
+  get urlId(): string | null { return this.app.nav.is('uc') ? this.current?.id ?? this.pendingId : null; }
 
-  toggle(): void { if (this.open) this.close(); else this.show(); }
-
-  /** Open the list (fetched once per project and map). */
-  show(): void {
-    const app = this.app;
-    if (!this.available) return;
-    if (app.tour.active) app.tour.leave();
-    if (app.turnCtl.turn) app.turnCtl.clear();
-    if (app.prefab.open) app.prefab.exit();
-    this.open = true;
-    app.sel = null;
-    app.streetContext = null;
-    app.panel.startMin = false;
-    void this.loadList();
-    app.sync();
-  }
-
-  close(sync = false): void {
-    if (!this.open) return;
-    this.open = false;
-    this.current = null;
-    this.stop = -1;
-    this.pendingId = null;
-    this.pause();
-    if (sync) this.app.sync();
-  }
+  /** "Procesy" in the top bar: the list in the left column (fetched once per project and map), or back to "Gdzie patrzeć". */
+  toggle(): void { if (this.available) this.app.side.toggle(this.listView); }
+  show(): void { if (this.available && !this.app.side.is('uc')) this.app.side.open(this.listView); }
 
   /** A new project or a new map: the processes are of another town. */
   reset(): void {
-    this.close();
+    this.pause();
     this.list = null;
     this.listKey = '';
     this.full.clear();
@@ -92,18 +80,26 @@ export class UseCaseController {
     } finally {
       if (this.listKey === stamp || this.listKey === '') this.loading = false;
     }
-    if (this.open) app.sync();
+    if (app.side.is('uc')) app.sync();
   }
 
-  /** Choose a process: fetch its roads, draw it, frame the whole journey. */
-  async select(id: string): Promise<void> {
+  /** The context bar of a process: what it is in plain words, play / pause. */
+  private bar(): BarContent {
+    const u = this.current;
+    if (!u) return { label: 'Proces', text: 'Wczytuję…' };
+    const play = h('button', { class: 'btn small', type: 'button', 'data-k': 'uc-play', title: this.playing ? 'Pauza (Spacja)' : 'Przejdź przystanki po kolei (Spacja)', onclick: () => this.togglePlay() },
+      h('span', { class: 'ico-wrap', html: icon(this.playing ? 'pause' : 'play') }), this.playing ? 'Pauza' : 'Odtwórz');
+    const at = this.stop >= 0 ? h('span', { class: 'cb-step' }, `Przystanek ${this.stop + 1}/${u.steps.length}`) : null;
+    return { label: 'Proces', text: u.name, controls: [at, play] };
+  }
+
+  /** Choose a process: fetch its roads, draw it, frame the whole journey. `how`: see app/nav.ts. */
+  async select(id: string, how: EntryHistory = 'push'): Promise<void> {
     const app = this.app, key = app.key;
-    if (!this.open) this.show();
     this.pause();
     this.pendingId = id;
     let u = this.full.get(id);
     if (!u) {
-      app.sync();
       try { u = await app.source.useCase!(key, id); } catch (e) {
         if (this.pendingId !== id) return;
         this.pendingId = null;
@@ -114,23 +110,22 @@ export class UseCaseController {
       if (app.key !== key) return;
       this.full.set(id, u);
     }
-    if (this.pendingId !== id || !this.open) return;
+    if (this.pendingId !== id) return;
+    // the view comes first: the map as it is now is kept and the history entry is made before anything is drawn
+    app.nav.enter('uc', id, how);
     this.pendingId = null;
     this.current = u;
     this.stop = -1;
+    if (app.prefab.open) app.prefab.exit();
     app.sel = null;
     app.streetContext = null;
+    app.panel.startMin = app.compact;
     app.sync();
     this.flyAll();
   }
 
-  /** Back from a process to the list. */
-  backToList(): void {
-    this.current = null;
-    this.stop = -1;
-    this.pause();
-    this.app.sync();
-  }
+  /** Back from a process to the list (the bar's back step). */
+  backToList(): void { if (this.app.nav.is('uc')) this.app.nav.back(); }
 
   /** Stand at stop `i` (from the list of steps or a number on the map); `card` opens the building's card. */
   goTo(i: number, card = false): void {
@@ -165,13 +160,13 @@ export class UseCaseController {
   pause(): void {
     if (this.timer) clearInterval(this.timer);
     this.timer = 0;
-    if (this.playing) { this.playing = false; if (this.open) this.app.sync(); }
+    if (this.playing) { this.playing = false; if (this.app.nav.is('uc')) this.app.sync(); }
   }
 
   togglePlay(): void { if (this.playing) this.pause(); else this.play(); }
 
-  /** The deep link `uc=<id>` once the world is there. */
-  openFromUrl(id: string | null): void { if (id && this.available) void this.select(id); }
+  /** The deep link `uc=<id>` once the world is there (`how`: 'deep' on load, 'have' on the browser's Forward). */
+  openFromUrl(id: string | null, how: EntryHistory = 'deep'): void { if (id && this.available) void this.select(id, how); }
 
   private boxOf(id: string | null | undefined): [number, number, number, number] | null {
     if (!id) return null;
@@ -207,7 +202,7 @@ export class UseCaseController {
   }
 
   private key(e: KeyboardEvent): void {
-    if (!this.open || !this.current || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (!this.app.nav.is('uc') || !this.current || e.ctrlKey || e.metaKey || e.altKey) return;
     const t = e.target as HTMLElement | null;
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
     if (document.querySelector('.modal-back')) return;

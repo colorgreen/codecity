@@ -1,7 +1,7 @@
-// "Kronika": a slim bar docked at the bottom, one column per week (height = PRs, stacked by outcome share with a
+// "Kronika": a view (app/nav.ts) with the context bar; a slim chart docked at the bottom, one column per week (height = PRs, stacked by outcome share with a
 // pattern per outcome, a thin line = cost). Selecting a week lights up the buildings touched that week and tints the
 // estates by its outcome; the week's costliest PRs open their turn. A play button steps through the weeks; "porównaj
-// z poprzednim" marks estates touched in both weeks (repeat work).
+// z poprzednim" marks estates touched in both weeks (repeat work). A PR opened from it waits on top ("‹ Kronika").
 import type { App } from '../app/app';
 import type { Chronicle } from '../types';
 import { h, plural } from './dom';
@@ -17,7 +17,10 @@ const NS = 'http://www.w3.org/2000/svg';
 
 export class ChronicleBar {
   el: HTMLElement;
+  /** the chronicle is a view on the map (possibly waiting under a PR opened from it) */
   open = false;
+  /** a PR opened from a week stands over it: the chart and the tint wait */
+  private suspended = false;
   data: Chronicle | null = null;
   week = -1;
   compare = false;
@@ -28,25 +31,36 @@ export class ChronicleBar {
   constructor(root: HTMLElement, private app: App) {
     this.el = h('section', { class: 'chronicle', hidden: true, 'aria-label': 'Kronika: gdzie budowali agenci' });
     root.append(this.el);
+    app.nav.register('chronicle', {
+      bar: () => ({ label: 'Kronika', text: `gdzie budowali agenci, ${this.data?.weeks.length ?? WEEKS} tygodni` }),
+      backLabel: 'Kronika',
+      exit: () => { this.stop(); this.open = false; this.suspended = false; },
+      suspend: () => { this.stop(); this.suspended = true; },
+      resume: () => { this.suspended = false; },
+    });
   }
+
+  /** the chart is on screen (open and not waiting under a PR) */
+  get shown(): boolean { return this.open && !this.suspended; }
 
   get playing(): boolean { return this.timer !== null; }
   get available(): boolean { return !!this.app.source.chronicle && !!this.app.insights.data?.hasFriday; }
 
   /** What the map shows for the selected week, or null when the chronicle is closed. */
   view(): WeekView | null {
-    if (!this.open || !this.data || this.week < 0) return null;
+    if (!this.shown || !this.data || this.week < 0) return null;
     return weekView(this.data.weeks, this.week, this.compare);
   }
 
-  toggle(): void { if (this.open) this.close(); else void this.show(); }
+  toggle(): void { if (this.shown) this.close(); else void this.show(); }
 
   async show(): Promise<void> {
     const app = this.app;
     if (!app.source.chronicle || !app.world) return;
-    if (app.tour.active) app.tour.leave();
-    if (app.turnCtl.turn) app.turnCtl.close();
+    // a view: whatever else took over the map gives way, the map as it is comes back with "← Mapa"
+    app.nav.enter('chronicle', null);
     this.open = true;
+    this.suspended = false;
     app.sel = null;
     if (this.key !== app.key || !this.data) {
       this.loading = true;
@@ -66,14 +80,10 @@ export class ChronicleBar {
     app.sync();
   }
 
-  close(): void {
-    if (!this.open) return;
-    this.stop();
-    this.open = false;
-    this.app.sync();
-  }
+  /** Its own close (K): the same as "← Mapa" when nothing waits under it. */
+  close(): void { if (this.open) this.app.nav.close('chronicle'); }
 
-  reset(): void { this.stop(); this.open = false; this.data = null; this.key = ''; this.week = -1; }
+  reset(): void { this.stop(); this.open = false; this.suspended = false; this.data = null; this.key = ''; this.week = -1; }
 
   select(i: number): void {
     if (!this.data) return;
@@ -87,7 +97,7 @@ export class ChronicleBar {
     if (playNext(this.week, this.data.weeks.length) === null) this.week = -1;
     const tick = () => {
       const n = playNext(this.week, this.data?.weeks.length ?? 0);
-      if (n === null || !this.open) { this.stop(); this.render(); return; }
+      if (n === null || !this.shown) { this.stop(); this.render(); return; }
       this.select(n);
     };
     tick();
@@ -99,14 +109,14 @@ export class ChronicleBar {
 
   render(): void {
     const app = this.app;
-    this.el.hidden = !this.open || !!app.prefab.open;
+    this.el.hidden = !this.shown || !!app.prefab.open;
     document.body.classList.toggle('has-chronicle', !this.el.hidden);
     if (this.el.hidden) return;
     if (this.loading) { this.el.replaceChildren(h('p', { class: 'muted ch-load' }, 'Wczytuję kronikę…')); return; }
     const d = this.data;
     if (!d || !d.weeks.length) {
       this.el.replaceChildren(h('div', { class: 'ch-empty' }, h('p', { class: 'muted' }, 'Brak danych kroniki dla tego projektu.'),
-        h('button', { class: 'btn small', type: 'button', onclick: () => this.close() }, 'Zamknij')));
+        h('button', { class: 'btn small', type: 'button', onclick: () => this.close() }, 'Wróć do mapy')));
       return;
     }
     const bars = chronicleBars(d.weeks);
@@ -120,15 +130,14 @@ export class ChronicleBar {
           title: app.reduced ? 'Odtwarzanie wyłączone (ograniczony ruch)' : 'Odtwarzaj tydzień po tygodniu', onclick: () => this.togglePlay() },
         h('span', { class: 'ico-wrap', html: icon(this.playing ? 'pause' : 'play') }), this.playing ? 'Pauza' : 'Odtwórz'),
         h('label', { class: 'check ch-cmp', title: 'Zaznacz osiedla, w których agenci budowali też tydzień wcześniej (powtórka pracy)' },
-          h('input', { type: 'checkbox', checked: this.compare, onchange: (e: Event) => { this.compare = (e.target as HTMLInputElement).checked; app.sync(); } }), 'porównaj z poprzednim'),
-        h('button', { class: 'icon-btn', type: 'button', title: 'Zamknij kronikę (K)', 'aria-label': 'Zamknij kronikę', html: icon('close'), onclick: () => this.close() })));
+          h('input', { type: 'checkbox', checked: this.compare, onchange: (e: Event) => { this.compare = (e.target as HTMLInputElement).checked; app.sync(); } }), 'porównaj z poprzednim')));
     const chart = this.chart(bars);
     const side = w ? h('div', { class: 'ch-week' },
       h('div', { class: 'ch-wtitle' }, h('b', null, `Tydzień od ${bars[this.week].label}`),
         h('span', { class: 'muted' }, ` · ${w.prs} PR · ${usdShort(w.costUsd)} · ${w.fixups} ${plural(w.fixups, 'poprawka', 'poprawki', 'poprawek')}${w.failedWork ? ` · nieudane: ${w.failedWork}` : ''}`),
         bars[this.week].counts ? h('span', { class: 'ch-counts' }, ...OUTCOMES.filter((o) => bars[this.week].counts![o] > 0).map((o) =>
           h('span', null, h('span', { class: 'ch-sw o-' + o, style: `--c:${OUTCOME_COL[o]}` }), `${OUTCOME_LABEL[o]} ${bars[this.week].counts![o]}`))) : null),
-      w.top.length ? h('ol', { class: 'ch-top', title: 'Trzy najdroższe PR-y tygodnia' }, ...w.top.slice(0, 3).map((t) => h('li', null, h('button', { class: 'ch-pr', type: 'button', title: 'Otwórz turę tego PR-a', onclick: () => void openTurn(app, t.prId) },
+      w.top.length ? h('ol', { class: 'ch-top', title: 'Trzy najdroższe PR-y tygodnia' }, ...w.top.slice(0, 3).map((t) => h('li', null, h('button', { class: 'ch-pr', type: 'button', title: 'Otwórz przegląd tego PR-a', onclick: () => void openTurn(app, t.prId) },
         outcomeChip(t.outcome), h('span', { class: 'ch-prt' }, t.number !== null ? h('span', { class: 'pr-num' }, `#${t.number} `) : null, t.title),
         h('span', { class: 'muted ch-prc' }, usdShort(t.costUsd))))))
         : h('p', { class: 'muted small' }, w.prs ? 'Brak listy PR-ów dla tego tygodnia.' : 'Tego tygodnia agenci nic nie budowali.'),

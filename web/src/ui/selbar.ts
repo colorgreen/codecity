@@ -28,7 +28,7 @@ export class SelBar {
   }
 
   render(): void {
-    const bar = this.app.prefab.open || this.app.tour.walking || this.app.chronicle.open
+    const bar = this.app.prefab.open || this.app.tour.walking || this.app.chronicle.shown
       // wide screens: the building's card beside the map says it all
       || (!this.app.compact && this.app.sel?.t === 'b' && this.app.panel.isOpen) ? null : this.content();
     this.el.hidden = !bar;
@@ -41,8 +41,6 @@ export class SelBar {
       h('div', { class: 'sb-actions' }, ...bar.actions.map(([label, f, cls]) => h('button', { class: 'btn small ' + (cls ?? ''), type: 'button', onclick: f }, label)),
         h('button', { class: 'btn small sb-ask prod-act', type: 'button', title: 'Napisz albo podyktuj, co Friday ma zrobić z tym miejscem (Z)', onclick: () => this.app.ask.open() }, 'Zgłoś do Friday')),
       h('button', { class: 'icon-btn sb-close', type: 'button', 'aria-label': 'Odznacz', title: 'Odznacz (Esc)', html: icon('close'), onclick: () => this.app.deselect() }));
-    const tb = document.querySelector<HTMLElement>('.turnbar');
-    document.body.style.setProperty('--tb-h', tb && !tb.hidden ? tb.offsetHeight + 'px' : '0px');
   }
 
   private details(): void {

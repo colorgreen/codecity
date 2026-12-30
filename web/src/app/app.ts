@@ -10,7 +10,11 @@ import { BubbleOverlay } from '../ui/bubbles';
 import { LabelOverlay } from '../ui/labels';
 import { Panel } from '../ui/panel';
 import { Hud } from '../ui/hud';
-import { TurnBar } from '../ui/turnbar';
+import { ContextBar } from '../ui/contextBar';
+import { SideList } from '../ui/sideList';
+import { NavController } from './nav';
+import { prList } from '../ui/lists/prList';
+import type { SideListView } from '../ui/sideList';
 import { toast } from '../ui/dom';
 import { readUrl, writeUrl, type Sel } from './state';
 import { syncScene } from './sceneSync';
@@ -60,7 +64,14 @@ export class App {
   labels: LabelOverlay;
   panel: Panel;
   hud: Hud;
-  turnbar: TurnBar;
+  /** one way back from every view that takes over the map: "← Mapa", Esc, the browser's Back (app/nav.ts) */
+  nav: NavController;
+  /** the context bar over the map while a view is on (ui/contextBar.ts) */
+  bar: ContextBar;
+  /** a list in the left column in place of "Gdzie patrzeć" (ui/sideList.ts) */
+  side: SideList;
+  /** "Pull requesty" in the left column */
+  prList: SideListView;
   turnCtl: TurnController;
   /** the change card: what a change of one file does, its diff and the walk through the turn's changes */
   changeCtl: ChangeController;
@@ -172,6 +183,7 @@ export class App {
     this.clusters = new ClusterOverlay(sceneHost, this.stage);
     this.signs = new SignOverlay(sceneHost, this.stage);
     this.attention = new AttentionOverlay(sceneHost, this.stage);
+    this.nav = new NavController(this);
     this.plan = new PlanController(this);
     this.insights = new InsightsController(this);
     this.panel = new Panel(root);
@@ -180,12 +192,14 @@ export class App {
     this.ask = new AskController(this);
     this.findings = new FindingsController(this);
     this.whatsnew = new WhatsNewController(this);
-    this.turnbar = new TurnBar(root, this);
+    this.bar = new ContextBar(root, this);
     this.turnCtl = new TurnController(this);
     this.changeCtl = new ChangeController(this);
     this.selbar = new SelBar(root, this);
     this.prefab = new PrefabController(root, this);
     this.where = new WherePanel(root, this);
+    this.side = new SideList(root, this);
+    this.prList = prList(this);
     this.tour = new TourController(root, this);
     this.usecases = new UseCaseController(this);
     this.chronicle = new ChronicleBar(root, this);
@@ -194,7 +208,8 @@ export class App {
     this.move = new MoveController(root, this);
     root.querySelector('.corner-row')?.append(this.help.button);
     this.live = new LiveRefresh(root, this);
-    this.attention.onPick = (m) => this.select(m.sel);
+    // a PR's marker opens its review (the same view as a row of "Pull requesty")
+    this.attention.onPick = (m) => { if (m.sel.t === 'site') void this.openPr(m.sel.id); else this.select(m.sel); };
     this.attention.onMore = (ms) => this.flyToMarkers(ms);
     this.attention.onHover = (m) => this.hoverMarker(m ? m.sel : null);
     this.panel.onClose = () => this.closePanel();
@@ -256,13 +271,31 @@ export class App {
     if (!this.projects.length) throw new Error('Serwer nie zna żadnego projektu (sprawdź local/config.toml).');
     const key = this.projects.some((p) => p.key === url.project) ? url.project! : this.projects[0].key;
     await this.loadProject(key, url.sel, url.pr, url.inside ?? null, url.view ?? 'przed');
-    if (!url.pr && !url.inside) this.usecases.openFromUrl(url.uc ?? null);
+    if (!url.pr && !url.inside) this.usecases.openFromUrl(url.uc ?? null, 'deep');
+  }
+
+  /** The browser's Forward onto a view's URL (app/nav.ts): open it again on the history entry that is already there. */
+  async openFromUrl(): Promise<void> {
+    const url = readUrl();
+    if (url.project && url.project !== this.key) return;
+    if (url.pr) await this.turnCtl.open(url.pr, url.view ?? 'przed', 'have').catch((e) => toast(String(e.message ?? e), 'error'));
+    else if (url.uc) this.usecases.openFromUrl(url.uc, 'have');
+  }
+
+  /** "Pull requesty" in the top bar: the list in the left column, or back to "Gdzie patrzeć". */
+  togglePrList(): void { this.side.toggle(this.prList); }
+
+  /** Open a PR's review (a marker, a row, a card's button). */
+  async openPr(prId: string): Promise<void> {
+    try { await this.turnCtl.open(prId); } catch (e) { toast('Nie udało się otworzyć przeglądu PR-a: ' + ((e as Error).message ?? e), 'error'); }
   }
 
   async loadProject(key: string, sel: Sel | null = null, pr: string | null = null, inside: string | null = null, view: TurnView = 'przed'): Promise<void> {
     if (this.prefab.open) this.prefab.exit();
     this.prefab.clear();
-    this.tour.leave();
+    // every view of the old project goes without bringing its map back
+    this.nav.reset();
+    this.side.close(false);
     this.usecases.reset();
     this.chronicle.reset();
     this.matrix.close();
@@ -288,7 +321,7 @@ export class App {
     void this.prod.load(key);
     this.hud.setLoading(null);
     this.hud.render();
-    if (pr) await this.turnCtl.open(pr, true, view).catch((e) => toast(String(e.message ?? e), 'error'));
+    if (pr) await this.turnCtl.open(pr, view, 'deep').catch((e) => toast(String(e.message ?? e), 'error'));
     if (sel) this.select(sel, true);
     // a deep link to a decision or a site has no place until the insights arrive: fly then
     this.pendingFly = sel && (sel.t === 'dec' || sel.t === 'site') ? sel : null;
@@ -299,8 +332,6 @@ export class App {
     this.live.start(key);
   }
   private pendingFly: Sel | null = null;
-
-  closeChronicle(): void { this.chronicle.close(); }
 
   rebuildScene(): void {
     if (!this.world) return;
@@ -361,18 +392,24 @@ export class App {
     this.chronicle.render();
     this.matrix.render();
     this.hud.render();
-    this.turnbar.render();
+    this.side.render();
+    this.bar.render();
     this.selbar.render();
     this.prefab.render();
     this.prod.render();
-    writeUrl({ project: this.key, pr: this.turnCtl.turn?.pr.id ?? null, sel: this.sel, fixture: readUrl().fixture, inside: this.prefab.buildingId, mode: this.mode,
-      view: this.turnCtl.view, uc: this.usecases.urlId });
+    this.writeUrlNow();
     this.stage.wake();
+  }
+
+  /** The URL of what is on screen now (replaces the current history entry). */
+  writeUrlNow(): void {
+    writeUrl({ project: this.key, pr: this.nav.is('pr') ? this.turnCtl.turn?.pr.id ?? null : null, sel: this.sel, fixture: readUrl().fixture, inside: this.prefab.buildingId, mode: this.mode,
+      view: this.turnCtl.view, uc: this.usecases.urlId });
   }
 
   /** Switch between the two maps. In a turn the plan stays (a PR changes the plan); the choice applies after it. */
   setMode(mode: MapMode): void {
-    if (this.turnCtl.turn && mode === 'ruch') { toast('Zmiana (PR) pokazuje się zawsze na planie. Zamknij ją, żeby zobaczyć ruch.'); return; }
+    if (this.turnCtl.turn && mode === 'ruch') { toast('PR pokazuje się zawsze na planie. Wróć do mapy, żeby zobaczyć ruch.'); return; }
     if (mode === this.mode) return;
     this.mode = mode;
     // a selection that only lives on the other map is dropped
@@ -492,7 +529,6 @@ export class App {
     this.streetContext = null;
     this.follow = null;
     this.turnCtl.panelDismissed = true;
-    this.usecases.close();
     this.panel.hide();
     this.sync();
   }

@@ -1,11 +1,13 @@
-// The walk ("Obchód") in the app: flies to each stop's subject with its surroundings, dims the rest, switches on the
-// overlay the stop needs (flows and the offending streets for a flow, scaffolding for a site), docks the stop card,
-// runs the stop's actions and records the owner's judgement. A PR's turn or a free look pauses the walk; coming back
-// resumes it at the same stop.
+// The walk ("Obchód") in the app: a view (app/nav.ts) with the context bar. It flies to each stop's subject with its
+// surroundings, dims the rest, switches on the overlay the stop needs (flows and the offending streets for a flow,
+// scaffolding for a site), docks the stop card, runs the stop's actions and records the owner's judgement. A PR opened
+// from a stop or a free look pauses the walk; the bar's back step ("‹ Obchód", "Wróć do obchodu") resumes it at the
+// same stop, "← Mapa" ends it and brings the map back as it was.
 import type { Stop, StopAction } from '../types';
 import type { App } from './app';
 import type { Sel } from './state';
 import { TourMachine } from '../logic/tour';
+import type { BarContent } from './nav';
 import { h, toast } from '../ui/dom';
 import { icon } from '../ui/icons';
 import { endCard, stopCard, type TourCallbacks } from '../ui/tourCard';
@@ -16,21 +18,38 @@ import { mainCluster } from '../logic/insights';
 export class TourController {
   m = new TourMachine();
   el: HTMLElement;
-  private chip: HTMLButtonElement;
   /** the owner opened the stop's card in the side panel (decision) */
   panelWanted = false;
   private note = { value: '' };
-  private saved: { flows: boolean } | null = null;
   private flownTo = '';
 
   constructor(root: HTMLElement, private app: App) {
     this.el = h('section', { class: 'tour-card', hidden: true, 'aria-label': 'Obchód', 'aria-live': 'polite' });
-    this.chip = h('button', { class: 'chip tour-chip', type: 'button', hidden: true, onclick: () => this.back2walk() },
-      h('span', { class: 'ico-wrap', html: icon('walk') }), 'Wróć do obchodu', h('kbd', null, 'O'));
-    root.append(this.el, this.chip);
+    root.append(this.el);
     this.swipe();
     // the walk's keys win over the camera's arrows while the card is up
     window.addEventListener('keydown', (e) => this.key(e), true);
+    app.nav.register('tour', {
+      bar: () => this.bar(),
+      backLabel: 'Obchód',
+      exit: () => this.quit(),
+      // a PR opened from a stop waits on top of the walk; its back step resumes the walk at the same stop
+      suspend: () => { this.m.pause('turn'); this.panelWanted = false; document.body.classList.remove('touring'); this.render(); },
+      resume: () => this.back2walk(),
+    });
+  }
+
+  /** The context bar of the walk: where it stands; a paused walk offers the way back to it. */
+  private bar(): BarContent {
+    const m = this.m;
+    if (m.phase === 'look') {
+      return { label: 'Obchód', text: 'wstrzymany: rozglądasz się po mapie',
+        controls: [h('button', { class: 'btn small primary', type: 'button', 'data-k': 'tour-back', title: 'Wróć do przystanku obchodu (O)', onclick: () => this.back2walk() },
+          h('span', { class: 'ico-wrap', html: icon('walk') }), 'Wróć do obchodu')] };
+    }
+    if (m.phase === 'end') return { label: 'Obchód', text: 'koniec obchodu' };
+    const s = m.current;
+    return { label: 'Obchód', text: s ? `przystanek ${m.index + 1} z ${m.stops.length} · ${s.title}` : '' };
   }
 
   /** Touch: a horizontal swipe on the stop card goes to the next stop (left, "Dalej" without a rating) or back (right). */
@@ -65,7 +84,7 @@ export class TourController {
   get stop(): Stop | null { return this.m.walking ? this.m.current : null; }
 
   /** The walk takes Escape (app/escape.ts) while it speaks; a paused walk (a look around, a PR) leaves it to the map. */
-  get escOpen(): boolean { return this.active && !this.m.paused; }
+  get escOpen(): boolean { return this.active && !this.m.paused && this.app.nav.is('tour'); }
   /** Escape in the walk: the card the owner asked for closes first, then the walk ends. */
   escape(): void {
     if (this.panelWanted) { this.panelWanted = false; this.app.sync(); return; }
@@ -78,23 +97,17 @@ export class TourController {
   start(): void {
     const ins = this.app.insights.data;
     if (!ins || this.app.prefab.open) return;
-    if (this.app.turnCtl.turn) this.app.turnCtl.clear();
-    this.app.closeChronicle?.();
+    // the view first: the map as it is (the mode, the layers, the camera) comes back when the walk ends
+    this.app.nav.enter('tour', null);
     // the walk is about the plan (tangles, dependencies to decide): it runs on the plan map
-    if (this.app.mode !== 'plan') this.app.setMode('plan');
-    this.saved = { flows: this.app.layers.flows };
+    if (this.app.mode !== 'plan') { this.app.mode = 'plan'; this.app.follow = null; }
     // without "Jakość kodu" the walk is only the owner's steps (decisions, PRs in trouble): logic/mapLayers.ts
     this.m.start(this.app.walkStops());
     this.enter();
   }
 
   /** "Zacznij od nowa" on the end screen: the walk again from its first stop, with today's stops. */
-  restart(): void {
-    const flows = this.saved;
-    this.start();
-    // the layers the owner had before the first round come back at the very end
-    if (flows) this.saved = flows;
-  }
+  restart(): void { this.start(); }
 
   /** Toggle from the button and the O key: start, or come back to a paused walk. */
   toggle(): void {
@@ -104,29 +117,24 @@ export class TourController {
     this.start();
   }
 
-  leave(): void {
-    if (!this.active) return;
+  /** End the walk (its key, the end card's "Wróć do mapy"): the map comes back as it was before it. */
+  leave(): void { if (this.active) this.app.nav.close('tour'); }
+
+  /** The walk leaves the map (the navigation brings the map back; no redraw here). */
+  private quit(): void {
     this.m.leave();
     this.panelWanted = false;
-    if (this.saved) this.app.layers.flows = this.saved.flows;
-    this.saved = null;
     this.app.flowStreets = null;
-    this.app.sel = null;
-    this.app.streetContext = null;
     document.body.classList.remove('touring');
     this.render();
-    this.app.sync();
-    this.app.stage.rig.flyTo(homeView(this.app), this.app.reduced);
   }
-
-  /** A PR's turn was closed: a walk waiting for it goes on at the same stop. */
-  onTurnClosed(): void { if (this.m.phase === 'turn') this.back2walk(); }
 
   /** Fresh insights during the walk: keep the stops, take the ratings. */
   onInsights(): void { if (this.active && this.app.insights.data) this.m.syncRatings(this.app.insights.data.tour); }
 
   private back2walk(): void {
-    if (this.m.phase === 'turn' && this.app.turnCtl.turn) { this.app.turnCtl.clear(); }
+    // a PR opened from a stop is closed first (its own exit); then the walk goes on at the same stop
+    if (this.m.phase === 'turn' && this.app.nav.is('pr')) { this.app.nav.back(); return; }
     this.m.resume();
     this.enter();
   }
@@ -208,9 +216,8 @@ export class TourController {
 
   render(): void {
     const app = this.app, m = this.m;
-    const show = this.walking && !!app.world;
+    const show = this.walking && !!app.world && app.nav.is('tour');
     this.el.hidden = !show;
-    this.chip.hidden = !m.paused;
     document.body.classList.toggle('touring', show);
     if (!show) return;
     const cb: TourCallbacks = {
@@ -254,14 +261,8 @@ export class TourController {
       case 'open-turn': {
         const pr = s.prId ?? (s.decisionId ? app.insights.decisions.get(s.decisionId)?.prId : null);
         if (!pr) return;
-        this.m.pause('turn');
-        this.render();
-        document.body.classList.remove('touring');
-        app.sel = null;
-        try { await app.turnCtl.open(pr); } catch (e) {
-          toast('Nie udało się otworzyć tury: ' + ((e as Error).message ?? e), 'error');
-          this.back2walk();
-        }
+        // the review opens over the walk (app/nav.ts): the walk waits at this stop
+        try { await app.turnCtl.open(pr); } catch (e) { toast('Nie udało się otworzyć przeglądu PR-a: ' + ((e as Error).message ?? e), 'error'); }
         return;
       }
       case 'order-refactor': {

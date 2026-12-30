@@ -7,7 +7,6 @@ import { MapTools } from './tools';
 import { DepToggles } from './depToggles';
 import { SearchBox } from './searchBox';
 import { Legend } from './legend';
-import { openPrPicker } from './prPicker';
 import { CameraSettings } from './cameraSettings';
 import { MoreMenu } from './moreMenu';
 import { ModeSwitch } from './modeSwitch';
@@ -19,6 +18,8 @@ const ruchNoteDismissed = (): boolean => { try { return localStorage.getItem(RUC
 export class Hud {
   private projectSel: HTMLSelectElement;
   private prBtn: HTMLButtonElement;
+  /** "Procesy": the business processes traced from the code, a list in the left column */
+  private ucBtn: HTMLButtonElement;
   private loading: HTMLElement;
   private notice: HTMLElement;
   private search: SearchBox;
@@ -36,7 +37,11 @@ export class Hud {
 
   constructor(root: HTMLElement, private app: App) {
     this.projectSel = h('select', { class: 'sel', 'aria-label': 'Projekt', onchange: () => void app.loadProject(this.projectSel.value) });
-    this.prBtn = h('button', { class: 'btn primary', type: 'button', onclick: () => openPrPicker(app) }, 'Pull requesty');
+    // the two lists of the left column: picking a row shows it on the map with the context bar ("← Mapa" leaves)
+    this.ucBtn = h('button', { class: 'btn list-btn', type: 'button', title: 'Procesy: jak ekrany, API, zadania i polecenia przechodzą przez kod',
+      onclick: () => app.usecases.toggle() }, 'Procesy');
+    this.prBtn = h('button', { class: 'btn list-btn', type: 'button', onclick: () => app.togglePrList() },
+      h('span', { class: 'long' }, 'Pull requesty'), h('span', { class: 'short' }, 'PR'));
     this.search = new SearchBox(app);
     this.notice = h('span', { class: 'notice', hidden: true });
     // the scan's sha and time, shown under "Przelicz mapę" in the "⋯" menu
@@ -61,7 +66,7 @@ export class Hud {
       h('label', { class: 'field project' }, h('span', { class: 'sr' }, 'Projekt'), this.projectSel),
       this.modes[0].el,
       this.search.el,
-      this.prBtn, this.notice, this.searchBtn, this.more.button);
+      this.ucBtn, this.prBtn, this.notice, this.searchBtn, this.more.button);
     const top = this.top;
     this.legend = new Legend(app);
     this.followChip = h('button', { class: 'chip follow', type: 'button', hidden: true, onclick: () => { app.follow = null; app.sync(); } }, 'Jedziesz za wozem · zatrzymaj');
@@ -96,13 +101,15 @@ export class Hud {
       this.projectSel.replaceChildren(...app.projects.map((p) => h('option', { value: p.key }, p.name)));
     }
     this.projectSel.value = app.key;
-    const pr = app.turnCtl.turn?.pr;
-    this.prBtn.replaceChildren(...(pr ? [`Tura: ${pr.number ? '#' + pr.number : pr.title.slice(0, 18)}`]
-      : [h('span', { class: 'long' }, 'Pull requesty'), h('span', { class: 'short' }, 'PR')]));
-    this.prBtn.setAttribute('aria-label', pr ? `Tura: ${pr.number ? '#' + pr.number + ' ' : ''}${pr.title}` : 'Pull requesty');
-    this.prBtn.classList.toggle('active', !!pr);
+    const prOn = app.side.is('pr') || app.nav.is('pr'), ucOn = app.side.is('uc') || app.nav.is('uc');
+    this.prBtn.setAttribute('aria-pressed', String(prOn));
+    this.prBtn.setAttribute('aria-label', 'Pull requesty');
+    this.prBtn.classList.toggle('active', prOn);
+    this.ucBtn.setAttribute('aria-pressed', String(ucOn));
+    this.ucBtn.classList.toggle('active', ucOn);
+    this.ucBtn.hidden = !app.usecases.available;
     const p = app.projects.find((x) => x.key === app.key);
-    if (p) this.prBtn.title = `${p.prCount} ${plural(p.prCount, 'otwarty pull request', 'otwarte pull requesty', 'otwartych pull requestów')}`;
+    if (p) this.prBtn.title = `Pull requesty: ${p.prCount} ${plural(p.prCount, 'otwarty', 'otwarte', 'otwartych')}`;
     this.followChip.hidden = app.follow === null;
     this.deps.render();
     this.tools.render();

@@ -43,7 +43,7 @@ export class WherePanel {
   private loose: HTMLElement;
   private tourBtn: HTMLButtonElement;
   collapsed: boolean;
-  /** the state the owner had before a turn or the walk folded the panel (restored afterwards) */
+  /** the state the owner had before a view over the map folded the panel (restored afterwards) */
   private saved: boolean | null = null;
   /** phones: the list is open as a bottom sheet (else only the chip row shows) */
   sheetOpen = false;
@@ -84,7 +84,7 @@ export class WherePanel {
   toggle(): void {
     if (this.app.compact) { if (this.sheetOpen) this.closeSheet(); else this.openSheet(); return; }
     this.collapsed = !this.collapsed;
-    // folded by a turn or the walk: the owner's choice now is what comes back afterwards
+    // folded by a view over the map: the owner's choice now is what comes back afterwards
     if (this.saved !== null) this.saved = this.collapsed;
     else try { localStorage.setItem(KEY, this.collapsed ? '1' : '0'); } catch { /* private mode */ }
     this.render(true);
@@ -107,7 +107,7 @@ export class WherePanel {
     try { seen = localStorage.getItem(INVITE_KEY) === '1'; } catch { seen = true; }
     const n = walkStops(ins.tour, this.app.layers).length;
     // the promotion of the walk belongs to "Jakość kodu": the clean map does not advertise
-    const show = !seen && n > 0 && this.app.layers.quality && !this.app.tour.active && !this.app.turnCtl.turn && !this.app.help.shown && !this.app.sel;
+    const show = !seen && n > 0 && this.app.layers.quality && !this.app.nav.active && !this.app.help.shown && !this.app.sel;
     this.invite.hidden = !show;
     document.body.classList.toggle('has-invite', show);
     if (!show) return;
@@ -122,7 +122,7 @@ export class WherePanel {
   /** Phones: the chip row with the counts and the walk. */
   private renderChips(ins: Insights | null, show: boolean): void {
     const app = this.app;
-    const on = show && app.compact && !this.sheetOpen && !app.turnCtl.turn && !app.tour.walking && !app.chronicle.open && !(app.matrix.open && !app.matrix.min) && !app.panel.isOpen;
+    const on = show && app.compact && !this.sheetOpen && !app.nav.active && !app.side.current && !(app.matrix.open && !app.matrix.min) && !app.panel.isOpen;
     this.chips.hidden = !on;
     document.body.classList.toggle('has-chips', on);
     if (!on || !ins) { document.body.style.setProperty('--chips-h', '0px'); return; }
@@ -148,11 +148,13 @@ export class WherePanel {
   render(force = false): void {
     const app = this.app, ins = app.insights.data;
     const avail = !!ins && !!app.world && !app.prefab.open;
-    // a turn or the walk folds the panel to its header; afterwards it comes back as the owner had it
-    const busy = !!app.turnCtl.turn || app.tour.walking;
+    // a view over the map (a PR, a process, the walk, the chronicle) folds the panel to its header; afterwards it
+    // comes back as the owner had it
+    const busy = app.nav.active;
     if (busy && this.saved === null) { this.saved = this.collapsed; this.collapsed = true; this.sheetOpen = false; }
     else if (!busy && this.saved !== null) { this.collapsed = this.saved; this.saved = null; }
-    const show = avail && (!app.compact || this.sheetOpen);
+    // a list of the left column ("Procesy", "Pull requesty", ui/sideList.ts) stands in its place
+    const show = avail && !app.side.current && (!app.compact || this.sheetOpen);
     this.el.hidden = !show;
     this.el.classList.toggle('sheet', app.compact);
     document.body.classList.toggle('has-where', show);
@@ -173,7 +175,7 @@ export class WherePanel {
     this.tourBtn.title = n ? 'Przejdź po miejscach, które dziś potrzebują Twojego oka (O)' : 'Nic dziś nie wymaga obchodu (O)';
     const plan = app.plan.data;
     const folded = this.collapsed && !app.compact;
-    const sig = `${ins.generatedAt}|${ins.sha}|${app.lens}|${app.layers.quality}|${app.layers.deps}|${folded}|${sel}|${app.key}|${!!app.turnCtl.turn}|${plan ? plan.rules.map((r) => r.id + r.verdict).join(',') + plan.undecided.length : '-'}|${window.innerHeight < 820}|${app.layout}`;
+    const sig = `${ins.generatedAt}|${ins.sha}|${app.lens}|${app.layers.quality}|${app.layers.deps}|${folded}|${sel}|${app.key}|${app.nav.active}|${plan ? plan.rules.map((r) => r.id + r.verdict).join(',') + plan.undecided.length : '-'}|${window.innerHeight < 820}|${app.layout}`;
     if (!force && sig === this.sig) return;
     this.sig = sig;
     this.el.classList.toggle('collapsed', folded);
@@ -219,7 +221,8 @@ export class WherePanel {
     const on = this.app.sel?.t === sel.t && this.app.sel.id === sel.id;
     return h('li', null, h('button', {
       class: 'wh-row ' + cls + (on ? ' on' : ''), type: 'button',
-      onclick: () => { if (this.app.compact) this.sheetOpen = false; this.app.select(sel); },
+      // a PR opens its review, like its marker on the map and its row in "Pull requesty"
+      onclick: () => { if (this.app.compact) this.sheetOpen = false; if (sel.t === 'site') void this.app.openPr(sel.id); else this.app.select(sel); },
       onpointerenter: () => this.app.hoverMarker(sel), onpointerleave: () => this.app.hoverMarker(null),
       onfocus: () => this.app.hoverMarker(sel), onblur: () => this.app.hoverMarker(null),
     }, ...children));
@@ -323,7 +326,7 @@ export class WherePanel {
   /** Decisions with no place on the map: a small stack next to the panel. */
   private renderLoose(ins: Insights): void {
     const list = ins.decisions.filter((d) => !d.areaIds.length && !d.buildingIds.length && !d.cityIds.length);
-    this.loose.hidden = !list.length || !!this.app.turnCtl.turn;
+    this.loose.hidden = !list.length || this.app.nav.active || !!this.app.side.current;
     if (this.loose.hidden) return;
     this.loose.replaceChildren(h('div', { class: 'wl-title' }, 'Bez miejsca na mapie'),
       ...list.map((d) => h('button', { class: 'wl-item', type: 'button', title: d.question, onclick: () => { this.sheetOpen = false; this.app.select({ t: 'dec', id: d.id }); } },

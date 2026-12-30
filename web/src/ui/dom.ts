@@ -57,11 +57,11 @@ function placeToasts(host: HTMLElement): void {
   const shown = (sel: string) => [...document.querySelectorAll<HTMLElement>(sel)].filter((e) => !e.hidden && !e.closest('[hidden]') && e.offsetHeight > 0);
   if (document.body.classList.contains('compact')) {
     let top = 8;
-    for (const e of shown('.topbar, .turnbar')) top = Math.max(top, e.getBoundingClientRect().bottom + 6);
+    for (const e of shown('.topbar, .ctxbar')) top = Math.max(top, e.getBoundingClientRect().bottom + 6);
     host.style.top = top + 'px'; host.style.bottom = 'auto';
   } else {
     let bottom = 14;
-    for (const e of shown('.selbar, .turnbar, .tour-card, .chronicle')) bottom = Math.max(bottom, window.innerHeight - e.getBoundingClientRect().top + 10);
+    for (const e of shown('.selbar, .tour-card, .chronicle')) bottom = Math.max(bottom, window.innerHeight - e.getBoundingClientRect().top + 10);
     host.style.bottom = bottom + 'px'; host.style.top = 'auto';
   }
 }

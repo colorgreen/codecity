@@ -596,7 +596,7 @@ the building's card, open by default, in a sandboxed `iframe` on `/preview/{key}
 loaded only while the card is visible, with the stories as chips. No build configured, or no story for the file: no
 preview section at all.
 
-### Pull requests and the turn
+### Pull requests: the review
 
 ```
 PrSummary {id, number: int|null, title, state, author, updatedAt, additions, deletions, files, findings,
@@ -694,6 +694,27 @@ Rules of the turn (enforced by the server). At most `budget.crews` events may be
 `phase` moves `build → inspect → result → accepted`; moving to `result` requires a decision for every event whose
 verdict is not `refuted`. `reset` clears decisions and returns to `build`. Decisions can change only in `build` and `inspect`. Errors of the turn
 (409): `crew_limit`, `undecided`, `phase_locked`, `phase_order`; the client shows its own Polish text per code.
+
+The review in the client (`web/src/logic/review.ts`, `web/src/ui/cards/prCard.ts`). The turn API stays the server's;
+the owner never sees its phases, the client drives them. Opening a PR (a row of "Pull requesty", its marker on the map,
+a card's „Otwórz przegląd PR-a”) is a view with the context bar ("Navigation: one way back"): "PR #n: title", „Przed |
+Po” for a refactor proposal, the counts in the four change colours and a small „Odtwórz budowę” (the construction
+replay step by step, optional; it ends on every change again). Every changed building stands at once in its change
+colour, the findings stand as bubbles from the start. The card („Przegląd PR-a”): the status line (CI, the review's
+verdict, a conflict, Friday waiting, draft; only what the data says), a verdict (how many findings wait), at most three
+plan warnings or boundary reasons, then one table „Uwagi” with a decision per row as three buttons „Popraw” (`fix`),
+„Odłóż” (`defer`), „Przyjmij” (`accept`); clicking the chosen one again clears it. The limit is said as a plain
+constraint: „Najwyżej 3 uwagi do poprawy w jednym przeglądzie (jedna runda poprawek agenta).” („Popraw” of the other
+rows is disabled with it as the tooltip). One primary button says what happens: „Zapisz decyzje”, in prod mode „Wyślij
+decyzje do Friday” when Friday waits for them; it is disabled with the reason under it („Zdecyduj jeszcze o N uwagach.”,
+„Nie ma uwag do decyzji: nic do zapisania.”). It moves the server's phases `build → inspect → result` in order. After
+it the same card shows the outcome in one line („Decyzje zapisane tylko w Code City: 2 do poprawy, 1 odłożona, 0
+przyjętych.”, or „wysłane do Friday”) and „Zmień decyzje” (`reset`, then the same decisions set again). In prod mode a
+PR with a code map then offers „Zatwierdź mapę kodu w Friday” (or „Wyślij recenzję mapy kodu do Friday” with drafts
+waiting), which moves to `accepted`. There are no separate result or acceptance screens and no turn, crew or phase
+words in the GUI. Everything else (the changes, how the agent worked, the replay's steps, the rest of the plan) is
+folded under "Więcej". Keys: N/P next/previous finding, 1/2/3 the decision of the selected finding, 0 clears it, Space
+the replay, C every change, P „Przed | Po” of a proposal.
 
 ### What a change does (the change card)
 
@@ -840,6 +861,37 @@ new and rewired buildings, new estates outlined in green, and a sealed new estat
 per context in one line what changed at the boundary ("superadmin: nowe osiedle za murem, 1 brama, 1 wejście,
 wychodzi do 4 osiedli").
 
+## Navigation: one way back
+
+Everything that takes over the map is a *view*: a process (`uc`), a pull request's review (`pr`), the walk („Obchód”,
+`tour`), the chronicle (`chronicle`); later the estate split plan. Client only (`web/src/logic/nav.ts` pure,
+`web/src/app/nav.ts`, `web/src/ui/contextBar.ts`, `web/src/ui/sideList.ts`).
+
+- **The context bar.** While a view is on, one bar stands at the top of the map, centred (phones: full width under the
+  top bar), and it is the only thing that floats over the map besides the selection bar. First a touch-sized „← Mapa”,
+  then the back step when there is one („‹ Procesy”, „‹ Pull requesty”, „‹ Obchód”, „‹ Kronika”), then what is shown
+  in plain words („Proces: …”, „PR #987: …”, „Obchód: przystanek 2 z 5 · …”, „Kronika: …”), then a few controls of the
+  view (a process's play and stop counter; a PR's „Przed | Po”, change counts and „Odtwórz budowę”; the walk's „Wróć do
+  obchodu” while it waits). The walk's and the chronicle's own cards have no × of their own.
+- **„← Mapa”** leaves every view and gives the map back exactly as it was before the first view: camera (the goal of
+  the rig), selection, street context, layers, lens and Plan | Ruch. A list of the left column closes with it.
+- **Esc** does the same in one press when nothing is on top: a dialog, the source view, a diff, the inside of a
+  building, a card picked over the view (a finding, a building) close first, one press each; the walk's stop card ends
+  the walk. No second press is ever needed to leave.
+- **The browser's Back** does the same: entering the first view pushes one history entry (the URL with `pr=` or `uc=`),
+  leaving it by „← Mapa” or Esc steps back over that entry, and Back while a view is on leaves it (`popstate`). Forward
+  onto a view's URL opens it again. A deep link (`?pr=…`, `?uc=…`) reloads into the same view; the plain map is put
+  under it in the history, so Back goes to the map and not out of the app.
+- **Views over views.** A PR opened from the walk or from the chronicle waits on it: the bar's back step returns to the
+  walk or the chronicle, „← Mapa” leaves both. Any other view opened while one is on takes its place.
+- **Lists in the left column.** „Procesy” and „Pull requesty” are two plain buttons in the top bar (on phones rows of
+  „⋯”); each opens a list in the left column in place of „Gdzie patrzeć” („‹ Gdzie patrzeć” gives the column back; on
+  phones it is a bottom sheet). „Procesy” is the searchable list of processes in their groups; „Pull requesty” lists
+  the open PRs with the same status icon as their markers on the map (from the insights' `sites`: problems first, then
+  work in progress, then the rest), searchable by number, title and author. Picking a row opens the view; the list stays
+  with its search and scroll, and the bar's back step („‹ Procesy”) returns to it (on phones the sheet comes back).
+  Clicking a PR's marker on the map, or its row in „Gdzie patrzeć”, opens the same review.
+
 ## Use cases: business processes traced from code
 
 A use case is one business process followed from where it starts (a screen, a button, an HTTP endpoint, a scheduled
@@ -915,13 +967,14 @@ Step {index, buildingId|null, path, function, line, call: string,
   roles, auth, users, tokens) and of a module's routers (`rguards`).
   The world JSON does not change.
 
-The client opens them from **Procesy**: a list grouped as Ekrany i akcje, API, Zadania w tle i harmonogram, Polecenia (CLI),
+The client opens them from **Procesy** (a button in the top bar, the list in the left column, see "Navigation: one way
+back"): a list grouped as Ekrany i akcje, API, Zadania w tle i harmonogram, Polecenia (CLI),
 searchable, each row with the number of stops, estates crossed and resources touched. Choosing one draws the journey
 (the actor as a marker at the start: beside the first building for a person, the clock, the queue and the operator, at
 the start of the road over the bridge or at the gate for an outside system; roads in order with a moving cart, numbered
 stops on buildings, resources at the end with „zapis” / „odczyt”, the rest dimmed) and lists the steps as a story
 (who does what, the request through the gate, the handler, the services, the data). The card's verdict starts with the
-actor marked „zgadnięty”, the first reason says why; previous/next fly the camera stop by stop, play walks them like the tour. URL `uc=<id>`; Esc closes.
+actor marked „zgadnięty”, the first reason says why; previous/next fly the camera stop by stop, play walks them like the tour. URL `uc=<id>`; the context bar reads „Proces: <name>”, its back step returns to the list, „← Mapa”, Esc and Back return to the map.
 
 ## Symbols: the search over classes and functions
 
@@ -974,7 +1027,7 @@ least 80% of its buildings. Every building belongs to at most one ranked estate.
 Every point on the default map that invites a click is a step in Friday the owner must take, or shows where work is
 going on now. Everything else is a layer he switches on himself (client only, `web/src/logic/mapLayers.ts`).
 
-- **Default** (no layer, no turn, no process): only three families of markers stand over the map. *Decision*: the gold
+- **Default** (no layer, no PR review, no process): only three families of markers stand over the map. *Decision*: the gold
   marker of an open `OwnerDecision`. *Problem on a PR*: a site with status `waiting-owner`, `ci-failing` or `conflict`
   (a status badge with the PR number). *Work in progress*: a site with status `fixing`, `in-review`, `ready` ("gotowy")
   or `open`, as a smaller calm badge in one neutral blue, no pulse; declutter priority decision > critical > site > bad
@@ -989,13 +1042,13 @@ going on now. Everything else is a layer he switches on himself (client only, `w
     offered only with the layer.
   - "Zależności": the flows between estates with their seals and barriers, the plinths and banners of shared buildings
     (also under the lens "Wspólne"), and inside the layer the switches "Między osiedlami" (the flows) and "W osiedlu".
-  - "Praca agentów": in a turn the agents' observations and refuted review findings; the chronicle's marks (trouble,
+  - "Praca agentów": in a PR's review the agents' observations and refuted review findings; the chronicle's marks (trouble,
     repeat work; the chronicle's ground tint stays without it).
 - The other lenses ("Rodzaj", "Złożoność", "Rozmiar", "Aktywność", "Wspólne", "Koszt agentów") sit folded under one
   control "Kolory budynków" that shows the lens in use.
 - **A subject keeps its own things.** A selected smell shows its bubble, a selected flow (or the walk's flow stop) its
-  flow and seal, a selected event of a turn its bubble, whatever the layers.
-- **In a turn** review findings without a decision always stand: they are the owner's steps.
+  flow and seal, a selected finding of a PR's review its bubble, whatever the layers.
+- **In a PR's review** the review findings always stand with their decision (undecided ones are the owner's steps); only the construction replay hides them while it plays.
 - **"Gdzie patrzeć"** lists by default only "Czeka na Ciebie" (decisions), "Problem na PR" and a compact "W toku"; with
   nothing to do one calm line ("Nic nie czeka. Mapa jest czysta."). "Najgorsze osiedla", the watch hint, the walk's
   invitation and the window's numbers need "Jakość kodu"; the plan (flows to decide) needs "Jakość kodu" or
@@ -1137,7 +1190,7 @@ WhatChanged {from: sha, to: sha, note: string|null, commits: int, filesChanged: 
              filesMoved: [Place & {from: path}],
              areasAdded, areasRemoved: [{path, areaId: string|null}],
              totals: {moves, classesAdded, classesRemoved, filesAdded, filesRemoved, filesMoved, areasAdded, areasRemoved},
-             plan: PlanChanges}                                // basis "diff"; see "Pull requests and the turn"
+             plan: PlanChanges}                                // basis "diff"; see "Pull requests: the review"
 Place {path, symbol: string|null, buildingId: string|null, prs: [int]}
 ```
 
@@ -1226,10 +1279,10 @@ Mapping. Each kind is validated against Friday's current data (read-only databas
 
 | Code City action | kind | Friday request | Checked first (error) |
 |---|---|---|---|
-| "Zakończ turę" with review findings set to "Wyślij ekipę" | `review-answer` `{prId, eventIds}` | `POST /api/decisions/{id}/answers` `{option: "fix", findings: [indices]}` | an open `review` decision of the PR (409 `not_waiting`: "Friday nie czeka teraz na decyzję w tym PR."), of the same commit as the turn's review (409 `stale_review`), every id a finding of that review (400 `bad_event`), at most 20 |
-| "Zakończ turę" with no review finding sent to a fix ("Odłóż", "Przyjmij") | `review-answer` `{prId, eventIds: []}` | same, `{option: "ignore"}` | as above |
-| "Zakończ turę" with decided `codemap` findings | `codemap-reaction` `{codeMapId, finding, action}` (fix → `fix`, defer → `issue`, accept → `ignore`) | `POST /api/code-maps/{id}/reactions` `{finding, action, note: "", remember: "none"}`: a draft in Friday | the map is the project's, finished, of the PR's current head, the PR open (409 `stale_map`, `map_not_ready`, `pr_closed`), the finding exists (404) and has no sent reaction (409 `already_sent`) |
-| "Odbierz budowę" on a PR with a code map | `codemap-approve` `{prId}` | no drafts: `PUT /api/code-maps/{id}/approval`; drafts waiting: `POST /api/code-maps/{id}/reviews` (sends them: fixes as one fixup, issues queued; approves when there is no fix) | the newest map of the PR as above (409 `no_code_map`, `nothing_to_do` when already approved without drafts) |
+| "Wyślij decyzje do Friday" with review findings set to "Popraw" | `review-answer` `{prId, eventIds}` | `POST /api/decisions/{id}/answers` `{option: "fix", findings: [indices]}` | an open `review` decision of the PR (409 `not_waiting`: "Friday nie czeka teraz na decyzję w tym PR."), of the same commit as the turn's review (409 `stale_review`), every id a finding of that review (400 `bad_event`), at most 20 |
+| "Wyślij decyzje do Friday" with no review finding set to "Popraw" (only "Odłóż", "Przyjmij") | `review-answer` `{prId, eventIds: []}` | same, `{option: "ignore"}` | as above |
+| "Wyślij decyzje do Friday" with decided `codemap` findings | `codemap-reaction` `{codeMapId, finding, action}` (fix → `fix`, defer → `issue`, accept → `ignore`) | `POST /api/code-maps/{id}/reactions` `{finding, action, note: "", remember: "none"}`: a draft in Friday | the map is the project's, finished, of the PR's current head, the PR open (409 `stale_map`, `map_not_ready`, `pr_closed`), the finding exists (404) and has no sent reaction (409 `already_sent`) |
+| "Zatwierdź mapę kodu w Friday" (with drafts waiting: "Wyślij recenzję mapy kodu do Friday") on a PR with a code map, after the decisions | `codemap-approve` `{prId}` | no drafts: `PUT /api/code-maps/{id}/approval`; drafts waiting: `POST /api/code-maps/{id}/reviews` (sends them: fixes as one fixup, issues queued; approves when there is no fix) | the newest map of the PR as above (409 `no_code_map`, `nothing_to_do` when already approved without drafts) |
 | "Czeka na Ciebie": an option of an open decision | `decision-answer` `{decisionId, option}` | `POST /api/decisions/{id}/answers` `{option}` | the decision is the project's (404), open (409 `not_waiting`), the option one of its keys (400 `bad_option`) |
 | "Zleć refaktor": "Wyślij do Friday" | `new-item` `{areaId}` | `POST /api/new-items` `{app, repo, title, body, type, components}` | the draft is built on the server from the same template as `refactor-draft` (never taken from the browser); Friday's app name known (409 `no_app`) |
 
@@ -1241,19 +1294,19 @@ is recorded in Code City's own table `prod_actions` (time, kind, target, method,
 summary), shown as "Historia akcji".
 
 Stays local, also in prod mode ("tylko w Code City" on their buttons): flow rules (allow / forbid), moving estates,
-ratings of the walk's stops, and the per-finding decision buttons themselves (they are sent by "Zakończ turę").
+ratings of the walk's stops, and the per-finding decision buttons themselves (they are sent by "Wyślij decyzje do Friday").
 Hypothetical (scenario) PRs never reach Friday.
 
 Client. A checkbox "Tryb prod" next to "Sterowanie" and "Legenda" in the camera corner (on phones a row of the "⋯"
 menu), disabled with the reason as its tooltip when not available. Switching on asks for the token and checks it
 (`.../friday/token`). While on: a thin red frame around the viewport and a small red label "PROD: akcje idą do Friday"
 at its top edge, which opens "Historia akcji" (the last actions, a link to Friday, "Wyłącz tryb prod"); buttons that
-go to Friday carry a red marker, buttons with no Friday counterpart say "tylko w Code City", and the turn bar's note
-says whether "Zakończ turę" will reach Friday or why not. Every action first shows a confirmation dialog listing each
+go to Friday carry a red marker, buttons with no Friday counterpart say "tylko w Code City", and the note under the review's primary button
+says whether the decisions will reach Friday or why not (the button itself reads "Zapisz decyzje" when they will not). Every action first shows a confirmation dialog listing each
 request: what Friday will do, the consequence (commits on the PR branch, an issue on GitHub, the merge gate released),
 the model cost with the real average from `model_runs` for that stage when known, and a link to the item in Friday's
-GUI when `gui_url` is set; "Wykonaj w Friday" sends the steps one by one, the first failure stops the rest and the turn
-keeps its phase. Turning prod mode off returns to the behaviour without it.
+GUI when `gui_url` is set; "Wykonaj w Friday" sends the steps one by one, the first failure stops the rest and the
+decisions stay open. Turning prod mode off returns to the behaviour without it.
 
 ### Zgłoś do Friday: a written or dictated request
 
@@ -1371,7 +1424,8 @@ folded "Ignorowane", with "Przywróć". Undecided rows come first, the worst on 
 
 The frame is rigid: the top bar spans the window, the left column holds "Gdzie patrzeć" and the map tools, the card takes the
 right column while it is open, and the scene is drawn only in what is left (`--map-l`, `--map-r` in `style.css`); no panel lies
-over the map except the bars of a selection, a turn, the walk and the chronicle, centred in it. The map tools, bottom left:
+over the map except the selection bar and the context bar of a view (a process, a PR, the walk, the chronicle; see
+"Navigation: one way back"), centred in it. The left column shows "Procesy" or "Pull requesty" in place of "Gdzie patrzeć" while one is open. The map tools, bottom left:
 the layers ("Jakość kodu", "Praca agentów", "Zależności" with "Między osiedlami" and "W osiedlu" inside it), "Kolory budynków"
 folded (lenses as tiles) with the key of the active one, views with the compass, "Sterowanie",
 "Legenda", help and prod mode. The top bar has one toggle per kind of dependency ("Zależy od", "Używają go", "Implementacje"), on

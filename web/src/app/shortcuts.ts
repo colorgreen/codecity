@@ -1,9 +1,10 @@
-// Keyboard shortcuts of the game and the HUD (camera keys live in camera/input.ts).
+// Keyboard shortcuts of the map and the HUD (camera keys live in camera/input.ts).
 import type { App } from './app';
 import type { Action } from '../types';
 import { rankKey } from '../logic/insights';
 import { MODE_KEY, otherMode } from '../logic/mode';
 import { ASK_KEY } from '../logic/ask';
+import { stageOf } from '../logic/review';
 
 const ACTIONS: Record<string, Action> = { '1': 'fix', '2': 'defer', '3': 'accept' };
 
@@ -13,7 +14,8 @@ export function installShortcuts(app: App): void {
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const k = e.key.toLowerCase();
-    const turn = app.turnCtl.turn;
+    // a PR's review keys only while its view is on top (not under the chronicle's or the walk's own keys)
+    const turn = app.nav.is('pr') ? app.turnCtl.turn : null;
     if (k === '/') { e.preventDefault(); app.hud.focusSearch(); return; }
     if (k === '?') { app.help.toggle(); return; }
     if (document.querySelector('.modal-back') || app.help.shown) return;
@@ -26,8 +28,8 @@ export function installShortcuts(app: App): void {
       if (k === MODE_KEY) { app.setMode(otherMode(app.mode)); return; }
     }
     // owner's view: g toggles "Gdzie patrzeć", 1..9 jump to the ranked estates, only while the layer "Jakość kodu" shows
-    // them (in a turn's inspect phase with an event selected the digits stay the decision keys)
-    const turnKeys = (!!turn && turn.phase === 'inspect' && app.sel?.t === 'ev') || !app.layers.quality;
+    // them (in a PR's review with a finding selected the digits stay the decision keys)
+    const turnKeys = (!!turn && app.sel?.t === 'ev') || !app.layers.quality;
     if (app.insights.available && !app.prefab.open) {
       if (k === 'g') { app.where.toggle(); return; }
       const area = turnKeys ? null : rankKey(app.insights.data, k);
@@ -42,8 +44,9 @@ export function installShortcuts(app: App): void {
     if (k === 'n' || k === ']') { app.turnCtl.next(); return; }
     if (k === 'p' || k === '[') { app.turnCtl.prev(); return; }
     if (k === 'c') { app.turnCtl.showWhole(); return; }
-    if (turn.phase === 'build' && k === ' ') { e.preventDefault(); app.turnCtl.toggleAuto(); return; }
-    if (turn.phase === 'inspect' && app.sel?.t === 'ev') {
+    // the optional construction replay ("Odtwórz budowę")
+    if (k === ' ') { e.preventDefault(); app.turnCtl.toggleAuto(); return; }
+    if (stageOf(turn.phase) === 'open' && app.sel?.t === 'ev') {
       if (ACTIONS[k]) { void app.turnCtl.decide(app.sel.id, ACTIONS[k]); return; }
       if (k === '0' || k === 'backspace') { void app.turnCtl.decide(app.sel.id, null); return; }
     }
