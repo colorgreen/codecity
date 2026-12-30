@@ -15,6 +15,7 @@ import { shareCount, sharedUsedBy } from '../../logic/shared';
 import { estateInsight } from './insight';
 import { actions, allList, askButton, button, group, more, reasons, topList, verdict } from './brief';
 import { boundaryFacts, boundarySentence } from '../../logic/boundary';
+import { splitAction } from './split';
 
 export function areaCard(app: App, id: string): boolean {
   const idx = app.idx!, tree = idx.tree, a = tree.area(id);
@@ -55,9 +56,10 @@ export function areaCard(app: App, id: string): boolean {
   const bLine = bs ? h('p', { class: 'boundary-line' + (a.boundary!.sealed ? ' sealed' : '') + (lit ? ' on' : '') },
     link(bs, () => app.toggleBoundary(a.id), lit ? 'Zgaś wejścia' : 'Pokaż wejścia z zewnątrz na mapie')) : null;
   const head = ins ? [ins.head, bLine, ins.why] : [own![0], bLine, ...own!.slice(1)];
+  const [splitBtn, splitErr] = splitAction(app, a.id, a.path, all.length);
   const content: (Node | null)[] = [
     ...head,
-    actions(ins?.action, move, askButton(app)),
+    actions(ins?.action, splitBtn, move, askButton(app)), splitErr,
     more(
       h('p', { class: 'crumbs' }, ...chain.slice(0, -1).flatMap((c) => [aLink(app, c.id, c.name), ' › ']), h('b', null, a.name), h('span', { class: 'muted mono' }, '  ' + (a.path || ''))),
       h('div', { class: 'chips' }, a.central ? chip('centrum miasta: wspólne budynki', 'central') : null, chip(idx.cities.get(a.cityId)?.name ?? a.cityId), a.moved ? chip('przestawione ręcznie') : null),

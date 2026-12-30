@@ -1560,3 +1560,68 @@ body.compact .rv-row td { border-top: 0; padding: 0; }
 body.compact .rv-act { padding-left: 0 !important; }
 body.compact .rv-seg { display: flex; width: 100%; }
 body.compact .rv-d { flex: 1 1 0; }
+
+/* -- the estate split (ui/cards/split.ts) ------------------------------------------------------------------------ */
+.btn .btn-sub { display: block; font-size: 11px; font-weight: 400; color: var(--muted); line-height: 1.2; }
+.split-error { color: var(--bad); margin: 6px 0; }
+.split-warn-line { color: #b07400; margin: 4px 0; font-size: 13px; }
+.split-summary { margin: 0 0 4px; font-size: 13px; color: var(--muted); }
+.split-hint { margin: 6px 0 2px; }
+.chip.split-example { background: color-mix(in srgb, var(--info) 22%, var(--chip)); }
+.split-versions { display: flex; align-items: center; gap: 4px; margin: 0 0 6px; }
+.split-versions .seg-btn, .se-seg .seg-btn { border: 1px solid var(--line); background: none; color: var(--ink); font: inherit; font-size: 12px; padding: 2px 8px;
+  border-radius: 6px; cursor: pointer; min-height: 26px; }
+.split-versions .seg-btn.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.split-table { width: 100%; border-collapse: collapse; font-size: 12.5px; margin: 4px 0 6px; table-layout: fixed; }
+.split-table th { text-align: left; font-weight: 600; font-size: 11px; color: var(--muted); padding: 2px 3px; border-bottom: 1px solid var(--line); }
+.split-table th:nth-child(1) { width: auto; } .split-table th:nth-child(2) { width: 58px; } .split-table th:nth-child(3) { width: 52px; }
+.split-table th:nth-child(4) { width: 62px; } .split-table th:nth-child(5) { width: 62px; }
+.split-table td { padding: 5px 3px; vertical-align: top; border-bottom: 1px solid var(--line); }
+.split-table tr[data-estate] { cursor: default; transition: background 0.12s; }
+.split-table tr.hot, .split-table tr.hot + .se-note-row { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.split-table tr.dropped .se-name, .split-table tr.dropped .se-size, .split-table tr.dropped .se-imp, .split-table tr.dropped .se-risk { opacity: 0.45; text-decoration: line-through; }
+.se-name { display: flex; gap: 6px; align-items: flex-start; }
+.se-step { flex: none; width: 18px; height: 18px; border-radius: 5px; color: #fff; font-size: 11px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; margin-top: 1px; }
+.se-text { display: flex; flex-direction: column; min-width: 0; }
+.se-text b { overflow-wrap: anywhere; }
+.se-resp { color: var(--muted); font-size: 11.5px; line-height: 1.3; }
+.se-bar { display: block; height: 7px; border-radius: 4px; background: var(--line); overflow: hidden; margin: 4px 0 3px; }
+.se-bar > span { display: block; height: 100%; border-radius: 4px; }
+.se-files { font-size: 11px; color: var(--muted); }
+.se-imp { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.se-risk { font-size: 11.5px; white-space: nowrap; }
+.se-shape { font-size: 13px; }
+.risk-low .se-shape { color: var(--ok); } .risk-medium .se-shape { color: #d08a00; } .risk-high .se-shape { color: var(--bad); }
+.se-seg { display: flex; flex-direction: column; gap: 3px; }
+.se-seg .seg-btn { padding: 1px 4px; min-height: 22px; font-size: 11.5px; }
+.se-seg .seg-btn.on.v-keep { background: var(--ok); border-color: var(--ok); color: #fff; }
+.se-seg .seg-btn.on.v-change { background: #d08a00; border-color: #d08a00; color: #fff; }
+.se-seg .seg-btn.on.v-drop { background: var(--bad); border-color: var(--bad); color: #fff; }
+.se-issue { font-size: 12px; font-weight: 600; }
+.se-note-row td { padding-top: 0; }
+.split-text { width: 100%; box-sizing: border-box; font: inherit; font-size: 13px; border: 1px solid var(--line); border-radius: 6px; padding: 5px 7px;
+  background: var(--card-solid); color: var(--ink); resize: vertical; min-height: 38px; }
+.split-note { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); margin: 8px 0 4px; }
+.split-core summary, .split-req summary { cursor: pointer; font-size: 13px; font-weight: 600; margin: 4px 0; }
+.split-files { margin: 2px 0 6px; padding-left: 16px; font-size: 12px; columns: 2; }
+.split-warns { margin: 6px 0; padding-left: 18px; font-size: 12.5px; color: #9a6a00; }
+.split-warns li { margin: 2px 0; }
+.split-impl { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; }
+.split-why { margin: 2px 0 0; min-height: 0; }
+.split-why:empty { display: none; }
+[data-theme="night"] .split-warn-line, [data-theme="night"] .split-warns { color: #e0b050; }
+/* phones: every row a small card, the cells stacked with their label */
+@media (max-width: 520px) {
+  .split-table, .split-table tbody, .split-table tr, .split-table td { display: block; width: auto; }
+  .split-table thead { display: none; }
+  .split-table tr[data-estate] { display: grid; grid-template-columns: 1fr auto auto; gap: 2px 10px; padding: 6px 2px; border-bottom: 1px solid var(--line); }
+  .split-table tr[data-estate] td { border: 0; padding: 0; }
+  .split-table td.se-name { grid-column: 1 / -1; display: flex; }
+  .split-table .se-size { grid-column: 1; }
+  .split-table .se-imp, .split-table .se-risk { align-self: center; }
+  .split-table .se-dec { grid-column: 1 / -1; margin-top: 4px; }
+  .se-seg { flex-direction: row; }
+  .se-seg .seg-btn { flex: 1; min-height: 36px; font-size: 13px; }
+  .split-table .se-note-row { border-bottom: 1px solid var(--line); padding-bottom: 6px; }
+  .split-table .se-note-row td { padding: 0; border: 0; }
+}

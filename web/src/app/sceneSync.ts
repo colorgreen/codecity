@@ -267,6 +267,12 @@ export function syncScene(app: App): void {
   // a process ("Procesy"): its stops in colour and ringed, its roads lit, a cart on its legs; the rest steps back
   const uc = useCaseScene(app);
   if (uc) { focus = uc.focus; for (const [id, c] of uc.rings) ring(id, c); }
+  // the estate split (app/split.ts): the proposed estates in their colours, a hovered row alone; the rest steps back
+  const sp = sel ? null : app.split.scene();
+  if (sp) {
+    focus = new Set([...sp.focus].map((id) => bi(id)).filter((i): i is number => i !== undefined));
+    if (sp.areaId) stage.areas.select(sp.areaId);
+  }
   // routes, traffic and callers
   const cargo = focusShapes(app);
   const cargoTraffic = shapeTraffic(world, cargo);
@@ -318,7 +324,7 @@ export function syncScene(app: App): void {
   stage.planChanges.set(turn ? planLines(app.turnCtl.mapPlan) : [], app.turnCtl.planFocus);
   // "Po": new estates outlined green, the lots moved and deleted buildings leave as empty lots
   const after = po && turn ? afterMarks(turn, po, world) : null;
-  stage.after.set(after?.newAreas ?? [], after?.empty ?? []);
+  stage.after.set(after?.newAreas ?? sp?.newAreas ?? [], after?.empty ?? [], after ? undefined : sp?.areaColors);
   // streets (shared shapes of data, a part of the plan) for the selection context, fetched from the server
   if (!ruch) app.requestStreets();
   const items = ruch ? [] : streetItems(app, app.streetContext, app.streetLoader.value ?? []);
@@ -365,11 +371,15 @@ export function syncScene(app: App): void {
       if (!accent.has(i)) { accent.set(i, CHANGE_STYLE[m.status].color); strong.add(i); }
     }
     if (!focus && (changed.size || annexAccent.size)) focus = changed;
+  } else if (sp) {
+    stage.changes.set([], [], idx.bIndex);
+    app.clusters.set([]);
+    for (const [id, c] of sp.accent) { const i = bi(id); if (i !== undefined) { accent.set(i, c); strong.add(i); } }
   } else {
     stage.changes.set([], [], idx.bIndex);
     app.clusters.set([]);
   }
-  if (!turn && app.insights.data) {
+  if (!turn && !sp && app.insights.data) {
     // the construction sites that stand right now (open PRs)
     for (const st of app.insights.data.sites) for (const id of st.buildingIds) { const i = bi(id); if (i !== undefined) scaf.push(i); }
   }
@@ -694,7 +704,7 @@ export function bubbleItems(app: App): BubbleData[] {
 export function attentionItems(app: App): Marker[] {
   const ins = app.insights.data, idx = app.idx!;
   // a process on the map keeps its own numbered stops alone (the insight markers carry numbers too)
-  if (!ins || app.turnCtl.turn || app.prefab.open || app.chronicle.shown || app.usecases?.shown) return [];
+  if (!ins || app.turnCtl.turn || app.prefab.open || app.chronicle.shown || app.usecases?.shown || app.split?.open) return [];
   const out: Marker[] = [];
   // the biggest group of the buildings, by district, so a marker does not land between two cities
   const ptOf = (bids: string[]) => clusterPoint(bids.map((id) => idx.building(id)).filter((b): b is NonNullable<typeof b> => !!b),

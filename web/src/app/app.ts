@@ -51,6 +51,7 @@ import { UseCaseController } from './usecases';
 import { SearchExtras } from './searchExtras';
 import { ProdController } from './prod';
 import { FindingsController } from './findings';
+import { SplitController } from './split';
 import { AskController } from './ask';
 import { WhatsNewController } from './whatsnew';
 import { readAbsStyle, writeAbsStyle, type AbsStyleSetting } from '../logic/abstractions';
@@ -164,6 +165,8 @@ export class App {
   follow: string | null = null;
   selbar: SelBar;
   findings: FindingsController;
+  /** the estate split: "Podziel osiedle" and the plan view (app/split.ts) */
+  split: SplitController;
   prefab: PrefabController;
   theme: Theme = currentTheme();
   reduced = prefersReducedMotion();
@@ -192,6 +195,7 @@ export class App {
     this.prod = new ProdController(root, this);
     this.ask = new AskController(this);
     this.findings = new FindingsController(this);
+    this.split = new SplitController(this);
     this.whatsnew = new WhatsNewController(this);
     this.bar = new ContextBar(root, this);
     this.turnCtl = new TurnController(this);
@@ -311,6 +315,7 @@ export class App {
     this.streetLoader.reset();
     this.details.clear();
     this.findings.reset();
+    this.split.reset();
     const world = await this.source.world(key);
     this.world = world;
     this.idx = new WorldIndex(world);
@@ -525,6 +530,8 @@ export class App {
   }
 
   closePanel(): void {
+    // the plan of a split is the view itself: closing its card leaves it (a building's card over it only closes)
+    if (this.nav.is('split') && !this.sel) { this.split.close(); return; }
     this.sel = null;
     this.boundaryFocus = null;
     this.streetContext = null;
