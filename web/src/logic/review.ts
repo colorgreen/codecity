@@ -85,7 +85,7 @@ export function outcomeLine(t: Pick<Turn, 'decisions' | 'phase'>, sent: SentTo, 
 export function prodNote(prodOn: boolean, stage: ReviewStage, finish: ProdPlan | null, accept: ProdPlan | null): string | null {
   if (!prodOn) return 'Tryb prod wyłączony: decyzje zapisują się tylko w Code City.';
   if (stage === 'open') return finish?.steps.length ? 'Przed wysłaniem zobaczysz, co dokładnie zrobi Friday, i potwierdzisz.'
-    : `${finish?.localReason ?? 'Friday nie czeka teraz na decyzję w tym PR.'} Decyzje zostaną tylko tutaj.`;
+    : `${finish?.localReason ?? 'Friday nie czeka teraz na decyzje o uwagach z recenzji tego PR.'} Decyzje zostaną tylko tutaj.`;
   if (stage === 'saved') return accept?.steps.length ? null : accept?.localReason ?? null;
   return null;
 }

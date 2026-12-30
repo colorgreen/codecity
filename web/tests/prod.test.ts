@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   acceptPlan, availability, decisionPlan, dropToken, eventHint, finishPlan, frame, normalizeStatus, normalizeTargets, readOn,
-  readToken, refactorPlan, saveOn, saveToken, NOT_WAITING, PROD_LABEL, PROD_OFF_TIP, TOKEN_KEY,
+  readToken, prDecisions, refactorPlan, saveOn, saveToken, NOT_WAITING, PROD_LABEL, PROD_OFF_TIP, TOKEN_KEY,
   type FridayTargets, type KV, type ProdStatus,
 } from '../src/logic/prod';
 import { ANSWERED_HIDE_MS, withoutAnswered } from '../src/logic/insights';
@@ -84,7 +84,7 @@ describe('prod mode: what Friday will do', () => {
     const t = turn({ 'r5-0': 'fix' }, [ev('r5-0', 'review')]);
     const p = finishPlan(t, targets({ review: null, reviewReason: NOT_WAITING, codeMap: null }));
     expect(p.steps).toEqual([]);
-    expect(p.localReason).toBe('Friday nie czeka teraz na decyzję w tym PR.');
+    expect(p.localReason).toBe('Friday nie czeka teraz na decyzje o uwagach z recenzji tego PR.');
     expect(finishPlan(t, null).localReason).toBe(PROD_OFF_TIP);
   });
   it('code map findings become reactions (Odłóż = issue, Przyjmij = ignore), never twice', () => {
@@ -140,5 +140,19 @@ describe('withoutAnswered', () => {
     expect(withoutAnswered(data, new Map([['1', 1000]]), 1000 + ANSWERED_HIDE_MS)).toBe(data);
     expect(withoutAnswered(data, new Map(), 0)).toBe(data);
     expect(withoutAnswered(null, new Map(), 0)).toBeNull();
+  });
+});
+
+describe('decisions about the PR itself', () => {
+  const dec = (id: string, kind: string, prId: string | null): OwnerDecision => ({ id, kind, prId, prNumber: prId ? Number(prId) : null, question: `Zmergować PR #${prId}?`, summary: '',
+    options: [{ key: 'merge', label: 'Merge' }, { key: 'hold', label: 'Nie teraz' }], recommendation: null, createdAt: '', ageHours: 1, areaIds: [], buildingIds: [], cityIds: [], foreign: false });
+  it('are those of this PR, without the review of its findings', () => {
+    const all = [dec('1', 'merge', '7'), dec('2', 'review', '7'), dec('3', 'merge', '8'), dec('4', 'scope', null)];
+    expect(prDecisions(all, '7').map((d) => d.id)).toEqual(['1']);
+  });
+  it('are answered with their own option; "Nie teraz" orders nothing', () => {
+    const p = decisionPlan(dec('859', 'merge', '7'), 'merge', STATUS);
+    expect(p.steps[0].body).toEqual({ decisionId: '859', option: 'merge' });
+    expect(decisionPlan(dec('859', 'merge', '7'), 'hold', STATUS).steps[0].cost).toContain('Bez kosztu modelu');
   });
 });

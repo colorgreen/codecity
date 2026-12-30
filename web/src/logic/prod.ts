@@ -28,7 +28,7 @@ export interface ProdPlan { title: string; steps: ProdStep[]; localReason: strin
 export const PROD_OFF_TIP = 'Tryb prod wyłączony w konfiguracji';
 export const PROD_LABEL = 'PROD: akcje idą do Friday';
 export const LOCAL_ONLY = 'tylko w Code City';
-export const NOT_WAITING = 'Friday nie czeka teraz na decyzję w tym PR.';
+export const NOT_WAITING = 'Friday nie czeka teraz na decyzje o uwagach z recenzji tego PR.';
 /** Code City's choice for a code map finding as Friday's reaction: "Odłóż" (later) is an issue, "Przyjmij" is ignored. */
 export const REACTION: Record<Action, 'fix' | 'issue' | 'ignore'> = { fix: 'fix', defer: 'issue', accept: 'ignore' };
 const REACTION_PL: Record<string, string> = { fix: 'popraw', issue: 'zgłoś jako issue', ignore: 'ignoruj' };
@@ -136,7 +136,12 @@ const STAGE_OF_KIND: Record<string, [string, string]> = {
   review: ['fixup', 'rundę poprawek (fixup)'], fix: ['fixup', 'rundę poprawek (fixup)'], postmerge: ['fixup', 'rundę poprawek (fixup)'],
   implement: ['implement', 'implementację'], conflict: ['conflicts', 'rozwiązanie konfliktu'],
 };
-const PASSIVE = /^(ignore|no|skip|leave|close|reject|withdraw|later|nie)$/i;
+const PASSIVE = /^(ignore|hold|no|skip|leave|close|reject|withdraw|later|nie)$/i;
+
+/** The open decisions of a PR that its card answers directly (the merge, the scope…); findings of the review have their own table. */
+export function prDecisions(all: Iterable<OwnerDecision>, prId: string): OwnerDecision[] {
+  return [...all].filter((d) => d.prId === prId && d.kind !== 'review');
+}
 
 /** "Czeka na Ciebie": one of the decision's options as Friday's answer. */
 export function decisionPlan(d: OwnerDecision, key: string, s: ProdStatus | null): ProdPlan {

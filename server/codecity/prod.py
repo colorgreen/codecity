@@ -30,7 +30,7 @@ KINDS = ("review-answer", "decision-answer", "codemap-reaction", "codemap-approv
 CODEMAP_ACTIONS = ("fix", "ignore", "issue")
 REVIEW_EVENT = re.compile(r"^r(\d+)-(\d+)$")
 CODEMAP_EVENT = re.compile(r"^cm(\d+)-(.+)$")
-NOT_WAITING = "Friday nie czeka teraz na decyzję w tym PR."
+NOT_WAITING = "Friday nie czeka teraz na decyzje o uwagach z recenzji tego PR."
 MAX_TRANSCRIPT = 16000               # Friday cuts a dictation at this length (pa_stages.issuedraft.MAX_TRANSCRIPT)
 ASK_SOURCES = ("speech", "text")
 ASK_BLOCKED = "Zgłoszenia do Friday są wyłączone dla tego projektu (ask_friday = false w konfiguracji)."

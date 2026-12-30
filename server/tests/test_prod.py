@@ -171,7 +171,7 @@ class ProdTest(unittest.TestCase):
         self.assertEqual(t["codeMap"]["guiUrl"], "https://friday.example/demo/code-maps/3")
         _, t8 = self.call("/api/projects/demo/prs/8/friday", token=None)
         self.assertIsNone(t8["review"])
-        self.assertEqual(t8["reviewReason"], "Friday nie czeka teraz na decyzję w tym PR.")
+        self.assertEqual(t8["reviewReason"], "Friday nie czeka teraz na decyzje o uwagach z recenzji tego PR.")
         _, t9 = self.call("/api/projects/demo/prs/9/friday", token=None)
         self.assertFalse(t9["review"]["matches"])
         self.assertFalse(t9["codeMap"]["current"])
@@ -242,7 +242,7 @@ class ProdTest(unittest.TestCase):
             st, e = self.act(body)
             self.assertEqual((st, e["error"]["code"]), (status, code), body)
         _, e = self.act(cases[0][0])
-        self.assertEqual(e["error"]["message"], "Friday nie czeka teraz na decyzję w tym PR.")
+        self.assertEqual(e["error"]["message"], "Friday nie czeka teraz na decyzje o uwagach z recenzji tego PR.")
         self.assertEqual(self.fake.requests, [])
 
     def test_decision_answer(self):
