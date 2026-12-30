@@ -4,6 +4,8 @@ import {
   readToken, refactorPlan, saveOn, saveToken, NOT_WAITING, PROD_LABEL, PROD_OFF_TIP, TOKEN_KEY,
   type FridayTargets, type KV, type ProdStatus,
 } from '../src/logic/prod';
+import { ANSWERED_HIDE_MS, withoutAnswered } from '../src/logic/insights';
+import type { Insights } from '../src/types';
 import type { OwnerDecision, Turn, TurnEvent } from '../src/types';
 
 const mem = (): KV & { m: Map<string, string> } => { const m = new Map<string, string>(); return { m, getItem: (k) => m.get(k) ?? null, setItem: (k, v) => void m.set(k, v), removeItem: (k) => void m.delete(k) }; };
@@ -128,5 +130,15 @@ describe('prod mode: what Friday will do', () => {
     expect(eventHint(cm('cm3-f1', 'f1', 'ignore'), targets())).toContain('„ignoruj”');
     expect(eventHint(cm('cm3-f1', 'f1'), targets())).toContain('Popraw = popraw');
     expect(eventHint(ev('r5-0', 'review'), null)).toContain('tylko w Code City');
+  });
+});
+
+describe('withoutAnswered', () => {
+  const data = { decisions: [{ id: '1' }, { id: '2' }] } as unknown as Insights;
+  it('hides a question answered a moment ago, and only for a while', () => {
+    expect(withoutAnswered(data, new Map([['1', 1000]]), 2000)!.decisions.map((d) => d.id)).toEqual(['2']);
+    expect(withoutAnswered(data, new Map([['1', 1000]]), 1000 + ANSWERED_HIDE_MS)).toBe(data);
+    expect(withoutAnswered(data, new Map(), 0)).toBe(data);
+    expect(withoutAnswered(null, new Map(), 0)).toBeNull();
   });
 });

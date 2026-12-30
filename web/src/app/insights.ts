@@ -3,7 +3,7 @@
 // A server without the endpoint answers null: everything owner-related stays hidden and the map behaves as before.
 import type { AreaInsight, Insights, OwnerDecision, PrSummary, Site } from '../types';
 import type { App } from './app';
-import { estateOfArea } from '../logic/insights';
+import { estateOfArea, withoutAnswered } from '../logic/insights';
 import { isMissingEndpoint } from '../data/source';
 import { shownWork } from '../logic/mapLayers';
 
@@ -99,7 +99,15 @@ export class InsightsController {
   /** Replace the data with an answer the server sent (e.g. after a rating). */
   replace(d: Insights | null): void { if (d) { this.set(d); this.app.onInsights(); } }
 
-  private set(d: Insights | null): void {
+  /** Answers sent to Friday from here: hidden at once, until its database (read by the server) knows them too. */
+  private answered = new Map<string, number>();
+  markAnswered(id: string): void {
+    this.answered.set(id, Date.now());
+    this.set(this.data);
+  }
+
+  private set(next: Insights | null): void {
+    const d = withoutAnswered(next, this.answered, Date.now());
     this.data = d;
     this.byArea = new Map((d?.areas ?? []).map((a) => [a.areaId, a]));
     this.decisions = new Map((d?.decisions ?? []).map((x) => [x.id, x]));

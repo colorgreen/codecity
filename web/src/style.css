@@ -38,6 +38,9 @@ kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--line); border-
 /* buttons and fields */
 .btn { border: 1px solid var(--line); background: var(--card); border-radius: 7px; padding: 6px 11px; cursor: pointer; white-space: nowrap; transition: background-color 0.12s, border-color 0.12s; }
 .btn:hover:not(:disabled) { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); background: var(--chip); }
+/* a press is seen on every button of the app */
+:where(button:not(:disabled), summary) { cursor: pointer; }
+.btn:active:not(:disabled), .opt-chip:active:not(:disabled), .fx-b:active:not(:disabled), .icon-btn:active:not(:disabled) { transform: translateY(1px); filter: brightness(0.93); }
 .btn:disabled { opacity: 0.45; cursor: not-allowed; }
 .btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
 .btn.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 86%, var(--card-solid)); border-color: var(--accent); }
@@ -453,6 +456,14 @@ ul.reasons { margin: 6px 0; } ul.reasons li { margin: 4px 0; }
 .opt-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .opt-chip { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px; font-size: 13px; }
 .opt-chip.rec { border: 2px solid #2f8a45; background: color-mix(in srgb, #2f8a45 12%, var(--chip)); font-weight: 600; }
+button.opt-chip { cursor: pointer; font: inherit; font-size: 13px; padding: 6px 13px; color: var(--ink); background: var(--card); transition: background-color 0.12s, border-color 0.12s, transform 0.06s; }
+button.opt-chip.rec { background: color-mix(in srgb, #2f8a45 12%, var(--chip)); font-weight: 600; }
+button.opt-chip:hover:not(:disabled) { border-color: var(--accent); background: var(--chip); }
+button.opt-chip.rec:hover:not(:disabled) { border-color: #2f8a45; background: color-mix(in srgb, #2f8a45 24%, var(--chip)); }
+button.opt-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button.opt-chip:disabled { opacity: 0.5; cursor: not-allowed; }
+button.opt-chip.taken, button.opt-chip.taken:disabled { opacity: 1; cursor: progress; border-color: var(--accent); background: color-mix(in srgb, var(--accent) 22%, var(--card)); }
+body.compact button.opt-chip { min-height: 44px; }
 .opt-chip .ico { width: 14px; height: 14px; color: #2f8a45; }
 .opt-chip .rec-l { font-size: 11px; color: #2f8a45; font-weight: 600; margin-left: 2px; }
 .note { display: flex; gap: 6px; align-items: flex-start; margin: 12px 0 0; padding: 8px 10px; border-radius: 8px; background: var(--chip); font-size: 12.5px; color: var(--muted); }
