@@ -85,6 +85,8 @@ export class FindingsController {
       else toast(await src.orderFinding!(key, { ...row.order, implement: action === 'fix' }));
     } catch (e) { sent = false; toast((e as Error).message, 'error'); }
     this.busy = null;
+    // an order stands on the map at once (its mark follows Friday on every new revision)
+    if (sent && action !== 'ignore') void this.app.work.load();
     await this.load(path);
     return sent;
   }

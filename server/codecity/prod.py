@@ -37,7 +37,10 @@ ASK_BLOCKED = "Zgłoszenia do Friday są wyłączone dla tego projektu (ask_frid
 NO_APP = "Nie wiem, jak ten projekt nazywa się w Friday: ustaw friday_app w konfiguracji."
 
 SCHEMA = """CREATE TABLE IF NOT EXISTS prod_actions (id INTEGER PRIMARY KEY AUTOINCREMENT, project TEXT, at REAL,
-    kind TEXT, target TEXT, method TEXT, path TEXT, body TEXT, friday_status INTEGER, ok INTEGER, summary TEXT)"""
+    kind TEXT, target TEXT, method TEXT, path TEXT, body TEXT, friday_status INTEGER, ok INTEGER, summary TEXT,
+    friday_ref INTEGER)"""
+# `friday_ref`: the id of the item Friday put in its queue (`new_items.id`) for an order that makes one; NULL otherwise
+# and in rows recorded before the column existed (added to older files by `ALTER TABLE`).
 
 
 class ProdError(Exception):
@@ -53,6 +56,8 @@ class ProdService:
         self.conf, self.store, self.friday, self.owner = conf, store, friday_db, owner
         self.lock = threading.Lock()                 # one action at a time: no double answer from a double click
         self.store.x(SCHEMA)
+        if "friday_ref" not in {r[1] for r in self.store.q("PRAGMA table_info(prod_actions)")}:
+            self.store.x("ALTER TABLE prod_actions ADD COLUMN friday_ref INTEGER")
 
     # -- availability -----------------------------------------------------------------------------------------------
     def _token(self) -> str | None:
@@ -173,7 +178,7 @@ class ProdService:
     def send(self, project, kind, target, method, path, payload, summarize):
         status, data = self._call(project, kind, target, method, path, payload)
         summary = summarize(data)
-        aid = self._record(project, kind, target, method, path, payload, status, True, summary)
+        aid = self._record(project, kind, target, method, path, payload, status, True, summary, queue_ref(kind, data))
         return status, data, summary, aid
 
     # -- "Zgłoś do Friday": a dictated or typed request becomes Friday's issue draft -----------------------------------
@@ -232,12 +237,12 @@ class ProdService:
         return {"id": r[0], "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(r[1])), "kind": r[2], "target": r[3],
                 "fridayStatus": r[4], "ok": bool(r[5]), "summary": r[6] or ""}
 
-    def _record(self, project, kind, target, method, path, payload, status, ok, summary) -> int:
+    def _record(self, project, kind, target, method, path, payload, status, ok, summary, ref=None) -> int:
         with self.store.lock:
             cur = self.store.conn.execute(
-                "INSERT INTO prod_actions (project, at, kind, target, method, path, body, friday_status, ok, summary) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?)", (project.key, time.time(), kind, target, method, path,
-                                                 json.dumps(payload, ensure_ascii=False), status, int(ok), summary))
+                "INSERT INTO prod_actions (project, at, kind, target, method, path, body, friday_status, ok, summary, "
+                "friday_ref) VALUES (?,?,?,?,?,?,?,?,?,?,?)", (project.key, time.time(), kind, target, method, path,
+                                                 json.dumps(payload, ensure_ascii=False), status, int(ok), summary, ref))
             return cur.lastrowid
 
     def _call(self, project, kind, target, method, path, payload) -> tuple[int, object]:
@@ -421,6 +426,16 @@ class ProdService:
         return ("POST", f"/api/refactor-assessments/{aid}/orders", payload, f"assessment:{aid}",
                 lambda d: f"Zgłoszenie #{(d or {}).get('issue', '?')} w kolejce Friday; issue na GitHubie założy runner.")
 
+
+def queue_ref(kind: str, data) -> int | None:
+    """The id of the item Friday queued (`new_items.id`) from its answer: `{id}` of `POST /api/new-items`, `{issue}`
+    of an assessment's order (`id` there is the order's own)."""
+    v = (data or {}).get("issue" if kind == "assess-order" else "id") if isinstance(data, dict) else None
+    return v if isinstance(v, int) and not isinstance(v, bool) and kind in QUEUE_KINDS else None
+
+
+# actions whose answer is an item of Friday's queue
+QUEUE_KINDS = ("finding", "assess-order", "new-item", "dictation")
 
 _STALE_REVIEW = ("Friday pyta o recenzję innego commita niż ta, z której pochodzą uwagi w Code City: odśwież turę "
                  "albo odpowiedz w Friday.")

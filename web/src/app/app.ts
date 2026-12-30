@@ -51,6 +51,7 @@ import { UseCaseController } from './usecases';
 import { SearchExtras } from './searchExtras';
 import { ProdController } from './prod';
 import { FindingsController } from './findings';
+import { WorkController } from './work';
 import { SplitController } from './split';
 import { AskController } from './ask';
 import { WhatsNewController } from './whatsnew';
@@ -165,6 +166,8 @@ export class App {
   follow: string | null = null;
   selbar: SelBar;
   findings: FindingsController;
+  /** work ordered here on buildings (marks on the map, a line on the card) */
+  work: WorkController;
   /** the estate split: "Podziel osiedle" and the plan view (app/split.ts) */
   split: SplitController;
   prefab: PrefabController;
@@ -195,6 +198,7 @@ export class App {
     this.prod = new ProdController(root, this);
     this.ask = new AskController(this);
     this.findings = new FindingsController(this);
+    this.work = new WorkController(this);
     this.split = new SplitController(this);
     this.whatsnew = new WhatsNewController(this);
     this.bar = new ContextBar(root, this);
@@ -315,6 +319,7 @@ export class App {
     this.streetLoader.reset();
     this.details.clear();
     this.findings.reset();
+    this.work.clear();
     this.split.reset();
     const world = await this.source.world(key);
     this.world = world;
@@ -324,6 +329,7 @@ export class App {
     this.stage.rig.flyTo(this.stage.rig.home(), true);
     this.whereShown = false;
     this.insights.start();
+    void this.work.load();
     void this.prod.load(key);
     this.hud.setLoading(null);
     this.hud.render();
@@ -488,6 +494,7 @@ export class App {
       this.rebuildScene();
       if (sel && !this.exists(sel)) this.deselect();
       void this.insights.load();
+      void this.work.load();
       toast(r.changed ? `Przeliczono: ${(r.sha || world.project.sha).slice(0, 7)}` : 'Bez zmian od ostatniego skanu.');
     } catch (e) {
       toast('Nie udało się przeliczyć: ' + (e as Error).message, 'error');

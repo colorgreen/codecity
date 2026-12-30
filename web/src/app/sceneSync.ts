@@ -2,6 +2,7 @@
 import type { App } from './app';
 import { lensColor } from '../logic/lens';
 import { TILE_H, GATE_H as WALL_H } from '../scene/levels';
+import { mapWorkMarks } from '../logic/work';
 import { CHANGE_STYLE, changeClusters, changeMarks } from '../logic/changes';
 import { linksFor } from '../logic/resources';
 import type { BubbleData } from '../ui/bubbles';
@@ -384,6 +385,9 @@ export function syncScene(app: App): void {
     for (const st of app.insights.data.sites) for (const id of st.buildingIds) { const i = bi(id); if (i !== undefined) scaf.push(i); }
   }
   stage.scaffold.set(scaf);
+  // work ordered here, as far as Friday got with it: part of the clean map, so not on the town after a PR (another
+  // drawing) nor in a review, and without a second crane where the scaffolding of its open PR already stands
+  stage.work.set(app.hypothetical || turn ? [] : mapWorkMarks(app.work.byBuilding, bi, new Set(scaf), app.layers));
   // a review keeps one look from opening to sending: the findings stay bubbles with their decision (no pennants)
   stage.markers.pennants([]);
   // the selected resource's yard (its uses are drawn with the conduits above)

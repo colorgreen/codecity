@@ -120,6 +120,7 @@ class App:
             ("POST", r"/api/projects/([^/]+)/friday/dictation", self.prod_dictation),
             ("GET", r"/api/projects/([^/]+)/prs/([^/]+)/friday", self.prod_targets),
             ("GET", r"/api/projects/([^/]+)/findings", self.findings_of),
+            ("GET", r"/api/projects/([^/]+)/work", self.work_of),
             ("PUT", r"/api/projects/([^/]+)/findings/ignored", self.finding_ignore),
             ("POST", r"/api/projects/([^/]+)/findings/orders", self.finding_order),
             ("GET", r"/api/projects/([^/]+)/assessments", self.assessments),
@@ -464,6 +465,10 @@ class App:
 
     def findings_of(self, req, key):
         return self.findings.listing(self._project(key, need_repo=False), req.q("path"))
+
+    def work_of(self, req, key):
+        project = self._project(key)
+        return self.findings.work(project, self._world(project)[0])
 
     def finding_ignore(self, req, key):
         return self.findings.ignore(self._project(key, need_repo=False), req.json())

@@ -59,7 +59,7 @@ export class LiveRefresh {
       refreshData: async () => {
         // an open "Pull requesty" list loads again (new PRs, new statuses)
         if (app.side.is('pr')) void app.side.current?.onOpen?.();
-        await Promise.all([app.turnCtl.turn ? app.turnCtl.rulesChanged(true) : Promise.resolve(), app.insights.load()]);
+        await Promise.all([app.turnCtl.turn ? app.turnCtl.rulesChanged(true) : Promise.resolve(), app.insights.load(), app.work.load()]);
       },
       notify: (msg) => toast(msg),
       mapChanged: (msg) => app.whatsnew.offer(msg),

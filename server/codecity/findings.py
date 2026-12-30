@@ -1,13 +1,17 @@
 """The table "Do poprawy" of a file (docs/contract.md, "Findings of a file"): GitHub issues that name the file (Friday's
-database, read-only), findings the owner ignores (kept here) and turning one finding into work: an item of Friday's
+database, read-only), findings the owner ignores (kept here), turning one finding into work: an item of Friday's
 queue, which its runner files as an issue on GitHub; with `implement` Friday also starts the change. The text of an item
-is built here from the map or the assessment, never taken from the browser.
+is built here from the map or the assessment, never taken from the browser; and how far Friday got with the work
+ordered here ("Work on a building").
 """
 from __future__ import annotations
 
+import json
+import re
 import time
 import urllib.parse
 
+from .friday import WORK_PHASES
 from .prod import NO_APP, ProdError
 from .sensitive import is_sensitive
 
@@ -21,6 +25,17 @@ WHAT = {
     "coupling": "Usuń bezpośredni import między komponentami.",
     "tangle": "Rozplącz zależności między katalogami.",
 }
+
+
+_REF = re.compile(r"Zgłoszenie #(\d+)")
+
+
+def _json(raw) -> dict:
+    try:
+        d = json.loads(raw) if raw else {}
+    except (TypeError, ValueError):
+        return {}
+    return d if isinstance(d, dict) else {}
 
 
 def smell_key(s: dict) -> str:
@@ -58,6 +73,66 @@ class FindingService:
         why = self.reason(project)
         return {"canOrder": why is None, "reason": why, "ignored": self.ignored(project),
                 "issues": self.friday.issues_naming(project.friday_repo, path) if self._db(project) else []}
+
+    def work(self, project, built) -> dict:
+        """`GET .../work`: the work the owner ordered here on files of the map, as far as Friday got with it
+        (docs/contract.md, "Work on a building"). Orders come from Code City's own log (`prod_actions`), their progress
+        from Friday's database (read-only)."""
+        if not self._db(project):
+            return {"items": []}
+        owner: dict[str, str] = {}
+        for b in built.world["buildings"]:
+            for a in b.get("annexes") or []:
+                for p in a.get("paths") or [a.get("path")]:
+                    if p:
+                        owner.setdefault(p, b["id"])
+            owner[b["path"]] = b["id"]
+        orders = self._orders(project)
+        progress = self.friday.order_progress(project.friday_repo, list({o["ref"] for o in orders}))
+        items, seen = [], set()
+        for o in orders:                                  # newest first: one row per item of Friday's queue
+            st = progress.get(o["ref"])
+            if st is None or o["ref"] in seen:
+                continue
+            seen.add(o["ref"])
+            files = [o["path"]] + [f for f in st.pop("changed") if f != o["path"]]
+            files = [f for f in files if f in owner and not is_sensitive(f)]
+            if files:
+                items.append({**st, "kind": o["kind"], "orderedAt": o["at"], "files": files,
+                              "buildingIds": list(dict.fromkeys(owner[f] for f in files))})
+        rank = {p: i for i, p in enumerate(WORK_PHASES)}
+        items.sort(key=lambda x: rank[x["phase"]])        # stable: newest first within a phase
+        return {"items": items}
+
+    def _orders(self, project) -> list[dict]:
+        """Successful orders of work on one file, newest first, with the id of Friday's queue item they made: recorded
+        with it (`friday_ref`), else for older rows the item with the same title, else the number in the summary."""
+        rows = self.store.q("SELECT id, at, kind, target, body, summary, friday_ref FROM prod_actions WHERE project=? AND "
+                            "ok=1 AND kind IN ('finding', 'assess-order') ORDER BY id DESC LIMIT 200", (project.key,))
+        out = []
+        for _id, at, kind, target, body, summary, ref in rows:
+            payload = _json(body)
+            path = None
+            if kind == "finding" and str(target).startswith("smell:"):
+                path = target.split(":", 1)[1]
+            elif kind == "assess-order" and str(target).startswith("assessment:") and target[11:].isdigit():
+                a = self.friday.assessment(int(target[11:]))
+                path = a["path"] if a else None
+                if ref is None and a:                     # Friday keeps the queue item of each order of the assessment
+                    opts = set(payload.get("options") or [])
+                    ref = next((o["issue"] for o in a["orders"] if set(o.get("options") or []) == opts
+                                and isinstance(o.get("issue"), int)), None)
+            if not path:
+                continue
+            if ref is None and isinstance(payload.get("title"), str):
+                ref = self.friday.queue_id_by_title(project.friday_repo, payload["title"])
+            if ref is None:
+                m = _REF.search(summary or "")
+                ref = int(m.group(1)) if m else None
+            if ref is not None:
+                out.append({"ref": ref, "kind": kind, "path": path,
+                            "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(at))})
+        return out
 
     def ignore(self, project, body: dict) -> dict:
         """`PUT .../findings/ignored` {key, ignored}: only in Code City, nothing is sent anywhere."""
