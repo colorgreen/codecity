@@ -222,6 +222,26 @@ describe('touch camera = Mieszkanie 3D viewer (oracle: real OrbitControls)', () 
   });
 });
 
+describe('mouse camera', () => {
+  it('does not glide: the view rests where the button is released, for rotation and for panning', () => {
+    for (const button of [0, 2]) {
+      const me = ours(start);
+      const send = (type: string, x: number, y: number) => {
+        for (const f of me.el.ls.get(type) ?? []) f({ ...ev(type, 1, x, y), pointerType: 'mouse', button });
+      };
+      send('pointerdown', 200, 400);
+      for (let i = 1; i <= 5; i++) { send('pointermove', 200 + 12 * i, 400 + 6 * i); me.frames(1); }
+      const held = me.view();
+      expect(held).not.toEqual(start);
+      send('pointerup', 260, 430);
+      expect(me.rig.moving).toBe(false);
+      expect(me.input.active).toBe(false);
+      me.frames(60);
+      expect(me.view()).toEqual(held);
+    }
+  });
+});
+
 describe('touch taps and hooks', () => {
   it('a tap clicks; a drag or a two-finger gesture never does; manipulation calls manual()', () => {
     const log: string[] = [];

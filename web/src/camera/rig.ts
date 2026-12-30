@@ -68,13 +68,6 @@ export class CameraRig {
     this.rate = rate;
   }
 
-  /** Smooth change of the goal only (damped at `rate`, 1/s). */
-  push(d: Partial<View>, rate = 10): void {
-    const g = this.goal;
-    this.goal = this.clamp({ tx: g.tx + (d.tx ?? 0), tz: g.tz + (d.tz ?? 0), r: g.r * (d.r ?? 1), yaw: g.yaw + (d.yaw ?? 0), pitch: g.pitch + (d.pitch ?? 0) });
-    this.rate = rate;
-  }
-
   /** Zoom by factor keeping the ground point under the cursor fixed. */
   zoomAt(factor: number, p: THREE.Vector3 | null, immediate = false): void {
     const base = immediate ? this.cur : this.goal;
