@@ -51,7 +51,7 @@ describe('the line on the card', () => {
     expect(workLine(item({ phase: 'running' }))).toEqual({ text: 'Zleciłeś: #980 – Friday poprawia', href: 'https://gh/i/980', title: 'Refaktor: _answer' });
     expect(workLine(item({ phase: 'queued' })).text).toBe('Zleciłeś: #980 – w kolejce, Friday zaraz zacznie');
     expect(workLine(item({ phase: 'queued', number: null, url: null }))).toMatchObject({ text: 'Zleciłeś: zgłoszenie – w kolejce Friday, issue jeszcze niezałożone', href: null });
-    expect(workLine(item({ phase: 'pr', pr: { number: 974, url: 'https://gh/pull/974' } }))).toMatchObject({ text: 'Zleciłeś: #980 – PR #974 czeka na odbiór', href: 'https://gh/pull/974' });
+    expect(workLine(item({ phase: 'pr', pr: { number: 974, url: 'https://gh/pull/974' } }))).toMatchObject({ text: 'Zleciłeś: #980 – PR #974 gotowy', href: 'https://gh/pull/974' });
     expect(workLine(item({ phase: 'failed' })).text).toBe('Zleciłeś: #980 – nie udało się');
     expect(workLine(item({ phase: 'reported', implement: false })).text).toBe('Zleciłeś: #980 – zgłoszone, czeka (bez poprawki)');
   });

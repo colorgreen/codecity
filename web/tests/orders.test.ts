@@ -24,7 +24,7 @@ describe('the list', () => {
     expect(placeName(order({ path: 'src/app/a.py' }))).toBe('app/a.py');
     expect(whatOf(order({ title: 'Refaktor a.py: Wydziel: rabaty' }))).toBe('Wydziel: rabaty');
     expect(placeName(order({ path: null, issue: { number: 7 } }))).toBe('#7');
-    expect(phaseLabel(order({ pr: { number: 5 } }))).toBe('PR #5 czeka na odbiór');
+    expect(phaseLabel(order({ pr: { number: 5 } }))).toBe('PR #5 gotowy');
     expect(phaseLabel(order({ kind: 'assessment', phase: 'ready' }))).toBe('ocena gotowa');
     expect(phaseLabel(order({ kind: 'assessment', phase: 'failed' }))).toBe('ocena się nie udała');
   });

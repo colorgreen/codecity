@@ -1633,14 +1633,14 @@ WorkItem {number: int|null, title, url: string|null,            // the issue (nu
   change of a phase bumps the revision and the client fetches `work` again; it does so also right after an order.
 
 Client. The mark stands on the building (part of the scene, not a panel), in the map's signal colours: `queued`
-(pale blue), `running` (blue), `pr` (dark blue, "czeka na odbiór") and `failed` (red) are a construction site: a fence in that colour around the lot and a
+(pale blue), `running` (blue), `pr` (dark blue, "PR gotowy") and `failed` (red) are a construction site: a fence in that colour around the lot and a
 tower crane at its north-east corner with an unlit lamp on top (the crane of an open PR's scaffolding stands at the
 south-west one); while `running` the jib turns slowly and the lamp pulses (not with reduced motion). `reported` is a
 grey notice board on two posts, no crane, only with the layer "Praca agentów". Where the scaffolding of an open PR
 stands already, `pr` draws no second crane. Far away the cranes and boards grow up to six times so the crane stays
 about 20 px tall on screen, and the lamp never gets smaller than about 6 px (at most 30 m), the mast never thinner than 1.5 px. A building with several orders shows the most pressing phase (the order above). Not drawn on
 the town after a PR nor in a PR's review. "Legenda" has the section "Praca zlecona z Code City". The building card shows one line at the top
-of "Do poprawy": "Zleciłeś: #980 – w kolejce, Friday zaraz zacznie" / "– Friday poprawia" / "– PR #974 czeka na odbiór"
+of "Do poprawy": "Zleciłeś: #980 – w kolejce, Friday zaraz zacznie" / "– Friday poprawia" / "– PR #974 gotowy"
 (a link to the PR; otherwise to the issue) / "– nie udało się" / "– zgłoszone, czeka (bez poprawki)".
 
 ## Orders: what the owner ordered, and what waits for his look
@@ -1667,9 +1667,9 @@ PUT /api/projects/{key}/orders/seen {items: [{id, state}]} -> {seen: n}         
 - Freshness: Friday's fingerprint includes the assessments, so a finished one bumps the revision.
 
 Client. The button "Zlecenia" in the top bar (phones: a row of "⋯", with a dot on it) carries the number of unseen orders
-and opens the list in the left column: "Do sprawdzenia", "W toku", "Sprawdzone" (the 20 latest). A row flies to its building
-(an estate split: its estate), opens the card and marks the order seen; "Wszystkie sprawdzone" does it without
-going there. An order that becomes unseen while the map is open shows a toast with "Pokaż"; several at once, also
+and opens the list in the left column, wider than the other lists (`body.orders-open`), in three tabs: "Do sprawdzenia" (it always opens on this one),
+"W toku" and "Historia" (20 at a time, "Pokaż starsze"). A row flies to its building (an estate split: its estate) and opens the card. An order leaves
+"Do sprawdzenia" only with "Widziałem" on its row or "Oznacz wszystkie jako widziane"; there is nothing else to accept here, a PR is merged by Friday's rules or on GitHub. An order that becomes unseen while the map is open shows a toast with "Pokaż"; several at once, also
 those waiting when the project opens, one toast with "Pokaż listę". Only the open project's orders are followed.
 
 ## Frame of the window (wide screens)
