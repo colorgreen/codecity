@@ -6,7 +6,7 @@ import { mapWorkMarks } from '../logic/work';
 import { CHANGE_STYLE, changeClusters, changeMarks } from '../logic/changes';
 import { linksFor } from '../logic/resources';
 import type { BubbleData } from '../ui/bubbles';
-import type { Flow, PlanChanges, Shape, Street, StreetQuery, Turn } from '../types';
+import type { Flow, Network, PlanChanges, Shape, Street, StreetQuery, Turn, World } from '../types';
 import { modelTop } from '../logic/kinds';
 import { shapeTraffic } from '../logic/cargo';
 import type { StreetItem } from '../scene/streets';
@@ -17,7 +17,8 @@ import { mutualStreets, partnerArea } from '../logic/web';
 import { insideRect, planItems, type FlowState } from '../scene/flows';
 import { isStrongShared } from '../logic/shared';
 import { flowsBetween, flowsOfArea, onSide, routesOfFlow, streetsOfFlow } from '../logic/flows';
-import type { XZ } from '../logic/network';
+import { NetIndex, type XZ } from '../logic/network';
+import { ghostLots, ghostNetwork, ghostStreets, planLinesToDoors } from '../logic/ghostStreets';
 import type { Marker } from '../ui/attention';
 import { midpoint, pointAt, type Sign, type SignGroup } from '../ui/signs';
 import { chronicleGround } from '../logic/chronicle';
@@ -124,6 +125,33 @@ export function webEnds(app: App, items: StreetItem[]): { id: string; color: num
     ends.set(i.partner, e);
   }
   return [...ends].map(([id, e]) => ({ id, color: e.mutual ? theme.mutual : theme.street[e.out >= e.in ? 0 : 1] }));
+}
+
+/** Today's roads with a door for every new file of the open PR (null without a turn, and on "Po", where they are built). */
+export function ghostNet(app: App): NetIndex | null {
+  const turn = app.turnCtl.turn, net = app.world?.network;
+  if (!turn || !net || poBefore(app)) return null;
+  const hit = ghostNets.get(turn);
+  if (hit?.from === net) return hit.idx;
+  const idx = new NetIndex(ghostNetwork(net, ghostLots(turn), app.world!.buildings));
+  ghostNets.set(turn, { from: net, idx });
+  return idx;
+}
+/** Building ids by path (of the world drawn now). */
+function pathIds(world: World): Map<string, string> {
+  let m = pathMaps.get(world);
+  if (!m) pathMaps.set(world, m = new Map(world.buildings.map((b) => [b.path, b.id])));
+  return m;
+}
+const pathMaps = new WeakMap<World, Map<string, string>>();
+const ghostNets = new WeakMap<Turn, { from: Network; idx: NetIndex }>();
+
+/** The dependencies of a selected new file (a ghost), once its change is read: its own streets, by the same switches. */
+export function ghostItems(app: App, net: NetIndex | null): StreetItem[] {
+  if (app.sel?.t !== 'ch' || !net || !app.changeCtl.where(app.sel.id)?.site) return [];
+  if (app.changeCtl.change(app.sel.id)?.status !== 'added') return [];
+  const load = app.changeCtl.load(app.sel.id);
+  return load.state === 'ok' ? ghostStreets(net.net, load.detail).filter((s) => dirShown(s.kind, app.depShow)) : [];
 }
 
 /** The "implementuje" links the map draws: a single selected building's, with the group on (none otherwise). */
@@ -328,8 +356,9 @@ export function syncScene(app: App): void {
   const inside = sel?.t === 'a' ? idx.area(sel.id)?.rect ?? null : null;
   // streets (shared shapes of data, a part of the plan) for the selection context, fetched from the server
   if (!ruch) app.requestStreets();
-  const items = ruch ? [] : streetItems(app, app.streetContext, app.streetLoader.value ?? []);
-  stage.streets.set(items, inside, planItems([], links));
+  const gnet = ruch ? null : ghostNet(app), ghosts = ghostItems(app, gnet);
+  const items = ruch ? [] : ghosts.length ? ghosts : streetItems(app, app.streetContext, app.streetLoader.value ?? []);
+  stage.streets.set(items, inside, planItems([], links), ghosts.length ? gnet! : undefined);
   stage.areas.web(webEnds(app, items));
   // in Ruch the traffic bands carry the selection themselves (an orange road would read as a write)
   // the calls of a selected estate are context to its web of dependencies: a pale tint, and none under the web's roads
@@ -348,10 +377,12 @@ export function syncScene(app: App): void {
   // the changes of a PR in the plan
   const po = poBefore(app);
   // a refactor's plan is drawn only on "Po" (its ids are the after-world's); a line the drawn world cannot place is skipped
-  stage.planChanges.set(turn ? planLines(app.turnCtl.mapPlan) : [], app.turnCtl.planFocus);
   // "Po": new estates outlined green, the lots moved and deleted buildings leave as empty lots
   const after = po && turn ? afterMarks(turn, po, world) : null;
   stage.after.set(after?.newAreas ?? sp?.newAreas ?? [], after?.empty ?? [], after ? undefined : sp?.areaColors);
+  // the plan's lines go on inside the estates to the files behind them, and step back under the selection's own streets
+  stage.planChanges.set(turn ? planLinesToDoors(app.turnCtl.mapPlan, (gnet ?? stage.netIdx).net, (path) => pathIds(world).get(path)) : [],
+    app.turnCtl.planFocus, items.length > 0, gnet ?? undefined);
   // "implementuje": along the roads from the implementations to the abstraction, for a selected building only
   const il = ruch ? [] : selectedImplLinks(app);
   stage.abstractions.setLinks(il, idx.bIndex, stage.netIdx?.net ?? null, sel?.t === 'b' ? sel.id : null);

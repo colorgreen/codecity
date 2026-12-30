@@ -87,6 +87,8 @@ function moreOf(app: App, d: ChangeDetail, rest: ChangeReason[]): HTMLElement | 
     d.functions.length ? group(`Funkcje (${d.functions.length})`, h('ul', { class: 'links ch-fns' }, ...d.functions.map(fnRow))) : null,
     d.imports.length ? group(`Importy: ${added.length} ${plural(added.length, 'nowy', 'nowe', 'nowych')}, ${removed.length} ${plural(removed.length, 'usunięty', 'usunięte', 'usuniętych')}`,
       h('ul', { class: 'links' }, ...[...added, ...removed].map(impRow))) : null,
+    d.usedBy.length ? group(`Używają go (${d.usedBy.length})`, h('ul', { class: 'links' }, ...d.usedBy.map((u) => h('li', null,
+      u.buildingId && app.idx!.building(u.buildingId) ? bLink(app, u.buildingId, u.path) : h('span', { class: 'mono' }, u.path))))) : null,
     d.endpoints.length ? group(`Furtki (${d.endpoints.length})`, h('ul', { class: 'links' }, ...d.endpoints.map(epRow))) : null,
     d.shapes.length ? group(`Ładunki (${d.shapes.length})`, h('ul', { class: 'links' }, ...d.shapes.map(shRow))) : null,
     group('Testy',

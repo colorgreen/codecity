@@ -149,6 +149,7 @@ class ChangeCards:
         ib, ih = targets(sb, old, True), targets(sh, new, False)
         imports = [{"status": "added", "path": p} for p in sorted(ih - ib)] + \
                   [{"status": "removed", "path": p} for p in sorted(ib - ih)]
+        used_by = sorted(sh.imports_in.get(new, ())) if new else []
         eb = {(e["method"], e["path"]): e for e in sb.endpoints if old and e["_path"] == old}
         eh = {(e["method"], e["path"]): e for e in sh.endpoints if new and e["_path"] == new}
         endpoints = []
@@ -194,7 +195,8 @@ class ChangeCards:
                 "additions": ch["additions"] if ch.get("additions") is not None else n_add,
                 "deletions": ch["deletions"] if ch.get("deletions") is not None else n_del,
                 "nature": nature, "functions": functions, "nlocBefore": fb["nloc"], "nlocAfter": fh["nloc"],
-                "imports": imports, "endpoints": endpoints, "shapes": shapes, "resources": resources,
+                "imports": imports, "usedBy": used_by, "endpoints": endpoints, "shapes": shapes,
+                "resources": resources,
                 "testsImporting": sorted(set(pairs) | set(pairs_base)), "tested": main in sh.tested,
                 "kind": kind, "lang": analysis.lang_of(path), "diff": diff}
 
@@ -518,6 +520,8 @@ def _card(ch: dict, facts: dict, t: dict, built, role: str | None) -> dict:
         b, _a = built.locate(imp["path"])
         imports.append({"status": imp["status"], "path": imp["path"], "buildingId": b,
                         "areaId": _area_of_path(built, imp["path"])})
+    used_by = [{"path": p, "buildingId": built.locate(p)[0], "areaId": _area_of_path(built, p)}
+               for p in facts.get("usedBy") or []]
     endpoints = []
     for e in facts["endpoints"]:
         we = eps.get(e.get("id")) or eps_by_route.get((e["method"], e["path"]))
@@ -647,7 +651,8 @@ def _card(ch: dict, facts: dict, t: dict, built, role: str | None) -> dict:
             "basis": facts["basis"], "note": facts["note"], "additions": facts["additions"],
             "deletions": facts["deletions"], "nature": facts["nature"],
             "verdict": {"text": _verdict(ch, facts, built), "tone": tone}, "reasons": reasons, "role": role,
-            "functions": facts["functions"], "imports": imports, "endpoints": endpoints, "shapes": shapes,
+            "functions": facts["functions"], "imports": imports, "usedBy": used_by,
+            "endpoints": endpoints, "shapes": shapes,
             "tests": {"changed": tests_changed, "hasTests": has_tests}, "diff": facts["diff"]}
 
 

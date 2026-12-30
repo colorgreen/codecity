@@ -4,6 +4,7 @@ import type { DataSource } from '../data/source';
 import { Stage } from '../scene/stage';
 import { currentTheme, prefersReducedMotion, type Theme } from '../scene/theme';
 import { WorldIndex } from '../logic/worldIndex';
+import { ghostRef } from '../logic/ghostStreets';
 import { buildIndex, type SearchEntry } from '../logic/search';
 import type { Lens } from '../logic/lens';
 import { BubbleOverlay } from '../ui/bubbles';
@@ -586,7 +587,11 @@ export class App {
     else if (p.type === 'resource') this.select({ t: 'rs', id: p.resource.id }, dbl);
     else if (p.type === 'bridge') this.select(p.bridge.gateIds.length === 1 ? { t: 'g', id: p.bridge.gateIds[0] } : { t: 'br', id: p.bridge.id }, dbl);
     else if (p.type === 'route') this.select({ t: 'r', id: p.route.id }, dbl);
-    else if (p.type === 'street') this.select({ t: 'st', id: p.item.roadIds[0] ?? p.item.id, ids: p.item.roadIds.length > 1 ? p.item.roadIds : undefined }, dbl);
+    // a street of a new file has no import road on today's map: it leads to the file at its other end
+    else if (p.type === 'street' && p.item.far) {
+      if (this.idx?.building(p.item.far)) this.select({ t: 'b', id: p.item.far }, dbl);
+      else this.changeCtl.select(p.item.far.slice(ghostRef('').length), dbl);
+    } else if (p.type === 'street') this.select({ t: 'st', id: p.item.roadIds[0] ?? p.item.id, ids: p.item.roadIds.length > 1 ? p.item.roadIds : undefined }, dbl);
     else if (p.type === 'flow') this.select({ t: 'fl', id: p.flow.id }, dbl);
     else if (p.type === 'traffic') this.select({ t: 'tr', id: p.traffic.id }, dbl);
     else if (p.type === 'segment') {

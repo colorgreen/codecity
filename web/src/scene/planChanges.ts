@@ -20,7 +20,7 @@ const STATUS_ORDER: PlanStatus[] = ['added', 'modified', 'removed'];
 
 /** Bands of a PR's plan changes: each wants the whole road, so its bands fill the road and stay inside it. */
 export function planChangeBands(lines: PlanLine[], net: BandNet, roadWidth: (s: Segment) => number): Band[] {
-  const items: BandItem[] = lines.map((l) => ({ id: l.key, kind: l.status, weight: 1, segments: l.segments, points: l.points }));
+  const items: BandItem[] = lines.flatMap((l) => [l, ...(l.tails ?? [])].map((p) => ({ id: l.key, kind: l.status, weight: 1, segments: p.segments, points: p.points })));
   return laneBands(items, net, { order: STATUS_ORDER, roadWidth, want: (_w, _k, s) => roadWidth(s), solo: true });
 }
 
@@ -32,11 +32,15 @@ export class PlanChangeLayer {
   private keep: { dispose(): void }[] = [];
   private lines: PlanLine[] = [];
   private focus: string | null = null;
+  private quiet = false;
   private scale = 1;
   private key = '';
   private bands: Band[] = [];
 
-  constructor(private net: BandNet, private roadWidth: (s: Segment, scale: number) => number) {
+  private net: BandNet;
+
+  constructor(private base: BandNet, private roadWidth: (s: Segment, scale: number) => number) {
+    this.net = base;
     const mat = (f: number) => this.k(new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide, ...polygonOffset(f) }));
     this.casing = new THREE.Mesh(new THREE.BufferGeometry(), mat(-10));
     this.core = new THREE.Mesh(new THREE.BufferGeometry(), mat(-11));
@@ -49,13 +53,21 @@ export class PlanChangeLayer {
 
   get drawn(): readonly Band[] { return this.bands; }
 
-  /** Show these lines (empty clears); `focus` is the key of a line picked from the card (it stays bright). */
-  set(lines: PlanLine[], focus: string | null): void {
-    const key = lines.map((l) => `${l.key}:${l.status}:${l.warn}:${l.forbidden ?? ''}:${l.points.length}`).join('|') + '#' + focus;
+  /**
+   * Show these lines (empty clears); `focus` is the key of a line picked from the card (it stays bright). `quiet`: the
+   * selection's own streets are drawn on the same roads, so the lines step back under them. `net`: the network the
+   * lines ride when it is not today's (ghosts with their drives).
+   */
+  set(lines: PlanLine[], focus: string | null, quiet = false, net: BandNet = this.base): void {
+    const key = lines.map((l) => `${l.key}:${l.status}:${l.warn}:${l.forbidden ?? ''}:${l.points.length}:${(l.tails ?? []).map((t) => t.segments.join()).join(';')}`).join('|') + '#' + focus + '#' + quiet;
     if (key === this.key) return;
     this.key = key;
     this.lines = lines;
     this.focus = focus;
+    this.quiet = quiet;
+    this.net = net;
+    // under the streets of a selection (scene/streets.ts, 6 to 9), else over them
+    [this.casing, this.core, this.marks].forEach((m, i) => { m.renderOrder = quiet ? 5 + i * 0.1 : 9 + i; });
     this.build();
   }
 
@@ -74,7 +86,7 @@ export class PlanChangeLayer {
     const byKey = new Map(this.lines.map((l) => [l.key, l]));
     const casing: XZ[] = [], core: XZ[] = [], marks: XZ[] = [];
     const cC: number[] = [], kC: number[] = [], mC: number[] = [];
-    const dimOf = (b: Band) => !!this.focus && !b.ids.includes(this.focus);
+    const dimOf = (b: Band) => (this.focus ? !b.ids.includes(this.focus) : this.quiet);
     for (const b of this.bands) {
       const ls = b.ids.map((id) => byKey.get(id)).filter((l): l is PlanLine => !!l);
       const warn = ls.some((l) => l.warn), forbidden = ls.some((l) => l.forbidden);

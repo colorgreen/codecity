@@ -407,6 +407,12 @@ class GeographyTest(unittest.TestCase):
                                 ar["z"] <= s["z"] and s["z"] + s["d"] <= ar["z"] + ar["d"], s)
                 for b in w["buildings"]:
                     self.assertFalse(overlap(rect(s), rect(b)), (s, b["path"]))
+                for g in w["network"]["segments"]:                              # nor on a road
+                    if g["level"] in ("lane", "avenue"):
+                        for (ax, az), (bx, bz) in zip(g["points"], g["points"][1:]):
+                            for k in range(21):
+                                x, z = ax + (bx - ax) * k / 20, az + (bz - az) * k / 20
+                                self.assertFalse(s["x"] < x < s["x"] + s["w"] and s["z"] < z < s["z"] + s["d"], (s, g["id"]))
                 for o in sites[i + 1:]:
                     self.assertFalse(overlap(rect(s), rect(o)))
             # stable for the same turn, and never persisted (the world does not change)

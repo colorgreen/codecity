@@ -10,6 +10,7 @@ Rules:
 - The lot, first match: the file's own kept lot (a removed file whose lot is still empty), a free lot of that area
   big enough for the footprint, a free spot inside the area (the lot grid's gaps kept from lots and sub-areas), the
   same in the ancestor areas, and last a free spot in the green next to the district (2 m from every area).
+- No site stands on a road: lanes, drives and avenues of the drawn network are kept clear like the lots.
 - Kind from `kinds.classify` on the path alone; size class from the changed line count (additions of a new file,
   deletions of a removed one), as `layout.size_class` does for nloc.
 - Sites of one turn never overlap each other nor a lot in use; they are computed from the turn's changes in order
@@ -17,18 +18,41 @@ Rules:
 """
 from __future__ import annotations
 
+import math
+
 from . import analysis
 from . import kinds as kinds_mod
 from .layout import BUILDING_GAP, EPS, FOOTPRINTS, LOT_CLEAR, Area, LayoutResult, Rect, _free_spot, size_class
 
 GREEN_GAP = 2.0       # a fallback site in the green keeps this from every area
 GREEN_REACH = 40.0    # and stands at most this far from its district
+ROAD_CLEAR = 0.6      # from the middle of a road to a site's lot (the lot has its own margin round the footprint)
+ROAD_PIECE = 4.0      # slanting road lines are kept clear in pieces of this length, each by its bounding box
+
+
+def _road_rects(network: dict | None) -> dict[str | None, list[Rect]]:
+    """The land roads as thin rectangles, by the area they run in (None: between the estates)."""
+    out: dict[str | None, list[Rect]] = {}
+    for s in (network or {}).get("segments", ()):
+        if s["level"] not in ("lane", "drive", "avenue"):
+            continue
+        rects = out.setdefault(s.get("areaId"), [])
+        for (ax, az), (bx, bz) in zip(s["points"], s["points"][1:]):
+            straight = abs(ax - bx) < EPS or abs(az - bz) < EPS
+            n = 1 if straight else max(1, math.ceil(math.hypot(bx - ax, bz - az) / ROAD_PIECE))
+            for i in range(n):
+                x0, x1 = sorted((ax + (bx - ax) * i / n, ax + (bx - ax) * (i + 1) / n))
+                z0, z1 = sorted((az + (bz - az) * i / n, az + (bz - az) * (i + 1) / n))
+                rects.append(Rect(x0, z0, x1 - x0, z1 - z0))
+    return out
 
 
 class SitePlanner:
-    def __init__(self, layout: LayoutResult, project, data_only=(), is_test=None, is_building_file=None):
+    def __init__(self, layout: LayoutResult, project, data_only=(), is_test=None, is_building_file=None,
+                 network: dict | None = None):
         self.lay = layout
         self.project = project
+        self.roads = _road_rects(network)
         self.data_only = set(data_only)
         self.is_test = is_test or (lambda p: False)
         self.is_building_file = is_building_file or (lambda p, stack, role: True)
@@ -107,6 +131,7 @@ class SitePlanner:
             obstacles += [(u, 0.0) for u in used] + [(t, 0.0) for t in self.taken]
             obstacles += [(a.rect, LOT_CLEAR) for a in self.lay.areas.values() if a.parent == host.id]
             r = host.rect
+            obstacles += [(q, ROAD_CLEAR) for key in (host.id, None) for q in self.roads.get(key, []) if q.near(r, 0.0)]
             spot = _free_spot(Rect(r.x + LOT_CLEAR, r.z + LOT_CLEAR, r.w - 2 * LOT_CLEAR, r.d - 2 * LOT_CLEAR),
                               obstacles, e, e)
             if spot is not None:
@@ -121,6 +146,7 @@ class SitePlanner:
         obstacles = [(a.rect, GREEN_GAP) for a in self.lay.areas.values() if a.city == top.city and a.parent is None]
         obstacles += [(rr, GREEN_GAP) for c, rr in self.lay.resources.values() if c == top.city]
         obstacles += [(t, 0.0) for t in self.taken]
+        obstacles += [(q, ROAD_CLEAR) for q in self.roads.get(None, []) if q.near(region, 0.0)]
         best = None
         cx, cz = top.rect.x + top.rect.w / 2, top.rect.z + top.rect.d / 2
         step = 2.0
@@ -148,7 +174,7 @@ def plan_sites(steps: list[dict], built, project) -> None:
     if lay is None:
         return
     from .world import _is_building_file, is_test_path
-    sp = SitePlanner(lay, project, built.data_only, is_test_path, _is_building_file)
+    sp = SitePlanner(lay, project, built.data_only, is_test_path, _is_building_file, built.world.get("network"))
     by_path = built.by_path
     for st in steps:
         for c in st["changes"]:
