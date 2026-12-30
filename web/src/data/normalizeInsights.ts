@@ -11,6 +11,8 @@ const str = (v: unknown, d = ''): string => (typeof v === 'string' ? v : typeof 
 const strOrNull = (v: unknown): string | null => (typeof v === 'string' && v ? v : typeof v === 'number' ? String(v) : null);
 const n = (v: unknown, d = 0): number => (typeof v === 'number' && Number.isFinite(v) ? v : typeof v === 'string' && v.trim() && Number.isFinite(+v) ? +v : d);
 const nOrNull = (v: unknown): number | null => (v === null || v === undefined || v === '' ? null : Number.isFinite(n(v, NaN)) ? n(v) : null);
+/** only an absolute http(s) link may become an href */
+const httpUrl = (v: unknown): string | null => (typeof v === 'string' && /^https?:\/\/\S+$/i.test(v.trim()) ? v.trim() : null);
 const ids = (v: unknown): string[] => arr(v).map((x) => strOrNull(x)).filter((x): x is string => !!x);
 
 const LEVELS: AttentionLevel[] = ['critical', 'bad', 'watch', 'ok'];
@@ -37,7 +39,7 @@ function site(v: unknown): Site | null {
   return {
     prId: str(v.prId), number: nOrNull(v.number), title: str(v.title, str(v.prId)),
     status: STATUSES.includes(v.status as SiteStatus) ? (v.status as SiteStatus) : 'open',
-    ciState: strOrNull(v.ciState), draft: v.draft === true, updatedAt: str(v.updatedAt),
+    ciState: strOrNull(v.ciState), ciUrl: httpUrl(v.ciUrl), draft: v.draft === true, updatedAt: str(v.updatedAt),
     areaIds: ids(v.areaIds), buildingIds: ids(v.buildingIds).slice(0, 40), newFiles: n(v.newFiles), files: n(v.files),
     costUsd: n(v.costUsd), fixups: n(v.fixups), decisionIds: ids(v.decisionIds),
   };

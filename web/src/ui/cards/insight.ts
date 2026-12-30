@@ -1,7 +1,7 @@
 // Owner's view cards: the reasons block of a ranked estate (level, score, the six parts as bars, reasons, raw values,
 // smells, flagged flows, PRs, "Zleć refaktor"), the read-only decision card and the construction-site card.
 import type { App } from '../../app/app';
-import type { AreaInsight } from '../../types';
+import type { AreaInsight, Site } from '../../types';
 import { h, num, plural, toast } from '../dom';
 import { chip, facts, link, section } from '../panel';
 import { ageLabel, dec1, partBars, rankOf, SITE_STATUS } from '../../logic/insights';
@@ -21,6 +21,14 @@ export async function openTurn(app: App, prId: string): Promise<void> {
 
 function prLink(app: App, prId: string, number: number | null, title?: string): HTMLElement {
   return link(`${number !== null ? '#' + number : prId}${title ? ' ' + title : ''}`, () => void openTurn(app, prId), 'Otwórz przegląd tego PR-a');
+}
+
+/** "Otwórz nieudany job": the failed CI job on the forge (or the PR's checks page), in a new tab; null while CI is not
+ *  red or the server knows no link. `small`: a quiet text link for lists, else a button-like link. */
+export function ciJobLink(st: Site | undefined, small = false): HTMLElement | null {
+  if (!st?.ciUrl) return null;
+  return h('a', { class: small ? 'ci-job small' : 'btn ci-job', href: st.ciUrl, target: '_blank', rel: 'noreferrer',
+    title: 'Nieudany job CI na forge, w nowej karcie' }, 'Otwórz nieudany job');
 }
 
 /** The six parts as labelled horizontal bars; the strongest part is drawn in the level colour. */
@@ -67,7 +75,7 @@ export function estateInsight(app: App, ai: AreaInsight): { head: HTMLElement; w
   // PRs newest first as the server orders them
   const prRow = (id: string) => {
     const p = titles.get(id), site = app.insights.sites.get(id);
-    return h('span', null, prLink(app, id, p?.number ?? site?.number ?? null, p?.title ?? site?.title), site ? h('span', { class: 'muted' }, ' · ' + SITE_STATUS[site.status].label) : null);
+    return h('span', null, prLink(app, id, p?.number ?? site?.number ?? null, p?.title ?? site?.title), site ? h('span', { class: 'muted' }, ' · ' + SITE_STATUS[site.status].label) : null, site?.ciUrl ? ' · ' : null, ciJobLink(site, true));
   };
   return {
     head,
@@ -111,6 +119,7 @@ export function decisionCard(app: App, id: string): boolean {
     more(
       facts([
         ['PR', d.prId ? prLink(app, d.prId, d.prNumber, site?.title) : 'bez PR-a'],
+        ['CI', site?.ciUrl ? h('span', null, 'nie przechodzi · ', ciJobLink(site, true)) : null],
         ['Zgłoszone', d.createdAt ? new Date(d.createdAt).toLocaleString('pl-PL', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : null],
       ]),
       d.buildingIds.length ? group(`Budynki (${d.buildingIds.length})`, topList('Budynki', d.buildingIds, bRow), allList('Budynki', d.buildingIds, bRow)) : null),
@@ -134,7 +143,8 @@ export function siteCard(app: App, prId: string): boolean {
       st.ciState && st.ciState !== 'success' ? `CI: ${st.ciState}` : null,
     ]),
     decs.length ? topList('Czeka na Ciebie', decs, dRow, { which: 'pierwsze' }) : null,
-    actions(h('button', { class: 'btn primary', type: 'button', title: 'Zmienione budynki i uwagi do decyzji', onclick: () => void openTurn(app, st.prId) }, 'Otwórz przegląd PR-a')),
+    actions(h('button', { class: 'btn primary', type: 'button', title: 'Zmienione budynki i uwagi do decyzji', onclick: () => void openTurn(app, st.prId) }, 'Otwórz przegląd PR-a'),
+      ciJobLink(st)),
     more(
       facts([['CI', st.ciState ?? '–'], ['Szkic', st.draft ? 'tak' : null],
         ['Osiedla', st.areaIds.length ? h('span', null, ...st.areaIds.flatMap((a, i) => [i ? ', ' : '', aLink(app, a)])) : null]]),

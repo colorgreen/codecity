@@ -46,6 +46,10 @@ describe('fixture insights obey the contract', () => {
     expect(ins.decisions.some((d) => d.cityIds.length && !d.areaIds.length)).toBe(true);
     for (const s of ins.sites) expect(s.buildingIds.length).toBeGreaterThan(0);
   });
+  it('links the failed CI job only where CI is red', () => {
+    for (const s of ins.sites) expect(!!s.ciUrl).toBe(s.status === 'ci-failing');
+    expect(ins.sites.find((s) => s.prId === 'pr-43')!.ciUrl).toMatch(/^https:\/\/github\.com\/.+\/job\//);
+  });
   it('builds a refactor draft from the template for a ranked estate', async () => {
     const d = fixtureDraft(world, ins, ins.ranking[0])!;
     expect(d.type).toBe('improvement');
@@ -82,14 +86,15 @@ describe('insights loader tolerance', () => {
       areas: [{ areaId: 'a', score: '71', level: 'critical', parts: { churn: 2 }, raw: { fixups: 2.5, reworkPerPr: 0.8 } },
         { areaId: 'b', level: 'weird' }, { nope: 1 }],
       ranking: ['a', 'b', 'ghost', 'a'], decisions: [{ id: 101, question: 'Q?', options: ['x', { key: 'y', label: 'Y' }], ageHours: null, cityIds: ['c'] }],
-      sites: [{ prId: 7, status: 'odd' }], totals: { costUsd: '1.5' },
+      sites: [{ prId: 7, status: 'odd' }, { prId: 8, ciUrl: 'https://github.com/o/r/pull/8/checks' }, { prId: 9, ciUrl: 'javascript:alert(1)' }], totals: { costUsd: '1.5' },
     })!;
     expect(ins.areas).toHaveLength(2);
     expect(ins.areas[0]).toMatchObject({ score: 71, parts: { churn: 1, tangle: 0 }, raw: { fixups: 2.5, nloc: 0, reworkPerPr: 0.8 } });
     expect(ins.areas[1].level).toBe('ok');
     expect(ins.ranking).toEqual(['a']);
     expect(ins.decisions[0]).toMatchObject({ id: '101', ageHours: null, cityIds: ['c'], areaIds: [], options: [{ key: 'x', label: 'x' }, { key: 'y', label: 'Y' }] });
-    expect(ins.sites[0]).toMatchObject({ prId: '7', status: 'open', buildingIds: [] });
+    expect(ins.sites[0]).toMatchObject({ prId: '7', status: 'open', buildingIds: [], ciUrl: null });
+    expect(ins.sites.map((s) => s.ciUrl)).toEqual([null, 'https://github.com/o/r/pull/8/checks', null]);
     expect(ins.totals.costUsd).toBe(1.5);
     expect(ins.days).toBe(30);
     expect(ins.hasFriday).toBe(false);
