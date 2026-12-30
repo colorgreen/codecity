@@ -338,22 +338,34 @@ CREATE TABLE risks (id INTEGER PRIMARY KEY, ts TEXT, app TEXT, repo TEXT, number
 CREATE TABLE classifications (repo TEXT, number INTEGER, item_updated_at TEXT, type TEXT, priority TEXT, components TEXT,
     security INTEGER, needs_decision INTEGER, summary TEXT, rationale TEXT, model TEXT, created_at TEXT, fingerprint TEXT);
 """
+# Newer Friday databases only; created when `make_friday_db` gets `ci_runs` (None = an older database without it).
+CI_RUNS_SCHEMA = """
+CREATE TABLE ci_runs (repo TEXT NOT NULL, sha TEXT NOT NULL, number INTEGER, state TEXT, queued_at TEXT, started_at TEXT,
+    completed_at TEXT, checks TEXT NOT NULL DEFAULT '[]', seen_at TEXT, PRIMARY KEY (repo, sha));
+"""
 
 
 def make_friday_db(path: Path, prs: list[dict], reviews: list[dict], checks: list[dict], runs: list[dict],
                    work: list[dict] | None = None, decisions: list[dict] | None = None,
-                   risks: list[dict] | None = None, classifications: list[dict] | None = None) -> Path:
+                   risks: list[dict] | None = None, classifications: list[dict] | None = None,
+                   ci_runs: list[dict] | None = None) -> Path:
     conn = sqlite3.connect(path)
     conn.executescript(FRIDAY_SCHEMA)
+    if ci_runs is not None:
+        conn.executescript(CI_RUNS_SCHEMA)
+        for r in ci_runs:          # checks: [{name, result, url?}]; queued/start/end are not read by Code City
+            conn.execute("INSERT INTO ci_runs (repo, sha, number, state, checks, seen_at) VALUES (?,?,?,?,?,?)",
+                         (r.get("repo", "acme/demo"), r["sha"], r.get("number"), r.get("state", "FAILURE"),
+                          json.dumps(r.get("checks", [])), "2026-01-03T00:00:00Z"))
     for p in prs:
         conn.execute("INSERT INTO items (repo, number, kind, title, state, author, created_at, updated_at, head_sha, "
-                     "base_ref, additions, deletions, files, closed_at, draft, ci_state, mergeable) "
-                     "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                     "base_ref, additions, deletions, files, closed_at, draft, ci_state, mergeable, url) "
+                     "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                      (p.get("repo", "acme/demo"), p["number"], p.get("kind", "pr"), p.get("title", "t"),
                       p.get("state", "MERGED"), "dev", p.get("created_at", "2026-01-01T00:00:00Z"),
                       p.get("updated_at", "2026-01-02T00:00:00Z"), p.get("head_sha"), "main", 10, 2,
                       json.dumps(p.get("files", [])), p.get("closed_at"), int(bool(p.get("draft"))),
-                      p.get("ci_state"), p.get("mergeable", "UNKNOWN")))
+                      p.get("ci_state"), p.get("mergeable", "UNKNOWN"), p.get("url")))
     for i, w in enumerate(work or [], 1):
         conn.execute("INSERT INTO work (id, kind, repo, number, head_sha, state, result, created_at, updated_at) "
                      "VALUES (?,?,?,?,?,?,?,?,?)",

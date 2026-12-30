@@ -990,8 +990,9 @@ AreaInsight {
   smellIds: [id], flowIds: [id], prIds: [prId]     // prIds: PRs of the window that touched the estate, newest first, at most 20
 }
 Site {prId, number, title, status: "waiting-owner"|"ci-failing"|"conflict"|"fixing"|"in-review"|"ready"|"open",
-      ciState: string|null, draft: bool, updatedAt, areaIds: [id], buildingIds: [id],   // at most 40 buildings
+      ciState: string|null, ciUrl: string|null, draft: bool, updatedAt, areaIds: [id], buildingIds: [id],   // at most 40 buildings
       newFiles: int, files: int, costUsd, fixups: int, decisionIds: [id]}
+                                       // ciUrl: link to the failed CI job, only while CI is red (see "CI link")
 OwnerDecision {id, kind, question, summary, options: [{key, label}], recommendation: string|null,
       createdAt, ageHours, prNumber: int|null, prId: prId|null, areaIds: [id], buildingIds: [id],
       cityIds: [id]}   // cities of its PR's areas and buildings; for an issue without a PR the cities of the components
@@ -1021,6 +1022,16 @@ attention budget: `critical` = top 5% of estates and score ≥ 60; `bad` = next,
 Site status, first match: an open owner question on the PR → `waiting-owner`; CI failed → `ci-failing`; not mergeable →
 `conflict`; fix or conflict work queued or running → `fixing`; last review missing or older than the head → `in-review`;
 last review verdict `take` and CI green → `ready`; else `open`.
+
+CI link (`Site.ciUrl`). Set only for a PR whose `ciState` is `FAILURE` or `ERROR`, else null. From the Friday row of
+the head commit in `ci_runs` (`checks`: `[{name, result, url?}]`): the failed checks are those with `result` in
+`FAILURE`, `TIMED_OUT`, `STARTUP_FAILURE`, `ACTION_REQUIRED`, `ERROR` (`CANCELLED` is not); a check other than the
+summary check `ci-ok` is preferred, `ci-ok` counts only when it is the only failed one; the link is the `url` (GitHub
+`detailsUrl`, the job) of the first of them that has one. Without such a url (older rows, a database without
+`ci_runs`) the link is the PR's checks page `https://github.com/<repo>/pull/<number>/checks`, but only when the PR's
+Friday `url` is a GitHub pull request; for other forges, or no url, `ciUrl` is null. Only `http(s)` links are passed on.
+The client shows "Otwórz nieudany job" (new tab, `rel=noreferrer`) on the site card, on the tour stop of the site and
+next to the PR in an estate's PR list.
 
 Tour. Order: open owner decisions (oldest first, at most 2), sites that are `ci-failing` or `conflict` for more than a
 day or have 3 or more fixups (`agent-trouble`, at most 1), flagged flows with no rule yet (`flow`, strongest first, at

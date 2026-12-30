@@ -103,14 +103,14 @@ export function buildFixtureInsights(world: World, now = new Date('2026-12-27T09
   const site = (prId: string, status: Site['status'], paths: string[], s: Partial<Site>): Site => {
     const buildingIds = known(paths);
     const areaIds = [...new Set(buildingIds.map((b) => world.buildings.find((x) => x.id === b)!.areaId))];
-    return { prId, number: pr(prId).number, title: pr(prId).title, status, ciState: null, draft: false, updatedAt: pr(prId).updatedAt,
+    return { prId, number: pr(prId).number, title: pr(prId).title, status, ciState: null, ciUrl: null, draft: false, updatedAt: pr(prId).updatedAt,
       areaIds, buildingIds, newFiles: 0, files: paths.length, costUsd: 0, fixups: 0, decisionIds: [], ...s };
   };
   const sites: Site[] = [
     site('pr-42', 'waiting-owner', ['api/app/cart/discounts.py', 'api/app/cart/service.py', 'api/app/cart/router.py', 'web/src/features/cart/DiscountField.tsx',
       'web/src/features/cart/CartPage.tsx', 'web/src/features/cart/cartApi.ts'], { ciState: 'success', newFiles: 2, files: 12, costUsd: 4.86, fixups: 1, decisionIds: ['dq-7'] }),
     site('pr-43', 'ci-failing', ['api/app/orders/reports/daily.py', 'api/app/orders/reports/exports.py', 'api/app/orders/reports/ledger_sync.py',
-      'api/app/orders/service.py', 'api/app/orders/router.py'], { ciState: 'failure', files: 5, costUsd: 3.92, fixups: 3, decisionIds: ['dq-9'] }),
+      'api/app/orders/service.py', 'api/app/orders/router.py'], { ciState: 'failure', ciUrl: 'https://github.com/kramik/kramik/actions/runs/4301/job/43011', files: 5, costUsd: 3.92, fixups: 3, decisionIds: ['dq-9'] }),
     site('pr-41', 'ready', ['web/src/shared/format.ts', 'web/src/layouts/Footer.tsx'], { ciState: 'success', files: 2, costUsd: 0.38 }),
   ];
   const tour = fixtureTour(world, { decisions, sites, areas, days: 30 }, rules, ratings, now);
