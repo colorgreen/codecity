@@ -83,7 +83,8 @@ export class TourController {
     // the walk is about the plan (tangles, dependencies to decide): it runs on the plan map
     if (this.app.mode !== 'plan') this.app.setMode('plan');
     this.saved = { flows: this.app.layers.flows };
-    this.m.start(ins.tour);
+    // without "Jakość kodu" the walk is only the owner's steps (decisions, PRs in trouble): logic/mapLayers.ts
+    this.m.start(this.app.walkStops());
     this.enter();
   }
 
@@ -99,6 +100,7 @@ export class TourController {
   toggle(): void {
     if (this.m.paused) { this.back2walk(); return; }
     if (this.active) { this.leave(); return; }
+    if (!this.app.walkStops().length) { toast('Nic nie czeka. Mapa jest czysta.'); return; }
     this.start();
   }
 

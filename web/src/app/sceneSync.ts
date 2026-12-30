@@ -25,6 +25,7 @@ import { lineageTint, selectedLineage, trafficLanes, trafficStyle } from './ruch
 import { afterMarks } from '../logic/after';
 import { useCaseScene, useCaseSigns } from './usecaseScene';
 import { gateLinks, type GateLink } from '../logic/netPath';
+import { markerShown, siteFamily, turnEventShown } from '../logic/mapLayers';
 import { dependencySentence, endpointSentence, isForbidden, isWarning, moreWarningsText, PLAN_FLAG_TEXT, planLines, planShown, resourceSentence, WARN_PILLS, WARN_PILLS_SMALL, warningPills, worstFlags } from '../logic/planChanges';
 
 export const COL = {
@@ -294,8 +295,10 @@ export function syncScene(app: App): void {
   const ruch = app.shown === 'ruch';
   // in Ruch the traffic bands carry the selection themselves (an orange road would read as a write)
   stage.network.highlight(uc ? uc.segs : ruch ? [] : segIds, uc ? uc.lines : ruch ? [] : legacy);
-  // flows (a flow stop of the walk shows them even when the layer is off), coloured by the owner's plan
+  // flows: the layer "Zależności" with "Między osiedlami" on (a flow stop of the walk or a selected flow shows them
+  // even when the layer is off), coloured by the owner's plan
   const fs = flowStyle(app);
+  const flowsOn = flowsShown(app);
   // resources: the uses of a selected resource, or of the selected estate's district, ride the same conduits (in Ruch
   // the reads and writes are traffic lines, so the plan's uses step aside)
   const topArea = sel?.t === 'a' ? idx.tree.chain(sel.id)[0]?.id ?? null : null;
@@ -303,7 +306,10 @@ export function syncScene(app: App): void {
   const links = ruch || uc ? [] : linksFor(world.resources, { resourceId: rsel, topAreaId: topArea });
   // inside the selected estate the lanes get only thin lines: its buildings and doors stay visible
   const inside = sel?.t === 'a' ? idx.area(sel.id)?.rect ?? null : null;
-  stage.flows.style(!ruch && !uc && (app.layers.flows || tourStop?.kind === 'flow'), fs.state, fs.selected, (f) => app.plan.state(f.id), links, inside);
+  stage.flows.style(!ruch && !uc && flowsOn, fs.state, fs.selected, (f) => app.plan.state(f.id), links, inside);
+  // shared buildings' plinths and banners with the number of estates using them are dependency information: the layer
+  // "Zależności" (or the lens "Wspólne") shows them
+  if (stage.shared) stage.shared.group.visible = app.layers.deps || app.lens === 'shared';
   const ts = trafficStyle(app);
   stage.traffic.style(ruch, uc ? () => 'dim' : ts.state, uc ? null : ts.selected);
   // the changes of a PR in the plan
@@ -404,7 +410,8 @@ export function syncScene(app: App): void {
     // Ruch, an entity selected: its producers and consumers in colour on the ground
     stage.buildings.paint(app.lens === 'kind' || isInsightLens(app.lens) ? null : (b) => lensColor(b, app.lens), focus, accent, dim);
     stage.areas.tint(lineageTint(app, lineage));
-  } else if (ins && isInsightLens(app.lens)) {
+  } else if (ins && isInsightLens(app.lens) && (app.lens !== 'critical' || app.layers.quality)) {
+    // "Krytyczność" colours only with the layer "Jakość kodu"; "Koszt agentów" is a lens the owner picks himself
     const work = app.lens === 'agents' ? agentWorkValues(ins.areas) : null;
     const lens = app.lens;
     const estateOf = (areaId: string) => app.insights.estateOfArea(areaId);
@@ -419,6 +426,11 @@ export function syncScene(app: App): void {
   app.bubbles.set(bubbleItems(app));
   app.attention.selected = sel && (sel.t === 'a' || sel.t === 'dec' || sel.t === 'site') ? sel.id : null;
   app.attention.set(attentionItems(app));
+}
+
+/** Are the flows drawn: the layer "Zależności" with "Między osiedlami", a flow stop of the walk, or a selected flow. */
+export function flowsShown(app: App): boolean {
+  return (app.layers.deps && app.layers.flows) || app.tour.stop?.kind === 'flow' || app.sel?.t === 'fl';
 }
 
 /** Areas the current stop of the walk is about (they keep their colour; the rest of the ground is calmed). */
@@ -441,8 +453,11 @@ function subjectAreas(app: App): string[] | null {
 export function signItems(app: App): { items: Sign[]; groups: SignGroup[] } {
   const idx = app.idx!, world = app.world!, out: Sign[] = [], groups: SignGroup[] = [];
   const turn = app.turnCtl.turn;
-  if ((app.layers.flows || app.tour.stop?.kind === 'flow') && !turn && app.shown === 'plan') {
+  // the seals and barriers of the owner's rules belong to the layer "Zależności" (a selected flow keeps its own)
+  if (!turn && app.shown === 'plan' && flowsShown(app)) {
+    const all = (app.layers.deps && app.layers.flows) || app.tour.stop?.kind === 'flow';
     for (const f of world.flows) {
+      if (!all && f.id !== app.sel?.id) continue;
       const st = app.plan.state(f.id);
       if (st !== 'forbidden' && !(st === 'allowed' && f.flags.length)) continue;
       const m = midpoint(f.points);
@@ -483,7 +498,8 @@ export function signItems(app: App): { items: Sign[]; groups: SignGroup[] } {
     }
   }
   const week = app.chronicle.view();
-  if (week) {
+  // the chronicle's marks (trouble, repeat work) are the agents' record: layer "Praca agentów"; the ground keeps the outcome
+  if (week && app.layers.agents) {
     for (const [areaId, o] of week.outcome) {
       const a = idx.area(areaId);
       if (!a) continue;
@@ -614,6 +630,14 @@ export function bubbleItems(app: App): BubbleData[] {
   if (!turn) {
     const budget = !!app.insights.data;
     const sel = app.sel;
+    // code smells belong to the layer "Jakość kodu"; without it only a selected smell stands (its card is open)
+    if (!app.layers.quality) {
+      const s = sel?.t === 'sm' ? world.smells.find((x) => x.id === sel.id) : undefined;
+      const a = s ? (s.buildingIds[0] ? at(s.buildingIds[0]) : s.areaIds[0] ? atArea(s.areaIds[0]) : null) : null;
+      if (s && a) out.push({ id: 'sm:' + s.id, anchorKey: s.buildingIds[0] ? 'b:' + s.buildingIds[0] : 'a:' + s.areaIds[0], ...a, severity: s.severity,
+        ref: { type: 'smell', id: s.id }, kind: s.kind, title: s.title, state: 'smell', compact: false, quiet: s.severity !== 'bad', closeOnly: false });
+      return out;
+    }
     // with the owner's view, a smell bubble shows only close up, or when its estate (or a building in it) is selected
     const selEstate = budget && sel ? (sel.t === 'a' ? app.insights.estateOfArea(sel.id)?.areaId ?? sel.id
       : sel.t === 'b' ? app.insights.estateOfBuilding(sel.id)?.areaId ?? null : null) : null;
@@ -644,7 +668,10 @@ export function bubbleItems(app: App): BubbleData[] {
   if (turn.phase === 'build') return out;
   // events in data-only files have no building: their bubble stands over the north wall of their city
   const loose = turn.events.filter((e) => !(e.buildingId && idx.building(e.buildingId)) && e.cityId && idx.cities.get(e.cityId));
+  const selEv = app.sel?.t === 'ev' ? app.sel.id : null;
   for (const e of turn.events) {
+    // review findings are the owner's steps; observations and refuted findings wait for the layer "Praca agentów"
+    if (!turnEventShown(e, app.layers, selEv)) continue;
     let a = e.buildingId ? at(e.buildingId) : null;
     if (!a && loose.includes(e)) {
       const c = idx.cities.get(e.cityId!)!, k = loose.filter((x) => x.cityId === e.cityId).indexOf(e), n = loose.filter((x) => x.cityId === e.cityId).length;
@@ -668,7 +695,10 @@ export function bubbleItems(app: App): BubbleData[] {
   return out;
 }
 
-/** Attention markers: ranked estates by level, owner decisions, construction sites. Hidden while a turn is played or the chronicle is open. */
+/**
+ * Attention markers: owner decisions, PRs with a problem, PRs being worked on (calmer), and with the layer "Jakość kodu"
+ * the ranked estates by level. Hidden while a turn is played or the chronicle is open.
+ */
 export function attentionItems(app: App): Marker[] {
   const ins = app.insights.data, idx = app.idx!;
   // a process on the map keeps its own numbered stops alone (the insight markers carry numbers too)
@@ -700,11 +730,12 @@ export function attentionItems(app: App): Marker[] {
     out.push({ ...g[0], id: 'decg:' + g.map((m) => m.sel.id).join(','), label: decisionGroupLabel(g.length),
       group: g.map((m) => ({ sel: m.sel, label: m.label.replace(/^Czeka na Ciebie: /, '') })) });
   }
+  const layers = app.layers;
   ins.ranking.forEach((areaId, i) => {
     const a = idx.area(areaId), ai = app.insights.byArea.get(areaId);
     if (!a || !ai) return;
     const kind = levelMarker(ai.level);
-    if (!kind) return;
+    if (!kind || !markerShown(kind, layers)) return;
     // the estate's sign stands at its front (south) edge: names sit at the back edge or the middle, and decisions
     // and sites stand over their buildings inside, so the three rarely meet
     out.push({ id: 'a:' + areaId, kind, x: a.rect.x + a.rect.w / 2, y: TILE_H + 4, z: a.rect.z + a.rect.d * 0.85, sel: { t: 'a', id: areaId }, rank: i + 1,
@@ -714,11 +745,13 @@ export function attentionItems(app: App): Marker[] {
     const p = ptOf(st.buildingIds) ?? areaPt(st.areaIds);
     if (!p) continue;
     const info = SITE_STATUS[st.status];
-    out.push({ id: 'site:' + st.prId, kind: 'site', ...p, y: TILE_H + 6, sel: { t: 'site', id: st.prId }, status: st.status,
-      tag: st.number !== null ? '#' + st.number : undefined, label: `Plac budowy ${st.number !== null ? '#' + st.number + ' ' : ''}${st.title} · ${info.label}` });
+    // a problem (the owner must act) is a strong badge; work going on is a small calm one
+    const work = siteFamily(st.status) === 'work';
+    out.push({ id: 'site:' + st.prId, kind: work ? 'work' : 'site', ...p, y: TILE_H + 6, sel: { t: 'site', id: st.prId }, status: st.status,
+      tag: st.number !== null ? '#' + st.number : undefined, label: `${work ? 'W toku' : 'Plac budowy'} ${st.number !== null ? '#' + st.number + ' ' : ''}${st.title} · ${info.label}` });
   }
   for (const ai of ins.areas) {
-    if (ai.level !== 'watch') continue;
+    if (ai.level !== 'watch' || !markerShown('watch', layers)) continue;
     const a = idx.area(ai.areaId);
     if (!a) continue;
     out.push({ id: 'a:' + a.id, kind: 'watch', x: a.rect.x + a.rect.w / 2, y: TILE_H + 3, z: a.rect.z + a.rect.d * 0.85, sel: { t: 'a', id: a.id },

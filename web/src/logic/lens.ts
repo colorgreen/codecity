@@ -6,7 +6,7 @@ export type Lens = 'kind' | 'complexity' | 'size' | 'activity' | 'shared' | 'cri
 /** Lenses that need the owner's view (insights); offered only when the server has it. */
 export const INSIGHT_LENSES: { id: Lens; label: string }[] = [
   { id: 'critical', label: 'Krytyczność' },
-  { id: 'agents', label: 'Praca agentów' },
+  { id: 'agents', label: 'Koszt agentów' },
 ];
 export function isInsightLens(l: Lens): l is 'critical' | 'agents' { return l === 'critical' || l === 'agents'; }
 export const LENSES: { id: Lens; label: string }[] = [
@@ -80,7 +80,7 @@ export const LEVEL_COLORS: Record<AttentionLevel, number> = { critical: 0xd98478
 export const UNRANKED = 0xe2ddd2;
 const GROUND_MIX: Record<AttentionLevel, number> = { critical: 0.55, bad: 0.45, watch: 0.28, ok: 0 };
 
-/** Building colour under "Krytyczność" (level of its estate) or "Praca agentów" (sequential scale of its estate). */
+/** Building colour under "Krytyczność" (level of its estate) or "Koszt agentów" (sequential scale of its estate). */
 export function insightBuildingColor(lens: 'critical' | 'agents', estate: AreaInsight | null, work: Map<string, number> | null): number {
   if (!estate) return UNRANKED;
   if (lens === 'critical') return LEVEL_COLORS[estate.level];
