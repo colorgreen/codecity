@@ -12,6 +12,10 @@ describe('"Pull requesty" in the left column (logic/prList.ts)', () => {
     const rows = prRows(prs, sites({ 'pr-3': 'ci-failing', 'pr-5': 'in-review', 'pr-4': 'conflict' }));
     expect(rows.map((r) => [r.pr.number, r.group, r.status])).toEqual([[4, 'problem', 'conflict'], [3, 'problem', 'ci-failing'], [5, 'work', 'in-review'], [2, 'other', null]]);
   });
+  it("other people's PRs come last, whatever their status", () => {
+    const m = new Map<string, { status: SiteStatus; foreign?: boolean }>([['pr-5', { status: 'conflict', foreign: true }], ['pr-4', { status: 'in-review' }]]);
+    expect(prRows(prs, m).map((r) => [r.pr.number, r.group])).toEqual([[4, 'work'], [3, 'other'], [2, 'other'], [5, 'foreign']]);
+  });
   it('searches by number, title and author, without Polish letters too', () => {
     const s = sites({});
     expect(prRows(prs, s, '#4').map((r) => r.pr.number)).toEqual([4]);

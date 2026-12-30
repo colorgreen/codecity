@@ -348,9 +348,12 @@ CREATE TABLE ci_runs (repo TEXT NOT NULL, sha TEXT NOT NULL, number INTEGER, sta
 def make_friday_db(path: Path, prs: list[dict], reviews: list[dict], checks: list[dict], runs: list[dict],
                    work: list[dict] | None = None, decisions: list[dict] | None = None,
                    risks: list[dict] | None = None, classifications: list[dict] | None = None,
-                   ci_runs: list[dict] | None = None) -> Path:
+                   ci_runs: list[dict] | None = None, login: str | None = None) -> Path:
     conn = sqlite3.connect(path)
     conn.executescript(FRIDAY_SCHEMA)
+    if login is not None:          # None = an older database without the logins of Friday's accounts
+        conn.execute("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        conn.execute("INSERT INTO settings VALUES ('gh_login', ?)", (login,))
     if ci_runs is not None:
         conn.executescript(CI_RUNS_SCHEMA)
         for r in ci_runs:          # checks: [{name, result, url?}]; queued/start/end are not read by Code City
@@ -362,7 +365,7 @@ def make_friday_db(path: Path, prs: list[dict], reviews: list[dict], checks: lis
                      "base_ref, additions, deletions, files, closed_at, draft, ci_state, mergeable, url) "
                      "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                      (p.get("repo", "acme/demo"), p["number"], p.get("kind", "pr"), p.get("title", "t"),
-                      p.get("state", "MERGED"), "dev", p.get("created_at", "2026-01-01T00:00:00Z"),
+                      p.get("state", "MERGED"), p.get("author", "dev"), p.get("created_at", "2026-01-01T00:00:00Z"),
                       p.get("updated_at", "2026-01-02T00:00:00Z"), p.get("head_sha"), "main", 10, 2,
                       json.dumps(p.get("files", [])), p.get("closed_at"), int(bool(p.get("draft"))),
                       p.get("ci_state"), p.get("mergeable", "UNKNOWN"), p.get("url")))
@@ -375,12 +378,12 @@ def make_friday_db(path: Path, prs: list[dict], reviews: list[dict], checks: lis
                                                                                             "2026-01-01T00:00:00Z"))))
     for i, d in enumerate(decisions or [], 1):
         conn.execute("INSERT INTO decisions (id, app, repo, number, kind, question, summary, options, recommendation, "
-                     "state, answered_by, answered_at, created_at, snoozed_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                     "state, answered_by, answered_at, created_at, snoozed_at, created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                      (d.get("id", i), "demo", d.get("repo", "acme/demo"), d.get("number"), d.get("kind", "scope"),
                       d.get("question", "Pytanie?"), d.get("summary", "s"),
                       json.dumps(d.get("options", {"yes": "Tak", "no": "Nie"})), d.get("recommendation"),
                       d.get("state", "open"), d.get("answered_by"), d.get("answered_at"),
-                      d.get("created_at", "2026-01-01T00:00:00Z"), d.get("snoozed_at")))
+                      d.get("created_at", "2026-01-01T00:00:00Z"), d.get("snoozed_at"), d.get("created_by")))
     for k in classifications or []:
         conn.execute("INSERT INTO classifications (repo, number, components, created_at) VALUES (?,?,?,?)",
                      (k.get("repo", "acme/demo"), k["number"], json.dumps(k["components"]),

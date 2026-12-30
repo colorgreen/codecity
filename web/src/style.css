@@ -1,7 +1,9 @@
 :root {
-  /* neutral chrome: white cards, graphite ink, hairline borders, graphite as the one accent (colour is for signals) */
-  --bg: #eceeef; --card: rgba(255, 255, 255, 0.95); --card-solid: #ffffff; --ink: #23262a; --muted: #6a7077; --line: #dfe2e5;
-  --accent: #2c3035; --accent-ink: #fff; --chip: #f1f2f4; --focus: #1a73e8; --hover: #e7e9ec;
+  /* harbour colours: petrol bar and accent, aqua-tinted chrome, a sunny yellow for "you are here" */
+  --bg: #dff0f2; --card: rgba(255, 255, 255, 0.96); --card-solid: #ffffff; --ink: #14303a; --muted: #55707a; --line: #cfe1e4;
+  --accent: #0b7285; --accent-ink: #fff; --chip: #e8f4f5; --focus: #1a73e8; --hover: #d9ecef;
+  --bar: #0c4a5b; --bar-ink: #f2fbfc; --bar-line: #2b6f80; --sun: #ffc53d; --sun-ink: #3a2a00; --side: #f2f9f9;
+  --c-quality: #e4632d; --c-agents: #7a56c8; --c-deps: #0f9e86; --c-foreign: #c2417c;
   --bad: #d9433a; --warn: #e5a21a; --info: #5f84ad; --ok: #3f8f4f;
   --add: #2e7d32; --del: #c62828; --shadow: 0 1px 2px rgba(20, 24, 28, 0.06), 0 4px 14px rgba(20, 24, 28, 0.08);
   --panel-w: 400px; --top-h: 54px; --left-w: 296px;
@@ -10,8 +12,9 @@
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #141619; --card: rgba(29, 32, 36, 0.95); --card-solid: #1d2024; --ink: #e7e9eb; --muted: #9aa0a7; --line: #33373d;
-    --accent: #e7e9eb; --accent-ink: #17191c; --chip: #272b30; --focus: #7ab0ff; --hover: #30353b; --info: #86a8d4; --add: #7bc67e; --del: #ff8a80;
+    --bg: #0e2230; --card: rgba(20, 41, 53, 0.96); --card-solid: #142935; --ink: #e4f1f3; --muted: #93b0b8; --line: #2a4855;
+    --accent: #4cc3d6; --accent-ink: #06232b; --chip: #1d3845; --focus: #7ab0ff; --hover: #264553;
+    --bar: #0a3240; --bar-line: #24586a; --side: #112530; --c-quality: #ff8f5c; --c-agents: #b196f2; --c-deps: #35c9ad; --c-foreign: #f07fae; --info: #86a8d4; --add: #7bc67e; --del: #ff8a80;
     --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 6px 20px rgba(0, 0, 0, 0.4);
   }
 }
@@ -128,7 +131,8 @@ body.in-view .stats { display: none; }
 .lbl { position: absolute; left: 0; top: 0; white-space: nowrap; will-change: transform; translate: -50% -100%; }
 .lbl.hidden { display: none; }
 .lbl.city { font-weight: 700; font-size: 15px; padding: 2px 10px; border-radius: 6px; background: var(--card); border: 1px solid var(--line); box-shadow: var(--shadow); letter-spacing: 0.3px; }
-.lbl.city.role-backend, .lbl.city.role-frontend, .lbl.city.role-infra { border-bottom: 2px solid var(--accent); }
+.lbl.city[class*="role-"] { color: #fff; border-color: transparent; background: #0b7285; }
+.lbl.city.role-frontend { background: #d6456b; } .lbl.city.role-infra { background: #7a56c8; }
 .lbl.area { pointer-events: auto; cursor: pointer; border: 0; font: inherit; font-weight: 600; color: #2f3338; padding: 0 6px; border-radius: 4px; background: rgba(255, 255, 255, 0.82); }
 .lbl.area:hover { background: #fff; outline: 1px solid var(--accent); }
 .lbl.area.on { background: #ffd21f; color: #23262a; }
@@ -1635,3 +1639,34 @@ body.compact .rv-d { flex: 1 1 0; }
   .split-table .se-note-row { border-bottom: 1px solid var(--line); padding-bottom: 6px; }
   .split-table .se-note-row td { padding: 0; border: 0; }
 }
+
+/* ---- colour of the frame: the petrol bar, the tinted left column, every layer in its own colour */
+.topbar, body:not(.compact) .topbar { background: var(--bar); border-color: var(--bar-line); color: var(--bar-ink); }
+.topbar .muted, .topbar .scan-info, .topbar .lbl-s { color: color-mix(in srgb, var(--bar-ink) 78%, var(--bar)); }
+.topbar .logo { background: linear-gradient(180deg, var(--sun) 0 40%, transparent 40%), repeating-linear-gradient(90deg, #7fd8e3 0 4px, transparent 4px 8px); }
+.topbar .sel, .topbar .search-in { background: var(--card-solid); color: var(--ink); border-color: transparent; }
+.topbar .search-list, .topbar .notice { color: var(--ink); }
+.topbar > .btn, .topbar .more-btn, body.compact .topbar .search-btn, body.compact .topbar .more-btn, body:not(.compact) .topbar .more-btn { background: transparent; color: var(--bar-ink); border-color: var(--bar-line); }
+.topbar > .btn:hover:not(:disabled), .topbar .more-btn:hover { background: var(--bar-line); color: var(--bar-ink); border-color: var(--bar-line); }
+.topbar > .btn.active, .topbar > .btn[aria-pressed="true"], .topbar > .btn[aria-expanded="true"] { background: var(--sun); color: var(--sun-ink); border-color: var(--sun); box-shadow: none; }
+.topbar .dep-toggles .btn { background: var(--card-solid); color: var(--ink); }
+.topbar .dep-toggles .btn[aria-pressed="false"] { opacity: 0.72; }
+.topbar :focus-visible { outline-color: var(--sun); }
+.mode-switch .seg-btn.on { background: var(--sun); color: var(--sun-ink); }
+.topbar .mode-switch { border-color: transparent; color: var(--ink); }
+body:not(.compact) .leftdock, body:not(.compact) .where, body:not(.compact) .corner { background: var(--side); }
+.wh-title { color: var(--accent); }
+.wh-sec h3, .mt-sec h3, .mt-colours > summary { color: color-mix(in srgb, var(--accent) 70%, var(--muted)); }
+.mt-layers .btn.mt-layer { opacity: 1; border-color: color-mix(in srgb, var(--lc) 38%, var(--line)); }
+.mt-layer .ico-wrap { color: var(--lc); }
+.mt-layers .btn.mt-layer:hover { background: color-mix(in srgb, var(--lc) 12%, var(--card-solid)); }
+.mt-layers .btn.mt-layer[aria-pressed="true"] { background: var(--lc); border-color: var(--lc); color: var(--card-solid); font-weight: 600; box-shadow: none; }
+.mt-layer[aria-pressed="true"] .ico-wrap { color: inherit; }
+[data-mt="ly-quality"] { --lc: var(--c-quality); } [data-mt="ly-agents"] { --lc: var(--c-agents); }
+[data-mt="ly-deps"] { --lc: var(--c-deps); } [data-mt="ly-foreign"] { --lc: var(--c-foreign); }
+.mt-layers .btn.mt-layer { flex: 1 1 calc(50% - 4px); }
+/* somebody else's PR or question (layer "Cudze"): never in the colours of the owner's own signals */
+.am.foreign .am-badge, .am.foreign .am-pill, .wh-ico.foreign, .wh-ico.site.work.foreign { background: var(--c-foreign); color: #fff; }
+.wh-foreign h3 { color: var(--c-foreign); }
+/* phones: the prod switch lives in the "⋯" menu */
+body.compact .corner > .prod-switch { display: none; }

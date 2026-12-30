@@ -41,7 +41,7 @@ function site(v: unknown): Site | null {
     status: STATUSES.includes(v.status as SiteStatus) ? (v.status as SiteStatus) : 'open',
     ciState: strOrNull(v.ciState), ciUrl: httpUrl(v.ciUrl), draft: v.draft === true, updatedAt: str(v.updatedAt),
     areaIds: ids(v.areaIds), buildingIds: ids(v.buildingIds).slice(0, 40), newFiles: n(v.newFiles), files: n(v.files),
-    costUsd: n(v.costUsd), fixups: n(v.fixups), decisionIds: ids(v.decisionIds),
+    costUsd: n(v.costUsd), fixups: n(v.fixups), decisionIds: ids(v.decisionIds), foreign: v.foreign === true,
   };
 }
 
@@ -54,7 +54,7 @@ function decision(v: unknown): OwnerDecision | null {
   return {
     id: str(v.id), kind: str(v.kind, 'question'), question: str(v.question), summary: str(v.summary), options,
     recommendation: strOrNull(v.recommendation), createdAt: created, ageHours: age === null ? null : Math.max(0, age),
-    prNumber: nOrNull(v.prNumber), prId: strOrNull(v.prId), areaIds: ids(v.areaIds), buildingIds: ids(v.buildingIds), cityIds: ids(v.cityIds),
+    prNumber: nOrNull(v.prNumber), prId: strOrNull(v.prId), areaIds: ids(v.areaIds), buildingIds: ids(v.buildingIds), cityIds: ids(v.cityIds), foreign: v.foreign === true,
   };
 }
 

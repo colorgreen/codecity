@@ -1,7 +1,7 @@
 // The clean map: what stands over the map by default and what each layer adds (logic/mapLayers.ts).
 import { describe, expect, it } from 'vitest';
 import {
-  LAYERS_DEFAULT, LAYERS_KEY, lensForQuality, markerShown, offeredLenses, readLayers, reviewEvents, siteFamily, turnEventShown, walkStops, writeLayers,
+  LAYERS_DEFAULT, LAYERS_KEY, lensForQuality, markerShown, offeredLenses, readLayers, reviewEvents, siteFamily, turnEventShown, shownWork, walkStops, writeLayers,
 } from '../src/logic/mapLayers';
 import { INSIGHT_LENSES, LENSES } from '../src/logic/lens';
 import { MARKER_PRIO, type MarkerKind } from '../src/logic/insights';
@@ -15,15 +15,15 @@ const off = { ...LAYERS_DEFAULT }, quality = { ...LAYERS_DEFAULT, quality: true 
 
 describe('layers are off by default and remembered', () => {
   it('starts with every layer off', () => {
-    expect(readLayers(null)).toEqual({ quality: false, deps: false, agents: false });
+    expect(readLayers(null)).toEqual({ quality: false, deps: false, agents: false, foreign: false });
     expect(readLayers(mem())).toEqual(LAYERS_DEFAULT);
   });
   it('reads back what was written, ignores junk', () => {
     const s = mem();
-    writeLayers(s, { quality: true, deps: false, agents: true });
-    expect(readLayers(s)).toEqual({ quality: true, deps: false, agents: true });
+    writeLayers(s, { quality: true, deps: false, agents: true, foreign: false });
+    expect(readLayers(s)).toEqual({ quality: true, deps: false, agents: true, foreign: false });
     s.setItem(LAYERS_KEY, '{"quality":"yes","deps":true}');
-    expect(readLayers(s)).toEqual({ quality: false, deps: true, agents: false });
+    expect(readLayers(s)).toEqual({ quality: false, deps: true, agents: false, foreign: false });
     s.setItem(LAYERS_KEY, 'not json');
     expect(readLayers(s)).toEqual(LAYERS_DEFAULT);
   });
@@ -93,5 +93,14 @@ describe('bubbles of a turn', () => {
     const all = [ev('a', 'review'), ev('s', 'smell'), ev('m', 'codemap')];
     expect(reviewEvents(all, off).map((e) => e.id)).toEqual(['a', 'm']);
     expect(reviewEvents(all, quality).map((e) => e.id)).toEqual(['a', 's', 'm']);
+  });
+});
+
+describe('"Cudze"', () => {
+  const ins = { sites: [{ prId: '1', foreign: false }, { prId: '2', foreign: true }], decisions: [{ id: 'a', foreign: true }, { id: 'b', foreign: false }] } as unknown as Parameters<typeof shownWork>[0];
+  it("hides other people's PRs and takeover questions until the layer is on", () => {
+    const s = shownWork(ins, off);
+    expect([s.sites.map((x) => x.prId), s.decisions.map((x) => x.id)]).toEqual([['1'], ['b']]);
+    expect(shownWork(ins, { foreign: true })).toBe(ins);
   });
 });

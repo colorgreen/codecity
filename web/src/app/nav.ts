@@ -140,7 +140,7 @@ export class NavController {
       a.boundaryFocus = s.boundaryFocus;
       a.follow = null;
       a.layers = { ...s.layers };
-      writeLayers(browserStore(), { quality: s.layers.quality, deps: s.layers.deps, agents: s.layers.agents });
+      writeLayers(browserStore(), { quality: s.layers.quality, deps: s.layers.deps, agents: s.layers.agents, foreign: s.layers.foreign });
       a.lens = s.lens;
       a.lensChosen = s.lensChosen;
       a.mode = s.mode;

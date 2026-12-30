@@ -131,7 +131,12 @@ export class App {
   setLayer(l: MapLayer, on: boolean): void {
     if (this.layers[l] === on) return;
     this.layers = { ...this.layers, [l]: on };
-    writeLayers(browserStore(), { quality: this.layers.quality, deps: this.layers.deps, agents: this.layers.agents });
+    writeLayers(browserStore(), { quality: this.layers.quality, deps: this.layers.deps, agents: this.layers.agents, foreign: this.layers.foreign });
+    if (l === 'foreign' && !on) {
+      // the card of somebody else's PR or question goes with the layer
+      const sel = this.sel, it = sel?.t === 'dec' ? this.insights.decisions.get(sel.id) : sel?.t === 'site' ? this.insights.sites.get(sel.id) : undefined;
+      if (it?.foreign) this.sel = null;
+    }
     if (l === 'quality') {
       // "Jakość kodu" brings the criticality colouring (unless another lens was picked) and takes it away again
       if (this.insights.available || !on) this.lens = lensForQuality(on, this.lens);

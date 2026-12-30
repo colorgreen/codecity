@@ -3,21 +3,22 @@
 // (the other open PRs) stand over the map; code quality, dependencies and the agents' observations are layers, off by
 // default, remembered in the browser for all projects. Pure: no DOM, no three.js.
 import type { Lens } from './lens';
-import type { SiteStatus, Stop, StopKind, TurnEvent } from '../types';
+import type { Insights, SiteStatus, Stop, StopKind, TurnEvent } from '../types';
 import type { MarkerKind } from './insights';
 
-export type MapLayer = 'quality' | 'deps' | 'agents';
+export type MapLayer = 'quality' | 'deps' | 'agents' | 'foreign';
 export type MapLayers = Record<MapLayer, boolean>;
 
 export const LAYERS_KEY = 'codecity:layers';
-export const LAYERS_DEFAULT: MapLayers = { quality: false, deps: false, agents: false };
+export const LAYERS_DEFAULT: MapLayers = { quality: false, deps: false, agents: false, foreign: false };
 
 export const LAYER_INFO: Record<MapLayer, { label: string; icon: string; title: string }> = {
   quality: { label: 'Jakość kodu', icon: 'alert', title: 'znaki osiedli i ranking, kolory krytyczności, dymki uwag z bliska' },
   deps: { label: 'Zależności', icon: 'flow', title: 'przewody między osiedlami, pieczęcie i szlabany Twoich reguł' },
   agents: { label: 'Praca agentów', icon: 'agent', title: 'obserwacje pracy agentów, znaki kroniki, odrzucone uwagi recenzji' },
+  foreign: { label: 'Cudze', icon: 'person', title: 'PR-y innych osób z numerami i pytania o przejęcie ich gałęzi' },
 };
-export const LAYER_ORDER: MapLayer[] = ['quality', 'agents', 'deps'];
+export const LAYER_ORDER: MapLayer[] = ['quality', 'agents', 'deps', 'foreign'];
 
 export function readLayers(store: Pick<Storage, 'getItem'> | null): MapLayers {
   try {
@@ -40,6 +41,14 @@ export function siteFamily(status: SiteStatus): SiteFamily { return PROBLEM.has(
 /** Attention marker kinds standing on the map: decisions and sites always, estate levels only with "Jakość kodu". */
 export function markerShown(kind: MarkerKind, layers: Pick<MapLayers, 'quality'>): boolean {
   return kind === 'decision' || kind === 'site' || kind === 'work' || layers.quality;
+}
+
+// ---- somebody else's work
+
+/** The PRs and decisions the map, its lists and its counts show: other people's only with "Cudze". */
+export function shownWork(ins: Pick<Insights, 'sites' | 'decisions'>, layers: Pick<MapLayers, 'foreign'>): Pick<Insights, 'sites' | 'decisions'> {
+  if (layers.foreign) return ins;
+  return { sites: ins.sites.filter((s) => !s.foreign), decisions: ins.decisions.filter((d) => !d.foreign) };
 }
 
 // ---- the walk

@@ -3,7 +3,8 @@
 The database is opened read-only (`file:<path>?mode=ro`, plus `PRAGMA query_only`); nothing is ever written.
 Tables read: items, reviews, finding_checks, model_runs, work, decisions, risks, classifications, code_maps, sync_state,
 ci_runs (the checks of a failing head, for the link to the failed job), refactor_assessments, new_items (its `app`
-column for prod mode, the state of queued items, waiting and filed items for the issues and the work on files).
+column for prod mode, the state of queued items, waiting and filed items for the issues and the work on files), settings
+(the logins of Friday's own accounts, to tell the PRs of others).
 """
 from __future__ import annotations
 
@@ -403,7 +404,12 @@ class FridayDB:
 
         `since` (ISO time) bounds the window-only figures: `runCostWindow`, the reviews read."""
         with closing(self.connect()) as c:
-            kinds = {r["number"]: r["kind"] for r in c.execute("SELECT number, kind FROM items WHERE repo=?", (repo,))}
+            kinds, foreign = {}, set()
+            mine = _own_logins(c)
+            for r in c.execute("SELECT number, kind, author FROM items WHERE repo=?", (repo,)):
+                kinds[r["number"]] = r["kind"]
+                if mine and r["author"] and r["author"].lower() not in mine:
+                    foreign.add(r["number"])
             issue_pr: dict[int, int] = {}
             work = []
             for r in c.execute(
@@ -435,7 +441,7 @@ class FridayDB:
             for r in c.execute("SELECT number, title, state, draft, head_sha, ci_state, mergeable, additions, deletions, "
                                "files, created_at, updated_at, closed_at, url FROM items WHERE repo=? AND kind='pr'",
                                (repo,)):
-                prs.append({"number": r["number"], "title": r["title"] or "", "state": (r["state"] or "").upper(),
+                prs.append({"number": r["number"], "foreign": r["number"] in foreign, "title": r["title"] or "", "state": (r["state"] or "").upper(),
                             "draft": bool(r["draft"]), "headSha": r["head_sha"], "ciState": r["ci_state"],
                             "mergeable": r["mergeable"], "additions": r["additions"], "deletions": r["deletions"],
                             "files": _str_list(r["files"]), "createdAt": r["created_at"], "updatedAt": r["updated_at"],
@@ -482,9 +488,11 @@ class FridayDB:
                 components = {}
             decisions = []
             for r in c.execute("SELECT id, number, kind, question, summary, options, recommendation, state, "
-                               "answered_by, answered_at, created_at, snoozed_at FROM decisions WHERE repo=? "
+                               "answered_by, answered_at, created_at, snoozed_at, created_by FROM decisions WHERE repo=? "
                                "ORDER BY created_at, id", (repo,)):
                 decisions.append({"id": r["id"], "number": r["number"], "pr": to_pr(r["number"]),
+                                  "foreign": foreign_decision(r["kind"], r["created_by"], r["number"] in foreign,
+                                                              kinds.get(r["number"])),
                                   "kind": r["kind"] or "", "question": r["question"] or "", "summary": r["summary"] or "",
                                   "options": _options(r["options"]), "recommendation": r["recommendation"] or None,
                                   "state": r["state"], "answeredBy": r["answered_by"], "answeredAt": r["answered_at"],
@@ -509,6 +517,29 @@ class FridayDB:
         return {"prs": prs, "work": work, "costByPr": cost, "unattributedCost": unattributed,
                 "runCostWindow": float(window_cost or 0.0), "reviews": reviews, "decisions": decisions,
                 "risks": risks}
+
+
+# -- whose work: mine or somebody else's (the rule of Friday's "Decyzje -> Cudze", pa_stages.authors) ----------------------
+TAKEOVER = "takeover"                             # "Przejąć gałąź X autora Y?"
+# questions of the owner's own agent, which stay his at somebody else's issue
+OWN_WORK_KINDS = ("implement", "fix", "files", "dependency", "patchcheck", "stalled")
+ISSUE_QUESTION_BY = "autoimpl"                    # but the empty queue's question is about the issue itself
+
+
+def _own_logins(c: sqlite3.Connection) -> set[str]:
+    """Lower-case logins of Friday's accounts; empty (nobody is foreign) when unknown or in an older database."""
+    try:
+        rows = c.execute("SELECT value FROM settings WHERE key='gh_login' OR key LIKE 'forge_login:%'").fetchall()
+    except sqlite3.OperationalError:
+        return set()
+    return {r[0].strip().lower() for r in rows if isinstance(r[0], str) and r[0].strip()}
+
+
+def foreign_decision(kind: str | None, created_by: str | None, item_foreign: bool, item_kind: str | None) -> bool:
+    if kind == TAKEOVER:
+        return True
+    own_work = kind in OWN_WORK_KINDS and created_by != ISSUE_QUESTION_BY
+    return item_foreign and not (item_kind == "issue" and own_work)
 
 
 # Check results that count as a failed job (CANCELLED does not); `ci-ok` is the summary check of the watched repos.

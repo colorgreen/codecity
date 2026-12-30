@@ -146,7 +146,7 @@ export class WherePanel {
   }
 
   render(force = false): void {
-    const app = this.app, ins = app.insights.data;
+    const app = this.app, ins = app.insights.own;
     const avail = !!ins && !!app.world && !app.prefab.open;
     // a view over the map (a PR, a process, the walk, the chronicle) folds the panel to its header; afterwards it
     // comes back as the owner had it
@@ -175,7 +175,7 @@ export class WherePanel {
     this.tourBtn.title = n ? 'Przejdź po miejscach, które dziś potrzebują Twojego oka (O)' : 'Nic dziś nie wymaga obchodu (O)';
     const plan = app.plan.data;
     const folded = this.collapsed && !app.compact;
-    const sig = `${ins.generatedAt}|${ins.sha}|${app.lens}|${app.layers.quality}|${app.layers.deps}|${folded}|${sel}|${app.key}|${app.nav.active}|${plan ? plan.rules.map((r) => r.id + r.verdict).join(',') + plan.undecided.length : '-'}|${window.innerHeight < 820}|${app.layout}`;
+    const sig = `${ins.generatedAt}|${ins.sha}|${app.lens}|${app.layers.quality}|${app.layers.deps}|${app.layers.foreign}|${folded}|${sel}|${app.key}|${app.nav.active}|${plan ? plan.rules.map((r) => r.id + r.verdict).join(',') + plan.undecided.length : '-'}|${window.innerHeight < 820}|${app.layout}`;
     if (!force && sig === this.sig) return;
     this.sig = sig;
     this.el.classList.toggle('collapsed', folded);
@@ -259,10 +259,10 @@ export class WherePanel {
         h('span', { class: 'wh-main' }, h('span', { class: 'wh-name' + (caps.compact ? '' : ' clamp2'), title: d.question }, d.question || d.summary || d.kind),
           h('span', { class: 'wh-meta' }, [d.prNumber !== null ? `PR #${d.prNumber}` : (d.areaIds.length || d.buildingIds.length || d.cityIds.length ? '' : 'bez miejsca na mapie'), d.kind].filter(Boolean).join(' · '))),
         h('span', { class: 'wh-side' }, h('span', { class: 'wh-age', title: 'czeka od' }, ageLabel(d.ageHours))))), caps.dec)) : null;
-    const siteRow = (st: Insights['sites'][number], small: boolean) => {
+    const siteRow = (st: Insights['sites'][number], small: boolean, tint = '') => {
       const info = SITE_STATUS[st.status];
       return this.row({ t: 'site', id: st.prId }, 'site st-' + st.status + (small ? ' work' : ''),
-        h('span', { class: 'wh-ico site' + (small ? ' work' : ''), style: small ? null : `--st:${info.color}`, html: icon(info.icon) }),
+        h('span', { class: 'wh-ico site' + (small ? ' work' : '') + tint, style: small ? null : `--st:${info.color}`, html: icon(info.icon) }),
         h('span', { class: 'wh-main' }, h('span', { class: 'wh-name' }, st.number !== null ? h('span', { class: 'pr-num' }, `#${st.number} `) : null, st.title),
           caps.compact || small ? null : h('span', { class: 'wh-meta' }, info.label + (st.draft ? ' · szkic' : ''))),
         caps.compact || small ? h('span', { class: 'wh-side' }, h('span', { class: 'wh-age' }, info.label)) : null);
@@ -274,6 +274,15 @@ export class WherePanel {
       ? h('p', { class: 'wh-empty wh-clean' }, working.length ? 'Nic nie czeka na Ciebie.' : 'Nic nie czeka. Mapa jest czysta.') : null;
     const workSec = working.length ? h('section', { class: 'wh-sec wh-work' }, h('h3', null, 'W toku', h('span', { class: 'wh-n' }, String(working.length))),
       ...this.capped('work', working.map((st) => siteRow(st, true)), caps.site)) : null;
+    // the layer "Cudze": other people's PRs and the questions about them, apart from the owner's own lists and counts
+    const others = app.layers.foreign ? app.insights.data : null;
+    const fDecs = others?.decisions.filter((d) => d.foreign) ?? [], fSites = others?.sites.filter((s) => s.foreign) ?? [];
+    const foreignSec = !others ? null : h('section', { class: 'wh-sec wh-work wh-foreign' }, h('h3', null, 'Cudze', h('span', { class: 'wh-n' }, String(fDecs.length + fSites.length))),
+      ...(fDecs.length + fSites.length ? this.capped('foreign', [
+        ...fDecs.map((d) => this.row({ t: 'dec', id: d.id }, 'dec', h('span', { class: 'wh-ico site work foreign', html: icon('ask') }),
+          h('span', { class: 'wh-main' }, h('span', { class: 'wh-name', title: d.question }, d.question || d.summary || d.kind)),
+          h('span', { class: 'wh-side' }, h('span', { class: 'wh-age', title: 'czeka od' }, ageLabel(d.ageHours))))),
+        ...fSites.map((st) => siteRow(st, true, ' foreign'))], caps.site) : [h('p', { class: 'wh-empty' }, 'Nie ma otwartych cudzych PR-ów.')]));
     // the layer "Jakość kodu": the worst estates and the watch hint
     const ranked = ins.ranking.map((id) => app.insights.byArea.get(id)).filter((a): a is NonNullable<typeof a> => !!a);
     const watch = ins.areas.filter((a) => a.level === 'watch').length;
@@ -297,7 +306,7 @@ export class WherePanel {
     const fold = plan || quality ? h('details', { class: 'wh-fold', open: this.foldOpen, ontoggle: (e: Event) => { this.foldOpen = (e.target as HTMLDetailsElement).open; } },
       h('summary', null, h('span', { class: 'wh-fold-t' }, 'Więcej'), h('span', { class: 'wh-fold-sum' }, label)),
       plan, quality ? totals : null) : null;
-    return [decSec, probSec, calm, workSec, rankSec, fold].filter((x): x is HTMLElement => !!x);
+    return [decSec, probSec, calm, workSec, foreignSec, rankSec, fold].filter((x): x is HTMLElement => !!x);
   }
 
   /** The land-use plan: what the owner allowed, forbade (and still stands), and the flagged flows still to decide. */

@@ -98,13 +98,13 @@ export function buildFixtureInsights(world: World, now = new Date('2026-12-27T09
       summary: 'Zgłoszenie bez PR-a: agent nie wie, czy włączyć zbieranie logów dostępu (więcej danych osobowych w monitoringu).',
       options: [{ key: 'yes', label: 'Włącz' }, { key: 'no', label: 'Zostaw wyłączone' }], recommendation: 'no',
       createdAt: '2026-12-26T21:15:00Z', ageHours: 0, prNumber: null, prId: null, areaIds: [], buildingIds: [], cityIds: ['c-ops'] },
-  ].map((d): OwnerDecision => ({ ...d, ageHours: +hours(d.createdAt).toFixed(1) }));
+  ].map((d): OwnerDecision => ({ foreign: false, ...d, ageHours: +hours(d.createdAt).toFixed(1) }));
   const pr = (id: string) => FIXTURE_PRS.find((p) => p.id === id)!;
   const site = (prId: string, status: Site['status'], paths: string[], s: Partial<Site>): Site => {
     const buildingIds = known(paths);
     const areaIds = [...new Set(buildingIds.map((b) => world.buildings.find((x) => x.id === b)!.areaId))];
     return { prId, number: pr(prId).number, title: pr(prId).title, status, ciState: null, ciUrl: null, draft: false, updatedAt: pr(prId).updatedAt,
-      areaIds, buildingIds, newFiles: 0, files: paths.length, costUsd: 0, fixups: 0, decisionIds: [], ...s };
+      areaIds, buildingIds, newFiles: 0, files: paths.length, costUsd: 0, fixups: 0, decisionIds: [], foreign: false, ...s };
   };
   const sites: Site[] = [
     site('pr-42', 'waiting-owner', ['api/app/cart/discounts.py', 'api/app/cart/service.py', 'api/app/cart/router.py', 'web/src/features/cart/DiscountField.tsx',

@@ -3,7 +3,7 @@
 // geometry with vertex colours (`color`) and a window glow weight (`glow`, lit at night). The scene scales a model
 // uniformly to the building's footprint, so its height never encodes a metric.
 // The models are drawn like an architect's massing model: every part is turned into a warm grey by its lightness
-// (`massTone`), only the roofs keep a muted hint of their kind's colour (shown as is by the "Rodzaj" lens).
+// (`massTone`), the roofs carry their kind's colour and the walls a wash of it (shown as is by the "Rodzaj" lens).
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { AnnexKind, BuildingKind, ShapeKind } from '../types';
@@ -24,17 +24,21 @@ const ACCENTS = new Set(Object.values(KIND_INFO).map((i) => i.color));
 const PAPER = new THREE.Color(0xf7f5f0), CARD = new THREE.Color(0x8c8882);
 /** Windows and other glowing parts: a cool light grey by day (they glow at night). */
 export const MASS_WINDOW = 0xaab0b6;
-const tone = new THREE.Color();
+const tone = new THREE.Color(), wash = new THREE.Color();
+/** How much of the kind's colour the walls take: enough to tell a street of services from one of screens. */
+const WALL_WASH = 0.2;
 
 /**
  * The massing-model tone of a material colour: kind accents stay, glowing parts become the window grey, everything
- * else a warm grey between card and paper by its lightness (light plaster near white, timber and openings mid grey).
+ * else a warm light tone, washed with `hue` (the kind's colour) between card and paper by its lightness (light plaster near white, timber and openings mid grey).
  */
-export function massTone(hex: number, glow = 0): number {
+export function massTone(hex: number, glow = 0, hue: number | null = null): number {
   if (ACCENTS.has(hex)) return hex;
   if (glow >= 0.5) return MASS_WINDOW;
   const l = (0.2126 * ((hex >> 16) & 255) + 0.7152 * ((hex >> 8) & 255) + 0.0722 * (hex & 255)) / 255;
-  return tone.copy(CARD).lerp(PAPER, Math.pow(l, 0.45)).getHex();
+  tone.copy(CARD).lerp(PAPER, Math.pow(l, 0.45));
+  if (hue !== null) tone.lerp(wash.setHex(hue), WALL_WASH);
+  return tone.getHex();
 }
 
 export class ModelBuilder {
@@ -42,11 +46,11 @@ export class ModelBuilder {
   private col = new THREE.Color();
 
   /** `massing`: colours go through massTone (the town's models); off for parts drawn in theme colours. */
-  constructor(private massing = false) {}
+  constructor(private massing = false, private hue: number | null = null) {}
 
   /** Add a geometry with one colour; `m` places it in the model. */
   add(g: THREE.BufferGeometry, color: number, m?: THREE.Matrix4, glow = 0): void {
-    if (this.massing) color = massTone(color, glow);
+    if (this.massing) color = massTone(color, glow, this.hue);
     const geo = g.index ? g.toNonIndexed() : g;
     if (g.index) g.dispose();
     for (const name of Object.keys(geo.attributes)) if (name !== 'position' && name !== 'normal') geo.deleteAttribute(name);
@@ -516,7 +520,7 @@ const BUILDERS: Record<BuildingKind, (m: ModelBuilder) => void> = {
 
 /** Merged geometry of one kind's model in its unit footprint. */
 export function modelGeometry(kind: BuildingKind): THREE.BufferGeometry {
-  const m = new ModelBuilder(true);
+  const m = new ModelBuilder(true, KIND_INFO[kind]?.color ?? null);
   (BUILDERS[kind] ?? BUILDERS.other)(m);
   return m.build();
 }
