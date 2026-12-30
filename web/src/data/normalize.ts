@@ -482,6 +482,7 @@ export function normalizeChangeDetail(v: unknown, path = ''): ChangeDetail {
       ccBefore: intOrNull(f.ccBefore), ccAfter: intOrNull(f.ccAfter), nlocBefore: intOrNull(f.nlocBefore), nlocAfter: intOrNull(f.nlocAfter) })),
     imports: arr<Loose>(d.imports).filter((i) => typeof i?.path === 'string').map((i) => ({
       status: pick(i.status, ['added', 'removed'] as const, 'added'), path: str(i.path), buildingId: strOrNull(i.buildingId), areaId: strOrNull(i.areaId) })),
+    usedBy: arr<Loose>(d.usedBy).filter((u) => typeof u?.path === 'string').map((u) => ({ path: str(u.path), buildingId: strOrNull(u.buildingId), areaId: strOrNull(u.areaId) })),
     endpoints: arr<Loose>(d.endpoints).filter((e) => typeof e?.path === 'string').map((e) => ({
       status: pick(e.status, ['added', 'removed', 'modified'] as const, 'modified'), method: str(e.method, 'GET').toUpperCase(), path: str(e.path),
       endpointId: strOrNull(e.endpointId), callers: num(e.callers) })),

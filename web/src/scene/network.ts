@@ -1,11 +1,11 @@
 // The planned road network on the ground: one merged mesh for the avenues (curved ribbons with round joints and a
-// darker kerb), one for lanes and drives that fades in when the camera comes close, the ferry as a dashed line on the
+// darker kerb), one for lanes and drives with a thin kerb, the ferry as a dashed line on the
 // water, an invisible wide mesh for picking, and overlays for highlighted and hovered segments. Bridge decks are
 // drawn by scene/bridges.ts.
 import * as THREE from 'three';
 import type { Segment, World } from '../types';
 import type { Theme } from './theme';
-import { NetIndex, minorOpacity, roadScale, roadTris, segLoad, segmentWidth, type XZ } from '../logic/network';
+import { NetIndex, roadScale, roadTris, segLoad, segmentWidth, type XZ } from '../logic/network';
 import { dashes, dedupePts, ribbon } from '../logic/polyline';
 import { flatGeometry, polygonOffset, pushColor } from './flat';
 import { WATER_Y } from './levels';
@@ -16,6 +16,8 @@ export const PICK_W = 4.5;
 const KERB = 0.35;
 /** The highlighted roads beside the web of a selected estate: this much of the highlight in the road's own colour. */
 const QUIET = 0.38;
+/** the kerb of lanes and drives: thin, but without it a lane has nearly the colour of the estate's ground */
+const MINOR_KERB = 0.16;
 
 export const widthOf = (s: Segment): number => segmentWidth(s.level, segLoad(s));
 
@@ -24,7 +26,9 @@ export class NetworkLayer {
   /** invisible, wide: raycasts ignore visibility, so this costs no draw call */
   pick: THREE.Mesh;
   private minor: THREE.Mesh;
+  private minorKerb: THREE.Mesh;
   private minorMat: THREE.MeshLambertMaterial;
+  private minorKerbMat: THREE.MeshLambertMaterial;
   private majorMat: THREE.MeshLambertMaterial;
   private kerbMat: THREE.MeshLambertMaterial;
   private ferryMat: THREE.MeshBasicMaterial;
@@ -36,7 +40,6 @@ export class NetworkLayer {
   private quietMat: THREE.MeshBasicMaterial;
   private hoverMat: THREE.MeshBasicMaterial;
   private keep: { dispose(): void }[] = [];
-  private detail = -1;
 
   private segs: Segment[];
   private drawn: THREE.Object3D[] = [];
@@ -46,11 +49,13 @@ export class NetworkLayer {
 
   constructor(world: World, public idx: NetIndex, private theme: Theme) {
     const segs = this.segs = world.network.segments.filter((s) => idx.segs.has(s.id));
-    this.minorMat = this.k(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, ...polygonOffset(-2), transparent: true, depthWrite: false }));
+    this.minorMat = this.k(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, ...polygonOffset(-2) }));
+    this.minorKerbMat = this.k(new THREE.MeshLambertMaterial({ color: theme.net.kerb, side: THREE.DoubleSide, ...polygonOffset(-1) }));
     this.majorMat = this.k(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, ...polygonOffset(-2) }));
     this.kerbMat = this.k(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, ...polygonOffset(-1) }));
     this.ferryMat = this.k(new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.85, depthWrite: false }));
     this.minor = new THREE.Mesh(new THREE.BufferGeometry(), this.minorMat);
+    this.minorKerb = new THREE.Mesh(new THREE.BufferGeometry(), this.minorKerbMat);
     this.build(1);
     // picking: every segment as a wide ribbon (bridges are picked as bridges, see scene/bridges.ts)
     const pickTris: XZ[] = [];
@@ -115,27 +120,23 @@ export class NetworkLayer {
     this.minor.raycast = () => {};
     this.minor.name = 'roads-minor';
     this.minor.renderOrder = 1;
+    this.minorKerb.geometry.dispose();
+    this.minorKerb.geometry = flatGeometry(roadTris(minorS, idx, w, MINOR_KERB * scale), ROAD_Y - 0.02);
+    this.minorKerb.raycast = () => {};
+    this.minorKerb.name = 'roads-minor-kerb';
     const ferryTris: XZ[] = [];
     for (const s of segs.filter((x) => x.level === 'ferry')) ferryTris.push(...dashes(dedupePts(idx.pts(s)), 3, 2.4, w(s)));
     const ferry = mesh(ferryTris, WATER_Y + 0.08, this.ferryMat, theme.net.ferry);
     ferry.name = 'roads-ferry';
     this.drawn = [kerb, major, ferry];
-    this.group.add(kerb, major, this.minor, ferry);
+    this.group.add(kerb, major, this.minorKerb, this.minor, ferry);
   }
 
-  /** Level of detail by pixels per metre: lanes and drives fade in when close. Returns true when something changed. */
+  /** Level of detail by pixels per metre: from far away every road, lanes and drives too, is drawn wider; none vanishes. Returns true when something changed. */
   setDetail(ppm: number): boolean {
     const scale = roadScale(ppm);
-    const rebuilt = scale !== this.scale;
-    if (rebuilt) this.build(scale);
-    const o = Math.round(minorOpacity(ppm) * 20) / 20;
-    if (o === this.detail) return rebuilt;
-    this.detail = o;
-    this.minor.visible = o > 0;
-    this.minorMat.opacity = o;
-    this.minorMat.transparent = o < 1;
-    this.minorMat.depthWrite = o >= 1;
-    this.minorMat.needsUpdate = true;
+    if (scale === this.scale) return false;
+    this.build(scale);
     return true;
   }
 
@@ -176,6 +177,7 @@ export class NetworkLayer {
     this.highlight([]);
     for (const d of this.drawnKeep) d.dispose();
     this.minor.geometry.dispose();
+    this.minorKerb.geometry.dispose();
     for (const d of this.keep) d.dispose();
   }
 }

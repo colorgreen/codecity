@@ -279,6 +279,7 @@ class ChangeDetailTest(unittest.TestCase):
         self.assertEqual(c["verdict"]["text"], "Nowy plik: 1 funkcja")
         self.assertEqual([(f["name"], f["status"]) for f in c["functions"]], [("notify", "added")])
         self.assertEqual([(i["status"], i["path"]) for i in c["imports"]], [("added", "backend/app/api/users.py")])
+        self.assertEqual(c["usedBy"], [])                        # nothing imports it yet
         # services -> api against the existing api -> services: a flagged dependency that starts in this file
         r = next(r for r in c["reasons"] if r["kind"] == "dependency")
         self.assertEqual((r["tone"], r["ref"]["t"]), ("warn", "dep"))

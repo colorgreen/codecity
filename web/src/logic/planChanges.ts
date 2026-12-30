@@ -127,7 +127,9 @@ export function planCounts(p: PlanChanges | null): Record<'added' | 'removed' | 
 }
 
 /** A line of the plan on the map: a dependency or a resource use along its points. */
-export interface PlanLine { key: string; status: PlanStatus; warn: boolean; points: XZ[]; segments: string[]; kind: 'dependency' | 'resource'; forbidden?: boolean }
+export interface PlanLine { key: string; status: PlanStatus; warn: boolean; points: XZ[]; segments: string[]; kind: 'dependency' | 'resource'; forbidden?: boolean;
+  /** the way on inside the two estates, to the doors of the files behind the change (logic/ghostStreets.ts) */
+  tails?: { points: XZ[]; segments: string[] }[] }
 
 export function planLines(p: PlanChanges | null): PlanLine[] {
   if (!p || p.basis === 'unavailable') return [];

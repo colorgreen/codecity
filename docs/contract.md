@@ -218,6 +218,12 @@ network, like the streets of a town that grew along its traffic, not one line pe
   of the far estate that is nearest by road; for a selected building the client continues it from that entrance over the
   estate's lanes (never out of the estate again) and the drive to the door of every file it stands for, and draws the
   selection's chevrons once more without the depth test, fainter, so a house in front never hides them.
+- **Streets of a new file.** A new file of a PR has no building, so the
+  server has no streets for it: when its ghost is selected the client gives every ghost a door and a drive to the nearest road and
+  routes `ChangeDetail.imports` ("Zależy od") and `usedBy` ("Używają go") from there, door to door
+  (`web/src/logic/ghostStreets.ts`). The lines of a PR's plan changes go on the same way inside both estates, to the
+  doors of their `examples`, and step back under the streets of a selection. Lanes and drives have a thin kerb and, like
+  avenues, stay visible at every zoom.
 - **The web of a selection.** A selected estate shows every road between it and the estates it touches, in both
   directions and across islands, one bundle per partner estate; a sub-estate shows its own web, not its parent's, and a
   building only its own roads. "Zależy od" and "Używają go" (both on by default) filter the two directions. The partner
@@ -787,6 +793,7 @@ ChangeDetail {
   functions: [{name, status: "added"|"removed"|"changed", line: int|null, ccBefore: int|null, ccAfter: int|null,
                nlocBefore: int|null, nlocAfter: int|null}],
   imports:   [{status: "added"|"removed", path, buildingId: id|null, areaId: id|null}],
+  usedBy:    [{path, buildingId: id|null, areaId: id|null}],   // the files that import it after the PR, tests left out ([] when unknown)
   endpoints: [{status: "added"|"removed"|"modified", method, path, endpointId: id|null, callers: int}],
   shapes:    [{status: "added"|"removed"|"modified", name, shapeId: id|null, fields: {added: [string], removed: [string]}}],
   tests:     {changed: [path], hasTests: bool|null},   // test files of this building changed in the same PR

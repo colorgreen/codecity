@@ -35,6 +35,8 @@ export interface StreetItem {
   partner?: string | null;
   /** the last stretch of the bundle with the same id, from the far estate's entrance to one file's door */
   tail?: boolean;
+  /** a street of a file with no building yet: the building or ghost (`ghost:<path>`) at its other end */
+  far?: string;
 }
 
 const Y = FLOW_Y + 0.08;
@@ -87,7 +89,10 @@ export class StreetLayer implements SelectionRoads {
   private scale = 1;
   private inside: Rect | null = null;
 
-  constructor(theme: Theme, private net: BandNet, private roadWidth: (s: Segment, scale: number) => number) {
+  private net: BandNet;
+
+  constructor(theme: Theme, private base: BandNet, private roadWidth: (s: Segment, scale: number) => number) {
+    this.net = base;
     const m = (color: number, f: number, opacity = 0.95) => new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, transparent: true, opacity, depthWrite: false, ...polygonOffset(f) });
     this.mats = {
       out: m(theme.street[0], -11, 1), in: m(theme.street[1], -11, 1), mutual: m(theme.mutual, -11, 1), internal: m(STREET_COL.internal, -9, 0.8), cargo: m(STREET_COL.cargo, -9), flow: m(STREET_COL.flow, -9),
@@ -108,14 +113,18 @@ export class StreetLayer implements SelectionRoads {
   covered(): ReadonlySet<string> { return new Set(this.bands.filter((b) => isDep(b.kind)).map((b) => b.seg)); }
   uses(): ReadonlyMap<string, Band> { return this.useBands; }
 
-  /** Streets to show; `inside` is the selected estate (its lanes get thin lines), `uses` the resource uses drawn beside them. */
-  set(items: StreetItem[], inside: Rect | null = null, uses: BandItem[] = []): void {
+  /**
+   * Streets to show; `inside` is the selected estate (its lanes get thin lines), `uses` the resource uses drawn beside
+   * them; `net`: the network they ride when it is not today's.
+   */
+  set(items: StreetItem[], inside: Rect | null = null, uses: BandItem[] = [], net: BandNet = this.base): void {
     const sig = items.map((i) => i.id + i.kind + (i.mutual ? '!' : '')).join('|') + '#' + (inside ? `${inside.x},${inside.z}` : '') + '#' + uses.map((u) => u.id).join('|');
     if (sig === this.sig) return;
     this.sig = sig;
     this.inside = inside;
     this.useItems = uses;
     this.clear();
+    this.net = net;
     this.items = items;
     this.build();
   }

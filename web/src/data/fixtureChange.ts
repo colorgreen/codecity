@@ -184,6 +184,7 @@ export function fixtureChangeDetail(turn: Turn, world: World, path: string): Cha
     role: au.role ?? null,
     functions,
     imports: basis === 'diff' ? au.imports ?? [] : [],
+    usedBy: basis === 'diff' ? au.usedBy ?? [] : [],
     endpoints: au.endpoints ?? [],
     shapes: au.shapes ?? (c.shapeIds ?? []).map((id) => ({ status: 'modified' as const, name: id.replace(/^[a-z]-/, ''), shapeId: id, fields: { added: ['discountCode'], removed: [] } })),
     tests: { changed: testsChanged, hasTests: b ? b.hasTests : null },

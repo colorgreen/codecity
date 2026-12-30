@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { NetNode, Segment, SegmentLevel } from '../src/types';
-import { LEVEL_W, NetIndex, minorOpacity, pixelsPerMetre, roadTris, segmentWidth, type XZ } from '../src/logic/network';
+import { LEVEL_W, NetIndex, pixelsPerMetre, roadTris, segmentWidth, type XZ } from '../src/logic/network';
+import { NetworkLayer } from '../src/scene/network';
+import { DAY } from '../src/scene/theme';
+import * as THREE from 'three';
 import { Latest } from '../src/logic/latest';
 import { normalizeFlow, normalizeNetwork, normalizeStreets, normalizeWorld } from '../src/data/normalize';
 import type { World } from '../src/types';
@@ -66,12 +69,24 @@ describe('NetIndex.routeSegments', () => {
 });
 
 describe('level of detail', () => {
-  it('hides lanes when far away and shows them fully close up', () => {
-    expect(minorOpacity(pixelsPerMetre(900, 2000))).toBe(0);
-    expect(minorOpacity(pixelsPerMetre(900, 40))).toBe(1);
-    const mid = minorOpacity(5.5 / LEVEL_W.lane[0]);
-    expect(mid).toBeGreaterThan(0);
-    expect(mid).toBeLessThan(1);
+  it('draws lanes and their kerbs at every zoom, wider from far away', () => {
+    const net = { nodes: [node('a', 0, 0), node('b', 20, 0)], segments: [seg('l', 'a', 'b', 'lane')] };
+    const layer = new NetworkLayer({ network: net } as unknown as World, new NetIndex(net), DAY);
+    const width = (name: string) => {
+      const m = layer.group.getObjectByName(name) as THREE.Mesh, mat = m.material as THREE.Material;
+      expect([m.visible, mat.opacity, mat.transparent]).toEqual([true, 1, false]);
+      m.geometry.computeBoundingBox();
+      const b = m.geometry.boundingBox!;
+      return b.max.z - b.min.z;
+    };
+    layer.setDetail(pixelsPerMetre(900, 40));
+    const near = width('roads-minor');
+    expect(near).toBeCloseTo(LEVEL_W.lane[0]);
+    expect(width('roads-minor-kerb')).toBeGreaterThan(near);
+    layer.setDetail(pixelsPerMetre(900, 2000));
+    expect(width('roads-minor')).toBeCloseTo(3 * near);
+    expect(width('roads-minor-kerb')).toBeGreaterThan(3 * near);
+    layer.dispose();
   });
 });
 

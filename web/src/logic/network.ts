@@ -12,7 +12,7 @@ export const LEVEL_RANK: Record<SegmentLevel, number> = { bridge: 0, ferry: 1, a
 export const LEVEL_W: Record<SegmentLevel, [number, number]> = {
   bridge: [3.2, 5.2], ferry: [0.55, 0.8], avenue: [2.2, 3.4], lane: [1.05, 1.5], drive: [0.6, 0.75],
 };
-/** Major levels stay visible from far away; minor ones fade in when the camera is close. */
+/** Major levels lead between estates, minor ones inside them; all of them are drawn at every zoom. */
 export const isMajor = (l: SegmentLevel): boolean => l === 'bridge' || l === 'ferry' || l === 'avenue';
 /** Levels drawn as land roads (bridges have their own deck, ferries their own dashes). */
 export const onLand = (l: SegmentLevel): boolean => l === 'avenue' || l === 'lane' || l === 'drive';
@@ -145,7 +145,7 @@ export const ROAD_SCALES = [1, 1.25, 1.6, 2, 2.5, 3] as const;
 /**
  * From far away roads are drawn wider, as on a map, so the network (and the bands, which never get wider than the road
  * under them) stays readable: the widest avenue keeps about 10 px while it can, at most three times its width. Avenues
- * run in the 14 m of green between estates, so even then they stay off the buildings; lanes are faded out at that zoom.
+ * run in the 14 m of green between estates, so even then they stay off the buildings; lanes and drives widen by the same scale and never vanish.
  */
 export function roadScale(ppm: number): number {
   const want = 10 / (Math.max(0.05, ppm) * LEVEL_W.avenue[1]);
@@ -164,10 +164,4 @@ export function drawnWidth(s: Pick<Segment, 'level' | 'routes' | 'imports'>, sca
 /** Pixels per metre at the camera target: the measure for the level of detail. */
 export function pixelsPerMetre(viewportH: number, distance: number, fovDeg = 45): number {
   return viewportH / (2 * Math.max(1, distance) * Math.tan((fovDeg * Math.PI) / 360));
-}
-
-/** Opacity of lanes and drives by zoom: hidden when a lane would be thinner than ~4 px, fully shown from ~7 px. */
-export function minorOpacity(ppm: number): number {
-  const lanePx = ppm * LEVEL_W.lane[0];
-  return Math.max(0, Math.min(1, (lanePx - 4) / 3));
 }

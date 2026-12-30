@@ -390,6 +390,8 @@ export interface ChangeDetail {
   role: string | null;
   functions: ChangeFunction[];
   imports: ChangeImport[];
+  /** the files that import this one after the PR (tests left out) */
+  usedBy: { path: string; buildingId: string | null; areaId: string | null }[];
   endpoints: ChangeEndpoint[];
   shapes: ChangeShape[];
   tests: { changed: string[]; hasTests: boolean | null };
