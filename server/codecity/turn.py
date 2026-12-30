@@ -471,8 +471,9 @@ def _observation(e: dict) -> bool:
 
 
 def _needs_decision(e: dict) -> bool:
-    """Observations about the agent's work never need a decision; refuted findings neither."""
-    return not _observation(e) and e.get("verdict") != "refuted"
+    """Observations about the agent's work never need a decision; refuted findings and code smells of the changed
+    buildings (`smell`, shown with the layer "Jakość kodu" only, never sent to Friday) neither."""
+    return not _observation(e) and e.get("source") != "smell" and e.get("verdict") != "refuted"
 
 
 def layer_of(path: str, built: BuiltWorld, project) -> str:

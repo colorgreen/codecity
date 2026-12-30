@@ -14,20 +14,21 @@ function drawBanner(g: CanvasRenderingContext2D, x: number, y: number, text: str
   const w = BANNER_W, hgt = BANNER_H;
   g.save();
   g.translate(x, y);
-  g.fillStyle = night ? '#7a2c22' : '#a8382a';
+  // a plain name plate: light card, a hairline edge and a graphite name (dark plate and light name at night)
+  g.fillStyle = night ? '#2c2f33' : '#f8f7f4';
   g.beginPath();
-  g.moveTo(0, 0); g.lineTo(w, 0); g.lineTo(w, hgt - 22); g.lineTo(w / 2, hgt); g.lineTo(0, hgt - 22); g.closePath();
+  g.roundRect(3, 3, w - 6, hgt - 28, 10);
   g.fill();
-  g.strokeStyle = '#e8c46a';
-  g.lineWidth = 5;
-  g.strokeRect(7, 7, w - 14, hgt - 36);
-  g.fillStyle = '#fff6dc';
+  g.strokeStyle = night ? '#6b6f75' : '#a9a59d';
+  g.lineWidth = 4;
+  g.stroke();
+  g.fillStyle = night ? '#e8e9eb' : '#2b2e32';
   let size = 54;
   g.font = `bold ${size}px system-ui, sans-serif`;
   while (g.measureText(text).width > w - 40 && size > 20) { size -= 2; g.font = `bold ${size}px system-ui, sans-serif`; }
   g.textAlign = 'center';
   g.textBaseline = 'middle';
-  g.fillText(text, w / 2, (hgt - 22) / 2 + 2);
+  g.fillText(text, w / 2, (hgt - 22) / 2 + 1);
   g.restore();
 }
 
@@ -35,12 +36,11 @@ function drawBanner(g: CanvasRenderingContext2D, x: number, y: number, text: str
 function drawPennant(g: CanvasRenderingContext2D, x: number, y: number, night: boolean): void {
   g.save();
   g.translate(x, y);
-  g.fillStyle = night ? '#7a2c22' : '#a8382a';
+  g.fillStyle = night ? '#2c2f33' : '#f8f7f4';
   g.beginPath();
-  g.moveTo(BANNER_W * 0.08, 6); g.lineTo(BANNER_W * 0.92, 6); g.lineTo(BANNER_W * 0.92, BANNER_H * 0.62); g.lineTo(BANNER_W / 2, BANNER_H - 4); g.lineTo(BANNER_W * 0.08, BANNER_H * 0.62);
-  g.closePath();
+  g.roundRect(BANNER_W * 0.1, 8, BANNER_W * 0.8, BANNER_H * 0.7, 14);
   g.fill();
-  g.strokeStyle = '#e8c46a';
+  g.strokeStyle = night ? '#6b6f75' : '#a9a59d';
   g.lineWidth = 10;
   g.stroke();
   g.restore();
@@ -61,17 +61,17 @@ export function bannerAtlas(names: string[], night: boolean, pennant = false): T
 export function scaffoldTexture(): THREE.CanvasTexture {
   const [c, g] = canvas(128, 128);
   g.clearRect(0, 0, 128, 128);
-  // poles at the edges and the middle, two plank decks and a cross brace, in bright timber orange
-  g.strokeStyle = '#f0a02a';
+  // poles at the edges and the middle, two decks and a cross brace, in the blue of work in progress
+  g.strokeStyle = '#3b78c4';
   g.lineWidth = 10;
   g.strokeRect(5, 5, 118, 118);
   g.beginPath();
   g.moveTo(64, 0); g.lineTo(64, 128);
   g.stroke();
-  g.fillStyle = '#ffc04a';
+  g.fillStyle = '#7fa8dc';
   g.fillRect(0, 40, 128, 10);
   g.fillRect(0, 84, 128, 10);
-  g.strokeStyle = '#d9822a';
+  g.strokeStyle = '#2d62a8';
   g.lineWidth = 6;
   g.beginPath();
   g.moveTo(8, 120); g.lineTo(120, 8);
@@ -82,23 +82,14 @@ export function scaffoldTexture(): THREE.CanvasTexture {
   return t;
 }
 
-/** Cobblestone paving of the central quarter, tiling (one tile = 4 m). */
+/** Paving of the central quarter: plain square slabs with hairline joints, tiling (one tile = 4 m, four slabs). */
 export function cobbleTexture(base: number, joint: number): THREE.CanvasTexture {
   const [c, g] = canvas(128, 128);
   const hex = (n: number) => '#' + n.toString(16).padStart(6, '0');
   g.fillStyle = hex(joint);
   g.fillRect(0, 0, 128, 128);
-  const col = new THREE.Color(base);
-  for (let row = 0; row < 8; row++) {
-    for (let k = -1; k < 5; k++) {
-      const x = k * 32 + (row % 2) * 16, y = row * 16;
-      const t = ((row * 7 + k * 13) % 5) / 5;
-      g.fillStyle = '#' + col.clone().offsetHSL(0, 0, (t - 0.5) * 0.06).getHexString();
-      g.beginPath();
-      g.roundRect(x + 1.5, y + 1.5, 29, 13, 3);
-      g.fill();
-    }
-  }
+  g.fillStyle = hex(base);
+  for (const x of [0, 64]) for (const y of [0, 64]) g.fillRect(x + 1.5, y + 1.5, 61, 61);
   const t = new THREE.CanvasTexture(c);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.colorSpace = THREE.SRGBColorSpace;
@@ -114,11 +105,11 @@ export function badgeAtlas(labels: string[], night: boolean): THREE.CanvasTextur
   const [c, g] = canvas(BADGE_PX * BADGE_COLS, BADGE_PX * rows);
   labels.forEach((text, i) => {
     const x = (i % BADGE_COLS) * BADGE_PX, y = Math.floor(i / BADGE_COLS) * BADGE_PX;
-    g.fillStyle = night ? '#b5641d' : '#d9822a';
+    g.fillStyle = night ? '#5b5f66' : '#4a4d52';
     g.beginPath();
-    g.moveTo(x + 2, y + 2); g.lineTo(x + 62, y + 2); g.lineTo(x + 62, y + 50); g.lineTo(x + 32, y + 62); g.lineTo(x + 2, y + 50); g.closePath();
+    g.roundRect(x + 3, y + 3, 58, 52, 8);
     g.fill();
-    g.strokeStyle = '#fff3d6';
+    g.strokeStyle = '#ffffff';
     g.lineWidth = 3;
     g.stroke();
     g.fillStyle = '#ffffff';

@@ -23,11 +23,12 @@ export interface WorkItem {
 
 /** How a phase stands on the map: `site` = a construction site (scaffolding, crane), `sign` = only a notice board. */
 export const WORK_STYLE: Record<WorkPhase, { color: number; label: string; mark: 'site' | 'sign'; legend: string }> = {
-  running: { color: 0xff9a1a, label: 'Friday poprawia', mark: 'site', legend: 'Friday poprawia (żuraw się obraca)' },
-  queued: { color: 0xf2c94c, label: 'w kolejce', mark: 'site', legend: 'zlecona poprawka w kolejce Friday' },
-  pr: { color: 0x2bb5a8, label: 'czeka na odbiór', mark: 'site', legend: 'gotowe: PR czeka na odbiór' },
-  failed: { color: 0xe0483c, label: 'nie udało się', mark: 'site', legend: 'poprawka się nie udała' },
-  reported: { color: 0x9db4d6, label: 'zgłoszone, czeka', mark: 'sign', legend: 'tylko zgłoszone (issue), bez poprawki' },
+  // the map's signals only: blue = work in progress (paler while it waits), red = a problem
+  running: { color: 0x3b78c4, label: 'Friday poprawia', mark: 'site', legend: 'Friday poprawia (żuraw się obraca)' },
+  queued: { color: 0x8fb4e3, label: 'w kolejce', mark: 'site', legend: 'zlecona poprawka w kolejce Friday' },
+  pr: { color: 0x2f5f9e, label: 'czeka na odbiór', mark: 'site', legend: 'gotowe, PR czeka na odbiór (zwykle stoi tu już rusztowanie PR-a)' },
+  failed: { color: 0xd9433a, label: 'nie udało się', mark: 'site', legend: 'poprawka się nie udała' },
+  reported: { color: 0xa9b2bd, label: 'zgłoszone, czeka', mark: 'sign', legend: 'tylko zgłoszone (issue), bez poprawki; w warstwie „Praca agentów”' },
 };
 
 type Loose = Record<string, unknown>;
@@ -122,4 +123,13 @@ export function workMarks(byBuilding: ReadonlyMap<string, WorkItem>, index: (id:
   const out: { bi: number; phase: WorkPhase }[] = [];
   for (const [id, w] of byBuilding) { const bi = index(id); if (bi !== undefined) out.push({ bi, phase: w.phase }); }
   return out;
+}
+
+/**
+ * The marks on the clean map: work in progress and failures. `scaffolded` = buildings where the scaffolding of an open
+ * PR stands already: finished work waiting in its PR gets no second crane there. An issue without a fix is nobody's
+ * work yet: its board only with "Praca agentów".
+ */
+export function mapWorkMarks(byBuilding: ReadonlyMap<string, WorkItem>, index: (id: string) => number | undefined, scaffolded: ReadonlySet<number>, layers: { agents: boolean }): { bi: number; phase: WorkPhase }[] {
+  return workMarks(byBuilding, index).filter((m) => (m.phase === 'pr' ? !scaffolded.has(m.bi) : m.phase !== 'reported' || layers.agents));
 }

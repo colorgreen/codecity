@@ -6,6 +6,7 @@ import { normalizeRevision, type RevisionStatus } from './revision';
 import { normalizeUseCase, normalizeUseCases, type UseCase } from '../logic/usecases';
 import { normalizeSymbols, type SymbolIndex } from '../logic/search';
 import { normalizeAssessList, normalizeAssessment, type Assessment, type AssessList, type AssessRequest } from '../logic/assess';
+import { normalizeSplitList, normalizeSplitPlan, type SplitList, type SplitPlan } from '../logic/split';
 import { normalizeFindings, type FileFindings, type FindingOrder } from '../logic/findings';
 import { normalizeWork, type WorkItem } from '../logic/work';
 import { normalizeStatus, normalizeTargets, type FridayTargets, type ProdStatus } from '../logic/prod';
@@ -78,6 +79,13 @@ export interface DataSource {
   assessments?(key: string, path: string): Promise<AssessList>;
   assessment?(key: string, id: number): Promise<Assessment>;
   assessOrder?(key: string, body: AssessRequest): Promise<number>;
+  /** the estate split (docs/contract.md "Estate split"): the package plans of a directory, one plan with its versions,
+   *  ordering a plan or a new version, the final order of its estates, and the town after it */
+  splitList?(key: string, path: string): Promise<SplitList>;
+  splitPlan?(key: string, id: string): Promise<SplitPlan>;
+  splitOrder?(key: string, body: SplitOrder): Promise<string>;
+  splitApprove?(key: string, id: string, body: { options: string[]; implement: boolean; note: string }): Promise<{ summary: string; issues: number[] }>;
+  splitWorld?(key: string, id: string): Promise<World>;
   /** a file's findings: what the owner ignored, issues that name it; ignoring one, turning one into work (docs/contract.md "Findings of a file") */
   findings?(key: string, path: string): Promise<FileFindings>;
   ignoreFinding?(key: string, finding: string, ignored: boolean): Promise<void>;
@@ -85,6 +93,8 @@ export interface DataSource {
   /** the work ordered here on buildings and how far Friday got with it (docs/contract.md "Work on a building") */
   work?(key: string): Promise<WorkItem[]>;
 }
+
+export interface SplitOrder { kind: 'package'; path: string; refresh?: boolean; revise?: number; note?: string; estateNotes?: { estate: string; verdict: string; note?: string }[] }
 
 export interface AskResult { ok: boolean; summary: string; guiUrl: string | null; item: { id: number | null; state: string | null } }
 
@@ -235,6 +245,16 @@ export class HttpSource implements DataSource {
   async assessOrder(key: string, body: AssessRequest) {
     return (await call<{ id: number }>('POST', `${this.p(key)}/assessments`, body, undefined, { 'X-Codecity-Assess': '1' })).id;
   }
+  async splitList(key: string, path: string) { return normalizeSplitList(await call<unknown>('GET', `${this.p(key)}/assessments?path=${enc(path)}`)); }
+  async splitPlan(key: string, id: string) { return normalizeSplitPlan(await call<unknown>('GET', `${this.p(key)}/assessments/${enc(id)}`)); }
+  async splitOrder(key: string, body: SplitOrder) {
+    return String((await call<{ id: number }>('POST', `${this.p(key)}/assessments`, body, undefined, { 'X-Codecity-Assess': '1' })).id);
+  }
+  async splitApprove(key: string, id: string, body: { options: string[]; implement: boolean; note: string }) {
+    const r = await call<{ summary?: string; issues?: number[] }>('POST', `${this.p(key)}/assessments/${enc(id)}/orders`, body, undefined, { 'X-Codecity-Assess': '1' });
+    return { summary: String(r?.summary ?? ''), issues: Array.isArray(r?.issues) ? r.issues : [] };
+  }
+  async splitWorld(key: string, id: string) { return normalizeWorld(await call<World>('GET', `${this.p(key)}/assessments/${enc(id)}/world`)); }
   async refactorDraft(key: string, areaId: string): Promise<IssueDraft> {
     const d = normalizeDraft(await call<unknown>('GET', `${this.p(key)}/areas/${enc(areaId)}/refactor-draft`), areaId);
     if (!d) throw new ApiError('bad_draft', 'Serwer zwrócił pusty szkic.');

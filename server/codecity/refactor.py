@@ -15,7 +15,10 @@ the PR's changes (`changes`) and into the world after the PR (`AfterWorlds.get`)
 - Geography. The project's persisted geography is copied into an in-memory store and the same world builder runs on
   it, so everything that exists keeps its place (and nothing is written): a new directory becomes a new estate
   placed by the usual rules for a new area, a moved building gets a lot in its new area, its old lot stays empty.
-- Cache. Per project: the current world's content stamp and the refactor's content (a few kept).
+  A split (`splits`: new sub-directories of an estate fed only by its own buildings) is laid out inside that estate
+  (`Layout._split_area`); what the planner could not do as asked comes in `project.warnings`.
+- Cache. Per project: the current world's content stamp and the refactor's content (a few kept). The build starts from
+  a copy of the current world's coast fields and avenue plans (`BuiltWorld.geo`), so unchanged islands are reused.
 
 The plan of such a turn (`plan`) is told in terms of the town after: the imports of both worlds are aggregated over
 the after-world's areas (a building of the current world that is not there any more counts in the deepest
@@ -68,6 +71,7 @@ class RefactorInput:
     alias: dict[str, str]                        # new path -> old path (ids of shapes, endpoints, gates)
     kinds: dict[str, str] = field(default_factory=dict)
     anchors: dict[str, tuple[float, float]] = field(default_factory=dict)   # new directory -> its gate's bridgehead
+    splits: dict[str, list[str]] = field(default_factory=dict)   # estate directory -> its new sub-directories (`splits`)
 
 
 def _bad(msg: str) -> RefactorError:
@@ -270,6 +274,47 @@ def anchors(rf: Refactor, built: BuiltWorld) -> dict[str, tuple[float, float]]:
     return out
 
 
+def splits(rf: Refactor, sc: Scan, built: BuiltWorld) -> dict[str, list[str]]:
+    """Estates the refactor splits: estate directory -> its new sub-directories, in the order the moves name them.
+    A new directory (no file of the scan lies in it) is a new sub-estate of the deepest estate of the current world
+    above it when every building moving into it stands directly in that estate today (its own files, not those of its
+    sub-estates: a move between sub-estates is no split); an estate of a component root is never split this way. The world builder lays the new sub-estates out
+    inside the estate (`Layout._split_area`)."""
+    old_dirs = {posixpath.dirname(p) for p in sc.tracked}
+    for d in list(old_dirs):
+        while d:
+            d = posixpath.dirname(d)
+            old_dirs.add(d)
+    roots = {c.path for c in sc.project.components}
+    areas = [a for a in built.world["areas"] if a["path"] not in roots]
+    area_of = {b["path"]: b["areaId"] for b in built.world["buildings"]}
+    path_of_area = {a["id"]: a["path"] for a in built.world["areas"]}
+    out: dict[str, list[str]] = {}
+    bad: set[str] = set()
+    for a, b in rf.moves:
+        d = posixpath.dirname(b)
+        top = None
+        while d and d not in old_dirs:                    # the shallowest new directory above the target
+            top, d = d, posixpath.dirname(d)
+        if top is None or top in bad:
+            continue
+        hosts = [x for x in areas if top.startswith(x["path"] + "/")]
+        if not hosts:
+            bad.add(top)
+            continue
+        host = max(hosts, key=lambda x: len(x["path"]))["path"]
+        src = path_of_area.get(area_of.get(a, ""), None)
+        if src is None:
+            continue                                       # a test or a satellite: not a building, no say
+        if src != host:
+            bad.add(top)
+            continue
+        lst = out.setdefault(host, [])
+        if top not in lst:
+            lst.append(top)
+    return {h: [d for d in ds if d not in bad] for h, ds in sorted(out.items()) if any(d not in bad for d in ds)}
+
+
 def copy_geography(store: Store, project: str) -> Store:
     """An in-memory store holding a copy of the project's persisted geography (the original is never written)."""
     mem = Store(":memory:")
@@ -311,9 +356,13 @@ class AfterWorlds:
             validate(rf, sc)
             sc2, inp = after_input(rf, sc, built.sem)
             inp.anchors = anchors(rf, built)
+            inp.splits = splits(rf, sc, built)
+            # the islands the refactor leaves as they are keep their coast fields and avenue plans (a copy: the
+            # current world's cache is not touched)
+            geo = {k: dict(v) for k, v in (built.geo or {}).items() if isinstance(v, dict)}
             mem = copy_geography(self.store, project.key)
             try:
-                after = WorldBuilder(sc2, mem, refactor=inp).build({})
+                after = WorldBuilder(sc2, mem, refactor=inp).build(geo)
             finally:
                 mem.close()
             if len(self._cache) >= KEEP:

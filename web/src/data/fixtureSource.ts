@@ -5,6 +5,9 @@ import { ApiError, type DataSource, type PreviewFrame } from './source';
 import { REFACTOR_PR, refactorContexts, refactorPlan, refactorSteps, refactorWorld } from './fixtureRefactor';
 import { fixturePreviewPage } from './fixtureHomesteads';
 import { buildFixtureWorld } from './fixtureWorld';
+import { FixtureSplit } from './fixtureSplit';
+import { normalizeSplitList, normalizeSplitPlan } from '../logic/split';
+import type { SplitOrder } from './source';
 import { Graph } from './fixtureNetwork';
 import { fixtureStreets } from './fixtureStreets';
 import { FIXTURE_PRS, fixtureTurn } from './fixtureTurn';
@@ -153,6 +156,20 @@ export class FixtureSource implements DataSource {
     if (this.custom || prId !== REFACTOR_PR) throw new ApiError('no_after_world', 'Ten pull request nie ma widoku „Po”.', 404);
     return structuredClone(this.afterData);
   }
+  private splitData: FixtureSplit | null = null;
+  private get split(): FixtureSplit {
+    if (this.custom) throw new ApiError('not_found', 'Ten przykład nie ma planów podziału.', 404);
+    return (this.splitData ??= new FixtureSplit(() => this.worldData, () => this.moves));
+  }
+  async splitList(key: string, path: string) { this.check(key); return normalizeSplitList(this.custom ? { enabled: false, reason: 'Ten przykład nie ma ocen.', items: [] } : this.split.list(path)); }
+  async splitPlan(key: string, id: string) { this.check(key); return normalizeSplitPlan(this.split.plan(id)); }
+  async splitOrder(key: string, body: SplitOrder) { this.check(key); return String(this.split.order(body as unknown as Record<string, unknown>)); }
+  async splitApprove(key: string, id: string, body: { options: string[]; implement: boolean; note: string }) {
+    this.check(key);
+    const r = this.split.approve(id, body);
+    return { summary: String(r.summary), issues: r.issues as number[] };
+  }
+  async splitWorld(key: string, id: string) { this.check(key); return structuredClone(this.split.after(id)); }
   /** A page of its own per story (the fixture has no Storybook build); one story fails on purpose. */
   preview(_key: string, storyId: string): PreviewFrame { return { srcdoc: fixturePreviewPage(storyId) }; }
 

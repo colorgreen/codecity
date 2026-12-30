@@ -10,7 +10,11 @@ import { BubbleOverlay } from '../ui/bubbles';
 import { LabelOverlay } from '../ui/labels';
 import { Panel } from '../ui/panel';
 import { Hud } from '../ui/hud';
-import { TurnBar } from '../ui/turnbar';
+import { ContextBar } from '../ui/contextBar';
+import { SideList } from '../ui/sideList';
+import { NavController } from './nav';
+import { prList } from '../ui/lists/prList';
+import type { SideListView } from '../ui/sideList';
 import { toast } from '../ui/dom';
 import { readUrl, writeUrl, type Sel } from './state';
 import { syncScene } from './sceneSync';
@@ -48,10 +52,13 @@ import { SearchExtras } from './searchExtras';
 import { ProdController } from './prod';
 import { FindingsController } from './findings';
 import { WorkController } from './work';
+import { SplitController } from './split';
 import { AskController } from './ask';
 import { WhatsNewController } from './whatsnew';
 import { readAbsStyle, writeAbsStyle, type AbsStyleSetting } from '../logic/abstractions';
 import { browserStore } from '../camera/prefs';
+import { lensForQuality, readLayers, walkStops, writeLayers, type MapLayer, type MapLayers } from '../logic/mapLayers';
+import type { Stop } from '../types';
 
 export class App {
   stage: Stage;
@@ -59,7 +66,14 @@ export class App {
   labels: LabelOverlay;
   panel: Panel;
   hud: Hud;
-  turnbar: TurnBar;
+  /** one way back from every view that takes over the map: "← Mapa", Esc, the browser's Back (app/nav.ts) */
+  nav: NavController;
+  /** the context bar over the map while a view is on (ui/contextBar.ts) */
+  bar: ContextBar;
+  /** a list in the left column in place of "Gdzie patrzeć" (ui/sideList.ts) */
+  side: SideList;
+  /** "Pull requesty" in the left column */
+  prList: SideListView;
   turnCtl: TurnController;
   /** the change card: what a change of one file does, its diff and the walk through the turn's changes */
   changeCtl: ChangeController;
@@ -74,7 +88,7 @@ export class App {
   /** a class or function picked in the search: its building's card offers its code at that line */
   codeAt: { buildingId: string; line: number; name: string } | null = null;
   lens: Lens = 'kind';
-  /** the owner picked a lens himself: insights arriving do not switch it to "Krytyczność" any more */
+  /** the owner picked a lens himself: switching "Jakość kodu" on does not switch it to "Krytyczność" */
   lensChosen = false;
   insights: InsightsController;
   plan: PlanController;
@@ -109,8 +123,26 @@ export class App {
   mode: MapMode = readUrl().mode ?? 'plan';
   /** the map drawn now: a turn (a PR) is a change of the plan, so it always shows the plan */
   get shown(): MapMode { return shownMode(this.mode, !!this.turnCtl?.turn); }
-  /** map layers that can be switched off */
-  layers = { flows: true };
+  /**
+   * Map layers, all off by default and remembered in the browser for all projects (logic/mapLayers.ts): "Jakość kodu",
+   * "Zależności", "Praca agentów". `flows` is the "Między osiedlami" switch inside "Zależności" (not remembered).
+   */
+  layers: MapLayers & { flows: boolean } = { ...readLayers(browserStore()), flows: true };
+  setLayer(l: MapLayer, on: boolean): void {
+    if (this.layers[l] === on) return;
+    this.layers = { ...this.layers, [l]: on };
+    writeLayers(browserStore(), { quality: this.layers.quality, deps: this.layers.deps, agents: this.layers.agents });
+    if (l === 'quality') {
+      // "Jakość kodu" brings the criticality colouring (unless another lens was picked) and takes it away again
+      if (this.insights.available || !on) this.lens = lensForQuality(on, this.lens);
+      // a selection of a hidden thing (a smell) goes with the layer
+      const sel = this.sel;
+      if (!on && (sel?.t === 'sm' || (sel?.t === 'ev' && this.turnCtl.turn?.events.find((e) => e.id === sel.id)?.source === 'smell'))) { this.sel = null; this.streetContext = null; }
+    }
+    this.sync();
+  }
+  /** The walk's stops for the layers on now: without "Jakość kodu" only decisions and PRs in trouble. */
+  walkStops(): Stop[] { return this.insights.data ? walkStops(this.insights.data.tour, this.layers) : []; }
   /** the dependency groups of a selected building or estate drawn on the map (the toggles in the top bar), persisted */
   depShow: DepShow = readDepShow(browserStore());
   setDepShown(g: DepGroup, on: boolean): void { if (this.depShow[g] === on) return; this.depShow = { ...this.depShow, [g]: on }; writeDepShow(browserStore(), this.depShow); this.sync(); }
@@ -136,6 +168,8 @@ export class App {
   findings: FindingsController;
   /** work ordered here on buildings (marks on the map, a line on the card) */
   work: WorkController;
+  /** the estate split: "Podziel osiedle" and the plan view (app/split.ts) */
+  split: SplitController;
   prefab: PrefabController;
   theme: Theme = currentTheme();
   reduced = prefersReducedMotion();
@@ -156,6 +190,7 @@ export class App {
     this.clusters = new ClusterOverlay(sceneHost, this.stage);
     this.signs = new SignOverlay(sceneHost, this.stage);
     this.attention = new AttentionOverlay(sceneHost, this.stage);
+    this.nav = new NavController(this);
     this.plan = new PlanController(this);
     this.insights = new InsightsController(this);
     this.panel = new Panel(root);
@@ -164,13 +199,16 @@ export class App {
     this.ask = new AskController(this);
     this.findings = new FindingsController(this);
     this.work = new WorkController(this);
+    this.split = new SplitController(this);
     this.whatsnew = new WhatsNewController(this);
-    this.turnbar = new TurnBar(root, this);
+    this.bar = new ContextBar(root, this);
     this.turnCtl = new TurnController(this);
     this.changeCtl = new ChangeController(this);
     this.selbar = new SelBar(root, this);
     this.prefab = new PrefabController(root, this);
     this.where = new WherePanel(root, this);
+    this.side = new SideList(root, this);
+    this.prList = prList(this);
     this.tour = new TourController(root, this);
     this.usecases = new UseCaseController(this);
     this.chronicle = new ChronicleBar(root, this);
@@ -179,7 +217,8 @@ export class App {
     this.move = new MoveController(root, this);
     root.querySelector('.corner-row')?.append(this.help.button);
     this.live = new LiveRefresh(root, this);
-    this.attention.onPick = (m) => this.select(m.sel);
+    // a PR's marker opens its review (the same view as a row of "Pull requesty")
+    this.attention.onPick = (m) => { if (m.sel.t === 'site') void this.openPr(m.sel.id); else this.select(m.sel); };
     this.attention.onMore = (ms) => this.flyToMarkers(ms);
     this.attention.onHover = (m) => this.hoverMarker(m ? m.sel : null);
     this.panel.onClose = () => this.closePanel();
@@ -241,13 +280,31 @@ export class App {
     if (!this.projects.length) throw new Error('Serwer nie zna żadnego projektu (sprawdź local/config.toml).');
     const key = this.projects.some((p) => p.key === url.project) ? url.project! : this.projects[0].key;
     await this.loadProject(key, url.sel, url.pr, url.inside ?? null, url.view ?? 'przed');
-    if (!url.pr && !url.inside) this.usecases.openFromUrl(url.uc ?? null);
+    if (!url.pr && !url.inside) this.usecases.openFromUrl(url.uc ?? null, 'deep');
+  }
+
+  /** The browser's Forward onto a view's URL (app/nav.ts): open it again on the history entry that is already there. */
+  async openFromUrl(): Promise<void> {
+    const url = readUrl();
+    if (url.project && url.project !== this.key) return;
+    if (url.pr) await this.turnCtl.open(url.pr, url.view ?? 'przed', 'have').catch((e) => toast(String(e.message ?? e), 'error'));
+    else if (url.uc) this.usecases.openFromUrl(url.uc, 'have');
+  }
+
+  /** "Pull requesty" in the top bar: the list in the left column, or back to "Gdzie patrzeć". */
+  togglePrList(): void { this.side.toggle(this.prList); }
+
+  /** Open a PR's review (a marker, a row, a card's button). */
+  async openPr(prId: string): Promise<void> {
+    try { await this.turnCtl.open(prId); } catch (e) { toast('Nie udało się otworzyć przeglądu PR-a: ' + ((e as Error).message ?? e), 'error'); }
   }
 
   async loadProject(key: string, sel: Sel | null = null, pr: string | null = null, inside: string | null = null, view: TurnView = 'przed'): Promise<void> {
     if (this.prefab.open) this.prefab.exit();
     this.prefab.clear();
-    this.tour.leave();
+    // every view of the old project goes without bringing its map back
+    this.nav.reset();
+    this.side.close(false);
     this.usecases.reset();
     this.chronicle.reset();
     this.matrix.close();
@@ -263,6 +320,7 @@ export class App {
     this.details.clear();
     this.findings.reset();
     this.work.clear();
+    this.split.reset();
     const world = await this.source.world(key);
     this.world = world;
     this.idx = new WorldIndex(world);
@@ -275,7 +333,7 @@ export class App {
     void this.prod.load(key);
     this.hud.setLoading(null);
     this.hud.render();
-    if (pr) await this.turnCtl.open(pr, true, view).catch((e) => toast(String(e.message ?? e), 'error'));
+    if (pr) await this.turnCtl.open(pr, view, 'deep').catch((e) => toast(String(e.message ?? e), 'error'));
     if (sel) this.select(sel, true);
     // a deep link to a decision or a site has no place until the insights arrive: fly then
     this.pendingFly = sel && (sel.t === 'dec' || sel.t === 'site') ? sel : null;
@@ -286,8 +344,6 @@ export class App {
     this.live.start(key);
   }
   private pendingFly: Sel | null = null;
-
-  closeChronicle(): void { this.chronicle.close(); }
 
   rebuildScene(): void {
     if (!this.world) return;
@@ -348,18 +404,24 @@ export class App {
     this.chronicle.render();
     this.matrix.render();
     this.hud.render();
-    this.turnbar.render();
+    this.side.render();
+    this.bar.render();
     this.selbar.render();
     this.prefab.render();
     this.prod.render();
-    writeUrl({ project: this.key, pr: this.turnCtl.turn?.pr.id ?? null, sel: this.sel, fixture: readUrl().fixture, inside: this.prefab.buildingId, mode: this.mode,
-      view: this.turnCtl.view, uc: this.usecases.urlId });
+    this.writeUrlNow();
     this.stage.wake();
+  }
+
+  /** The URL of what is on screen now (replaces the current history entry). */
+  writeUrlNow(): void {
+    writeUrl({ project: this.key, pr: this.nav.is('pr') ? this.turnCtl.turn?.pr.id ?? null : null, sel: this.sel, fixture: readUrl().fixture, inside: this.prefab.buildingId, mode: this.mode,
+      view: this.turnCtl.view, uc: this.usecases.urlId });
   }
 
   /** Switch between the two maps. In a turn the plan stays (a PR changes the plan); the choice applies after it. */
   setMode(mode: MapMode): void {
-    if (this.turnCtl.turn && mode === 'ruch') { toast('Zmiana (PR) pokazuje się zawsze na planie. Zamknij ją, żeby zobaczyć ruch.'); return; }
+    if (this.turnCtl.turn && mode === 'ruch') { toast('PR pokazuje się zawsze na planie. Wróć do mapy, żeby zobaczyć ruch.'); return; }
     if (mode === this.mode) return;
     this.mode = mode;
     // a selection that only lives on the other map is dropped
@@ -475,12 +537,13 @@ export class App {
   }
 
   closePanel(): void {
+    // the plan of a split is the view itself: closing its card leaves it (a building's card over it only closes)
+    if (this.nav.is('split') && !this.sel) { this.split.close(); return; }
     this.sel = null;
     this.boundaryFocus = null;
     this.streetContext = null;
     this.follow = null;
     this.turnCtl.panelDismissed = true;
-    this.usecases.close();
     this.panel.hide();
     this.sync();
   }
@@ -572,7 +635,8 @@ export class App {
     const has = this.insights.available;
     const first = has && !this.whereShown;
     this.whereShown = has;
-    if (has && !this.lensChosen && this.lens === 'kind') this.lens = 'critical';
+    // the criticality colouring belongs to "Jakość kodu": insights alone keep the neutral lens
+    if (has && this.layers.quality && !this.lensChosen && this.lens === 'kind') this.lens = 'critical';
     if (!has && isInsightLens(this.lens)) this.lens = 'kind';
     // a selected decision or site that is gone (answered, merged) closes its card
     if (this.sel && (this.sel.t === 'dec' || this.sel.t === 'site') && !this.exists(this.sel) && !this.tour.active) this.sel = null;
@@ -614,7 +678,7 @@ export class App {
     flyToBox(this, Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs), 30);
   }
 
-  /** Jump to the n-th ranked estate (keys 1..9 and the panel). */
+  /** Jump to the n-th ranked estate (keys 1..9 with "Jakość kodu", and the panel). */
   jumpToRank(areaId: string): void { this.select({ t: 'a', id: areaId }); }
 
   orderRefactor(areaId: string): void { void openRefactorDialog(this, areaId, () => this.tour.noteDraft(areaId)); }

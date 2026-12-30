@@ -29,6 +29,7 @@ BLOCKED = "Oceny refaktoru są wyłączone dla tego projektu (ask_friday = false
 class AssessService:
     def __init__(self, conf, friday_db, prod):
         self.conf, self.friday, self.prod = conf, friday_db, prod
+        self.split = None                 # SplitService (split.py): package plans of an estate
 
     def reason(self, project) -> str | None:
         """Why an assessment cannot be ordered for the project (Polish), None when it can."""
@@ -59,6 +60,11 @@ class AssessService:
         return out
 
     def _views(self, project, rows) -> list[dict]:
+        if self.split is not None and any(r.get("kind") == "package" for r in rows):
+            # a directory: the same tree now (split.py); the files as before
+            pkg = {r["id"]: r for r in self.split.at_head(project, [r for r in rows if r.get("kind") == "package"])}
+            files = iter(self._views(project, [r for r in rows if r.get("kind") != "package"]))
+            return [pkg[r["id"]] if r.get("kind") == "package" else next(files) for r in rows]
         heads = self._heads(project, rows)
         pairs = [(r["sha"], heads[r["number"]], r["path"]) for r in rows if r["sha"] and heads[r["number"]]]
         same = self._same_file(project, pairs)
@@ -83,7 +89,12 @@ class AssessService:
         of every question (element, focus, PR)."""
         why = self.reason(project)
         out = {"enabled": why is None, "reason": why, "avgUsd": None, "items": []}
+        if self.split is not None:        # the final order of a package plan has the switch of findings (`orders`)
+            o = self.split.orders_reason(project)
+            out.update(ordersEnabled=o is None, ordersReason=o)
+        examples = self.split.examples(project, path) if self.split is not None and path else []
         if not project.friday_repo or not self.friday or not self.friday.available():
+            out["items"] = examples
             return out
         out["avgUsd"] = self.friday.stage_costs(project.friday_repo).get("assess")
         if path:
@@ -93,18 +104,27 @@ class AssessService:
                 if key not in seen:
                     seen.add(key)
                     rows.append(r)
-            out["items"] = self._views(project, rows)
+            out["items"] = self._views(project, rows) + examples
         return out
 
     def get(self, project, aid: str) -> dict:
+        if self.split is not None and (aid.startswith("x-") or self._is_package(aid)):
+            return self.split.plan(project, aid)
         a = self.friday.assessment(int(aid)) if aid.isdigit() and self.friday and self.friday.available() else None
         if a is None or a["repo"] != project.friday_repo:
             raise ProdError(404, "not_found", f"Friday nie ma oceny #{aid} w tym projekcie.")
         return self._views(project, [a])[0]
 
+    def _is_package(self, aid: str) -> bool:
+        a = self.friday.assessment(int(aid)) if aid.isdigit() and self.friday and self.friday.available() else None
+        return bool(a and a["kind"] == "package")
+
     def order(self, project, body: dict, header: str | None) -> dict:
         """`POST .../assessments` {kind, path, symbol?, line?, focus?, refresh?, prId?}: Friday's
-        `POST /api/refactor-assessments`; recorded in the action log like every call to Friday."""
+        `POST /api/refactor-assessments`; recorded in the action log like every call to Friday. `kind: "package"` (an
+        estate's directory) goes to split.py."""
+        if body.get("kind") == "package" and self.split is not None:
+            return self.split.order(project, body, header)
         if header != "1":
             raise ProdError(403, "assess_header", f"Brak nagłówka {ASSESS_HEADER}.")
         why = self.reason(project)

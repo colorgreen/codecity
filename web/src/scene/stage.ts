@@ -6,12 +6,11 @@ import { BuildingLayer } from './buildings';
 import { GateLayer } from './gates';
 import { BridgeLayer } from './bridges';
 import { TILE_H } from './levels';
-import { NetworkLayer, widthOf } from './network';
+import { NetworkLayer } from './network';
 import { FlowLayer } from './flows';
 import { TrafficLayer } from './traffic';
 import { PlanChangeLayer } from './planChanges';
 import { NetIndex, drawnWidth, pixelsPerMetre } from '../logic/network';
-import { dedupePts } from '../logic/polyline';
 import { CartLayer } from './carts';
 import { AreaLayer } from './areas';
 import { StreetLayer, type StreetItem } from './streets';
@@ -114,12 +113,22 @@ export class Stage {
     }
     if (!this.renderer.getContext()) throw new WebGLUnavailable('WebGL niedostępny');
     this.renderer.setPixelRatio(this.pixelRatio());
+    // one static shadow map for the whole town: drawn again only when the models change (load, detail, hidden), so a
+    // frame costs one shadow lookup per pixel and no extra pass
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.autoUpdate = false;
     this.renderer.domElement.className = 'stage-canvas';
     host.appendChild(this.renderer.domElement);
     this.hemi = new THREE.HemisphereLight(0xffffff, 0x888888, 1.5);
     this.sun = new THREE.DirectionalLight(0xffffff, 2);
     this.sun.position.set(-0.6, 1, 0.45);
-    this.scene.add(this.hemi, this.sun, this.worldGroup, this.ghost.group);
+    this.sun.castShadow = true;
+    const size = Math.min(this.small() ? 2048 : 4096, this.renderer.capabilities.maxTextureSize || 2048);
+    this.sun.shadow.mapSize.set(size, size);
+    this.sun.shadow.bias = -0.00003;
+    this.sun.shadow.normalBias = 0.12;
+    this.scene.add(this.hemi, this.sun, this.sun.target, this.worldGroup, this.ghost.group);
     this.rig = new CameraRig(this.camera, { minX: 0, minZ: 0, maxX: 100, maxZ: 100 });
     new ResizeObserver(() => this.resize()).observe(host);
     this.resize();
@@ -150,10 +159,7 @@ export class Stage {
     this.sun.color.setHex(theme.sunColor);
     this.sun.intensity = theme.sun;
     this.netIdx = new NetIndex(world.network);
-    const segs = world.network.segments.filter((x) => this.netIdx.segs.has(x.id));
-    // an older server sends routes without a network: the greenery keeps off their polylines too
-    const lines = this.netIdx.empty ? world.routes.map((r) => ({ points: r.points, width: 3 })) : segs.map((x) => ({ points: dedupePts(this.netIdx.pts(x)), width: widthOf(x) }));
-    this.terrain = new TerrainLayer(world, theme, lines);
+    this.terrain = new TerrainLayer(world, theme);
     this.gates = new GateLayer(world.gates, theme);
     this.bridges = new BridgeLayer(world.terrain.bridges, world.terrain.islands, theme);
     this.areas = new AreaLayer(world.areas, world.buildings, theme);
@@ -186,9 +192,56 @@ export class Stage {
     this.resources = new ResourceLayer(world.resources, world.terrain.islands);
     this.worldGroup.add(this.terrain.group, this.bridges.group, this.gates.group, this.areas.group, this.walls.group, this.abstractions.group, this.after.group, this.shared.group, this.buildings.group, this.annexes.group, this.network.group, this.flows.group,
       this.traffic.group, this.planChanges.group, this.streets.group, this.carts.group, this.scaffold.group, this.work.group, this.markers.group, this.changes.group, this.resources.group);
+    this.fitShadow(world);
     this.updateDetail();
+    this.castShadows();
     this.rig.setBounds(world.bounds);
     this.wake();
+  }
+
+  /** Point the sun's shadow camera at the whole land (an orthographic box round the islands, seen from the sun). */
+  private fitShadow(world: World): void {
+    // the land only (the world's bounds also hold open sea): a tighter box gives sharper shadows
+    const b = { minX: Infinity, minZ: Infinity, maxX: -Infinity, maxZ: -Infinity };
+    for (const isl of world.terrain.islands) for (const [x, z] of isl.outline) {
+      b.minX = Math.min(b.minX, x); b.maxX = Math.max(b.maxX, x); b.minZ = Math.min(b.minZ, z); b.maxZ = Math.max(b.maxZ, z);
+    }
+    if (!Number.isFinite(b.minX)) Object.assign(b, world.bounds);
+    const cx = (b.minX + b.maxX) / 2, cz = (b.minZ + b.maxZ) / 2;
+    const r = Math.hypot(b.maxX - b.minX, b.maxZ - b.minZ) / 2 + 12;
+    const dir = new THREE.Vector3(-0.6, 1, 0.45).normalize();
+    this.sun.target.position.set(cx, 0, cz);
+    this.sun.position.set(cx + dir.x * r * 1.5, dir.y * r * 1.5, cz + dir.z * r * 1.5);
+    const cam = this.sun.shadow.camera;
+    cam.left = -r; cam.right = r; cam.top = r; cam.bottom = -r;
+    cam.near = 1; cam.far = r * 3;
+    cam.updateProjectionMatrix();
+    this.sun.target.updateMatrixWorld();
+  }
+
+  /**
+   * Which meshes cast and take the sun's shadow: the solid models (buildings, annexes, walls, gates, abstractions,
+   * resources, shared plinths) cast, every opaque Lambert surface takes it; then the static map is drawn again.
+   * Called on load and whenever a layer swaps its meshes (detail levels, hidden models).
+   */
+  private shadowsStale = false;
+  private flagsStale = false;
+  private castShadows(redraw = true): void {
+    this.shadowsStale = this.flagsStale = false;
+    if (!this.buildings) return;
+    const casters = new Set<THREE.Object3D>();
+    for (const g of [this.buildings.group, this.annexes.group, this.walls.group, this.gates.group, this.abstractions.group, this.resources.group, this.shared.group]) {
+      g.traverse((o) => casters.add(o));
+    }
+    this.worldGroup.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      const mat = m.material as THREE.Material;
+      const solid = !Array.isArray(mat) && (mat as THREE.MeshLambertMaterial).isMeshLambertMaterial && !mat.transparent;
+      m.receiveShadow = solid;
+      m.castShadow = solid && casters.has(m) && m.name !== 'sails';
+    });
+    if (redraw) this.renderer.shadowMap.needsUpdate = true;
   }
 
   private unload(): void {
@@ -239,6 +292,7 @@ export class Stage {
     if (key !== this.lastViewKey) {
       this.lastViewKey = key;
       if (this.updateDetail()) this.dirty = true;
+      if (this.shadowsStale || this.flagsStale) this.castShadows(this.shadowsStale);
       for (const f of this.onView) f();
     }
   };
@@ -251,6 +305,9 @@ export class Stage {
     const g = this.streets.setDetail(ppm), h = this.carts.setDetail(ppm), i = this.annexes.setDetail(ppm), j = this.walls.setDetail(ppm), k = this.abstractions.setDetail(ppm);
     const w = this.work.setDetail(ppm);
     if (e) this.onLanes.forEach((fn) => fn());
+    // the models or the road meshes were swapped: their shadow flags and the static shadow map follow
+    if (d || i || j || k) this.shadowsStale = true;
+    if (a && !this.shadowsStale) this.flagsStale = true;
     const c = this.gates.updateBanners(this.camera, this.host.clientHeight || 800, this.bannerFocus);
     return a || b || c || d || e || f || g || h || i || j || k || w;
   }
@@ -265,6 +322,7 @@ export class Stage {
     this.abstractions = new AbstractionLayer(world.buildings, world.areas, this.walls.walls, ix, setting, theme);
     this.buildings.setHidden(this.abstractions.hidden);
     this.worldGroup.add(this.abstractions.group);
+    this.castShadows();
     this.abstractions.setDetail(pixelsPerMetre(this.host.clientHeight || 800, this.rig.cur.r, this.camera.fov));
     this.wake();
   }

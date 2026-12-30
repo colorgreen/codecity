@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   acceptPlan, availability, decisionPlan, dropToken, eventHint, finishPlan, frame, normalizeStatus, normalizeTargets, readOn,
-  readToken, refactorPlan, saveOn, saveToken, turnNote, NOTE_OFF, NOT_WAITING, PROD_LABEL, PROD_OFF_TIP, TOKEN_KEY,
+  readToken, refactorPlan, saveOn, saveToken, NOT_WAITING, PROD_LABEL, PROD_OFF_TIP, TOKEN_KEY,
   type FridayTargets, type KV, type ProdStatus,
 } from '../src/logic/prod';
 import type { OwnerDecision, Turn, TurnEvent } from '../src/types';
@@ -61,7 +61,7 @@ describe('prod mode: the switch', () => {
 });
 
 describe('prod mode: what Friday will do', () => {
-  it('"Zakończ turę" answers the open review decision with the chosen findings', () => {
+  it('"Wyślij decyzje do Friday" answers the open review decision with the chosen findings', () => {
     const t = turn({ 'r5-0': 'fix', 'r5-2': 'fix', 'r5-1': 'defer' }, [ev('r5-0', 'review'), ev('r5-1', 'review'), ev('r5-2', 'review'), ev('cx-1', 'smell')]);
     const p = finishPlan(t, targets({ codeMap: null }));
     expect(p.localReason).toBeNull();
@@ -84,22 +84,17 @@ describe('prod mode: what Friday will do', () => {
     expect(p.steps).toEqual([]);
     expect(p.localReason).toBe('Friday nie czeka teraz na decyzję w tym PR.');
     expect(finishPlan(t, null).localReason).toBe(PROD_OFF_TIP);
-    expect(turnNote(true, p)).toContain('Friday nie czeka teraz na decyzję w tym PR.');
-    expect(turnNote(false, p)).toBe(NOTE_OFF);
-    expect(turnNote(true, finishPlan(t, targets()))).toContain('„Zakończ turę” wyśle decyzje do Friday');
-    expect(turnNote(true, p, acceptPlan(t, targets()))).toContain('„Odbierz budowę” wyśle do Friday: Zatwierdź mapę kodu #3');
-    expect(turnNote(true, p, acceptPlan(t, targets({ codeMap: null })))).toContain('Odbiór zostaje tylko tutaj.');
   });
-  it('code map findings become reactions (remont = issue, przyjmij = ignore), never twice', () => {
+  it('code map findings become reactions (Odłóż = issue, Przyjmij = ignore), never twice', () => {
     const t = turn({ 'cm3-f1': 'defer', 'cm3-f2': 'accept', 'cm3-f3': 'fix' }, [cm('cm3-f1', 'f1'), cm('cm3-f2', 'f2'), cm('cm3-f3', 'f3', 'fix')]);
     const p = finishPlan(t, targets({ review: null }));
     expect(p.steps.map((s) => s.body)).toEqual([{ codeMapId: 3, finding: 'f1', action: 'issue' }, { codeMapId: 3, finding: 'f2', action: 'ignore' }]);
-    expect(p.steps[0].effect).toContain('przy „Odbierz budowę”');
+    expect(p.steps[0].effect).toContain('przy „Zatwierdź mapę kodu w Friday”');
     const stale = finishPlan(t, targets({ review: null, codeMap: { ...targets().codeMap!, current: false } }));
     expect(stale.steps).toEqual([]);
     expect(stale.localReason).toContain('starszego commita');
   });
-  it('"Odbierz budowę" approves the code map, or sends its review when drafts wait', () => {
+  it('"Zatwierdź mapę kodu w Friday" approves the code map, or sends its review when drafts wait', () => {
     const t = turn({}, []);
     const a = acceptPlan(t, targets());
     expect(a.steps[0]).toMatchObject({ kind: 'codemap-approve', body: { prId: '7' }, link: 'https://f.example/demo/code-maps/3' });
@@ -128,10 +123,10 @@ describe('prod mode: what Friday will do', () => {
     expect(p.steps[0].effect).toContain('komponenty: api');
   });
   it('tells under a finding whether its choice reaches Friday', () => {
-    expect(eventHint(ev('r5-0', 'review'), targets())).toContain('„Zakończ turę”');
+    expect(eventHint(ev('r5-0', 'review'), targets())).toContain('„Wyślij decyzje do Friday”');
     expect(eventHint(ev('s1', 'smell'), targets())).toContain('tylko w Code City');
     expect(eventHint(cm('cm3-f1', 'f1', 'ignore'), targets())).toContain('„ignoruj”');
-    expect(eventHint(cm('cm3-f1', 'f1'), targets())).toContain('ekipa = popraw');
+    expect(eventHint(cm('cm3-f1', 'f1'), targets())).toContain('Popraw = popraw');
     expect(eventHint(ev('r5-0', 'review'), null)).toContain('tylko w Code City');
   });
 });

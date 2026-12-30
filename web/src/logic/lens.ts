@@ -6,7 +6,7 @@ export type Lens = 'kind' | 'complexity' | 'size' | 'activity' | 'shared' | 'cri
 /** Lenses that need the owner's view (insights); offered only when the server has it. */
 export const INSIGHT_LENSES: { id: Lens; label: string }[] = [
   { id: 'critical', label: 'Krytyczność' },
-  { id: 'agents', label: 'Praca agentów' },
+  { id: 'agents', label: 'Koszt agentów' },
 ];
 export function isInsightLens(l: Lens): l is 'critical' | 'agents' { return l === 'critical' || l === 'agents'; }
 export const LENSES: { id: Lens; label: string }[] = [
@@ -17,7 +17,7 @@ export const LENSES: { id: Lens; label: string }[] = [
   { id: 'shared', label: 'Współdzielenie' },
 ];
 
-/** Lens colour of each kind (the model's dominant accent); the models themselves keep their own palettes. */
+/** Lens colour of each kind (the muted roof accent of its grey model). */
 export const KIND_COLORS: Record<BuildingKind, number> = Object.fromEntries(KINDS.map((k) => [k, KIND_INFO[k].color])) as Record<BuildingKind, number>;
 /** Polish label of a kind: model name and file role. */
 export const KIND_LABELS: Record<BuildingKind, string> = Object.fromEntries(KINDS.map((k) => [k, `${KIND_INFO[k].name} (${KIND_INFO[k].role})`])) as Record<BuildingKind, string>;
@@ -75,15 +75,16 @@ export function toCss(c: number): string { return '#' + c.toString(16).padStart(
 /** Strong colours: map markers and badges. */
 export const MARKER_COLORS: Record<AttentionLevel, number> = { critical: 0xc8372d, bad: 0xe07b28, watch: 0xc9a640, ok: 0xb9b1a2 };
 /** Softer colours for buildings and ground under "Krytyczność", so the markers above them keep their contrast. */
-export const LEVEL_COLORS: Record<AttentionLevel, number> = { critical: 0xd98478, bad: 0xebb27c, watch: 0xe6d7a3, ok: 0xdcd6c9 };
+export const LEVEL_COLORS: Record<AttentionLevel, number> = { critical: 0xeaa092, bad: 0xf4d0ad, watch: 0xf1ede2, ok: 0xf4f3f0 };
 /** Buildings outside every ranked estate. */
-export const UNRANKED = 0xe2ddd2;
-const GROUND_MIX: Record<AttentionLevel, number> = { critical: 0.55, bad: 0.45, watch: 0.28, ok: 0 };
+export const UNRANKED = 0xefeeea;
+const GROUND_MIX: Record<AttentionLevel, number> = { critical: 0.6, bad: 0.42, watch: 0.28, ok: 0 };
 
-/** Building colour under "Krytyczność" (level of its estate) or "Praca agentów" (sequential scale of its estate). */
+/** Building colour under "Krytyczność" (level of its estate) or "Koszt agentów" (sequential scale of its estate). */
 export function insightBuildingColor(lens: 'critical' | 'agents', estate: AreaInsight | null, work: Map<string, number> | null): number {
   if (!estate) return UNRANKED;
-  if (lens === 'critical') return LEVEL_COLORS[estate.level];
+  // buildings carry the level a little lighter than their plate, so the white models still read on a tinted estate
+  if (lens === 'critical') return lerp(LEVEL_COLORS.ok, LEVEL_COLORS[estate.level], 0.6);
   const v = work?.get(estate.areaId) ?? 0;
   return v > 0 ? ramp(RAMPS.agents, v) : UNRANKED;
 }

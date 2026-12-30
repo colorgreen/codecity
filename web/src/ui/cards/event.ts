@@ -1,4 +1,4 @@
-// Event card (a finding of the turn, with the three decisions) and smell card (outside a turn).
+// Event card (a finding of a PR's review, with the three decisions) and smell card (outside a turn).
 import type { App } from '../../app/app';
 import type { Action, Smell, SourceExcerpt, TurnEvent } from '../../types';
 import { h, plural, usd } from '../dom';
@@ -8,7 +8,8 @@ import { icon } from '../icons';
 import { aLink, bLink, shapeBlock } from './common';
 import { flowsBetween } from '../../logic/flows';
 import { flowTitle } from './flow';
-import { crewsLeft, isObservation } from '../../logic/turnRules';
+import { isObservation } from '../../logic/turnRules';
+import { DECISION_LABEL, DECISION_WHY, fixLimitReached, fixLimitText, stageOf } from '../../logic/review';
 import { AGENT_KIND } from './agent';
 import { eventHint } from '../../logic/prod';
 
@@ -17,7 +18,7 @@ const KIND: Record<string, string> = { bug: 'błąd', smell: 'zapach kodu', arch
 const SEV: Record<string, string> = { bad: 'poważne', warn: 'ostrzeżenie', info: 'informacja' };
 const VERDICT: Record<string, string> = { confirmed: 'potwierdzone', refuted: 'obalone', unclear: 'niejasne' };
 const SOURCE: Record<string, string> = { review: 'review', codemap: 'mapa kodu', smell: 'zapach kodu', scenario: 'scenariusz' };
-const DECISION: Record<Action, string> = { fix: 'wysłana ekipa', defer: 'odłożone jako remont', accept: 'przyjęte' };
+const DECISION: Record<Action, string> = { fix: 'do poprawy', defer: 'odłożone', accept: 'przyjęte' };
 
 const excerpts = new Map<string, SourceExcerpt | 'error' | 'loading'>();
 
@@ -40,28 +41,23 @@ export function excerpt(app: App, file: string, line: number | null, context = 6
 function decisionBlock(app: App, e: TurnEvent): HTMLElement {
   const t = app.turnCtl.turn!;
   const cur = t.decisions[e.id];
-  const left = crewsLeft(t);
-  const editable = t.phase === 'inspect' || t.phase === 'build';
+  const editable = stageOf(t.phase) === 'open';
+  const limit = fixLimitReached(t, e.id);
   const cost = t.budget.avgFixupUsd !== null ? ` Średnio ${usd(t.budget.avgFixupUsd)} za rundę poprawek.` : '';
-  const opts: { a: Action; label: string; key: string; why: string; disabled: boolean }[] = [
-    { a: 'fix', label: 'Wyślij ekipę', key: '1', disabled: cur !== 'fix' && left <= 0,
-      why: cur === 'fix' ? 'Ekipa już pracuje nad tym zgłoszeniem.' : left > 0
-        ? `Poprawka w tej rundzie. Zużywa 1 ekipę (wolne: ${left} z ${t.budget.crews}).${cost}`
-        : `Brak wolnych ekip (${t.budget.crews} w pracy). Cofnij inną decyzję, żeby zwolnić ekipę.` },
-    { a: 'defer', label: 'Odłóż jako remont', key: '2', disabled: false,
-      why: 'Nie teraz: na budynku zostaje znacznik remontu na później.' },
-    { a: 'accept', label: 'Przyjmij', key: '3', disabled: false,
-      why: 'Tak zostaje: na budynku zostaje znacznik przyjętego ryzyka.' },
+  const opts: { a: Action; key: string; why: string; disabled: boolean }[] = [
+    { a: 'fix', key: '1', disabled: limit, why: limit ? fixLimitText(t.budget.crews) : DECISION_WHY.fix + cost },
+    { a: 'defer', key: '2', disabled: false, why: DECISION_WHY.defer },
+    { a: 'accept', key: '3', disabled: false, why: DECISION_WHY.accept },
   ];
   const buttons = opts.map((o) => h('button', {
     class: `decision d-${o.a}${cur === o.a ? ' on' : ''}`, type: 'button', disabled: !editable || o.disabled || app.turnCtl.busy,
-    'aria-pressed': String(cur === o.a), title: `${o.label} (${o.key})`,
+    'aria-pressed': String(cur === o.a), title: `${DECISION_LABEL[o.a]} (${o.key})`,
     onclick: () => void app.turnCtl.decide(e.id, cur === o.a ? null : o.a),
-  }, h('span', { class: 'd-ico', html: icon(o.a) }), h('span', { class: 'd-text' }, h('strong', null, o.label, h('kbd', null, o.key)), h('span', null, o.why))));
+  }, h('span', { class: 'd-ico', html: icon(o.a) }), h('span', { class: 'd-text' }, h('strong', null, DECISION_LABEL[o.a], h('kbd', null, o.key)), h('span', null, o.why))));
   return section('Decyzja', e.verdict === 'refuted' ? h('p', { class: 'muted' }, 'Zgłoszenie obalone: decyzja nie jest wymagana.') : null,
     h('div', { class: 'decisions' }, ...buttons),
     app.prod.on ? h('p', { class: 'small prod-hint' }, eventHint(e, app.prod.current)) : null,
-    !editable ? h('p', { class: 'muted' }, 'Tura zakończona: decyzji nie można zmienić.') : cur ? h('p', { class: 'muted small' }, 'Kliknij wybraną decyzję ponownie (lub 0), żeby ją cofnąć.') : null);
+    !editable ? h('p', { class: 'muted' }, 'Decyzje są zapisane. „Zmień decyzje” w karcie PR-a otwiera je ponownie.') : cur ? h('p', { class: 'muted small' }, 'Kliknij wybraną decyzję ponownie (lub 0), żeby ją cofnąć.') : null);
 }
 
 export function eventCard(app: App, id: string): boolean {
@@ -98,7 +94,7 @@ function observationCard(app: App, e: TurnEvent): boolean {
   app.panel.show(`Jak pracował agent · ${AGENT_KIND[e.kind] ?? e.kind}`, e.title,
     h('div', { class: 'chips' }, chip(SEV[e.severity], 'sev-' + e.severity), h('span', { class: 'chip obs-chip' }, 'obserwacja · bez decyzji')),
     e.detail ? h('p', null, e.detail) : null,
-    actions(h('button', { class: 'btn small', type: 'button', onclick: () => { app.sel = null; app.turnCtl.panelDismissed = false; app.sync(); } }, '‹ Wróć do tury')),
+    actions(h('button', { class: 'btn small', type: 'button', onclick: () => { app.sel = null; app.turnCtl.panelDismissed = false; app.sync(); } }, '‹ Wróć do przeglądu')),
     more(
       e.evidence ? group('Zapisy', h('p', { class: 'evidence mono' }, e.evidence)) : null,
       e.buildingId || e.file ? facts([['Plik', e.file ? h('span', { class: 'mono' }, e.file) : null],

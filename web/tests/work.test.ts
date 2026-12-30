@@ -1,7 +1,7 @@
 // Work on a building: tolerant parsing of `GET .../work`, the one piece of work a building shows, the card's line and
 // where the mark stands and how much it grows far away.
 import { describe, expect, it } from 'vitest';
-import { lampSize, LAMP_MIN_PX, markGrow, markPlace, MARK_MAX_GROW, MARK_MIN_PX, normalizeWork, workByBuilding, workLine, workMarks, WORK_PHASES, WORK_STYLE, type WorkItem } from '../src/logic/work';
+import { lampSize, mapWorkMarks, LAMP_MIN_PX, markGrow, markPlace, MARK_MAX_GROW, MARK_MIN_PX, normalizeWork, workByBuilding, workLine, workMarks, WORK_PHASES, WORK_STYLE, type WorkItem } from '../src/logic/work';
 
 const item = (x: Partial<WorkItem>): WorkItem => ({ number: 980, title: 'Refaktor: _answer', url: 'https://gh/i/980', phase: 'queued', pr: null, implement: true,
   kind: 'finding', orderedAt: '2026-12-29T22:36:32Z', updatedAt: null, files: ['a.py'], buildingIds: ['b1'], ...x });
@@ -34,6 +34,15 @@ describe('one piece of work per building', () => {
   it('every phase has its own colour; an issue only is a board, the rest are construction sites', () => {
     expect(new Set(WORK_PHASES.map((p) => WORK_STYLE[p].color)).size).toBe(WORK_PHASES.length);
     expect(WORK_PHASES.filter((p) => WORK_STYLE[p].mark === 'sign')).toEqual(['reported']);
+  });
+});
+
+describe('on the clean map', () => {
+  const m = workByBuilding([item({ phase: 'running', buildingIds: ['a'] }), item({ phase: 'pr', buildingIds: ['b', 'c'] }), item({ phase: 'reported', buildingIds: ['d'] })]);
+  const at = (id: string) => 'abcd'.indexOf(id);
+  it('no second crane where the PR has its scaffolding; an issue only shows with "Praca agentów"', () => {
+    expect(mapWorkMarks(m, at, new Set([0, 1]), { agents: false })).toEqual([{ bi: 0, phase: 'running' }, { bi: 2, phase: 'pr' }]);
+    expect(mapWorkMarks(m, at, new Set(), { agents: true }).map((x) => x.bi)).toEqual([0, 1, 2, 3]);
   });
 });
 

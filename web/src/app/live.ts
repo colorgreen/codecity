@@ -5,7 +5,6 @@ import type { RevisionStatus } from '../data/revision';
 import { isMissingEndpoint } from '../data/source';
 import { applyStatus, badgeOf, REBUILDING_MSG, RevisionPoller, type LiveHost } from '../logic/live';
 import { h, toast } from '../ui/dom';
-import { reloadOpenPrPicker } from '../ui/prPicker';
 
 export class LiveRefresh {
   private poller: RevisionPoller;
@@ -58,7 +57,8 @@ export class LiveRefresh {
       exists: (s) => app.exists(s),
       deselect: () => app.deselect(),
       refreshData: async () => {
-        reloadOpenPrPicker();
+        // an open "Pull requesty" list loads again (new PRs, new statuses)
+        if (app.side.is('pr')) void app.side.current?.onOpen?.();
         await Promise.all([app.turnCtl.turn ? app.turnCtl.rulesChanged(true) : Promise.resolve(), app.insights.load(), app.work.load()]);
       },
       notify: (msg) => toast(msg),

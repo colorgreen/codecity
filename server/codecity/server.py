@@ -27,6 +27,7 @@ from .insights import InsightsService, OwnerError
 from .layout import MoveError
 from .prod import TOKEN_HEADER, ProdError, ProdService
 from .sensitive import is_sensitive
+from .split import SplitService
 from .store import Store
 from .turn import TurnError, TurnService
 from .usecases import UseCaseService
@@ -75,6 +76,8 @@ class App:
         self.prod = ProdService(conf, self.store, self.friday, self.owner)   # prod mode (docs/contract.md "Prod mode")
         self.assess = AssessService(conf, self.friday, self.prod)
         self.findings = FindingService(conf, self.store, self.friday, self.prod, self.worlds)
+        self.split = SplitService(conf, self.friday, self.prod, self.assess, self.worlds, self.turns)   # estate split plans
+        self.assess.split = self.split
         self.revisions = self.worlds.revisions
         self.worlds.on_swap.append(self._world_swapped)
         self.freshness = Freshness(conf, self.worlds, self.friday, self.turns.has_friday,
@@ -123,6 +126,8 @@ class App:
             ("GET", r"/api/projects/([^/]+)/assessments", self.assessments),
             ("POST", r"/api/projects/([^/]+)/assessments", self.assess_order),
             ("GET", r"/api/projects/([^/]+)/assessments/([^/]+)", self.assessment),
+            ("POST", r"/api/projects/([^/]+)/assessments/([^/]+)/orders", self.split_order),
+            ("GET", r"/api/projects/([^/]+)/assessments/([^/]+)/world", self.split_world),
         ]
         self.routes = [(m, re.compile("^" + p + "$"), fn) for m, p, fn in self.routes]
 
@@ -442,6 +447,21 @@ class App:
     def assess_order(self, req, key):
         body = req.json()
         return self.assess.order(self._project(key, need_repo=False), body, req.h.headers.get(ASSESS_HEADER))
+
+    def split_order(self, req, key, aid):
+        """The final decision on a package plan: its estates become Friday's queued issues, one per step (split.py)."""
+        body = req.json()
+        return self.split.approve(self._project(key, need_repo=False), aid, body, req.h.headers.get(ASSESS_HEADER))
+
+    def split_world(self, req, key, aid):
+        """The town after a package plan (its `moves` through the refactor machinery), see "Estate split"."""
+        project = self._project(key)
+        self._world(project)
+        try:
+            built = self.split.after_world(project, aid)
+        except GitError as e:
+            raise ApiError(502, "git_error", f"Nie udało się odczytać repozytorium: {e}") from None
+        return RawJson(built.raw, built.gz, etag=f'"{key}-plan-{aid}-{built.stamp}-v{WORLD_VERSION}"')
 
     def findings_of(self, req, key):
         return self.findings.listing(self._project(key, need_repo=False), req.q("path"))

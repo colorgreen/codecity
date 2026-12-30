@@ -28,6 +28,13 @@ Friday's own HTTP API (see "Prod mode: actions executed by Friday").
 | pull request | a construction site: changed buildings are coloured by what happens to them (blue = modified, green = new, red = removed, yellow = renamed or moved) |
 | review finding, code smell, architecture violation | a clickable notification bubble above the building |
 
+The town is drawn like an architect's massing model on a drawing board: light grey-white buildings with soft shadows
+(one static sun shadow map), pale island plinths, slightly darker estate plates with thin outlines, thin neutral roads,
+plain slab bridges and a calm blue-grey river; no greenery. The model is nearly monochrome so that colour carries
+meaning only: the signals (gold = a decision waits, red and orange = a problem, blue = work in progress), the change
+colours of a pull request and the lens colours. Each kind keeps its silhouette and a muted roof accent, which the
+"Rodzaj" lens shows.
+
 ## Hard rules
 
 - Repositories are read only with git plumbing against a ref (`git ls-tree`, `git cat-file --batch`, `git show <ref>:<path>`,
@@ -312,7 +319,8 @@ World {
   project: {key, name, ref, sha, scannedAt,
             preview: {sha: string|null, builtAt: string|null, stale: bool} | null,   // the Storybook build, see Previews
             hypothetical: bool,                                                      // true for the world after a PR
-            revision: int},                                                          // the revision it was built at, see Freshness
+            revision: int,                                                           // the revision it was built at, see Freshness
+            warnings: [string]},                                                     // what the planner of a hypothetical world could not do as asked (Polish; [] otherwise)
   bounds: {minX, minZ, maxX, maxZ},
   cities:    [City], areas: [Area], buildings: [Building], gates: [Gate],
   shapes:    [Shape], roads: [Road], routes: [Route], smells: [Smell],
@@ -572,7 +580,8 @@ folded as "w praktyce trafia do"). The import of B by C (usually needed to subcl
 not a "Używają go" street. The client draws the abstraction's building in one of three styles, chosen in "Sterowanie"
 ("Abstrakcje: Automatycznie / Brama / Krzyż targowy / Szkic"; automatically by role): `port` a gatehouse in a short
 wall at its estate's border, on the side of its users ("Brama"); `strategy` a small square with a market cross where it
-stands and its implementations as stalls of one colour ("Krzyż targowy"); `base` a translucent blueprint of the
+stands in the family's colour and its implementations as stall plots framed by a quiet neutral kerb (orange and red
+stay for signals; "Krzyż targowy"); `base` a translucent blueprint of the
 building ("Szkic"). In every style the implementations are linked to it by the "implementuje" arrows of a selection. An abstraction without a
 building is listed on the cards of its implementations and users only.
 
@@ -590,7 +599,7 @@ the building's card, open by default, in a sandboxed `iframe` on `/preview/{key}
 loaded only while the card is visible, with the stories as chips. No build configured, or no story for the file: no
 preview section at all.
 
-### Pull requests and the turn
+### Pull requests: the review
 
 ```
 PrSummary {id, number: int|null, title, state, author, updatedAt, additions, deletions, files, findings,
@@ -641,7 +650,8 @@ for that PR that has findings, joined with `finding_checks` verdicts (ids `r<rev
 the findings of the PR's newest finished code map (`code_maps`, one built for the PR's head preferred; ids
 `cm<mapId>-<findingId>`, `codeMap` names the map, the finding and the reaction Friday already has: `sent`, or `draft`
 while it waits for the map's review); `smell` events are the world's smells located in
-buildings the PR changes. `scenario`: JSON files `local/scenarios/<project key>/*.json` holding `{pr, steps?, events}`
+buildings the PR changes (code quality, not findings of Friday's review: the client shows them only with the layer
+"Jakość kodu"). `scenario`: JSON files `local/scenarios/<project key>/*.json` holding `{pr, steps?, events}`
 in the shapes above (ids prefixed `s-`), for hypothetical pull requests; steps are derived when omitted. A scenario has exactly its authored events (no `smell` events are added).
 
 A pull request is a change of the plan, not only of buildings. `Turn.plan` says what it changes in dependencies,
@@ -686,8 +696,34 @@ imports); the client shows the first three and folds the rest.
 
 Rules of the turn (enforced by the server). At most `budget.crews` events may be set to `fix` (default 3, configurable).
 `phase` moves `build → inspect → result → accepted`; moving to `result` requires a decision for every event whose
-verdict is not `refuted`. `reset` clears decisions and returns to `build`. Decisions can change only in `build` and `inspect`. Errors of the turn
+verdict is not `refuted`, except `smell` events (they may be decided, never need it, and nothing about them is sent to
+Friday) and the agent's observations. `reset` clears decisions and returns to `build`. Decisions can change only in `build` and `inspect`. Errors of the turn
 (409): `crew_limit`, `undecided`, `phase_locked`, `phase_order`; the client shows its own Polish text per code.
+
+The review in the client (`web/src/logic/review.ts`, `web/src/ui/cards/prCard.ts`). The turn API stays the server's;
+the owner never sees its phases, the client drives them. Opening a PR (a row of "Pull requesty", its marker on the map,
+a card's „Otwórz przegląd PR-a”) is a view with the context bar ("Navigation: one way back"): "PR #n: title", „Przed |
+Po” for a refactor proposal, the counts in the four change colours and a small „Odtwórz budowę” (the construction
+replay step by step, optional; it ends on every change again). Every changed building stands at once in its change
+colour, the findings stand as bubbles from the start. The card („Przegląd PR-a”): the status line (CI, the review's
+verdict, a conflict, Friday waiting, draft; only what the data says), a verdict (how many findings wait), at most three
+plan warnings or boundary reasons, then one table „Uwagi” with a decision per row as three buttons „Popraw” (`fix`),
+„Odłóż” (`defer`), „Przyjmij” (`accept`); clicking the chosen one again clears it. The table, the verdict and the
+bubbles hold what Friday raised (`review`, `codemap`) and scenario events; `smell` events (code smells of the changed
+buildings) show only with the layer "Jakość kodu", as a separate folded group under the table („Zapachy kodu w
+zmienionych plikach (12)”), are never counted as waiting and never block the button. A review with no finding says so
+calmly („Recenzja bez uwag. Nic do zdecydowania.”); the status chips (a red CI) carry what to act on. The limit is said as a plain
+constraint: „Najwyżej 3 uwagi do poprawy w jednym przeglądzie (jedna runda poprawek agenta).” („Popraw” of the other
+rows is disabled with it as the tooltip). One primary button says what happens: „Zapisz decyzje”, in prod mode „Wyślij
+decyzje do Friday” when Friday waits for them; it is disabled with the reason under it („Zdecyduj jeszcze o N uwagach.”,
+„Nie ma uwag do decyzji: nic do zapisania.”). It moves the server's phases `build → inspect → result` in order. After
+it the same card shows the outcome in one line („Decyzje zapisane tylko w Code City: 2 do poprawy, 1 odłożona, 0
+przyjętych.”, or „wysłane do Friday”) and „Zmień decyzje” (`reset`, then the same decisions set again). In prod mode a
+PR with a code map then offers „Zatwierdź mapę kodu w Friday” (or „Wyślij recenzję mapy kodu do Friday” with drafts
+waiting), which moves to `accepted`. There are no separate result or acceptance screens and no turn, crew or phase
+words in the GUI. Everything else (the changes, how the agent worked, the replay's steps, the rest of the plan) is
+folded under "Więcej". Keys: N/P next/previous finding, 1/2/3 the decision of the selected finding, 0 clears it, Space
+the replay, C every change, P „Przed | Po” of a proposal.
 
 ### What a change does (the change card)
 
@@ -808,7 +844,11 @@ files; authored `changes` win when present) and builds **the town after the PR**
 with the refactor applied (moved files keep their content, endpoints, shapes and metrics under the new path; imports
 are remapped), run through the same world builder. Everything that exists keeps its place (the persisted geography is
 used and never written); a new directory becomes a new estate placed by the usual rules for a new area; a moved
-building gets a lot in its new area and leaves its old lot empty. `Turn.after` is true and
+building gets a lot in its new area and leaves its old lot empty. One exception, **a split**: a new directory (no file of
+the scanned ref lies in it) under an estate, into which only that estate's own buildings move (not those of its
+sub-estates: a move between sub-estates is no split; never an estate of a component root), is a new sub-estate of that
+estate, and the estate's interior is laid out again (see "Estate split", "Po"). The after-world starts from a copy of
+the current world's coast fields and avenue plans, so islands whose districts did not change are not computed again. `Turn.after` is true and
 `GET .../prs/{prId}/world` returns that world (404 `no_after_world` for a PR without a refactor). A moved file keeps
 the ids derived from its old path (its gate, shapes and endpoints), so its gate keeps its bridge. A refactor that does
 not fit the scan fails the turn and the world with a Polish message: 400 `bad_refactor` (malformed, or a path that
@@ -833,6 +873,37 @@ current town with the change colours as for any turn; "Po" is the town after, wi
 new and rewired buildings, new estates outlined in green, and a sealed new estate behind its wall. The PR card says
 per context in one line what changed at the boundary ("superadmin: nowe osiedle za murem, 1 brama, 1 wejście,
 wychodzi do 4 osiedli").
+
+## Navigation: one way back
+
+Everything that takes over the map is a *view*: a process (`uc`), a pull request's review (`pr`), the walk („Obchód”,
+`tour`), the chronicle (`chronicle`), the plan of an estate split (`split`, see "Estate split"). Client only (`web/src/logic/nav.ts` pure,
+`web/src/app/nav.ts`, `web/src/ui/contextBar.ts`, `web/src/ui/sideList.ts`).
+
+- **The context bar.** While a view is on, one bar stands at the top of the map, centred (phones: full width under the
+  top bar), and it is the only thing that floats over the map besides the selection bar. First a touch-sized „← Mapa”,
+  then the back step when there is one („‹ Procesy”, „‹ Pull requesty”, „‹ Obchód”, „‹ Kronika”), then what is shown
+  in plain words („Proces: …”, „PR #987: …”, „Obchód: przystanek 2 z 5 · …”, „Kronika: …”), then a few controls of the
+  view (a process's play and stop counter; a PR's „Przed | Po”, change counts and „Odtwórz budowę”; the walk's „Wróć do
+  obchodu” while it waits). The walk's and the chronicle's own cards have no × of their own.
+- **„← Mapa”** leaves every view and gives the map back exactly as it was before the first view: camera (the goal of
+  the rig), selection, street context, layers, lens and Plan | Ruch. A list of the left column closes with it.
+- **Esc** does the same in one press when nothing is on top: a dialog, the source view, a diff, the inside of a
+  building, a card picked over the view (a finding, a building) close first, one press each; the walk's stop card ends
+  the walk. No second press is ever needed to leave.
+- **The browser's Back** does the same: entering the first view pushes one history entry (the URL with `pr=` or `uc=`),
+  leaving it by „← Mapa” or Esc steps back over that entry, and Back while a view is on leaves it (`popstate`). Forward
+  onto a view's URL opens it again. A deep link (`?pr=…`, `?uc=…`) reloads into the same view; the plain map is put
+  under it in the history, so Back goes to the map and not out of the app.
+- **Views over views.** A PR opened from the walk or from the chronicle waits on it: the bar's back step returns to the
+  walk or the chronicle, „← Mapa” leaves both. Any other view opened while one is on takes its place.
+- **Lists in the left column.** „Procesy” and „Pull requesty” are two plain buttons in the top bar (on phones rows of
+  „⋯”); each opens a list in the left column in place of „Gdzie patrzeć” („‹ Gdzie patrzeć” gives the column back; on
+  phones it is a bottom sheet). „Procesy” is the searchable list of processes in their groups; „Pull requesty” lists
+  the open PRs with the same status icon as their markers on the map (from the insights' `sites`: problems first, then
+  work in progress, then the rest), searchable by number, title and author. Picking a row opens the view; the list stays
+  with its search and scroll, and the bar's back step („‹ Procesy”) returns to it (on phones the sheet comes back).
+  Clicking a PR's marker on the map, or its row in „Gdzie patrzeć”, opens the same review.
 
 ## Use cases: business processes traced from code
 
@@ -909,13 +980,14 @@ Step {index, buildingId|null, path, function, line, call: string,
   roles, auth, users, tokens) and of a module's routers (`rguards`).
   The world JSON does not change.
 
-The client opens them from **Procesy**: a list grouped as Ekrany i akcje, API, Zadania w tle i harmonogram, Polecenia (CLI),
+The client opens them from **Procesy** (a button in the top bar, the list in the left column, see "Navigation: one way
+back"): a list grouped as Ekrany i akcje, API, Zadania w tle i harmonogram, Polecenia (CLI),
 searchable, each row with the number of stops, estates crossed and resources touched. Choosing one draws the journey
 (the actor as a marker at the start: beside the first building for a person, the clock, the queue and the operator, at
 the start of the road over the bridge or at the gate for an outside system; roads in order with a moving cart, numbered
 stops on buildings, resources at the end with „zapis” / „odczyt”, the rest dimmed) and lists the steps as a story
 (who does what, the request through the gate, the handler, the services, the data). The card's verdict starts with the
-actor marked „zgadnięty”, the first reason says why; previous/next fly the camera stop by stop, play walks them like the tour. URL `uc=<id>`; Esc closes.
+actor marked „zgadnięty”, the first reason says why; previous/next fly the camera stop by stop, play walks them like the tour. URL `uc=<id>`; the context bar reads „Proces: <name>”, its back step returns to the list, „← Mapa”, Esc and Back return to the map.
 
 ## Symbols: the search over classes and functions
 
@@ -944,7 +1016,7 @@ building's code at that line.
 
 Purpose. The owner supervises agents that write and review the code. He has little time and thinks visually. The map
 must lead him to the few places that need a human, show why, and let him decide in one click. Everything that a rule can
-decide stays with the agents and is shown only as ambient colour. These rules are binding for every feature below:
+decide stays with the agents and is shown only as ambient colour in a layer he switches on ("The clean map" below). These rules are binding for every feature below:
 
 - **Attention budget.** At most 5% of the estates are `critical`, at most 20% are `critical` or `bad` and at most 40%
   are `critical`, `bad` or `watch`. The walk
@@ -962,6 +1034,40 @@ decide stays with the agents and is shown only as ambient colour. These rules ar
 Estates. An *estate* in this section is an area with at least 3 buildings in its subtree whose parent is the city or a
 top-level area (depth 0 or 1); a top-level area with estates below it is not ranked itself when its children cover at
 least 80% of its buildings. Every building belongs to at most one ranked estate.
+
+### The clean map: the default view and the layers
+
+Every point on the default map that invites a click is a step in Friday the owner must take, or shows where work is
+going on now. Everything else is a layer he switches on himself (client only, `web/src/logic/mapLayers.ts`).
+
+- **Default** (no layer, no PR review, no process): only three families of markers stand over the map. *Decision*: the gold
+  marker of an open `OwnerDecision`. *Problem on a PR*: a site with status `waiting-owner`, `ci-failing` or `conflict`
+  (a status badge with the PR number). *Work in progress*: a site with status `fixing`, `in-review`, `ready` ("gotowy")
+  or `open`, as a smaller calm badge in one neutral blue, no pulse; declutter priority decision > critical > site > bad
+  > work > watch. The scaffolding of open PRs (and the cranes of work ordered here) stays in the scene. No estate level
+  markers, no smell bubbles at any zoom, no flows, seals or barriers, no plinths and banners of shared buildings, no
+  criticality tint; the lens is the neutral `kind`, and insights arriving do not change it.
+- **Layers**, all off by default, remembered in the browser for all projects (`localStorage`, `codecity:layers`,
+  `{quality, deps, agents}`), switched in the map tools ("Warstwy") and in the phone's "⋯":
+  - "Jakość kodu": estate level markers (critical, bad, watch) and the ranking with keys 1-9, smell bubbles (close up or
+    with their estate selected), a PR review's `smell` events, the lens "Krytyczność". Switching it on applies "Krytyczność" when the lens is `kind`;
+    switching it off returns from "Krytyczność" to `kind` (another lens the owner picked stays). "Krytyczność" is
+    offered only with the layer.
+  - "Zależności": the flows between estates with their seals and barriers, the plinths and banners of shared buildings
+    (also under the lens "Wspólne"), and inside the layer the switches "Między osiedlami" (the flows) and "W osiedlu".
+  - "Praca agentów": in a PR's review the agents' observations and refuted review findings; the chronicle's marks (trouble,
+    repeat work; the chronicle's ground tint stays without it).
+- The other lenses ("Rodzaj", "Złożoność", "Rozmiar", "Aktywność", "Wspólne", "Koszt agentów") sit folded under one
+  control "Kolory budynków" that shows the lens in use.
+- **A subject keeps its own things.** A selected smell shows its bubble, a selected flow (or the walk's flow stop) its
+  flow and seal, a selected finding of a PR's review its bubble, whatever the layers.
+- **In a PR's review** the review findings always stand with their decision (undecided ones are the owner's steps); only the construction replay hides them while it plays. The code smells of the changed buildings (`smell` events) belong to "Jakość kodu": with the layer off they have no row, bubble or count.
+- **"Gdzie patrzeć"** lists by default only "Czeka na Ciebie" (decisions), "Problem na PR" and a compact "W toku"; with
+  nothing to do one calm line ("Nic nie czeka. Mapa jest czysta."). "Najgorsze osiedla", the watch hint, the walk's
+  invitation and the window's numbers need "Jakość kodu"; the plan (flows to decide) needs "Jakość kodu" or
+  "Zależności". The header counts decisions and PRs with a problem (critical and bad estates with the layer).
+- **The walk** without "Jakość kodu" keeps only the stops of kinds `decision`, `site` and `agent-trouble` (filtered on
+  the client; the server's `tour` is unchanged), and its button is hidden when no stop is left.
 
 ### Insights
 
@@ -1097,7 +1203,7 @@ WhatChanged {from: sha, to: sha, note: string|null, commits: int, filesChanged: 
              filesMoved: [Place & {from: path}],
              areasAdded, areasRemoved: [{path, areaId: string|null}],
              totals: {moves, classesAdded, classesRemoved, filesAdded, filesRemoved, filesMoved, areasAdded, areasRemoved},
-             plan: PlanChanges}                                // basis "diff"; see "Pull requests and the turn"
+             plan: PlanChanges}                                // basis "diff"; see "Pull requests: the review"
 Place {path, symbol: string|null, buildingId: string|null, prs: [int]}
 ```
 
@@ -1186,10 +1292,10 @@ Mapping. Each kind is validated against Friday's current data (read-only databas
 
 | Code City action | kind | Friday request | Checked first (error) |
 |---|---|---|---|
-| "Zakończ turę" with review findings set to "Wyślij ekipę" | `review-answer` `{prId, eventIds}` | `POST /api/decisions/{id}/answers` `{option: "fix", findings: [indices]}` | an open `review` decision of the PR (409 `not_waiting`: "Friday nie czeka teraz na decyzję w tym PR."), of the same commit as the turn's review (409 `stale_review`), every id a finding of that review (400 `bad_event`), at most 20 |
-| "Zakończ turę" with no review finding sent to a fix ("Odłóż", "Przyjmij") | `review-answer` `{prId, eventIds: []}` | same, `{option: "ignore"}` | as above |
-| "Zakończ turę" with decided `codemap` findings | `codemap-reaction` `{codeMapId, finding, action}` (fix → `fix`, defer → `issue`, accept → `ignore`) | `POST /api/code-maps/{id}/reactions` `{finding, action, note: "", remember: "none"}`: a draft in Friday | the map is the project's, finished, of the PR's current head, the PR open (409 `stale_map`, `map_not_ready`, `pr_closed`), the finding exists (404) and has no sent reaction (409 `already_sent`) |
-| "Odbierz budowę" on a PR with a code map | `codemap-approve` `{prId}` | no drafts: `PUT /api/code-maps/{id}/approval`; drafts waiting: `POST /api/code-maps/{id}/reviews` (sends them: fixes as one fixup, issues queued; approves when there is no fix) | the newest map of the PR as above (409 `no_code_map`, `nothing_to_do` when already approved without drafts) |
+| "Wyślij decyzje do Friday" with review findings set to "Popraw" | `review-answer` `{prId, eventIds}` | `POST /api/decisions/{id}/answers` `{option: "fix", findings: [indices]}` | an open `review` decision of the PR (409 `not_waiting`: "Friday nie czeka teraz na decyzję w tym PR."), of the same commit as the turn's review (409 `stale_review`), every id a finding of that review (400 `bad_event`), at most 20 |
+| "Wyślij decyzje do Friday" with no review finding set to "Popraw" (only "Odłóż", "Przyjmij") | `review-answer` `{prId, eventIds: []}` | same, `{option: "ignore"}` | as above |
+| "Wyślij decyzje do Friday" with decided `codemap` findings | `codemap-reaction` `{codeMapId, finding, action}` (fix → `fix`, defer → `issue`, accept → `ignore`) | `POST /api/code-maps/{id}/reactions` `{finding, action, note: "", remember: "none"}`: a draft in Friday | the map is the project's, finished, of the PR's current head, the PR open (409 `stale_map`, `map_not_ready`, `pr_closed`), the finding exists (404) and has no sent reaction (409 `already_sent`) |
+| "Zatwierdź mapę kodu w Friday" (with drafts waiting: "Wyślij recenzję mapy kodu do Friday") on a PR with a code map, after the decisions | `codemap-approve` `{prId}` | no drafts: `PUT /api/code-maps/{id}/approval`; drafts waiting: `POST /api/code-maps/{id}/reviews` (sends them: fixes as one fixup, issues queued; approves when there is no fix) | the newest map of the PR as above (409 `no_code_map`, `nothing_to_do` when already approved without drafts) |
 | "Czeka na Ciebie": an option of an open decision | `decision-answer` `{decisionId, option}` | `POST /api/decisions/{id}/answers` `{option}` | the decision is the project's (404), open (409 `not_waiting`), the option one of its keys (400 `bad_option`) |
 | "Zleć refaktor": "Wyślij do Friday" | `new-item` `{areaId}` | `POST /api/new-items` `{app, repo, title, body, type, components}` | the draft is built on the server from the same template as `refactor-draft` (never taken from the browser); Friday's app name known (409 `no_app`) |
 
@@ -1203,19 +1309,19 @@ summary, `friday_ref`: the id of the item Friday queued, `new_items.id`, for the
 "Historia akcji".
 
 Stays local, also in prod mode ("tylko w Code City" on their buttons): flow rules (allow / forbid), moving estates,
-ratings of the walk's stops, and the per-finding decision buttons themselves (they are sent by "Zakończ turę").
+ratings of the walk's stops, and the per-finding decision buttons themselves (they are sent by "Wyślij decyzje do Friday").
 Hypothetical (scenario) PRs never reach Friday.
 
 Client. A checkbox "Tryb prod" next to "Sterowanie" and "Legenda" in the camera corner (on phones a row of the "⋯"
 menu), disabled with the reason as its tooltip when not available. Switching on asks for the token and checks it
 (`.../friday/token`). While on: a thin red frame around the viewport and a small red label "PROD: akcje idą do Friday"
 at its top edge, which opens "Historia akcji" (the last actions, a link to Friday, "Wyłącz tryb prod"); buttons that
-go to Friday carry a red marker, buttons with no Friday counterpart say "tylko w Code City", and the turn bar's note
-says whether "Zakończ turę" will reach Friday or why not. Every action first shows a confirmation dialog listing each
+go to Friday carry a red marker, buttons with no Friday counterpart say "tylko w Code City", and the note under the review's primary button
+says whether the decisions will reach Friday or why not (the button itself reads "Zapisz decyzje" when they will not). Every action first shows a confirmation dialog listing each
 request: what Friday will do, the consequence (commits on the PR branch, an issue on GitHub, the merge gate released),
 the model cost with the real average from `model_runs` for that stage when known, and a link to the item in Friday's
-GUI when `gui_url` is set; "Wykonaj w Friday" sends the steps one by one, the first failure stops the rest and the turn
-keeps its phase. Turning prod mode off returns to the behaviour without it.
+GUI when `gui_url` is set; "Wykonaj w Friday" sends the steps one by one, the first failure stops the rest and the
+decisions stay open. Turning prod mode off returns to the behaviour without it.
 
 ### Zgłoś do Friday: a written or dictated request
 
@@ -1301,6 +1407,101 @@ the matrix of parts and responsibilities is folded. Every option, recommended or
 "Ignoruj" of the table "Do poprawy" (the same endpoints and keys, see "Findings of a file"); one already ordered shows its state.
 The action `assess-order` of prod mode (several options in one order, with a note) stays in the API.
 
+## Estate split: a package plan from Friday
+
+Purpose. An estate (a directory of 8 to 400 code files) grew too many roles. Friday's assessment of `kind: "package"`
+proposes smaller estates (sub-packages), the files of each, what stays in the package, the steps in a safe order and the
+imports to rewrite; the owner decides per proposed estate, asks for a new version, and approves the plan, which Friday
+turns into one issue per estate, in step order. Code City orders and shows; it never calls a model.
+
+Switches. Ordering a plan or a new version: those of "Refactor assessments" (`[friday] assess`, never with
+`ask_friday = false`, header `X-Codecity-Assess: 1`). The final order: those of "Findings of a file" (`[friday] orders`).
+Both are checked by the server before anything is sent and recorded in "Historia akcji" (kinds `assessment`, target
+`package:<path>[#v<id>]`, and `split-order`, target `assessment:<id>`).
+
+```
+GET  /api/projects/{key}/assessments?path=<dir>  -> {enabled, reason, ordersEnabled, ordersReason, avgUsd, items: [AssessRow]}
+GET  /api/projects/{key}/assessments/{id}        -> AssessRow + {data: PackagePlan|null, revision, revisions: [id], newest,
+                                                    request: {note, estateNotes}, issues: {estateId: SplitIssue}, example}
+POST /api/projects/{key}/assessments             X-Codecity-Assess: 1
+     {kind: "package", path, refresh?, revise?: id, note?, estateNotes?: [{estate, verdict: "keep"|"change"|"drop", note?}]} -> {id}
+POST /api/projects/{key}/assessments/{id}/orders X-Codecity-Assess: 1
+     {options?: [estateId], implement: bool, note?}  -> {ok, summary, issues: [newItemId], sequence}
+GET  /api/projects/{key}/assessments/{id}/world  -> World (the town after the plan, `project.hypothetical: true`)
+PackagePlan {verdict: "keep"|"change", summary, reasons, estates: [{id, name, dir, responsibility, files, gate, why, origin,
+             fileCount, nloc, importsToRewrite, dependsOn}], core: {files, reason, fileCount, nloc},
+             steps: [{step, estate, risk: "low"|"medium"|"high", why, after}], moves: [{from, to, estate}], cycles: [[id]],
+             warnings, unassigned, dropped, facts: {path, files, nloc, edges, cochangePairs, commits, langs, module, ...}}
+SplitIssue {id, state, number: int|null, title, url: string|null}
+```
+
+Rules. `path` is an estate of the map (404 `not_found`), with 8 to 400 code files (400 `too_small` / `too_big`), not
+sensitive (403). `note` at most 2000 characters, an estate's note at most 1000 (400 `too_long`); control characters are
+removed; nothing else typed in the browser reaches Friday. `revise` (sent to Friday as `parent`) names the version the new one is made from: done (409
+`not_ready`), the newest of its chain (409 `stale_version`), the same path; it needs a note or a decision; `estateNotes`
+only with `revise`, estates of that version (400 `bad_estate`), "Zmień" with a note, "Zmień" or "Usuń" not for an estate
+already ordered (409 `already_sent`). The final order takes the newest version only; `options` default to the estates not
+ordered yet; they are sent in step order with `destination: "issue"`. The plan's data is Friday's result in camelCase; the
+versions are Friday's chain (`parent_id`: up to the first, down the newest child that did not fail); `request` and
+`parent` are read only when Friday's table has those columns. `issues`: the queue items the orders made, with the GitHub
+issue's number and state once the runner filed it.
+
+"Po". The plan's `moves` (in step order, plus an `__init__.py` for each new Python package) are a refactor proposal laid
+out by the same pipeline as "The town after a pull request", in memory, cached per plan content and map commit. A plan
+of another commit whose files moved since: 409 `plan_stale` ("Plan oceniono na commicie abc1234, a mapa pokazuje
+def5678: … Zleć nową ocenę osiedla."); a plan that keeps the estate: 404 `no_after_world`.
+
+Layout of "Po" (a split, see "The town after a pull request"). The estate being split keeps its corner and its outer
+size when its plates fit, and then nothing outside it moves; its interior is laid out again: one plate per new sub-estate, in the order of the
+plan's steps, then the sub-estates it already had (moved whole, their insides as they were), then the files that stay
+(its own lots, one group), in rows read left to right, top to bottom, SIBLING_GAP between the plates and BORDER_GAP
+inside its border. A plate is sized by its buildings (no spare lots in the after-world) and comes in several shapes
+(wide to deep, the lot placement's construction for each); the row breaks and the shapes are those with the least total
+depth (line breaking by dynamic programming). Each new sub-estate is an area of the after-world like any other: its own
+id, its name relative to the estate, `parentId` the estate, its boundary and wall by the usual rules. When the plates do
+not fit (separate estates need lanes between them, so a split estate usually needs more room than one plate of lots), the
+estate grows as little as possible (least added area, then the least shift of its corner) where nothing stands: its
+ancestors grow with it just enough to keep BORDER_GAP, SIBLING_GAP from siblings and the parent's lots, TOP_GAP from
+other districts and resources and off the river; `project.warnings` says so ("Osiedle <dir> po podziale jest większe (41
+m wszerz): …"). Every new sub-estate always stands inside the estate being split. When there is no free land to grow
+into (the estate boxed in by its siblings and its district's edge), room is made in the after-world only: the estate
+grows east and away from the river, and at each level up to the island whatever stands wholly east of the grown area's
+old east edge moves east and whatever stands wholly beyond its old edge away from the river moves that way, by the same
+amounts (siblings whole with their sub-areas and lots, the parent's own lots, on the island the districts and
+resources), while the parent grows by them too. Inserting a strip along a line keeps every gap that was there, so no
+two areas come closer than before; the coast and the roads are planned again for the changed island as in any build.
+Of the sizes tried, the one moving the fewest districts outside the estate's district, then the smallest, that keeps
+ISLAND_GAP from the other islands and stays off the river (else the one growing away from the river only);
+`project.warnings` says it in one line ("Po podziale osiedle <dir> potrzebuje więcej miejsca: w tym widoku sąsiednie
+osiedla są przesunięte."). The persisted geography is never written.
+
+Older Friday. A Friday without package assessments answers 400 with its list of kinds: Code City says 502
+`friday_no_package` ("Friday nie ma jeszcze oceny osiedli: zna tylko oceny class, function, entity, module. …"), derived
+from that answer; a Friday waiting for its database migration: 502 `friday_migration`. Never a stack trace.
+
+Examples. A file `local/scenarios/<key>/*.json` with a top-level `assessment` ({kind: "package", path, sha, at, data}) is
+an example plan of that project: listed for its path with `example: true` and id `x-<file name>`, shown as "przykład (bez
+Friday)", also where assessments are off or Friday is absent. It is read-only: "Popraw propozycję" and "Zatwierdź plan"
+are disabled and the server answers 409 `example`. "Po" works as for Friday's plans.
+
+Client (`web/src/logic/split.ts` pure, `web/src/app/split.ts`, `web/src/ui/cards/split.ts`). The estate card has
+"Podziel osiedle" from 4 files: enabled from 8 code files where assessments are on, otherwise disabled with the reason; while
+Friday works it says "AI ocenia…" (polled every 2.5 s); a plan there is (being made, or done for the current files) opens
+instead of a new model call; a cost confirmation comes first. The plan is a view of the navigation (`split`): the context
+bar "Podział osiedla: <dir>" with "Przed | Po"; "← Mapa", Esc and Back return the map as it was. Its card: "Wersja 1 · 2 ·
+3" (older ones read-only), the verdict line, at most three reasons, ONE table in step order (name and responsibility, a size
+bar with the files, imports to rewrite, risk as colour and shape, the decision "Zostaw / Zmień / Usuń", a note field under
+"Zmień"), "Zostaje w <package>" folded, the warnings one line each, a note to the whole plan, "Popraw propozycję" (any
+decision or note) and "Zatwierdź plan" (no pending change, at least one estate not removed and not ordered; a confirmation
+lists the issues in order; "Od razu implementuj" with its cost). A plan that keeps the estate shows "Zostaw jak jest" and
+its reasons, no table. A row under the pointer (a tap on phones) keeps only its buildings in colour: "Przed" paints the
+files in the colour of the estate they go to, "Po" the new estates (outlined). An estate already ordered shows its issue in
+place of the decision. Under 520 px the rows become stacked cells. Opening the plan and entering "Po" frame the estate
+being split (in "Po" with its new sub-estates inside). While the after-world loads, the context bar and the card say
+"Buduję widok po podziale…" and the switch waits; `project.warnings` of the after-world come as one calm note. In "Po"
+each new sub-estate has its outline in the colour of its row and a light wash of it on its plate, readable from the
+whole island; a hovered row keeps only its own.
+
 ## Findings of a file: fix, issue, ignore
 
 The table "Do poprawy" of a building card: the smells of its file and the recommended options of the file's finished
@@ -1359,13 +1560,14 @@ WorkItem {number: int|null, title, url: string|null,            // the issue (nu
 - Freshness: Friday's fingerprint (see "Freshness") includes the implement work, the queue and the issues, so every
   change of a phase bumps the revision and the client fetches `work` again; it does so also right after an order.
 
-Client. The mark stands on the building (part of the scene, not a panel): `queued` (yellow), `running` (orange),
-`pr` (teal, "czeka na odbiór") and `failed` (red) are a construction site: a fence in that colour around the lot and a
-tower crane at its north-east corner with an unlit lamp on top (the turn's yellow crane of an open PR stands at the
+Client. The mark stands on the building (part of the scene, not a panel), in the map's signal colours: `queued`
+(pale blue), `running` (blue), `pr` (dark blue, "czeka na odbiór") and `failed` (red) are a construction site: a fence in that colour around the lot and a
+tower crane at its north-east corner with an unlit lamp on top (the crane of an open PR's scaffolding stands at the
 south-west one); while `running` the jib turns slowly and the lamp pulses (not with reduced motion). `reported` is a
-light-blue notice board on two posts, no crane. Far away the cranes and boards grow up to ten times so the crane stays
+grey notice board on two posts, no crane, only with the layer "Praca agentów". Where the scaffolding of an open PR
+stands already, `pr` draws no second crane. Far away the cranes and boards grow up to ten times so the crane stays
 about 34 px tall on screen, and the lamp never gets smaller than about 16 px (at most 30 m), the mast never thinner than 3 px. A building with several orders shows the most pressing phase (the order above). Not drawn on
-the town after a PR. "Legenda" has the section "Praca zlecona z Code City". The building card shows one line at the top
+the town after a PR nor in a PR's review. "Legenda" has the section "Praca zlecona z Code City". The building card shows one line at the top
 of "Do poprawy": "Zleciłeś: #980 – w kolejce, Friday zaraz zacznie" / "– Friday poprawia" / "– PR #974 czeka na odbiór"
 (a link to the PR; otherwise to the issue) / "– nie udało się" / "– zgłoszone, czeka (bez poprawki)".
 
@@ -1373,8 +1575,10 @@ of "Do poprawy": "Zleciłeś: #980 – w kolejce, Friday zaraz zacznie" / "– F
 
 The frame is rigid: the top bar spans the window, the left column holds "Gdzie patrzeć" and the map tools, the card takes the
 right column while it is open, and the scene is drawn only in what is left (`--map-l`, `--map-r` in `style.css`); no panel lies
-over the map except the bars of a selection, a turn, the walk and the chronicle, centred in it. The map tools, bottom left:
-lenses as tiles with the key of the active one, layers ("Między osiedlami", "W osiedlu"), views with the compass, "Sterowanie",
+over the map except the selection bar and the context bar of a view (a process, a PR, the walk, the chronicle; see
+"Navigation: one way back"), centred in it. The left column shows "Procesy" or "Pull requesty" in place of "Gdzie patrzeć" while one is open. The map tools, bottom left:
+the layers ("Jakość kodu", "Praca agentów", "Zależności" with "Między osiedlami" and "W osiedlu" inside it), "Kolory budynków"
+folded (lenses as tiles) with the key of the active one, views with the compass, "Sterowanie",
 "Legenda", help and prod mode. The top bar has one toggle per kind of dependency ("Zależy od", "Używają go", "Implementacje"), on
 or off as a whole and remembered in the browser. Phones keep the bar over the map and sheets; the same switches are in "⋯".
 The building card has no "Więcej": gauges (complexity and lines against their limits, churn, tests), "Przebudowa", "Do

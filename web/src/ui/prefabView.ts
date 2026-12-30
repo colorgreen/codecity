@@ -159,9 +159,9 @@ export class PrefabView {
     const changeLine = change ? h('p', { class: 'pf-change' },
       h('span', null, `W tym PR: ${statusWord(change.status)} · `), h('span', { class: 'add' }, '+' + change.additions), ' ', h('span', { class: 'del' }, '−' + change.deletions),
       change.detail ? h('span', { class: 'pf-change-v v-' + change.detail.verdict.tone }, ' · ' + change.detail.verdict.text) : null) : null;
-    // findings in this file: the review's events of the turn, then the smells of the scan
+    // findings in this file: the review's events of the turn (its smell events are the scan's smells below), then the smells of the scan
     const findings: Finding[] = [
-      ...(app.turnCtl.turn?.events.filter((e) => e.buildingId === id || e.file === b.path) ?? []).map((e) => ({ title: e.title, severity: e.severity, line: e.line,
+      ...(app.turnCtl.turn?.events.filter((e) => (e.buildingId === id || e.file === b.path) && e.source !== 'smell') ?? []).map((e) => ({ title: e.title, severity: e.severity, line: e.line,
         open: () => (e.line ? this.ctl.focusLines(e.line) : this.ctl.exit({ t: 'ev', id: e.id })) })),
       ...app.world!.smells.filter((s) => s.buildingIds.includes(id)).map((s) => ({ title: s.title, severity: s.severity, line: s.file === b.path ? s.line : null,
         open: () => (s.file === b.path && s.line ? this.ctl.focusLines(s.line) : this.ctl.exit({ t: 'sm', id: s.id })) })),

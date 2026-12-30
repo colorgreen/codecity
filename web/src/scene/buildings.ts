@@ -35,8 +35,9 @@ export function buildingMaterial(night: boolean): THREE.MeshLambertMaterial {
       .replace('#include <color_vertex>', `
         vColor = vec4(color, 1.0);
         #ifdef USE_INSTANCING_COLOR
+          // the model's own light greys keep their shading under a lens colour: walls carry the colour as is
           float lum = dot(color, vec3(0.2126, 0.7152, 0.0722));
-          vec3 tinted = instanceColor.rgb * (0.45 + 1.1 * sqrt(lum));
+          vec3 tinted = instanceColor.rgb * (0.7 + 0.3 * lum);
           vColor.rgb = mix(color, tinted, instanceTint);
         #endif
         vGlow = glow * (1.0 - instanceTint);`);
@@ -50,15 +51,18 @@ export function buildingMaterial(night: boolean): THREE.MeshLambertMaterial {
 
 interface Slot { mesh: THREE.InstancedMesh; i: number }
 
+/** Dimmed buildings by day: a grey a little darker than the plates, so they recede without vanishing. */
+export const DIM_DAY = 0xcac7c0;
+
 /** Below this many pixels per metre buildings are drawn as boxes. */
 export const LOD_PPM = 0.8;
 
-/** A box over a model's bounds, its top in the colour of the model's roofs and its sides in the colour of its walls. */
+/** A box over a model's bounds, its top a light version of the model's roofs and its sides of its walls. */
 export function lodGeometry(model: THREE.BufferGeometry): THREE.BufferGeometry {
   model.computeBoundingBox();
   const bb = model.boundingBox!, size = new THREE.Vector3(), mid = new THREE.Vector3();
   bb.getSize(size); bb.getCenter(mid);
-  const box = new THREE.BoxGeometry(size.x * 0.92, size.y * 0.8, size.z * 0.92).translate(mid.x, bb.min.y + size.y * 0.4, mid.z).toNonIndexed();
+  const box = new THREE.BoxGeometry(size.x, size.y * 0.8, size.z).translate(mid.x, bb.min.y + size.y * 0.4, mid.z).toNonIndexed();
   const col = model.getAttribute('color'), nor = model.getAttribute('normal');
   const top = new THREE.Color(0, 0, 0), side = new THREE.Color(0, 0, 0);
   let nt = 0, ns = 0;
@@ -68,6 +72,9 @@ export function lodGeometry(model: THREE.BufferGeometry): THREE.BufferGeometry {
   }
   if (nt) top.multiplyScalar(1 / nt); else top.setRGB(0.8, 0.78, 0.74);
   if (ns) side.multiplyScalar(1 / ns); else side.copy(top);
+  // seen from far away the box reads by its light top over its shaded sides: lift the top towards the paper white
+  const paper = new THREE.Color(0xf7f5f0);
+  top.lerp(paper, 0.7);
   const bn = box.getAttribute('normal'), colors = new Float32Array(bn.count * 3);
   for (let i = 0; i < bn.count; i++) (bn.getY(i) > 0.5 ? top : side).toArray(colors, i * 3);
   box.setAttribute('color', new THREE.BufferAttribute(colors, 3));
@@ -161,7 +168,7 @@ export class BuildingLayer {
       this.smokeOwner.push(bi);
     });
     if (this.smokeSrc.length) {
-      const mat = new THREE.MeshBasicMaterial({ color: this.theme.name === 'night' ? 0x8a8c96 : 0xf2efe9, transparent: true, opacity: 0.5, depthWrite: false });
+      const mat = new THREE.MeshBasicMaterial({ color: this.theme.name === 'night' ? 0x8a8c96 : 0xf2efe9, transparent: true, opacity: 0.35, depthWrite: false });
       this.smoke = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.5, 1), mat, this.smokeSrc.length * PUFFS);
       this.smoke.name = 'smoke';
       this.smoke.frustumCulled = false;
@@ -255,7 +262,7 @@ export class BuildingLayer {
    * (selection, readers, writers); `strong` accents (the changes of a turn) take the colour almost fully, still shaded.
    */
   paint(colorOf: ((b: Building) => number) | null, focus: Set<number> | null, accent: Map<number, number>, dim = 0.7, strong: Set<number> | null = null): void {
-    const grey = new THREE.Color(this.theme.name === 'night' ? 0x3a3a3a : 0xbdbdbd);
+    const grey = new THREE.Color(this.theme.name === 'night' ? 0x3a3a3a : DIM_DAY);
     const c = new THREE.Color(), g = new THREE.Color();
     this.base = this.buildings.map((b, bi) => {
       let color = 0xffffff, tint = 0;
