@@ -1111,7 +1111,8 @@ AreaInsight {
 }
 Site {prId, number, title, status: "waiting-owner"|"ci-failing"|"conflict"|"fixing"|"in-review"|"ready"|"open",
       ciState: string|null, ciUrl: string|null, draft: bool, updatedAt, areaIds: [id], buildingIds: [id],   // at most 40 buildings
-      newFiles: int, files: int, costUsd, fixups: int, decisionIds: [id]}
+      newFiles: int, files: int, costUsd, fixups: int, decisionIds: [id],
+      foreign: bool}        // somebody else's PR (layer "Cudze"); OwnerDecision has the same field
                                        // ciUrl: link to the failed CI job, only while CI is red (see "CI link")
 OwnerDecision {id, kind, question, summary, options: [{key, label}], recommendation: string|null,
       createdAt, ageHours, prNumber: int|null, prId: prId|null, areaIds: [id], buildingIds: [id],
