@@ -83,12 +83,12 @@ export function workLine(w: WorkItem): { text: string; href: string | null; titl
 }
 
 /** Height in pixels the crane keeps at least when the camera is far (readable on the overview and on a phone). */
-export const MARK_MIN_PX = 34;
-export const MARK_MAX_GROW = 10;
+export const MARK_MIN_PX = 20;
+export const MARK_MAX_GROW = 6;
 /** The lamp on the crane keeps at least this size in pixels: on the overview of a whole land it is what you see. */
-export const LAMP_MIN_PX = 16;
+export const LAMP_MIN_PX = 6;
 /** The mast stays at least this wide on screen. */
-export const MAST_MIN_PX = 3;
+export const MAST_MIN_PX = 1.5;
 
 /** How much the marks grow at this zoom (pixels per metre): 1 near, up to MARK_MAX_GROW far away. */
 export function markGrow(ppm: number, craneH: number): number {

@@ -1565,8 +1565,8 @@ Client. The mark stands on the building (part of the scene, not a panel), in the
 tower crane at its north-east corner with an unlit lamp on top (the crane of an open PR's scaffolding stands at the
 south-west one); while `running` the jib turns slowly and the lamp pulses (not with reduced motion). `reported` is a
 grey notice board on two posts, no crane, only with the layer "Praca agentów". Where the scaffolding of an open PR
-stands already, `pr` draws no second crane. Far away the cranes and boards grow up to ten times so the crane stays
-about 34 px tall on screen, and the lamp never gets smaller than about 16 px (at most 30 m), the mast never thinner than 3 px. A building with several orders shows the most pressing phase (the order above). Not drawn on
+stands already, `pr` draws no second crane. Far away the cranes and boards grow up to six times so the crane stays
+about 20 px tall on screen, and the lamp never gets smaller than about 6 px (at most 30 m), the mast never thinner than 1.5 px. A building with several orders shows the most pressing phase (the order above). Not drawn on
 the town after a PR nor in a PR's review. "Legenda" has the section "Praca zlecona z Code City". The building card shows one line at the top
 of "Do poprawy": "Zleciłeś: #980 – w kolejce, Friday zaraz zacznie" / "– Friday poprawia" / "– PR #974 czeka na odbiór"
 (a link to the PR; otherwise to the issue) / "– nie udało się" / "– zgłoszone, czeka (bez poprawki)".
