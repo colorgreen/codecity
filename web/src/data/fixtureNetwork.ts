@@ -210,7 +210,7 @@ export function joinPaths(a: PathResult, b: PathResult): PathResult {
 export const doorOf = (b: Pick<Building, 'x' | 'z' | 'w'>): XZ => [b.x + b.w / 2, b.z];
 
 /** An entrance of an area: on the north side at a share of its width, on the west or east side at the end of the lane
- * nearest to a share of its depth (the middle when not given), on the south side at the end of the spine. */
+ * nearest to a share of its depth (the middle when not given), on the south side in the middle, reached by a lane along the south edge. */
 export interface Spot { side: 'N' | 'S' | 'W' | 'E'; at?: number }
 
 /** z of the lane above each row of an area. */
@@ -228,7 +228,7 @@ function wayOut(c: Container, s: Spot): number {
 export function entranceAt(c: Container, s: Spot): { p: XZ; out: XZ } {
   const r = c.rect, away = 5.5;
   if (s.side === 'N') { const x = r.x + r.w * (s.at ?? 0.5); return { p: [x, r.z], out: [x, r.z - away] }; }
-  if (s.side === 'S') { const x = r.x + c.pad / 2; return { p: [x, r.z + r.d], out: [x, r.z + r.d + away] }; }
+  if (s.side === 'S') { const x = r.x + r.w / 2; return { p: [x, r.z + r.d], out: [x, r.z + r.d + away] }; }
   const x = s.side === 'W' ? r.x : r.x + r.w, z = laneRows(c)[wayOut(c, s)];
   return { p: [x, z], out: [x + (s.side === 'W' ? -away : away), z] };
 }
@@ -317,7 +317,12 @@ export function planLanes(nb: NetBuilder, cityId: string, containers: Container[
     }
     const xs0 = [...rowXs[0], ...norths, ...(spine ? [left] : has('W') ? [r.x] : [])];
     nb.add([Math.min(...xs0), top], [Math.max(...xs0), top], 'lane', cityId, c.id);
-    if (spine) nb.add([left, top], [left, has('S') ? r.z + r.d : laneZ[laneZ.length - 1]], 'lane', cityId, c.id);
+    const bottom = r.z + r.d - half, mid = r.x + r.w / 2;
+    if (spine) nb.add([left, top], [left, has('S') ? bottom : laneZ[laneZ.length - 1]], 'lane', cityId, c.id);
+    if (has('S')) {
+      nb.add([left, bottom], [mid, bottom], 'lane', cityId, c.id);
+      nb.add([mid, bottom], [mid, r.z + r.d], 'lane', cityId, c.id);
+    }
     for (let k = 1; k < laneZ.length; k++) nb.add([left, laneZ[k]], [Math.max(left, ...rowXs[k]), laneZ[k]], 'lane', cityId, c.id);
   }
 }
