@@ -1,5 +1,6 @@
 // Building kinds (file roles): Polish names, roles, lens colours, model heights and compatibility with older servers.
 // Pure data and functions, no three.js, so it is testable and shared by the scene and the UI.
+import { LOOK, LOOKS, vivid } from './look';
 import type { Building, BuildingDetail, BuildingKind, Rect, SizeClass } from '../types';
 
 export interface KindInfo {
@@ -12,24 +13,27 @@ export interface KindInfo {
 }
 
 export const KIND_INFO: Record<BuildingKind, KindInfo> = {
-  controller: { name: 'komora celna', role: 'endpointy API, obsługa żądań', color: 0xd1495b },
-  service: { name: 'manufaktura', role: 'logika biznesowa', color: 0xf08a4b },
-  repository: { name: 'magazyn', role: 'dostęp do bazy, zapytania', color: 0x2e86ab },
-  integration: { name: 'latarnia', role: 'klient systemu zewnętrznego', color: 0xe4572e },
-  job: { name: 'młyn', role: 'zadania w tle, harmonogram, CLI', color: 0xa77b54 },
-  security: { name: 'strażnica', role: 'uwierzytelnianie, uprawnienia, kryptografia', color: 0x8e6bd1 },
-  config: { name: 'ratusz', role: 'konfiguracja, stałe, wiązanie zależności', color: 0x4f74d1 },
-  entry: { name: 'zamek', role: 'punkt wejścia komponentu', color: 0xeab308 },
-  util: { name: 'szopa', role: 'pomocnicze funkcje, formatery', color: 0xb4a78f },
-  page: { name: 'gospoda', role: 'ekran (strona) frontendu', color: 0xf26a5b },
-  component: { name: 'kram', role: 'komponent interfejsu', color: 0x5bb8e8 },
-  layout: { name: 'kościół', role: 'powłoka aplikacji, układy, providery', color: 0x6d6fc7 },
-  hook: { name: 'kuźnia', role: 'hook / composable frontendu', color: 0xb5627f },
-  store: { name: 'skarbiec', role: 'stan frontendu (store, konteksty)', color: 0x1fa58a },
-  client: { name: 'wozownia', role: 'warstwa API frontendu (wołania endpointów)', color: 0x7cb342 },
-  infra: { name: 'studnia', role: 'wdrożenie i utrzymanie', color: 0x3fb3c4 },
-  other: { name: 'dom', role: 'pozostałe pliki', color: 0xd2b98c },
+  controller: { name: 'komora celna', role: 'endpointy API, obsługa żądań', color: 0xc88c8f },
+  service: { name: 'manufaktura', role: 'logika biznesowa', color: 0xd5a885 },
+  repository: { name: 'magazyn', role: 'dostęp do bazy, zapytania', color: 0x8fa8b7 },
+  integration: { name: 'latarnia', role: 'klient systemu zewnętrznego', color: 0xe6a491 },
+  job: { name: 'młyn', role: 'zadania w tle, harmonogram, CLI', color: 0xbdb0aa },
+  security: { name: 'strażnica', role: 'uwierzytelnianie, uprawnienia, kryptografia', color: 0xaca2ce },
+  config: { name: 'ratusz', role: 'konfiguracja, stałe, wiązanie zależności', color: 0x95a8c8 },
+  entry: { name: 'zamek', role: 'punkt wejścia komponentu', color: 0xdac080 },
+  util: { name: 'szopa', role: 'pomocnicze funkcje, formatery', color: 0xb7b1a8 },
+  page: { name: 'gospoda', role: 'ekran (strona) frontendu', color: 0xdda588 },
+  component: { name: 'kram', role: 'komponent interfejsu', color: 0x8fb4da },
+  layout: { name: 'kościół', role: 'powłoka aplikacji, układy, providery', color: 0x9ea2bd },
+  hook: { name: 'kuźnia', role: 'hook / composable frontendu', color: 0xa89791 },
+  store: { name: 'skarbiec', role: 'stan frontendu (store, konteksty)', color: 0x8fc0b2 },
+  client: { name: 'wozownia', role: 'warstwa API frontendu (wołania endpointów)', color: 0xa4bb8b },
+  infra: { name: 'studnia', role: 'wdrożenie i utrzymanie', color: 0xa1c3dc },
+  other: { name: 'dom', role: 'pozostałe pliki', color: 0xccc4b9 },
 };
+
+// the look decides how strong the roofs are (logic/look.ts)
+for (const k of Object.values(KIND_INFO)) k.color = vivid(k.color, LOOKS[LOOK].vivid);
 
 /** All kinds in the order of the contract table. */
 export const KINDS = Object.keys(KIND_INFO) as BuildingKind[];

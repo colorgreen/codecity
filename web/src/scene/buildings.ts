@@ -5,6 +5,7 @@
 // the decoration hides: a big project's overview costs a fraction of the triangles.
 import * as THREE from 'three';
 import type { Building, BuildingKind } from '../types';
+import { LOOK, LOOKS } from '../logic/look';
 import type { Theme } from './theme';
 import { MILL_HUB, SMOKE, modelGeometry, sailsGeometry } from './models';
 import { houseRect, modelScale } from '../logic/kinds';
@@ -74,7 +75,7 @@ export function lodGeometry(model: THREE.BufferGeometry): THREE.BufferGeometry {
   if (ns) side.multiplyScalar(1 / ns); else side.copy(top);
   // seen from far away the box reads by its coloured top over its shaded sides
   const paper = new THREE.Color(0xf7f5f0);
-  top.lerp(paper, 0.15);
+  top.lerp(paper, LOOKS[LOOK].paper);
   const bn = box.getAttribute('normal'), colors = new Float32Array(bn.count * 3);
   for (let i = 0; i < bn.count; i++) (bn.getY(i) > 0.5 ? top : side).toArray(colors, i * 3);
   box.setAttribute('color', new THREE.BufferAttribute(colors, 3));
