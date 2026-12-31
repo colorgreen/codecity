@@ -306,13 +306,14 @@ def build_flows(idx: AreaIndex, roads: list[dict], routes: list[dict], city_role
 
 
 def street_groups(idx: AreaIndex, roads: list[dict], building_id: str | None = None, area_id: str | None = None,
-                  shape_id: str | None = None) -> list[dict]:
-    """Bundled streets (without geometry: `_from`/`_to` ports) of a building, an area or a shape; with no filter, the
-    plain bundles of all imports (used for the import load of the network)."""
+                  shape_id: str | None = None, building_ids: set[str] | None = None) -> list[dict]:
+    """Bundled streets (without geometry: `_from`/`_to` ports) of a building, several buildings, an area or a shape; with
+    no filter, the plain bundles of all imports (used for the import load of the network)."""
+    mine = {building_id} if building_id is not None else building_ids
     groups: dict[tuple, dict] = {}
     for r in roads:
         u, v = r["from"], r["to"]
-        if building_id is not None and building_id not in (u, v):
+        if mine is not None and u not in mine and v not in mine:
             continue
         if shape_id is not None and shape_id not in r["cargo"]:
             continue
@@ -321,10 +322,10 @@ def street_groups(idx: AreaIndex, roads: list[dict], building_id: str | None = N
             if not iu and not iv:
                 continue
         su, sv = idx.sides(u, v)
-        if building_id is not None:
-            if u == building_id:
+        if mine is not None:
+            if u in mine:
                 su = ("building", u)
-            if v == building_id:
+            if v in mine:
                 sv = ("building", v)
         elif area_id is not None:
             if iu and not iv:

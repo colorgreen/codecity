@@ -16,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from . import VERSION
-from .findings import FindingService
+from .findings import FindingService, building_of
 from .assess import ASSESS_HEADER, AssessService
 from .change import ChangeCards
 from .config import Config
@@ -129,6 +129,7 @@ class App:
             ("PUT", r"/api/projects/([^/]+)/findings/ignored", self.finding_ignore),
             ("POST", r"/api/projects/([^/]+)/findings/orders", self.finding_order),
             ("GET", r"/api/projects/([^/]+)/assessments", self.assessments),
+            ("GET", r"/api/projects/([^/]+)/assessment-marks", self.assessment_marks),
             ("POST", r"/api/projects/([^/]+)/assessments", self.assess_order),
             ("GET", r"/api/projects/([^/]+)/assessments/([^/]+)", self.assessment),
             ("POST", r"/api/projects/([^/]+)/assessments/([^/]+)/orders", self.split_order),
@@ -218,10 +219,14 @@ class App:
 
     def streets(self, req, key):
         built, _sc, _ = self._world(self._project(key))
-        given = [(k, req.q(k)) for k in ("buildingId", "areaId", "shapeId") if req.q(k)]
+        given = [(k, req.q(k)) for k in ("buildingId", "areaId", "shapeId", "prId") if req.q(k)]
         if len(given) != 1:
-            raise ApiError(400, "bad_query", "Podaj dokładnie jeden z parametrów: buildingId, areaId albo shapeId.")
+            raise ApiError(400, "bad_query", "Podaj dokładnie jeden z parametrów: buildingId, areaId, shapeId albo prId.")
         k, v = given[0]
+        if k == "prId":                               # the web of a PR: the imports of every building it changes
+            turn = self.turns.turn(self._project(key), v)
+            return built.streets(building_ids={c["buildingId"] for s in turn["steps"] for c in s["changes"]
+                                               if c.get("buildingId") in built.details})
         w = built.world
         known = {"buildingId": built.details, "areaId": {a["id"] for a in w["areas"]},
                  "shapeId": {s["id"] for s in w["shapes"]}}[k]
@@ -239,13 +244,19 @@ class App:
             raise ApiError(400, "bad_path", "Podaj ścieżkę pliku.")
         if is_sensitive(path):
             raise ApiError(403, "sensitive", "Ten plik może zawierać dane poufne i nie jest udostępniany.")
-        _built, sc, _ = self._world(project)
-        if path not in sc.tracked:
-            raise ApiError(404, "not_tracked", "Nie ma takiego pliku w repozytorium na tej wersji.")
-        try:
-            data = open_repo(project).cat_blobs([sc.tracked[path]]).get(sc.tracked[path], b"")
-        except GitError as e:
-            raise ApiError(502, "git_error", str(e)) from None
+        aid = req.q("assessmentId")
+        if aid:                                       # the version Friday assessed (its line numbers), not the map's
+            data = self.assess.source_at(project, aid, path)
+            if data is None:
+                raise ApiError(404, "not_tracked", "Nie ma już wersji pliku, którą oceniła Friday.")
+        else:
+            _built, sc, _ = self._world(project)
+            if path not in sc.tracked:
+                raise ApiError(404, "not_tracked", "Nie ma takiego pliku w repozytorium na tej wersji.")
+            try:
+                data = open_repo(project).cat_blobs([sc.tracked[path]]).get(sc.tracked[path], b"")
+            except GitError as e:
+                raise ApiError(502, "git_error", str(e)) from None
         if b"\0" in data[:8192]:
             raise ApiError(415, "binary", "To plik binarny.")
         lines = data.decode("utf-8", "replace").splitlines()
@@ -445,6 +456,10 @@ class App:
     # -- refactor assessments ----------------------------------------------------------------------------------------
     def assessments(self, req, key):
         return self.assess.listing(self._project(key, need_repo=False), req.q("path"))
+
+    def assessment_marks(self, req, key):
+        project = self._project(key)
+        return self.assess.marks(project, building_of(self._world(project)[0]), self.findings.ignored(project))
 
     def assessment(self, req, key, aid):
         return self.assess.get(self._project(key, need_repo=False), aid)

@@ -529,10 +529,10 @@ class BuiltWorld:
         return got
 
     def streets(self, building_id: str | None = None, area_id: str | None = None,
-                shape_id: str | None = None) -> list[dict]:
-        """`[Street]` of a building, an estate or a shape, routed on the network and bundled."""
+                shape_id: str | None = None, building_ids: set[str] | None = None) -> list[dict]:
+        """`[Street]` of a building, several buildings (a PR), an estate or a shape, routed on the network and bundled."""
         out = []
-        for st in street_groups(self.index, self.roads, building_id, area_id, shape_id):
+        for st in street_groups(self.index, self.roads, building_id, area_id, shape_id, building_ids):
             p = self.net.path(st.pop("_from"), st.pop("_to"))
             if p is not None:
                 st["points"] = self.net.points(p, self.seg_of)

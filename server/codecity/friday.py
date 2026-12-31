@@ -251,6 +251,15 @@ class FridayDB:
         """Assessments of a file's elements without their content, newest first; [] from an older database."""
         return self._assessments("repo=? AND path=? ORDER BY id DESC LIMIT ?", (repo, path, limit), full=False)
 
+    def file_assessments(self, repo: str, limit: int = 2000) -> list[dict]:
+        """The newest finished assessment of every whole file (default branch, no narrow question), with its content."""
+        rows = self._assessments("repo=? AND kind='module' AND number IS NULL AND focus='' AND state='done' "
+                                 "ORDER BY id DESC LIMIT ?", (repo, limit), full=True)
+        newest: dict[str, dict] = {}
+        for r in rows:
+            newest.setdefault(r["path"], r)
+        return list(newest.values())
+
     def assessment(self, aid: int) -> dict | None:
         got = self._assessments("id=?", (aid,), full=True)
         return got[0] if got else None

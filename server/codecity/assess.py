@@ -108,6 +108,34 @@ class AssessService:
             out["items"] = self._views(project, rows) + examples
         return out
 
+    def marks(self, project, owner: dict[str, str], ignored: list[str]) -> dict:
+        """`GET .../assessment-marks`: per file of the map with an assessment, how many of its proposals still wait for
+        the owner: recommended options and cleanups neither ordered nor ignored. `owner`: path -> building."""
+        if not project.friday_repo or not self.friday or not self.friday.available():
+            return {"items": []}
+        rows = [r for r in self.friday.file_assessments(project.friday_repo) if r["path"] in owner and r["data"]]
+        gone, out = set(ignored), []
+        for r in self._views(project, rows):
+            sent = {i for o in r["orders"] for i in o.get("options") or []}
+            left = [sum(1 for x in part if x.get("id") not in sent and option_key(r["path"], x) not in gone)
+                    for part in ([o for o in r["data"].get("options") or [] if o.get("recommended")],
+                                 r["data"].get("cleanups") or [])]
+            out.append({"id": r["id"], "path": r["path"], "buildingId": owner[r["path"]], "options": left[0],
+                        "cleanups": left[1], "open": sum(left), "atHead": r["atHead"]})
+        out.sort(key=lambda x: (-x["open"], x["path"]))
+        return {"items": out}
+
+    def source_at(self, project, aid: str, path: str) -> bytes | None:
+        """The file as the assessment read it: the lines it names are lines of that version. None when it is gone."""
+        a = self.friday.assessment(int(aid)) if aid.isdigit() and self.friday and self.friday.available() else None
+        if a is None or a["repo"] != project.friday_repo or a["path"] != path or not a["sha"]:
+            return None
+        try:
+            got = open_repo(project).read_at([(a["sha"], path)]).get((a["sha"], path))
+        except GitError:
+            return None
+        return got[1] if got else None
+
     def get(self, project, aid: str) -> dict:
         if self.split is not None and (aid.startswith("x-") or self._is_package(aid)):
             return self.split.plan(project, aid)
@@ -140,6 +168,11 @@ class AssessService:
         if _id(data) is None:
             raise ProdError(502, "friday_rejected", "Friday nie podał numeru oceny.")
         return {"id": _id(data)}
+
+
+def option_key(path: str, x: dict) -> str:
+    """The key under which a proposal is ignored; the same as the client's `optionKey` (web/src/logic/findings.ts)."""
+    return "|".join(("option", path, str(x.get("kind") or ""), str(x.get("title") or "")))[:600]
 
 
 def _id(data) -> int | None:

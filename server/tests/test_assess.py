@@ -101,6 +101,31 @@ class AssessTest(unittest.TestCase):
         self.assertTrue(self.call("/api/projects")[1][0]["assess"])
         self.assertEqual(self.fake.requests, [])                                  # GETs never call Friday
 
+    def test_marks_count_what_still_waits_for_the_owner(self):
+        project = self.conf.projects[0]
+        head = git(project.repo, "rev-parse", "HEAD").strip()
+        result = {**RESULT, "options": [{**RESULT["options"][0], "recommended": True}, {**RESULT["options"][1], "recommended": False}]}
+        con = sqlite3.connect(self.conf.friday_db)
+        try:
+            con.executemany("INSERT INTO refactor_assessments (id, repo, kind, path, state, sha, result, orders) VALUES (?,?,?,?,?,?,?,?)", [
+                (20, "acme/demo", "module", PATH, "done", head, json.dumps(RESULT), "[]"),
+                (21, "acme/demo", "module", PATH, "done", head, json.dumps(result), json.dumps([{"id": 1, "options": ["c1"]}])),
+                (22, "acme/demo", "module", "gone.py", "done", head, json.dumps(result), "[]")])
+            con.commit()
+            marks = lambda: self.call("/api/projects/demo/assessment-marks")[1]["items"]
+            got = marks()
+            self.assertEqual([(m["path"], m["id"], m["options"], m["cleanups"], m["open"], m["atHead"]) for m in got], [(PATH, 21, 1, 1, 2, True)])
+            self.app.findings.ignore(project, {"key": f"option|{PATH}|magic_number|Próg 30", "ignored": True})
+            self.assertEqual(marks()[0]["open"], 1)
+            st, src = self.call(f"/api/projects/demo/source?path={PATH}&assessmentId=21&line=1&context=0")
+            self.assertEqual((st, src["start"], len(src["lines"])), (200, 1, 1))
+            self.assertEqual(self.call(f"/api/projects/demo/source?path=README.md&assessmentId=21")[0], 404)
+        finally:
+            self.app.findings.ignore(project, {"key": f"option|{PATH}|magic_number|Próg 30", "ignored": False})
+            con.execute("DELETE FROM refactor_assessments WHERE id >= 20")
+            con.commit()
+            con.close()
+
     def test_at_head_follows_the_file_not_the_commit(self):
         project, svc = self.conf.projects[0], self.app.assess
         with TempDir() as root:

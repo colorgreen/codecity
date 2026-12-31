@@ -127,6 +127,14 @@ class ServerTest(unittest.TestCase):
         st, r, _ = self.call("/api/projects/demo/rescan", {})
         self.assertEqual((st, len(r["sha"])), (200, 40))
 
+    def test_streets_of_a_pr_are_those_of_every_building_it_changes(self):
+        turn = self.call("/api/projects/demo/prs/s-x/turn")[1]
+        mine = {c["buildingId"] for s in turn["steps"] for c in s["changes"] if c.get("buildingId")}
+        st, streets, _ = self.call("/api/projects/demo/streets?prId=s-x")
+        self.assertEqual(st, 200)
+        roads = {r["id"]: r for r in self.call("/api/projects/demo/world")[1]["roads"]}
+        self.assertEqual({r for s in streets for r in s["roadIds"]}, {i for i, r in roads.items() if r["from"] in mine or r["to"] in mine})
+
     def test_move_area_errors(self):
         st, w, h1 = self.call("/api/projects/demo/world")
         sub = next(a for a in w["areas"] if a["depth"] == 1)
