@@ -171,6 +171,9 @@ export class ModelBuilder {
     return this;
   }
 
+  /** Nothing added yet: `build` needs at least one part. */
+  get empty(): boolean { return this.parts.length === 0; }
+
   build(): THREE.BufferGeometry {
     const g = mergeGeometries(this.parts, false)!;
     for (const p of this.parts) p.dispose();
