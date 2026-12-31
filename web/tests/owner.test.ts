@@ -1,4 +1,4 @@
-// Round 2b: the walk, the plan, the matrix, the chronicle, agent observations and the compact panel. Pure logic and
+// Round 2b: the plan, the matrix, the chronicle, agent observations and the compact panel. Pure logic and
 // the fixture contract; no DOM.
 import { describe, expect, it } from 'vitest';
 import { FixtureSource, type KV } from '../src/data/fixtureSource';
@@ -11,118 +11,15 @@ import { FLOW_MIN_FAR, flowLook } from '../src/logic/flows';
 import { panelCaps } from '../src/logic/insights';
 import { buildMatrix, groupOf, matrixGroups, orderRows } from '../src/logic/matrix';
 import { planSummary, ruleFor, ruleStates } from '../src/logic/plan';
-import { SPOT_CHECK_WHY, TourMachine, hitRate } from '../src/logic/tour';
 import { decide, isObservation, needsDecision, splitEvents } from '../src/logic/turnRules';
-import type { Area, ChronicleWeek, Flow, Plan, Stop, Turn, TurnEvent } from '../src/types';
+import type { Area, ChronicleWeek, Flow, Plan, Turn, TurnEvent } from '../src/types';
 
 const mem = (): KV => { const m = new Map<string, string>(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => void m.set(k, v), removeItem: (k) => void m.delete(k) }; };
-const stop = (id: string, kind: Stop['kind'] = 'critical-area'): Stop => ({
-  id, kind, title: id, reason: 'r', areaId: null, buildingId: null, flowId: null, prId: null, decisionId: null, actions: ['look'], rating: null,
-});
 const flow = (id: string, from: string, to: string, over: Partial<Flow> = {}): Flow => ({
   id, fromAreaId: from, toAreaId: to, fromCityId: 'c', toCityId: 'c', imports: 4, calls: 0, cargo: [], points: [], segments: [], flags: [], wiring: 0, ...over,
 });
 const area = (id: string, parentId: string | null, depth: number, buildings = 1): Area => ({
   id, cityId: 'c', parentId, name: id, path: id, depth, rect: { x: 0, z: 0, w: 1, d: 1 }, buildings, central: false, moved: false,
-});
-
-describe('the walk (TourMachine)', () => {
-  it('walks forward and back, ends after the last stop and can come back from the end', () => {
-    const m = new TourMachine();
-    m.start([stop('a'), stop('b'), stop('c')]);
-    expect(m.phase).toBe('walk');
-    expect(m.current?.id).toBe('a');
-    m.back();
-    expect(m.index).toBe(0);
-    m.next(); m.next();
-    expect(m.current?.id).toBe('c');
-    m.next();
-    expect(m.phase).toBe('end');
-    expect(m.current).toBeNull();
-    m.next();
-    expect(m.phase).toBe('end');
-    m.back();
-    expect(m.phase).toBe('walk');
-    expect(m.current?.id).toBe('c');
-  });
-
-  it('an empty walk goes straight to the calm end', () => {
-    const m = new TourMachine();
-    m.start([]);
-    expect(m.phase).toBe('end');
-    expect(m.summary().unseen).toBe(0);
-  });
-
-  it('keeps a snapshot: later changes to the source stops do not move it', () => {
-    const src = [stop('a'), stop('b')];
-    const m = new TourMachine();
-    m.start(src);
-    src.pop();
-    src[0].actions.push('order-refactor');
-    expect(m.stops.length).toBe(2);
-    expect(m.stops[0].actions).toEqual(['look']);
-  });
-
-  it('a judgement rates the stop and moves on; skip does not rate', () => {
-    const m = new TourMachine();
-    m.start([stop('a'), stop('b'), stop('c')]);
-    expect(m.judge('useful')?.id).toBe('a');
-    expect(m.stops[0].rating).toBe('useful');
-    expect(m.current?.id).toBe('b');
-    m.judge('skip');
-    expect(m.stops[1].rating).toBeNull();
-    m.judge('noise');
-    expect(m.phase).toBe('end');
-    expect(m.summary()).toMatchObject({ useful: 1, noise: 1, unrated: 1, unseen: 0 });
-    // no judging from the end screen
-    expect(m.judge('useful')).toBeNull();
-  });
-
-  it('pauses for a look or a turn and resumes at the same stop', () => {
-    const m = new TourMachine();
-    m.start([stop('a'), stop('b', 'site')]);
-    m.next();
-    m.pause('turn');
-    expect(m.phase).toBe('turn');
-    expect(m.walking).toBe(false);
-    expect(m.paused).toBe(true);
-    expect(m.current?.id).toBe('b');
-    // judging is not possible while the card is away
-    expect(m.judge('useful')).toBeNull();
-    m.resume();
-    expect(m.phase).toBe('walk');
-    expect(m.current?.id).toBe('b');
-    m.pause('look');
-    m.resume();
-    expect(m.current?.id).toBe('b');
-    m.leave();
-    expect(m.active).toBe(false);
-    m.resume();
-    expect(m.active).toBe(false);
-  });
-
-  it('logs rules (last verdict per flow, undo cancels) and drafts once', () => {
-    const m = new TourMachine();
-    m.start([stop('a')]);
-    m.noteRule('f1', 'allow'); m.noteRule('f1', 'undo'); m.noteRule('f2', 'forbid'); m.noteRule('f2', 'allow');
-    m.noteDraft('x'); m.noteDraft('x');
-    expect(m.summary()).toMatchObject({ rules: 1, drafts: 1 });
-  });
-
-  it('takes ratings back from the server without reordering', () => {
-    const m = new TourMachine();
-    m.start([stop('a'), stop('b')]);
-    m.syncRatings([{ ...stop('b'), rating: 'noise' }, { ...stop('z'), rating: 'useful' }]);
-    expect(m.stops.map((s) => s.id)).toEqual(['a', 'b']);
-    expect(m.stops[1].rating).toBe('noise');
-  });
-
-  it('reports the hit rate only once something was rated', () => {
-    expect(hitRate(null)).toBeNull();
-    expect(hitRate({ rated: 0, useful: 0 })).toBeNull();
-    expect(hitRate({ rated: 5, useful: 4 })).toBe('Trafność obchodu: 4 z 5');
-    expect(SPOT_CHECK_WHY).toContain('zieleń nie usypiała');
-  });
 });
 
 describe('the plan applied to flows', () => {
@@ -323,33 +220,17 @@ describe('normalisation of the new fields', () => {
 });
 
 describe('fixture owner endpoints', () => {
-  it('the walk has at most six stops, a spot check, and a forbidden flow comes back as a stop', async () => {
+  it('a rule set and taken back changes the plan', async () => {
     const src = new FixtureSource(mem());
-    const ins = (await src.insights('kramik', 30))!;
-    expect(ins.tour.length).toBeGreaterThan(0);
-    expect(ins.tour.length).toBeLessThanOrEqual(6);
-    expect(ins.tour.filter((s) => s.kind === 'spot-check').length).toBe(1);
     const plan = (await src.plan('kramik'))!;
     expect(plan.undecided.length).toBeGreaterThan(0);
     const world = buildFixtureWorld();
     const target = world.flows.find((f) => f.id === plan.undecided[plan.undecided.length - 1])!;
     const after = await src.setRule('kramik', { fromAreaId: target.fromAreaId!, toAreaId: target.toAreaId!, verdict: 'forbid', note: '' });
     expect(after.forbidden).toContain(target.id);
-    const ins2 = (await src.insights('kramik', 30))!;
-    expect(ins2.tour.find((s) => s.kind === 'flow')?.flowId).toBe(target.id);
     const rule = after.rules[0];
     const back = await src.deleteRule('kramik', rule.id);
     expect(back.rules).toEqual([]);
-  });
-  it('a stop rated noise leaves the walk and counts in the hit rate', async () => {
-    const src = new FixtureSource(mem());
-    const ins = (await src.insights('kramik', 30))!;
-    const s = ins.tour.find((x) => x.kind !== 'spot-check')!;
-    const after = (await src.rateStop!('kramik', s.id, 'noise'))!;
-    expect(after.tour.some((x) => x.id === s.id)).toBe(false);
-    expect(after.tourStats).toMatchObject({ rated: 1, useful: 0 });
-    const cleared = (await src.rateStop!('kramik', s.id, null))!;
-    expect(cleared.tourStats).toMatchObject({ rated: 0 });
   });
   it('the chronicle has twelve weeks with work in the latest ones', async () => {
     const src = new FixtureSource(mem());

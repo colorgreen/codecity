@@ -115,10 +115,10 @@ export function agentWorkValues(list: AreaInsight[]): Map<string, number> {
 
 // ---- attention markers
 
-/** `site`: a PR with a problem (waiting for the owner, red CI, conflict); `work`: an open PR being worked on (calmer). */
-export type MarkerKind = 'decision' | 'critical' | 'site' | 'bad' | 'work' | 'watch';
-/** Higher wins the declutter: decision > critical > site > bad > work > watch. */
-export const MARKER_PRIO: Record<MarkerKind, number> = { decision: 6, critical: 5, site: 4, bad: 3, work: 2, watch: 1 };
+/** `assess`: an assessed building with proposals that wait. `site`: a PR with a problem (waiting for the owner, red CI, conflict); `work`: an open PR being worked on (calmer). */
+export type MarkerKind = 'decision' | 'critical' | 'site' | 'assess' | 'bad' | 'work' | 'watch';
+/** Higher wins the declutter: decision > critical > site > assess > bad > work > watch. */
+export const MARKER_PRIO: Record<MarkerKind, number> = { decision: 7, critical: 6, site: 5, assess: 4, bad: 3, work: 2, watch: 1 };
 
 /** Marker kind of an estate level, or null when the level shows nothing (`ok`). */
 export function levelMarker(level: AttentionLevel): MarkerKind | null {

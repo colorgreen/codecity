@@ -42,6 +42,9 @@ export function dateShort(iso: string): string {
 }
 
 const toasts = new ToastQueue();
+let onKeep: (msg: string, kind: 'info' | 'error', action: { label: string; run: () => void } | null) => void = () => {};
+/** Who keeps the messages that must not be lost (ui/bell.ts). */
+export function keepToasts(f: typeof onKeep): void { onKeep = f; }
 const toastEls = new Map<number, HTMLElement>();
 /** Width (px) of the map a box lies on that is not under the card (wide screens: the scene runs on under it). */
 export function visibleMapWidth(el: HTMLElement): number {
@@ -69,7 +72,7 @@ function placeToasts(host: HTMLElement): void {
     host.style.top = top + 'px'; host.style.bottom = 'auto';
   } else {
     let bottom = 14;
-    for (const e of shown('.selbar, .tour-card, .chronicle')) bottom = Math.max(bottom, window.innerHeight - e.getBoundingClientRect().top + 10);
+    for (const e of shown('.selbar, .lensbar, .chronicle')) bottom = Math.max(bottom, window.innerHeight - e.getBoundingClientRect().top + 10);
     host.style.bottom = bottom + 'px'; host.style.top = 'auto';
   }
 }
@@ -82,6 +85,8 @@ function placeToasts(host: HTMLElement): void {
 export function toast(msg: string, kind: 'info' | 'error' = 'info', action?: { label: string; run: () => void }): void {
   let host = document.getElementById('toasts');
   if (!host) { host = h('div', { id: 'toasts', role: 'status', 'aria-live': 'polite' }); document.body.append(host); }
+  // an error or something to click must not be lost when it fades: the bell keeps it
+  if (kind === 'error' || action) onKeep(msg, kind, action ?? null);
   const { item, removed, fresh } = toasts.push(msg, kind, Date.now(), action ? 9000 : undefined);
   for (const id of removed) dropToast(id);
   if (fresh) {

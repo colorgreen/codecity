@@ -30,6 +30,8 @@ const P: Record<string, string> = {
   ask: '<circle cx="12" cy="12" r="9" fill="none"/><path d="M9.3 9.4a2.8 2.8 0 0 1 5.4 1c0 1.9-2.7 2.4-2.7 4.1M12 17.6v.4" fill="none"/>',
   cross: '<path d="M7 7l10 10M17 7 7 17" fill="none"/>',
   conflict: '<path d="M5 5l6 6M19 19l-6-6M5 19 19 5" fill="none"/><path d="M14 5h5v5M5 14v5h5" fill="none"/>',
+  target: '<circle cx="12" cy="12" r="6.5" fill="none"/><path d="M12 2.5v5M12 16.5v5M2.5 12h5M16.5 12h5" fill="none"/>',
+  bell: '<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.8 1.8H4.2zM10 20.5a2.2 2.2 0 0 0 4 0" fill="none"/>',
   eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" fill="none"/><circle cx="12" cy="12" r="2.6" fill="none"/>',
   site: '<path d="M6 21V4M6 4h14M6 8l4-4M16 4v5M14.5 9h3v2.5h-3zM3 21h8" fill="none"/>',
   agent: '<rect x="5" y="8" width="14" height="11" rx="3" fill="none"/><path d="M12 4v4M9 13h.01M15 13h.01M9.5 16.5h5" fill="none"/><circle cx="12" cy="3.5" r="1"/>',

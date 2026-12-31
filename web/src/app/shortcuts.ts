@@ -14,7 +14,7 @@ export function installShortcuts(app: App): void {
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const k = e.key.toLowerCase();
-    // a PR's review keys only while its view is on top (not under the chronicle's or the walk's own keys)
+    // a PR's review keys only while its view is on top (not under the chronicle's own keys)
     const turn = app.nav.is('pr') ? app.turnCtl.turn : null;
     if (k === '/') { e.preventDefault(); app.hud.focusSearch(); return; }
     if (k === '?') { app.help.toggle(); return; }
@@ -22,7 +22,6 @@ export function installShortcuts(app: App): void {
     if (k === 'l') { app.hud.toggleLegend(); return; }
     if (k === ASK_KEY && app.world) { e.preventDefault(); app.ask.open(); return; }
     if (!app.prefab.open && app.world) {
-      if (k === 'o' && app.insights.available) { app.tour.toggle(); return; }
       if (k === 'm') { app.matrix.toggle(); return; }
       if (k === 'k' && app.source.chronicle) { app.chronicle.toggle(); return; }
       if (k === MODE_KEY) { app.setMode(otherMode(app.mode)); return; }
@@ -36,16 +35,13 @@ export function installShortcuts(app: App): void {
       if (area) { app.jumpToRank(area); return; }
     }
     if (!turn) return;
-    // the change card walks the PR's changes in step order: [ and ] go to the previous and next change (not the steps)
+    // the change card walks the PR's changes in step order: [ and ] go to the previous and next change
     if (app.sel?.t === 'ch' && (k === '[' || k === ']')) { app.changeCtl.step(k === '[' ? -1 : 1); return; }
-    // a refactor proposal: P switches "Przed | Po" ([ stays the previous step); in "Po" there are no steps
+    // a refactor proposal: P switches "Przed | Po" ([ stays the previous finding)
     if (k === 'p' && turn.after) { void app.turnCtl.toggleView(); return; }
-    if (app.turnCtl.view === 'po' && (k === 'n' || k === ']' || k === '[' || k === ' ')) return;
+    if (app.turnCtl.view === 'po' && (k === 'n' || k === ']' || k === '[')) return;
     if (k === 'n' || k === ']') { app.turnCtl.next(); return; }
     if (k === 'p' || k === '[') { app.turnCtl.prev(); return; }
-    if (k === 'c') { app.turnCtl.showWhole(); return; }
-    // the optional construction replay ("Odtwórz budowę")
-    if (k === ' ') { e.preventDefault(); app.turnCtl.toggleAuto(); return; }
     if (stageOf(turn.phase) === 'open' && app.sel?.t === 'ev') {
       if (ACTIONS[k]) { void app.turnCtl.decide(app.sel.id, ACTIONS[k]); return; }
       if (k === '0' || k === 'backspace') { void app.turnCtl.decide(app.sel.id, null); return; }

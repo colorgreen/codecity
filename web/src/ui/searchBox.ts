@@ -77,7 +77,7 @@ export class SearchBox {
     // inside a building the map is paused: step out first, then select and fly
     if (app.prefab.open) app.prefab.exit();
     app.codeAt = intent.line && intent.sel.t === 'b' ? { buildingId: intent.sel.id, line: intent.line, name: intent.name ?? hit.label } : null;
-    app.select(intent.sel);
+    app.select(intent.sel, true);
   }
 
   private close(): void { this.list.hidden = true; this.input.setAttribute('aria-expanded', 'false'); }

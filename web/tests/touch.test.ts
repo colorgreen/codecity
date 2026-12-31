@@ -1,4 +1,4 @@
-// Round 3: phone and tablet layout, toasts, merged decision markers, exact chronicle counts, the walk's end screen and
+// Round 3: phone and tablet layout, toasts, merged decision markers, exact chronicle counts and
 // gate banners. Pure logic; no DOM.
 import { describe, expect, it } from 'vitest';
 import { normalizeChronicle } from '../src/data/normalizeInsights';
@@ -7,12 +7,8 @@ import { chronicleBars, chronicleGround, exactShares, outcomeShares, weekView } 
 import { decisionGroupLabel, groupByPlace, mainCluster } from '../src/logic/insights';
 import { freeArea, layoutMode, sheetRelease, swipeOf, visibleWidth } from '../src/logic/layout';
 import { TOAST_MS, ToastQueue } from '../src/logic/toasts';
-import { TourMachine, ratedLine, walkMinutes } from '../src/logic/tour';
-import type { ChronicleWeek, Stop } from '../src/types';
+import type { ChronicleWeek } from '../src/types';
 
-const stop = (id: string): Stop => ({
-  id, kind: 'critical-area', title: id, reason: 'r', areaId: null, buildingId: null, flowId: null, prId: null, decisionId: null, actions: ['look'], rating: null,
-});
 const week = (over: Partial<ChronicleWeek> = {}): ChronicleWeek => ({
   start: '2026-12-14', prs: 10, costUsd: 5, fixups: 3, failedWork: 1, areas: [], buildingIds: [], top: [], ...over,
 });
@@ -147,41 +143,6 @@ describe('chronicle: exact counts with an estimate as fallback', () => {
     expect(chronicleGround('trouble').mix).toBeGreaterThan(chronicleGround('rework').mix);
     expect(chronicleGround('rework').mix).toBeGreaterThan(chronicleGround('clean').mix);
     for (const o of ['trouble', 'rework', 'clean', undefined] as const) expect(chronicleGround(o).mix).toBeLessThanOrEqual(0.4);
-  });
-});
-
-describe('walk end screen', () => {
-  it('"Dalej" without a rating counts as unrated, not skipped', () => {
-    const m = new TourMachine();
-    m.start([stop('a'), stop('b'), stop('c'), stop('d')]);
-    m.judge('useful');
-    m.judge('skip');
-    m.judge('noise');
-    m.judge('skip');
-    expect(m.phase).toBe('end');
-    const sm = m.summary();
-    expect(sm).toMatchObject({ useful: 1, noise: 1, unrated: 2, unseen: 0 });
-    expect(ratedLine(sm, m.stops.length)).toBe('Oceniono 2 z 4 przystanków (przydatne 1, szum 1, bez oceny 2)');
-  });
-
-  it('the line reads for one stop and without unrated ones', () => {
-    expect(ratedLine({ useful: 1, noise: 0, unrated: 0 }, 1)).toBe('Oceniono 1 z 1 przystanku (przydatne 1, szum 0)');
-  });
-
-  it('starting again clears the ratings given in the walk', () => {
-    const m = new TourMachine();
-    const src = [stop('a'), stop('b')];
-    m.start(src);
-    m.judge('useful'); m.judge('noise');
-    m.start(src);
-    expect(m.phase).toBe('walk');
-    expect(m.summary()).toMatchObject({ useful: 0, noise: 0, unrated: 2, unseen: 2 });
-  });
-
-  it('the invitation estimates the length', () => {
-    expect(walkMinutes(6)).toBe(5);
-    expect(walkMinutes(1)).toBe(1);
-    expect(walkMinutes(0)).toBe(1);
   });
 });
 

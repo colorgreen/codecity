@@ -44,7 +44,7 @@ export class MoreMenu {
         'aria-checked': extra.pressed === undefined ? undefined : String(extra.pressed), disabled: extra.disabled, onclick: this.act(f) },
       h('span', { class: 'ico-wrap', html: icon(ico) }), h('span', { class: 'mm-l' }, label, extra.sub ? h('span', { class: 'mm-sub' }, extra.sub) : null),
       extra.pressed !== undefined ? h('span', { class: 'mm-state' }, extra.pressed ? 'wł.' : 'wył.') : null);
-    const lenses = offeredLenses(INSIGHT_LENSES, LENSES, app.insights.available, app.layers);
+    const lenses = offeredLenses(INSIGHT_LENSES, LENSES, app.insights.available);
     const lens = h('select', { class: 'sel mm-lens', 'aria-label': 'Kolory budynków', onchange: (e: Event) => { app.setLens((e.target as HTMLSelectElement).value as Lens); this.close(); } },
       ...lenses.map((l) => h('option', { value: l.id, selected: l.id === app.lens }, l.label)));
     const canRescan = !app.fixtureMode && !!app.source.rescan;

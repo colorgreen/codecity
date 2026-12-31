@@ -4,7 +4,8 @@ import type { App } from './app';
 import type { RevisionStatus } from '../data/revision';
 import { isMissingEndpoint } from '../data/source';
 import { applyStatus, badgeOf, REBUILDING_MSG, RevisionPoller, type LiveHost } from '../logic/live';
-import { h, toast } from '../ui/dom';
+import { h } from '../ui/dom';
+import { notify } from '../ui/bell';
 
 export class LiveRefresh {
   private poller: RevisionPoller;
@@ -59,9 +60,9 @@ export class LiveRefresh {
       refreshData: async () => {
         // an open "Pull requesty" list loads again (new PRs, new statuses)
         if (app.side.is('pr')) void app.side.current?.onOpen?.();
-        await Promise.all([app.turnCtl.turn ? app.turnCtl.rulesChanged(true) : Promise.resolve(), app.insights.load(), app.work.load(), app.orders.load()]);
+        await Promise.all([app.turnCtl.turn ? app.turnCtl.rulesChanged(true) : Promise.resolve(), app.insights.load(), app.work.load(), app.orders.load(), app.marks.load()]);
       },
-      notify: (msg) => toast(msg),
+      notify: (msg) => notify(msg),
       mapChanged: (msg) => app.whatsnew.offer(msg),
       show: (st) => { this.status = st; this.render(); },
     };

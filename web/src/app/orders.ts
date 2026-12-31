@@ -1,9 +1,10 @@
 // "Zlecenia" in the app (docs/contract.md "Orders"): the orders of the open project, loaded with it, on every new
-// revision and right after an order; a toast when one needs a look, with a button that goes there.
+// revision and right after an order; a notice in the bell when one needs a look, with a button that goes there.
 import type { App } from './app';
 import { news, phaseLabel, placeName, placeOf, type Order, type OrderList } from '../logic/orders';
 import { orderList, type OrderListView } from '../ui/lists/orderList';
 import { plural, toast } from '../ui/dom';
+import { notify } from '../ui/bell';
 
 export class OrdersController {
   data: OrderList | null = null;
@@ -37,10 +38,10 @@ export class OrdersController {
   private announce(fresh: Order[]): void {
     if (fresh.length === 1) {
       const o = fresh[0];
-      toast(`${placeName(o)}: ${phaseLabel(o)}`, o.phase === 'failed' ? 'error' : 'info', { label: 'Pokaż', run: () => this.show(o) });
+      notify(`${placeName(o)}: ${phaseLabel(o)}`, o.phase === 'failed' ? 'error' : 'info', { label: 'Pokaż', run: () => this.show(o) });
     } else if (fresh.length) {
       const n = fresh.length;
-      toast(`${n} ${plural(n, 'zlecenie', 'zlecenia', 'zleceń')} do sprawdzenia`, 'info', { label: 'Pokaż listę', run: () => this.openCheck() });
+      notify(`${n} ${plural(n, 'zlecenie', 'zlecenia', 'zleceń')} do sprawdzenia`, 'info', { label: 'Pokaż listę', run: () => this.openCheck() });
     }
   }
 
@@ -56,7 +57,7 @@ export class OrdersController {
       app.nav.home();
       if (list) app.side.open(this.list);
     }
-    app.select(place);
+    app.select(place, true);
   }
 
   async markSeen(orders: Order[]): Promise<void> {

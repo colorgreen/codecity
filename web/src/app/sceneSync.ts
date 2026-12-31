@@ -185,15 +185,14 @@ export function flowStyle(app: App): { state: (f: Flow) => FlowState; selected: 
   return { state: () => 'normal', selected: null };
 }
 
-/** Marks of the PR's changes: all of them (the review's default), or up to the current step of the replay. */
+/** Marks of the PR's changes, all of them. */
 export function turnMarks(app: App): ReturnType<typeof changeMarks> {
   const turn = app.turnCtl.turn, idx = app.idx!;
   if (!turn) return { marks: [], arrows: [] };
   // "Po" of a refactor proposal: the same changes on the town after the PR, matched by path (no ghosts, no arrows)
   const before = poBefore(app);
   if (before) return { marks: afterMarks(turn, before, app.world!).marks, arrows: [] };
-  const upto = !app.turnCtl.whole ? app.turnCtl.step : Infinity;
-  return changeMarks(turn.steps.filter((s) => s.index <= upto).flatMap((s) => s.changes), (id) => idx.building(id));
+  return changeMarks(turn.steps.flatMap((s) => s.changes), (id) => idx.building(id));
 }
 
 /**
@@ -227,12 +226,11 @@ export function changedBuildings(turn: Turn, upto = Infinity): Set<string> {
   return out;
 }
 
-/** Shapes whose cargo is highlighted now: the selected shape, or the cargo changes of the selected event or step. */
+/** Shapes whose cargo is highlighted now: the selected shape, or the cargo changes of the selected event. */
 export function focusShapes(app: App): string[] {
   const s = app.sel, turn = app.turnCtl.turn;
   if (s?.t === 'sh') return [s.id];
   if (s?.t === 'ev') return turn?.events.find((e) => e.id === s.id)?.shapeIds ?? [];
-  if (!s && turn && !app.turnCtl.whole) return turn.steps[app.turnCtl.step]?.changes.flatMap((c) => c.shapeIds ?? []) ?? [];
   return [];
 }
 
@@ -302,13 +300,6 @@ export function syncScene(app: App): void {
     ...(l.bridge ? [{ points: l.bridge.points, color: gfColor, width: 1.6 }] : [])]);
   stage.walls.setLinks(gfLines, TILE_H + 0.35);
   if (gf?.links.length) { for (const l of gf.links) ring(l.gate.buildingId, gfColor); }
-  // the walk at a flow: both estates of the flow stay in colour
-  const tourStop = app.tour.stop;
-  if (tourStop && sel?.t === 'fl') {
-    const f = world.flows.find((x) => x.id === sel.id);
-    const ids = [f?.fromAreaId, f?.toAreaId].filter((x): x is string => !!x).flatMap((a) => idx.tree.buildingsIn(a));
-    focus = new Set(ids.map((id) => bi(id)).filter((i): i is number => i !== undefined));
-  }
   // the chronicle: the buildings touched in the selected week stay in colour
   const week = app.chronicle.view();
   if (week) focus = new Set([...week.buildings].map((id) => bi(id)).filter((i): i is number => i !== undefined));
@@ -329,11 +320,6 @@ export function syncScene(app: App): void {
   const routes = [...new Set([...selectedRoutes(app), ...app.extraRoutes, ...cargoRoutes])];
   for (const ri of routes) ring(world.routes[ri].fromBuildingId, COL.caller);
   let focusRoutes = routes;
-  // a step of the replay: the routes of the changed buildings are lit (the whole-PR view keeps to the four change colours)
-  if (turn && !routes.length && !app.turnCtl.whole && !poBefore(app)) {
-    const changed = changedBuildings(turn);
-    focusRoutes = world.routes.map((r, i) => (changed.has(r.fromBuildingId) || changed.has(r.toBuildingId) ? i : -1)).filter((i) => i >= 0);
-  }
   if (app.follow !== null) { const fi = idx.routeIndex.get(app.follow); if (fi !== undefined && !focusRoutes.includes(fi)) focusRoutes = [...focusRoutes, fi]; }
   app.focusRoutes = focusRoutes;
   // highlighted roads: the network segments of the focus routes (an older server: the route polylines)
@@ -451,10 +437,7 @@ export function syncScene(app: App): void {
   }
   stage.markers.ring(rings);
   const ins = app.insights.data;
-  // during the walk the rest of the map is only dimmed a little, so the subject reads at once without losing context
-  const dim = tourStop ? 0.45 : 0.7;
-  const subject = tourStop ? subjectAreas(app) : null;
-  const calm = (a: { id: string }) => (subject && !subject.some((s) => idx.tree.contains(s, a.id) || idx.tree.contains(a.id, s)) ? { color: 0xa8a49a, mix: 0.3 } : null);
+  const dim = 0.7;
   // a lens or a PR's review brings its own colours: the zoning steps back to a hint
   const neutral = { color: app.theme.plots[0], mix: 0.75 };
   const quiet = () => neutral;
@@ -479,10 +462,10 @@ export function syncScene(app: App): void {
     const lens = app.lens;
     const estateOf = (areaId: string) => app.insights.estateOfArea(areaId);
     stage.buildings.paint((b) => insightBuildingColor(lens, estateOf(b.areaId), work), focus, accent, dim);
-    stage.areas.tint((a) => calm(a) ?? groundOr(insightGroundColor(lens, estateOf(a.id), work)));
+    stage.areas.tint((a) => groundOr(insightGroundColor(lens, estateOf(a.id), work)));
   } else {
     stage.buildings.paint(app.lens === 'kind' || isInsightLens(app.lens) ? null : (b) => lensColor(b, app.lens), focus, accent, dim);
-    stage.areas.tint(subject ? calm : app.lens === 'kind' ? null : quiet);
+    stage.areas.tint(app.lens === 'kind' ? null : quiet);
   }
   const signs = signItems(app);
   app.signs.set(signs.items, signs.groups);
@@ -491,21 +474,9 @@ export function syncScene(app: App): void {
   app.attention.set(attentionItems(app));
 }
 
-/** Are the flows drawn: the layer "Zależności" with "Między osiedlami", a flow stop of the walk, or a selected flow. */
+/** Are the flows drawn: the layer "Zależności" with "Między osiedlami" or a selected flow. */
 export function flowsShown(app: App): boolean {
-  return (app.layers.deps && app.layers.flows) || app.tour.stop?.kind === 'flow' || app.sel?.t === 'fl';
-}
-
-/** Areas the current stop of the walk is about (they keep their colour; the rest of the ground is calmed). */
-function subjectAreas(app: App): string[] | null {
-  const s = app.sel, w = app.world!;
-  if (!s) return null;
-  if (s.t === 'a') return [s.id];
-  if (s.t === 'fl') { const f = w.flows.find((x) => x.id === s.id); return [f?.fromAreaId, f?.toAreaId].filter((x): x is string => !!x); }
-  if (s.t === 'dec') { const d = app.insights.decisions.get(s.id); return d ? [...d.areaIds, ...d.buildingIds.map((b) => app.idx!.areaOf(b) ?? '')].filter(Boolean) : null; }
-  if (s.t === 'site') { const st = app.insights.sites.get(s.id); return st ? [...st.areaIds] : null; }
-  if (s.t === 'b') { const a = app.idx!.areaOf(s.id); return a ? [a] : null; }
-  return null;
+  return (app.layers.deps && app.layers.flows) || app.sel?.t === 'fl';
 }
 
 /**
@@ -518,7 +489,7 @@ export function signItems(app: App): { items: Sign[]; groups: SignGroup[] } {
   const turn = app.turnCtl.turn;
   // the seals and barriers of the owner's rules belong to the layer "Zależności" (a selected flow keeps its own)
   if (!turn && app.shown === 'plan' && flowsShown(app)) {
-    const all = (app.layers.deps && app.layers.flows) || app.tour.stop?.kind === 'flow';
+    const all = (app.layers.deps && app.layers.flows);
     for (const f of world.flows) {
       if (!all && f.id !== app.sel?.id) continue;
       const st = app.plan.state(f.id);
@@ -712,10 +683,7 @@ export function bubbleItems(app: App): BubbleData[] {
       if (!selEstate) return false;
       return s.buildingIds.some((b) => idx.tree.contains(selEstate, idx.areaOf(b))) || s.areaIds.some((x) => idx.tree.contains(selEstate, x));
     };
-    // on the walk only the stop's own smells stand: the walk is about one subject, not every flaw close by
-    const walking = app.tour.walking;
     for (const s of world.smells) {
-      if (walking && !related(s)) continue;
       const onArea = !s.buildingIds.length && s.areaIds.length > 0;
       const a = s.buildingIds[0] ? at(s.buildingIds[0]) : onArea ? atArea(s.areaIds[0]) : null;
       if (!a) continue;
@@ -728,8 +696,6 @@ export function bubbleItems(app: App): BubbleData[] {
     }
     return out;
   }
-  // the construction replay shows the building only; the findings come back with every change
-  if (app.turnCtl.replaying) return out;
   // events in data-only files have no building: their bubble stands over the north wall of their city
   const loose = turn.events.filter((e) => !(e.buildingId && idx.building(e.buildingId)) && e.cityId && idx.cities.get(e.cityId));
   const selEv = app.sel?.t === 'ev' ? app.sel.id : null;
@@ -759,14 +725,22 @@ export function bubbleItems(app: App): BubbleData[] {
 }
 
 /**
- * Attention markers: owner decisions, PRs with a problem, PRs being worked on (calmer), and with the layer "Jakość kodu"
+ * Attention markers: assessed buildings with waiting proposals, owner decisions, PRs with a problem, PRs being worked on (calmer), and with the layer "Jakość kodu"
  * the ranked estates by level. Hidden while a PR's review or the chronicle is open.
  */
 export function attentionItems(app: App): Marker[] {
   const ins = app.insights.shown, idx = app.idx!;
   // a process on the map keeps its own numbered stops alone (the insight markers carry numbers too)
-  if (!ins || app.turnCtl.turn || app.prefab.open || app.chronicle.shown || app.usecases?.shown || app.split?.open) return [];
+  if (app.turnCtl.turn || app.prefab.open || app.chronicle.shown || app.usecases?.shown || app.split?.open) return [];
   const out: Marker[] = [];
+  // assessed buildings: how many proposals and cleanups still wait for a decision
+  for (const m of app.marks.items) {
+    const b = m.open ? idx.building(m.buildingId) : undefined;
+    if (!b) continue;
+    out.push({ id: 'as:' + b.id, kind: 'assess', x: b.x + b.w / 2, y: TILE_H + modelTop(b) + 1, z: b.z + b.d / 2, sel: { t: 'b', id: b.id }, tag: String(m.open), stale: m.atHead === false,
+      label: `${b.name}: do decyzji po ocenie refaktoru: ${m.open} (propozycje ${m.options}, porządki ${m.cleanups})${m.atHead === false ? ' · plik zmienił się po ocenie' : ''}` });
+  }
+  if (!ins) return out;
   // the biggest group of the buildings, by district, so a marker does not land between two cities
   const ptOf = (bids: string[]) => clusterPoint(bids.map((id) => idx.building(id)).filter((b): b is NonNullable<typeof b> => !!b),
     (b) => idx.tree.district(b.areaId)?.id ?? b.cityId);

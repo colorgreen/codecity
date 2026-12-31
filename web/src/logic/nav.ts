@@ -1,14 +1,14 @@
 // The one way back from everything that takes over the map (docs/contract.md, "Navigation: one way back"). A view (a
-// process, a pull request, the walk, the chronicle; later the estate split plan) is entered over the plain map. The
-// map as it was (camera, selection, layers, lens) is kept once, when the first view is entered, and it comes back with
-// "← Mapa", one Esc or the browser's Back. A view opened from the walk or the chronicle waits on top of it: the bar's
+// process, a pull request, an estate split, the chronicle) is entered over the plain map. The
+// map as it was (selection, layers, lens) is kept once, when the first view is entered, and it comes back with "← Mapa",
+// one Esc or the browser's Back; the camera is the owner's and nothing moves it. A view opened from the chronicle waits on top of it: the bar's
 // back step returns to the one below. Pure (no DOM): app/nav.ts wires the history, the bar and the controllers.
 
-/** One view on the stack: its kind and its subject (a PR id, a process id; null for the walk and the chronicle). */
+/** One view on the stack: its kind and its subject (a PR id, a process id; null for the chronicle). */
 export interface ViewRef { kind: string; id: string | null }
 
 /** Views that something else can be opened over (it waits and comes back with the back step). */
-export const HOSTS: ReadonlySet<string> = new Set(['tour', 'chronicle']);
+export const HOSTS: ReadonlySet<string> = new Set(['chronicle']);
 
 /** What entering a view does: the first one over the map, the same view with another subject, back down to the same
  *  view waiting lower (the views over it leave), a view over a host, or one view in place of another. */

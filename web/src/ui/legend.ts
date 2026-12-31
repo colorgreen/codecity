@@ -75,7 +75,7 @@ export class Legend {
         h('span', { class: 'ramp-l' }, h('span', null, LENS_LEGEND[lens][0]), h('span', null, LENS_LEGEND[lens][1])));
     const owner = this.app.insights.available ? [
       h('h3', null, 'Gdzie patrzeć'),
-      h('p', { class: 'muted' }, 'Domyślnie na mapie stoją tylko decyzje, PR-y z problemem i praca w toku. Resztę włączasz w „Warstwach”: „Cudze” (PR-y innych osób i pytania o przejęcie ich gałęzi), „Jakość kodu” (znaki i ranking osiedli, kolory krytyczności, dymki uwag z bliska, klawisze 1–9), „Zależności” (drogi ze strzałek, pieczęcie, szlabany), „Praca agentów” (obserwacje w turze, znaki kroniki, odrzucone uwagi). G zwija listę.'),
+      h('p', { class: 'muted' }, 'Domyślnie na mapie stoją tylko decyzje, PR-y z problemem, praca w toku i liczniki nad budynkami ocenionymi w „Ocenie refaktoru”. Resztę włączasz w „Warstwach”: „Cudze” (PR-y innych osób i pytania o przejęcie ich gałęzi), „Jakość kodu” (znaki i ranking osiedli, kolory krytyczności, dymki uwag z bliska, klawisze 1–9), „Zależności” (drogi ze strzałek, pieczęcie, szlabany), „Praca agentów” (obserwacje w turze, znaki kroniki, odrzucone uwagi). G zwija listę.'),
       h('ul', { class: 'lg-list lg-marks' },
         h('li', null, h('span', { class: 'lg-mk dec', html: icon('ask') }), 'czeka na Ciebie (decyzja)'),
         ...(Object.keys(SITE_STATUS) as SiteStatus[]).map((k) => h('li', null, siteFamily(k) === 'problem'
@@ -84,8 +84,8 @@ export class Legend {
         h('li', null, levelBadge('critical', 1), 'Jakość kodu: krytyczne, z numerem w rankingu'),
         h('li', null, levelBadge('bad', 2), 'Jakość kodu: złe, z numerem'),
         h('li', null, levelBadge('watch', null), 'Jakość kodu: do obserwacji'),
+        h('li', null, h('span', { class: 'am-count' }, h('span', { class: 'ico-wrap', html: icon('fix') }), '3'), 'oceniony budynek: tyle propozycji i porządków czeka na decyzję'),
         h('li', null, h('span', { class: 'lg-mk more' }, '+2'), 'więcej znaczników w tym miejscu')),
-      h('p', { class: 'muted' }, 'Obchód (O) prowadzi po kilku miejscach, które dziś potrzebują człowieka. Oceń każde („przydatne” albo „szum”): tak obchód uczy się, co pomijać.'),
     ] : [];
     // work ordered here from a building card: a construction site per phase, an issue only as a notice board
     const work = this.app.source.work ? [
@@ -182,9 +182,8 @@ export class Legend {
         h('li', null, 'Podwójne kliknięcie budynku: wejście do środka (cały kod pliku, funkcje, metryki); kierunki kamery: przycisk „Sterowanie”; lewa krawędź panelu: przeciągnij, żeby zmienić szerokość'),
         h('li', null, 'Dotyk: jeden palec przesuwa mapę; dwa palce: rozsunięcie przybliża, przesunięcie obraca i pochyla, skręt obraca'),
         h('li', null, h('kbd', null, '1'), '…', h('kbd', null, '9'), ' osiedla z rankingu, ', h('kbd', null, 'G'), ' lista „Gdzie patrzeć”'),
-        h('li', null, h('kbd', null, 'O'), ' obchód (', h('kbd', null, '→'), '/', h('kbd', null, 'Spacja'), ' dalej, ', h('kbd', null, '←'), ' wstecz, ', h('kbd', null, 'U'), ' przydatne, ', h('kbd', null, 'N'), ' szum), ',
-          h('kbd', null, 'M'), ' macierz, ', h('kbd', null, 'K'), ' kronika, ', h('kbd', null, '?'), ' pomoc, ', h('kbd', null, 'L'), ' legenda'),
-        h('li', null, 'Przegląd PR-a: ', h('kbd', null, 'N'), '/', h('kbd', null, 'P'), ' następna/poprzednia uwaga (w propozycji ', h('kbd', null, 'P'), ' to „Przed | Po”, wstecz ', h('kbd', null, '['), '), ', h('kbd', null, '1'), ' popraw, ', h('kbd', null, '2'), ' odłóż, ', h('kbd', null, '3'), ' przyjmij, ', h('kbd', null, '0'), ' cofnij, ', h('kbd', null, 'Spacja'), ' odtwórz budowę, ', h('kbd', null, 'C'), ' wszystkie zmiany; w karcie zmiany ', h('kbd', null, '['), '/', h('kbd', null, ']'), ' poprzednia/następna zmiana'),
-        h('li', null, h('kbd', null, 'Esc'), ' albo „← Mapa” na pasku u góry: z procesu, PR-a, obchodu i kroniki z powrotem do mapy, tak jak była')));
+        h('li', null, h('kbd', null, 'M'), ' macierz, ', h('kbd', null, 'K'), ' kronika, ', h('kbd', null, '?'), ' pomoc, ', h('kbd', null, 'L'), ' legenda'),
+        h('li', null, 'Przegląd PR-a: ', h('kbd', null, 'N'), '/', h('kbd', null, 'P'), ' następna/poprzednia uwaga (w propozycji ', h('kbd', null, 'P'), ' to „Przed | Po”, wstecz ', h('kbd', null, '['), '), ', h('kbd', null, '1'), ' popraw, ', h('kbd', null, '2'), ' odłóż, ', h('kbd', null, '3'), ' przyjmij, ', h('kbd', null, '0'), ' cofnij, ', 'w karcie zmiany ', h('kbd', null, '['), '/', h('kbd', null, ']'), ' poprzednia/następna zmiana'),
+        h('li', null, h('kbd', null, 'Esc'), ' albo „← Mapa” na pasku u góry: z procesu, PR-a i kroniki z powrotem do mapy')));
   }
 }

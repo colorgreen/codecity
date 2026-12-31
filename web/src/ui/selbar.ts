@@ -28,7 +28,7 @@ export class SelBar {
   }
 
   render(): void {
-    const bar = this.app.prefab.open || this.app.tour.walking || this.app.chronicle.shown
+    const bar = this.app.prefab.open || this.app.chronicle.shown
       // wide screens: the building's card beside the map says it all
       || (!this.app.compact && this.app.sel?.t === 'b' && this.app.panel.isOpen) ? null : this.content();
     this.el.hidden = !bar;

@@ -1,8 +1,7 @@
 // The review of a pull request (docs/contract.md, "Pull requests: the review"): the context bar's content and the one
 // card. The card: the status line (CI, the review's verdict, conflicts), a verdict, the plan's changes and warnings,
 // the table "Uwagi" with a decision per row ("Popraw", "Odłóż", "Przyjmij"), one primary button that says what will
-// happen, and after sending the outcome in one line. Everything else (the changes, how the agent worked, the replay's
-// steps) is folded in "Więcej". Also the card of a group of bubbles.
+// happen, and after sending the outcome in one line. Everything else (the changes, how the agent worked) is folded in "Więcej". Also the card of a group of bubbles.
 import type { App } from '../../app/app';
 import type { BarContent } from '../../app/nav';
 import type { Action, Change, TurnEvent } from '../../types';
@@ -28,29 +27,17 @@ function compactCounts(changes: Change[]): HTMLElement {
     h('li', { title: `${CHANGE_STYLE[s].plural}: ${n[s]}` }, changeDot(s), h('b', null, String(n[s])))));
 }
 
-/** The context bar of a review: the PR in plain words, "Przed | Po" of a refactor proposal, the optional replay. */
+/** The context bar of a review: the PR in plain words, "Przed | Po" of a refactor proposal. */
 export function prBar(app: App): BarContent {
   const tc = app.turnCtl, t = tc.turn;
   if (!t) return { label: 'PR', text: 'Wczytuję…' };
-  const po = tc.view === 'po';
   const label = t.pr.number !== null ? `PR #${t.pr.number}` : t.after ? 'Propozycja' : 'PR hipotetyczny';
   const viewSwitch = t.after ? h('div', { class: 'mode-switch cb-view', role: 'group', 'aria-label': 'Przed albo po zmianie (P)' },
     ...(['przed', 'po'] as const).map((v) => h('button', { class: 'seg-btn' + (tc.view === v ? ' on' : ''), type: 'button', 'data-k': 'view-' + v,
       onclick: () => void tc.setView(v), 'aria-pressed': String(tc.view === v), disabled: tc.viewLoading,
       title: v === 'po' ? 'Miasto po tej propozycji (P)' : 'Dzisiejsze miasto ze zmianami propozycji (P)' }, v === 'po' ? 'Po' : 'Przed'))) : null;
   const all = t.steps.flatMap((s) => s.changes);
-  const upto = tc.whole ? all : t.steps.filter((s) => s.index <= tc.step).flatMap((s) => s.changes);
-  // the replay is optional: one small control; while it runs, where it stands and the way back to every change
-  const canReplay = !po && t.steps.length > 1;
-  const replay = !canReplay ? null : !tc.replaying
-    ? h('button', { class: 'btn small cb-replay', type: 'button', 'data-k': 'replay', title: 'Pokaż budowę krok po kroku, od fundamentów (Spacja)', onclick: () => tc.toggleAuto() },
-      h('span', { class: 'ico-wrap', html: icon('play') }), 'Odtwórz budowę')
-    : h('span', { class: 'cb-replaying' },
-      h('span', { class: 'cb-step', title: t.steps[tc.step]?.title ?? '' }, `Krok ${tc.step + 1}/${t.steps.length}`),
-      h('button', { class: 'btn small', type: 'button', 'data-k': 'replay', 'aria-label': tc.autoPlaying ? 'Pauza' : 'Odtwarzaj dalej', title: tc.autoPlaying ? 'Pauza (Spacja)' : 'Odtwarzaj dalej (Spacja)',
-        onclick: () => tc.toggleAuto(), html: icon(tc.autoPlaying ? 'pause' : 'play') }),
-      h('button', { class: 'btn small', type: 'button', 'data-k': 'whole', title: 'Wszystkie zmiany PR-a naraz (C)', onclick: () => tc.showWhole() }, 'Wszystkie zmiany'));
-  return { label, text: t.pr.title, controls: [viewSwitch, compactCounts(upto), replay] };
+  return { label, text: t.pr.title, controls: [viewSwitch, compactCounts(all)] };
 }
 
 /** One row of the table "Uwagi": the finding (opens its card) and its decision as three buttons. */
@@ -65,7 +52,7 @@ function findingRow(app: App, e: TurnEvent, editable: boolean): HTMLElement {
   };
   const sel = app.sel?.t === 'ev' && app.sel.id === e.id;
   return h('tr', { class: `rv-row sev-${e.severity}${d ? ' decided' : ''}${refuted ? ' refuted' : ''}${sel ? ' on' : ''}` },
-    h('td', { class: 'rv-what' }, h('button', { class: 'rv-f', type: 'button', title: (e.detail || e.title) + ' · pokaż na mapie', onclick: () => app.select({ t: 'ev', id: e.id }) },
+    h('td', { class: 'rv-what' }, h('button', { class: 'rv-f', type: 'button', title: (e.detail || e.title) + '', onclick: () => app.select({ t: 'ev', id: e.id }) },
       h('span', { class: 'rv-ico', html: icon(e.kind) }), h('span', { class: 'rv-t' }, e.title),
       refuted ? h('span', { class: 'chip rv-ref', title: 'Sprawdzenie obaliło tę uwagę: decyzja nie jest wymagana' }, 'obalona') : null)),
     h('td', { class: 'rv-act' }, h('div', { class: 'rv-seg', role: 'group', 'aria-label': 'Decyzja: ' + e.title }, btn('fix'), btn('defer'), btn('accept'))));
@@ -127,7 +114,7 @@ export function prCard(app: App): void {
       !editable && decidable ? h('button', { class: 'btn', type: 'button', disabled: tc.busy, title: 'Decyzje znowu do zmiany, tak jak były', onclick: () => void tc.reopen() }, 'Zmień decyzje') : null) : null,
     p && p.why && !idle ? h('p', { class: 'rv-why' }, p.why) : null,
     note && !idle && (decidable || app.prod.on) ? h('p', { class: 'muted small rv-note' + (app.prod.on ? ' prod-note' : '') }, note) : null);
-  // folded: the changes, how the agent worked, the replay's steps, the rest of the plan and of the boundaries
+  // folded: the changes, how the agent worked, the rest of the plan and of the boundaries
   const placed = (c: Change) => (po ? !!app.world!.buildings.find((b) => b.path === c.path) : !!(c.buildingId && app.idx!.building(c.buildingId)) || !!c.site);
   const all = t.steps.flatMap((s) => s.changes);
   const off = all.filter((c) => !placed(c));
@@ -137,8 +124,6 @@ export function prCard(app: App): void {
     topList('Zmiany', all, changeLine, { score: changeSize, which: 'największe' }),
     agentBlock(app, t),
     plan.more, bounds.more,
-    po || t.steps.length < 2 ? null : group('Budowa krok po kroku', h('ol', { class: 'step-list' }, ...t.steps.map((s, k) => h('li', { class: !tc.whole && k === tc.step ? 'on' : '' },
-      link(`${s.title} (${s.changes.length})`, () => tc.setStep(k), 'Pokaż ten krok na mapie'))))),
     off.length ? group(`Zmiany bez miejsca na mapie (${off.length})`, h('ul', { class: 'changes' }, ...off.map((c) => changeRow(app, c)))) : null,
     h('p', { class: 'muted small' }, po ? 'Przeniesione budynki stoją na nowych miejscach (żółte), puste działki po nich mają żółty obrys.'
       : 'Zmienione pliki mają kolor zmiany; pliki bez budynku stoją jako półprzezroczyste duchy; reszta miasta jest przygaszona.'));

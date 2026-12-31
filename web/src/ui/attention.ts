@@ -1,6 +1,6 @@
 // Attention markers over the 3D scene (owner's view): a gold marker per open owner decision at the place it is about,
 // one status marker per PR with a problem, a small calm one per PR being worked on, and (layer "Jakość kodu") one marker
-// per ranked estate by level. Screen-space declutter with the priority decision > critical > site > bad > work > watch; what loses collapses into a "+N" chip on the winner.
+// per ranked estate by level. Screen-space declutter with the priority decision > critical > site > assess > bad > work > watch; what loses collapses into a "+N" chip on the winner.
 // Shape and icon differ per level and status, not only colour (colour-vision deficiency).
 import type { Stage } from '../scene/stage';
 import type { SiteStatus } from '../types';
@@ -20,6 +20,8 @@ export interface Marker {
   status?: SiteStatus;
   /** somebody else's PR or question (layer "Cudze"): its own colour, never the owner's signals */
   foreign?: boolean;
+  /** an assessment older than the file: quieter */
+  stale?: boolean;
   /** short text on the marker (site: "#43") */
   tag?: string;
   /** the marker shows only when its area is at least this big on screen (px): watch dots wait for medium zoom */
@@ -45,6 +47,7 @@ export function markerSize(m: Pick<Marker, 'kind' | 'tag' | 'group'>, wide = tru
     case 'critical': return { w: 36, h: 46 };
     case 'bad': return { w: 30, h: 38 };
     case 'site': return { w: 28 + (m.tag ? m.tag.length * 7 + 8 : 0), h: 34 };
+    case 'assess': return { w: 30 + (m.tag?.length ?? 1) * 8, h: 32 };
     case 'work': return { w: 20 + (m.tag ? m.tag.length * 6 + 6 : 0), h: 26 };
     case 'watch': return { w: 12, h: 16 };
   }
@@ -208,7 +211,7 @@ export class AttentionOverlay {
 
   private render(n: HTMLButtonElement, m: Marker, wide: boolean): void {
     const on = this.selected !== null && (this.selected === m.sel.id || inGroup(m, 'dec:' + this.selected));
-    const cls = `am am-${m.kind}${m.foreign ? ' foreign' : ''}${m.status ? ' st-' + m.status : ''}${m.id === this.hl || inGroup(m, this.hl) ? ' hl' : ''}${on ? ' on' : ''}${wide ? '' : ' compact'}`;
+    const cls = `am am-${m.kind}${m.foreign ? ' foreign' : ''}${m.stale ? ' stale' : ''}${m.status ? ' st-' + m.status : ''}${m.id === this.hl || inGroup(m, this.hl) ? ' hl' : ''}${on ? ' on' : ''}${wide ? '' : ' compact'}`;
     const sig = `${cls}|${m.rank ?? ''}|${m.tag ?? ''}|${m.label}|${m.group?.length ?? 0}`;
     if (n.dataset.sig === sig) return;
     n.dataset.sig = sig;
@@ -226,6 +229,7 @@ export class AttentionOverlay {
         if (k) n.setAttribute('aria-haspopup', 'menu');
         break;
       }
+      case 'assess': n.innerHTML = `<span class="am-count">${icon('fix', 'am-ico')}${escapeHtml(m.tag ?? '')}</span><span class="am-stem"></span>`; break;
       case 'work': {
         // work going on: a small calm badge in one colour, the status only as its icon (problems and decisions stand out)
         const st = SITE_STATUS[m.status ?? 'open'];

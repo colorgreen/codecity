@@ -3,7 +3,7 @@
 // (the other open PRs) stand over the map; code quality, dependencies and the agents' observations are layers, off by
 // default, remembered in the browser for all projects. Pure: no DOM, no three.js.
 import type { Lens } from './lens';
-import type { Insights, SiteStatus, Stop, StopKind, TurnEvent } from '../types';
+import type { Insights, SiteStatus, TurnEvent } from '../types';
 import type { MarkerKind } from './insights';
 
 export type MapLayer = 'quality' | 'deps' | 'agents' | 'foreign';
@@ -13,7 +13,7 @@ export const LAYERS_KEY = 'codecity:layers';
 export const LAYERS_DEFAULT: MapLayers = { quality: false, deps: false, agents: false, foreign: false };
 
 export const LAYER_INFO: Record<MapLayer, { label: string; icon: string; title: string }> = {
-  quality: { label: 'Jakość kodu', icon: 'alert', title: 'znaki osiedli i ranking, kolory krytyczności, dymki uwag z bliska' },
+  quality: { label: 'Jakość kodu', icon: 'lens', title: 'znaki osiedli i ranking, kolory krytyczności, dymki uwag z bliska' },
   deps: { label: 'Zależności', icon: 'flow', title: 'przewody między osiedlami, pieczęcie i szlabany Twoich reguł' },
   agents: { label: 'Praca agentów', icon: 'agent', title: 'obserwacje pracy agentów, znaki kroniki, odrzucone uwagi recenzji' },
   foreign: { label: 'Cudze', icon: 'person', title: 'PR-y innych osób z numerami i pytania o przejęcie ich gałęzi' },
@@ -38,9 +38,9 @@ const PROBLEM: ReadonlySet<SiteStatus> = new Set<SiteStatus>(['waiting-owner', '
 /** A PR waiting for the owner, with red CI or a conflict is a problem; the rest (fixing, in review, ready, open) is work in progress. */
 export function siteFamily(status: SiteStatus): SiteFamily { return PROBLEM.has(status) ? 'problem' : 'work'; }
 
-/** Attention marker kinds standing on the map: decisions and sites always, estate levels only with "Jakość kodu". */
+/** Attention marker kinds standing on the map: decisions, sites and assessed buildings always, estate levels only with "Jakość kodu". */
 export function markerShown(kind: MarkerKind, layers: Pick<MapLayers, 'quality'>): boolean {
-  return kind === 'decision' || kind === 'site' || kind === 'work' || layers.quality;
+  return kind === 'decision' || kind === 'site' || kind === 'work' || kind === 'assess' || layers.quality;
 }
 
 // ---- somebody else's work
@@ -49,15 +49,6 @@ export function markerShown(kind: MarkerKind, layers: Pick<MapLayers, 'quality'>
 export function shownWork(ins: Pick<Insights, 'sites' | 'decisions'>, layers: Pick<MapLayers, 'foreign'>): Pick<Insights, 'sites' | 'decisions'> {
   if (layers.foreign) return ins;
   return { sites: ins.sites.filter((s) => !s.foreign), decisions: ins.decisions.filter((d) => !d.foreign) };
-}
-
-// ---- the walk
-
-/** Stop kinds of the walk without "Jakość kodu": the owner's steps in Friday only. */
-export const STEP_STOPS: ReadonlySet<StopKind> = new Set<StopKind>(['decision', 'site', 'agent-trouble']);
-/** The walk's stops for the layers: all of them with "Jakość kodu", else only decisions and PRs in trouble. */
-export function walkStops(stops: Stop[], layers: Pick<MapLayers, 'quality'>): Stop[] {
-  return layers.quality ? stops : stops.filter((s) => STEP_STOPS.has(s.kind));
 }
 
 // ---- lenses
@@ -71,10 +62,9 @@ export function lensForQuality(on: boolean, lens: Lens): Lens {
   return lens === 'critical' ? 'kind' : lens;
 }
 
-/** Lens ids offered under "Kolory budynków": "Krytyczność" only with "Jakość kodu", the insight lenses only with insights. */
-export function offeredLenses<T extends { id: Lens }>(insightLenses: T[], lenses: T[], hasInsights: boolean, layers: Pick<MapLayers, 'quality'>): T[] {
-  const ins = hasInsights ? insightLenses.filter((l) => l.id !== 'critical' || layers.quality) : [];
-  return [...ins, ...lenses];
+/** Lenses offered under "Kolory budynków": the insight ones only with insights. */
+export function offeredLenses<T extends { id: Lens }>(insightLenses: T[], lenses: T[], hasInsights: boolean): T[] {
+  return [...(hasInsights ? insightLenses : []), ...lenses];
 }
 
 // ---- a PR's turn

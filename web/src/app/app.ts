@@ -24,7 +24,7 @@ import { ChangeController } from './change';
 import { showCard } from '../ui/cards/router';
 import { CameraInput } from '../camera/input';
 import { installShortcuts } from './shortcuts';
-import { centred, flyToSel, flyToBox, homeView, PRESETS } from './camera';
+import { anchorsOf, centred, flyToSel, flyToBox, homeView, PRESETS } from './camera';
 import { SelBar } from '../ui/selbar';
 import { PrefabController } from './prefab';
 import { installEscape } from './escape';
@@ -36,7 +36,6 @@ import { WherePanel } from '../ui/where';
 import { isInsightLens } from '../logic/lens';
 import { openRefactorDialog } from '../ui/refactorDialog';
 import { PlanController } from './plan';
-import { TourController } from './tour';
 import { ChronicleBar } from '../ui/chronicle';
 import { MatrixPanel } from '../ui/matrix';
 import { HelpOverlay } from '../ui/help';
@@ -53,14 +52,15 @@ import { SearchExtras } from './searchExtras';
 import { ProdController } from './prod';
 import { FindingsController } from './findings';
 import { WorkController } from './work';
+import { AssessMarks } from './assessMarks';
+import { clearNotices } from '../ui/bell';
 import { OrdersController } from './orders';
 import { SplitController } from './split';
 import { AskController } from './ask';
 import { WhatsNewController } from './whatsnew';
 import { readAbsStyle, writeAbsStyle, type AbsStyleSetting } from '../logic/abstractions';
 import { browserStore } from '../camera/prefs';
-import { lensForQuality, readLayers, walkStops, writeLayers, type MapLayer, type MapLayers } from '../logic/mapLayers';
-import type { Stop } from '../types';
+import { lensForQuality, readLayers, writeLayers, type MapLayer, type MapLayers } from '../logic/mapLayers';
 
 export class App {
   stage: Stage;
@@ -94,7 +94,6 @@ export class App {
   lensChosen = false;
   insights: InsightsController;
   plan: PlanController;
-  tour: TourController;
   /** "Procesy": business processes traced from the code */
   usecases: UseCaseController;
   chronicle: ChronicleBar;
@@ -148,8 +147,6 @@ export class App {
     }
     this.sync();
   }
-  /** The walk's stops for the layers on now: without "Jakość kodu" only decisions and PRs in trouble. */
-  walkStops(): Stop[] { return this.insights.data ? walkStops(this.insights.data.tour, this.layers) : []; }
   /** the dependency groups of a selected building or estate drawn on the map (the toggles in the top bar), persisted */
   depShow: DepShow = readDepShow(browserStore());
   setDepShown(g: DepGroup, on: boolean): void { if (this.depShow[g] === on) return; this.depShow = { ...this.depShow, [g]: on }; writeDepShow(browserStore(), this.depShow); this.sync(); }
@@ -175,6 +172,8 @@ export class App {
   findings: FindingsController;
   /** work ordered here on buildings (marks on the map, a line on the card) */
   work: WorkController;
+  /** the bubbles over assessed buildings: how many proposals still wait */
+  marks: AssessMarks;
   /** "Zlecenia": what was ordered from Friday, and the news about it */
   orders: OrdersController;
   /** the estate split: "Podziel osiedle" and the plan view (app/split.ts) */
@@ -208,6 +207,7 @@ export class App {
     this.ask = new AskController(this);
     this.findings = new FindingsController(this);
     this.work = new WorkController(this);
+    this.marks = new AssessMarks(this);
     this.orders = new OrdersController(this);
     this.split = new SplitController(this);
     this.whatsnew = new WhatsNewController(this);
@@ -219,7 +219,6 @@ export class App {
     this.where = new WherePanel(root, this);
     this.side = new SideList(root, this);
     this.prList = prList(this);
-    this.tour = new TourController(root, this);
     this.usecases = new UseCaseController(this);
     this.chronicle = new ChronicleBar(root, this);
     this.matrix = new MatrixPanel(root, this);
@@ -228,10 +227,11 @@ export class App {
     root.querySelector('.corner-row')?.append(this.help.button);
     this.live = new LiveRefresh(root, this);
     // a PR's marker opens its review (the same view as a row of "Pull requesty")
-    this.attention.onPick = (m) => { if (m.sel.t === 'site') void this.openPr(m.sel.id); else this.select(m.sel); };
+    this.attention.onPick = (m) => { if (m.kind === 'assess') this.marks.open(m.sel.id); else if (m.sel.t === 'site') void this.openPr(m.sel.id); else this.select(m.sel); };
     this.attention.onMore = (ms) => this.flyToMarkers(ms);
     this.attention.onHover = (m) => this.hoverMarker(m ? m.sel : null);
     this.panel.onClose = () => this.closePanel();
+    this.panel.onShow = () => this.showOnMap();
     this.panel.onResize = () => this.stage.wake();
     this.labels.onPick = (id) => this.select({ t: 'a', id });
     this.labels.onPickResource = (id) => this.select({ t: 'rs', id });
@@ -331,6 +331,8 @@ export class App {
     this.findings.reset();
     this.work.clear();
     this.orders.clear();
+    this.marks.clear();
+    clearNotices();
     this.split.reset();
     const world = await this.source.world(key);
     this.world = world;
@@ -342,6 +344,7 @@ export class App {
     this.insights.start();
     void this.work.load();
     void this.orders.load();
+    void this.marks.load();
     void this.prod.load(key);
     this.hud.setLoading(null);
     this.hud.render();
@@ -411,8 +414,8 @@ export class App {
     this.labels.selected = this.sel?.t === 'a' ? this.sel.id : null;
     this.labels.update([...this.bubbles.rects, ...this.attention.rects, ...this.signs.rects]);
     showCard(this);
+    this.panel.canShow = !!this.sel && this.canShowOnMap;
     this.where.render();
-    this.tour.render();
     this.chronicle.render();
     this.matrix.render();
     this.hud.render();
@@ -444,7 +447,9 @@ export class App {
     this.sync();
   }
 
-  select(sel: Sel, fly = true): void {
+  /** Select and show the card. The camera stays where the owner put it: `fly` only for what he asked to be taken to (the
+   *  search, a double click, the keys 1-9, "Pokaż na mapie"). */
+  select(sel: Sel, fly = false): void {
     const isNew = this.sel?.t !== sel.t || this.sel?.id !== sel.id;
     if (isNew) this.boundaryFocus = null;
     if (this.codeAt && (sel.t !== 'b' || sel.id !== this.codeAt.buildingId)) this.codeAt = null;
@@ -508,6 +513,7 @@ export class App {
       void this.insights.load();
       void this.work.load();
       void this.orders.load();
+      void this.marks.load();
       toast(r.changed ? `Przeliczono: ${(r.sha || world.project.sha).slice(0, 7)}` : 'Bez zmian od ostatniego skanu.');
     } catch (e) {
       toast('Nie udało się przeliczyć: ' + (e as Error).message, 'error');
@@ -656,20 +662,21 @@ export class App {
     if (has && this.layers.quality && !this.lensChosen && this.lens === 'kind') this.lens = 'critical';
     if (!has && isInsightLens(this.lens)) this.lens = 'kind';
     // a selected decision or site that is gone (answered, merged) closes its card
-    if (this.sel && (this.sel.t === 'dec' || this.sel.t === 'site') && !this.exists(this.sel) && !this.tour.active) this.sel = null;
-    this.tour.onInsights();
+    if (this.sel && (this.sel.t === 'dec' || this.sel.t === 'site') && !this.exists(this.sel)) this.sel = null;
     this.sync();
     const pending = this.pendingFly;
     if (pending && has) {
       this.pendingFly = null;
       if (this.sel?.t === pending.t && this.sel.id === pending.id && this.exists(pending)) { flyToSel(this, pending); return; }
     }
-    // the panel appeared on the left: frame the land again into the free part of the screen
+    // the panel appeared on the left: frame the land again into the free part of the screen (on opening the project only)
     if (first && !this.sel && !this.turnCtl.turn) this.stage.rig.flyTo(homeView(this), true);
   }
   private whereShown = false;
 
   setLens(l: Lens): void {
+    // the criticality colours are part of "Jakość kodu": picking them switches the layer on
+    if (l === 'critical' && !this.layers.quality) this.setLayer('quality', true);
     this.lens = l;
     this.lensChosen = true;
     this.sync();
@@ -677,7 +684,7 @@ export class App {
 
   /** Hover from the "Gdzie patrzeć" panel or a marker: outline the place on the map and lift its marker. */
   hoverMarker(sel: Sel | null): void {
-    const id = sel ? (sel.t === 'a' ? 'a:' : sel.t === 'dec' ? 'dec:' : 'site:') + sel.id : null;
+    const id = sel ? (sel.t === 'a' ? 'a:' : sel.t === 'b' ? 'as:' : sel.t === 'dec' ? 'dec:' : 'site:') + sel.id : null;
     this.attention.highlight(id);
     let area: string | null = null;
     if (sel?.t === 'a') area = sel.id;
@@ -695,10 +702,14 @@ export class App {
     flyToBox(this, Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs), 30);
   }
 
-  /** Jump to the n-th ranked estate (keys 1..9 with "Jakość kodu", and the panel). */
-  jumpToRank(areaId: string): void { this.select({ t: 'a', id: areaId }); }
+  /** "Pokaż na mapie": the camera goes to the selection, without one to what the open view is about. */
+  showOnMap(): void { if (this.sel && anchorsOf(this, this.sel).length) flyToSel(this, this.sel); else this.nav.showAll(); }
+  get canShowOnMap(): boolean { return !!this.idx && (this.sel ? anchorsOf(this, this.sel).length > 0 : this.nav.canShow); }
 
-  orderRefactor(areaId: string): void { void openRefactorDialog(this, areaId, () => this.tour.noteDraft(areaId)); }
+  /** Jump to the n-th ranked estate (keys 1..9 with "Jakość kodu", and the panel). */
+  jumpToRank(areaId: string): void { this.select({ t: 'a', id: areaId }, true); }
+
+  orderRefactor(areaId: string): void { void openRefactorDialog(this, areaId); }
 
   preset(id: keyof typeof PRESETS): void {
     this.follow = null;

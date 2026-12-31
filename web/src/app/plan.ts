@@ -43,13 +43,13 @@ export class PlanController {
     const src = this.app.source;
     if (!src.setRule || !f.fromAreaId || !f.toAreaId || this.busy) return false;
     return this.run(() => src.setRule!(this.app.key, { fromAreaId: f.fromAreaId!, toAreaId: f.toAreaId!, verdict, note: note.trim() }),
-      () => { this.app.tour.noteRule(f.id, verdict); toast(verdict === 'allow' ? 'Dopuszczone: ten kierunek nie będzie już pytaniem.' : 'Zakazane: dopóki ta zależność istnieje, wraca jako naruszenie.'); });
+      () => { toast(verdict === 'allow' ? 'Dopuszczone: ten kierunek nie będzie już pytaniem.' : 'Zakazane: dopóki ta zależność istnieje, wraca jako naruszenie.'); });
   }
 
   async undo(f: Flow): Promise<boolean> {
     const src = this.app.source, r = this.rule(f);
     if (!src.deleteRule || !r || this.busy) return false;
-    return this.run(() => src.deleteRule!(this.app.key, r.id), () => { this.app.tour.noteRule(f.id, 'undo'); toast('Decyzja cofnięta.'); });
+    return this.run(() => src.deleteRule!(this.app.key, r.id), () => { toast('Decyzja cofnięta.'); });
   }
 
   private async run(call: () => Promise<Plan>, ok: () => void): Promise<boolean> {
