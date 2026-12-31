@@ -47,6 +47,7 @@ export class SplitController {
   constructor(private app: App) {
     app.nav.register('split', {
       bar: () => this.bar(),
+      show: () => this.frame(),
       backLabel: 'Podział',
       exit: () => this.clear(),
     });
@@ -123,10 +124,9 @@ export class SplitController {
     this.hovered = null;
     this.error = null;
     await this.load(id, true);
-    this.frame();
   }
 
-  /** The camera frames the estate being split (in "Po" its new sub-estates stand inside it). */
+  /** "Pokaż na mapie" of the bar: the camera frames the estate being split (in "Po" its new sub-estates stand inside it). */
   private frame(): void {
     const w = this.app.world;
     const r = w?.areas.find((a) => a.path === this.path)?.rect;

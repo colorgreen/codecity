@@ -172,7 +172,7 @@ export interface Street {
   fromAreaId: string | null; toAreaId: string | null;
   count: number; cargo: string[]; points: [number, number][]; segments: string[];
 }
-export type StreetQuery = { buildingId: string } | { areaId: string } | { shapeId: string };
+export type StreetQuery = { buildingId: string } | { areaId: string } | { shapeId: string } | { prId: string };
 
 export type SmellKind = 'complexity' | 'size' | 'cycle' | 'layer' | 'coupling' | 'tangle';
 export interface Smell {

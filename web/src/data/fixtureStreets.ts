@@ -5,12 +5,13 @@ import { AreaTree } from '../logic/areas';
 import { Graph } from './fixtureNetwork';
 import { importPath } from './fixtureWorld';
 
-export function fixtureStreets(w: World, graph: Graph, q: StreetQuery): Street[] {
+export function fixtureStreets(w: World, graph: Graph, q: StreetQuery, changed: ReadonlySet<string> = new Set()): Street[] {
   const tree = new AreaTree(w.areas, w.buildings);
   const byId = new Map(w.buildings.map((b) => [b.id, b]));
   let roads: Road[];
-  let fixed: string | null = null;
-  if ('buildingId' in q) { fixed = q.buildingId; roads = w.roads.filter((r) => r.from === fixed || r.to === fixed); }
+  // the buildings that stay themselves at their end of a street: the selected one, or the changed ones of a PR
+  const fixed: ReadonlySet<string> = 'buildingId' in q ? new Set([q.buildingId]) : 'prId' in q ? changed : new Set();
+  if ('buildingId' in q || 'prId' in q) roads = w.roads.filter((r) => fixed.has(r.from) || fixed.has(r.to));
   else if ('areaId' in q) {
     const inside = tree.subtree(q.areaId);
     roads = w.roads.filter((r) => inside.has(byId.get(r.from)?.areaId ?? '') !== inside.has(byId.get(r.to)?.areaId ?? ''));
@@ -21,7 +22,7 @@ export function fixtureStreets(w: World, graph: Graph, q: StreetQuery): Street[]
     const a = byId.get(r.from), b = byId.get(r.to);
     if (!a || !b) continue;
     const same = a.areaId === b.areaId;
-    const k = same ? `${a.id}>${b.id}` : `${a.id === fixed ? a.id : a.areaId}>${b.id === fixed ? b.id : b.areaId}`;
+    const k = same ? `${a.id}>${b.id}` : `${fixed.has(a.id) ? a.id : a.areaId}>${fixed.has(b.id) ? b.id : b.areaId}`;
     groups.set(k, [...(groups.get(k) ?? []), r]);
   }
   const out: Street[] = [];

@@ -19,6 +19,7 @@ import { statusWord } from '../logic/changes';
 import { functionRange, markChanges, type LineMarks } from '../logic/sourceFile';
 import { copyText } from '../logic/clipboard';
 import { escapeHtml } from './bubbles';
+import { codeRows } from './codePane';
 import { icon } from './icons';
 import { panelResizer } from './panel';
 import { verdict, reasons } from './cards/brief';
@@ -191,6 +192,7 @@ export class PrefabView {
         change ? btn('Zmiana w PR', openChange, '', 'Karta zmiany tego pliku: co robi zmiana, diff i powody') : null,
         btn('Pokaż na mapie', toMap({ t: 'b', id }), '', 'Wyjdź i pokaż budynek na mapie'),
         btn('Kopiuj ścieżkę', () => void copy(), '', b.path),
+        this.app.questions.available ? btn('Zapytaj', () => this.app.questions.open(), '', 'Zapytaj Friday o ten plik albo zaznaczone linie (Q)') : null,
         btn('Zgłoś do Friday', () => this.app.ask.open(), 'prod-act', 'Napisz albo podyktuj, co Friday ma zrobić z tym plikiem; zaznaczone linie idą jako kontekst (Z)')),
       findings.length ? sec(`Zgłoszenia w tym pliku (${findings.length})`, h('ul', { class: 'pf-finds' }, ...findings.slice(0, 12).map((f) => h('li', null,
         h('button', { class: 'link sev-' + f.severity, type: 'button', title: f.line ? `Pokaż w kodzie: linia ${f.line}` : 'Pokaż na mapie', onclick: f.open },
@@ -262,13 +264,11 @@ export class PrefabView {
       this.codeSig = sig;
       const fnAt = new Map<number, { name: string; to: number }>();
       fns.forEach((f, i) => { if (!fnAt.has(f.line)) fnAt.set(f.line, { name: f.name, to: functionRange(fns, i, lines.length)[1] }); });
-      const html: string[] = [];
-      for (let i = 0; i < lines.length; i++) {
-        const n = i + 1, fn = fnAt.get(n);
-        const cls = 'sl' + (marks?.added.has(n) ? ' add' : '') + (marks?.removed.has(n) ? ' del' : '') + (fn ? ' fn' : '');
-        html.push(`<div class="${cls}" data-n="${n}"${fn ? ` data-fn="${escapeHtml(fn.name)}" data-to="${fn.to}" title="${escapeHtml(fn.name)}: pokaż funkcję"` : ''}><span class="ln">${n}</span><span class="tx">${escapeHtml(lines[i]) || ' '}</span></div>`);
-      }
-      this.codeBox.innerHTML = html.join('');
+      this.codeBox.innerHTML = codeRows(path, lines, (n) => {
+        const fn = fnAt.get(n);
+        return { cls: (marks?.added.has(n) ? ' add' : '') + (marks?.removed.has(n) ? ' del' : '') + (fn ? ' fn' : ''),
+          attrs: fn ? ` data-fn="${escapeHtml(fn.name)}" data-to="${fn.to}" title="${escapeHtml(fn.name)}: pokaż funkcję"` : '' };
+      });
       // a function picked while the code was still loading is scrolled to now
       this.focusCode(this.pendingScroll);
       this.pendingScroll = false;

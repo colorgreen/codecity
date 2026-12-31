@@ -45,6 +45,8 @@ export class ChangeController {
       (detail) => { this.cache.set(k, { state: 'ok', detail }); },
       (e) => { this.cache.set(k, { state: 'error', message: changeError(e) }); },
     ).finally(() => {
+      // the PR's web on the map draws the new files' dependencies too
+      if (this.app.turnCtl.turn && this.change(path)?.site) { this.app.sync(); return; }
       // the change card waits for it, and so do the marked lines of the code inside the building
       if ((this.app.sel?.t === 'ch' && this.key(this.app.sel.id) === k) || (this.app.prefab.path !== null && this.key(this.app.prefab.path) === k)) this.app.sync();
     });
@@ -89,12 +91,8 @@ export class ChangeController {
     return { building, site: building ? null : m.ghost };
   }
 
-  /** Open the change card of `path`; with `fly` the camera goes to its building or ghost. A change of a later step
-   *  in the step replay moves the replay to its step, so its mark is on the map. */
-  select(path: string, fly = true): void {
-    const tc = this.app.turnCtl, t = tc.turn;
-    const item = this.walk.find((w) => w.path === path);
-    if (t && item && !tc.whole && tc.view !== 'po' && item.step !== tc.step) { tc.stopAuto(); tc.step = item.step; }
+  /** Open the change card of `path`; with `fly` (a double click on the map) the camera goes to its building or ghost. */
+  select(path: string, fly = false): void {
     this.app.select({ t: 'ch', id: path }, false);
     if (fly) this.flyTo(path);
   }

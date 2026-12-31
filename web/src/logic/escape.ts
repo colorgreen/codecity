@@ -67,8 +67,6 @@ export function isTextField(t: { tagName?: string; type?: string; isContentEdita
 export interface EscApp {
   /** an estate is being moved by hand */
   moving(): boolean; cancelMove(): void;
-  /** the walk ("Obchód") speaks: its stop card is up (the card it opened closes first, then the walk ends) */
-  touring(): boolean; tourEscape(): void;
   /** the diff of the open change card */
   diffOpen(): boolean; closeDiff(): void;
   /** the inside of a building (prefab view) */
@@ -78,21 +76,20 @@ export interface EscApp {
   /** the side panel with a card of no view */
   panelOpen(): boolean; closePanel(): void;
   matrixOpen(): boolean; closeMatrix(): void;
-  /** a view takes over the map (a PR, a process, the walk looking around, the chronicle): "← Mapa" */
+  /** a view takes over the map (a PR, a process, the chronicle): "← Mapa" */
   inView(): boolean; leaveView(): void;
   /** a list in the left column (processes, pull requests) */
   listOpen(): boolean; closeList(): void;
 }
 
 /**
- * The levels of the app, top first: moving an estate, the walk's stop card, the diff of a change card, the inside of a
+ * The levels of the app, top first: moving an estate, the diff of a change card, the inside of a
  * building, a card over the view (selection), a side panel, the matrix, then the view itself: one Esc there does what
  * "← Mapa" does (the map comes back as it was). Last a list of the left column gives way to "Gdzie patrzeć".
  */
 export function escLevels(a: EscApp): EscLevel[] {
   return [
     { id: 'move', active: () => a.moving(), close: () => a.cancelMove() },
-    { id: 'tour', active: () => a.touring(), close: () => a.tourEscape() },
     { id: 'diff', active: () => a.diffOpen(), close: () => a.closeDiff() },
     { id: 'inside', active: () => a.inside(), close: () => a.leaveInside() },
     { id: 'card', active: () => a.selected(), close: () => a.deselect() },

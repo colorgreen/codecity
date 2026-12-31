@@ -98,11 +98,11 @@ const ANSWER_NOTE = 'Tryb prod: kliknięta odpowiedź trafi do Friday po potwier
 function decisionOptions(app: App, d: OwnerDecision): HTMLElement | null {
   return d.options.length ? h('div', { class: 'opt-chips' }, ...d.options.map((o) => {
     const rec = d.recommendation !== null && (o.key === d.recommendation || o.label === d.recommendation);
-    const inner = [rec ? h('span', { class: 'ico-wrap', html: icon('accept') }) : null, o.label, rec ? h('span', { class: 'rec-l' }, 'rekomendowane') : null];
+    const why = 'Zielone, bo tę odpowiedź rekomenduje agent';
     const taken = app.prod.answering?.id === d.id && app.prod.answering.key === o.key;
     if (app.prod.on) return h('button', { class: 'opt-chip prod-act' + (rec ? ' rec' : '') + (taken ? ' taken' : ''), type: 'button', disabled: app.prod.busy, 'aria-busy': String(taken),
-      title: 'Odpowiedz tak w Friday (po potwierdzeniu)', onclick: () => void app.prod.answerDecision(d, o.key) }, ...inner);
-    return h('span', { class: 'opt-chip' + (rec ? ' rec' : ''), title: rec ? 'rekomendacja agenta' : undefined }, ...inner);
+      title: `${rec ? why + '. ' : ''}Odpowiedz tak w Friday (po potwierdzeniu)`, onclick: () => void app.prod.answerDecision(d, o.key) }, o.label);
+    return h('span', { class: 'opt-chip' + (rec ? ' rec' : ''), title: rec ? why : undefined }, o.label);
   })) : null;
 }
 

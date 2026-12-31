@@ -1,7 +1,7 @@
 // A pull request's review (docs/contract.md, "Pull requests: the review"): one plain page. Opening a PR shows every
 // change at once in the four change colours; the card lists the findings with a decision per row and one primary
 // button. Underneath, the server's turn API (phases build → inspect → result → accepted) is driven by the client
-// (logic/review.ts): the owner never steps through phases. The construction replay stays as an optional control.
+// (logic/review.ts): the owner never steps through phases. Opening a review does not move the camera.
 import type { Action, Turn, World } from '../types';
 import type { TurnView } from '../logic/after';
 import type { App } from './app';
@@ -11,12 +11,11 @@ import { needsDecision } from '../logic/turnRules';
 import { reviewEvents } from '../logic/mapLayers';
 import { fixLimitReached, fixLimitText, reopenDecisions, saveDecisions, type ReviewApi, type SentTo } from '../logic/review';
 import { ApiError } from '../data/source';
-import { flyToBox, flyToSel } from './camera';
+import { flyToBox } from './camera';
 import { changeBox } from '../logic/changes';
 import { mapPlan, planBox, planLines, unionBox, withRules } from '../logic/planChanges';
 import { prBar } from '../ui/cards/prCard';
 
-const AUTO_MS = 2600;
 
 /** Polish messages for the server's turn errors (the server's own text is the fallback). */
 export function friendlyError(e: unknown, turn: Turn | null): string {
@@ -35,9 +34,6 @@ export function friendlyError(e: unknown, turn: Turn | null): string {
 
 export class TurnController {
   turn: Turn | null = null;
-  step = 0;
-  /** every change of the PR at once (the default); false while the replay stands at one step */
-  whole = true;
   busy = false;
   panelDismissed = false;
   /** where the decisions went in this session (the outcome line), and the code map's approval */
@@ -47,7 +43,6 @@ export class TurnController {
   planFocus: string | null = null;
   /** the plan changes as the server sent them (before the owner's rules are applied) */
   private rawPlan: Turn['plan'] = null;
-  private auto: number | null = null;
   /** a refactor proposal: "Przed" (today's town with the changes) or "Po" (the town after the PR, `GET .../world`) */
   view: TurnView = 'przed';
   /** the town after the PR, fetched once per PR */
@@ -61,23 +56,18 @@ export class TurnController {
     app.nav.register('pr', {
       bar: () => prBar(app),
       backLabel: 'PR',
+      show: () => this.flyToSite(),
       // the review leaves the map: its state goes, the map comes back from the navigation's snapshot
       exit: () => { this.clear(); app.changeCtl.clear(); this.panelDismissed = false; app.flowStreets = null; },
     });
   }
 
-  get autoPlaying(): boolean { return this.auto !== null; }
-  /** the replay stands at a step or plays */
-  get replaying(): boolean { return !!this.turn && (!this.whole || this.auto !== null); }
 
   clear(): void {
-    this.stopAuto();
     this.leaveAfter();
     this.afterWorld = null;
     this.afterFor = null;
     this.turn = null;
-    this.step = 0;
-    this.whole = true;
     this.planFocus = null;
     this.sentTo = null;
     this.approvedTo = null;
@@ -114,9 +104,6 @@ export class TurnController {
     if (!d) return;
     this.planFocus = 'd' + i;
     this.app.select({ t: 'pd', id: String(i) }, false);
-    const line = planLines(this.mapPlan).find((l) => l.key === 'd' + i);
-    const box = line ? planBox([line], false) : null;
-    if (box) flyToBox(this.app, box[0], box[1], box[2], box[3], 40);
   }
 
   /** All the plan's warnings (the "+N ostrzeżeń" sign of the map): the PR card, its "Więcej" open at the plan changes. */
@@ -156,8 +143,6 @@ export class TurnController {
         this.afterWorld = w;
         this.afterFor = t.pr.id;
       }
-      this.stopAuto();
-      this.whole = true;
       this.planFocus = null;
       this.beforeWorld = this.app.world;
       this.view = 'po';
@@ -181,62 +166,23 @@ export class TurnController {
     if (w) this.app.swapWorld(w, false);
   }
 
-  /** Open a PR's review: every change at once, the camera framing all of them. `how`: see app/nav.ts. */
+  /** Open a PR's review: every change at once, the camera stays. `how`: see app/nav.ts. */
   async open(prId: string, view: TurnView = 'przed', how: EntryHistory = 'push'): Promise<void> {
     const t = await this.app.source.turn(this.app.key, prId);
     const same = this.turn?.pr.id === prId;
     // the view comes first: the map as it is now is kept and the history entry is made before anything is drawn
     this.app.nav.enter('pr', prId, how);
-    this.stopAuto();
     if (!same) { this.leaveAfter(); this.afterWorld = null; this.afterFor = null; this.sentTo = null; this.approvedTo = null; }
     this.take(t);
-    this.step = 0;
-    this.whole = true;
     this.panelDismissed = false;
     this.app.sel = null;
     this.app.streetContext = null;
     this.app.sync();
-    this.flyToSite();
     if (view === 'po' && t.after) await this.setView('po');
   }
 
   /** The review's own close (its keys): the same as "← Mapa" when nothing waits under it. */
   leave(): void { if (this.turn) this.app.nav.close('pr'); }
-
-  // -- the optional construction replay ------------------------------------------------------------------------------
-
-  setStep(i: number): void {
-    if (!this.turn || this.view === 'po') return;
-    this.step = Math.max(0, Math.min(this.turn.steps.length - 1, i));
-    this.whole = false;
-    this.planFocus = null;
-    this.panelDismissed = false;
-    this.app.sel = null;
-    this.app.sync();
-    this.flyToStep();
-  }
-  /** Back to every change of the PR at once (the default view of a review). */
-  showWhole(): void {
-    if (!this.turn) return;
-    this.stopAuto();
-    this.whole = true;
-    this.app.sync();
-    this.flyToSite();
-  }
-
-  /** "Odtwórz budowę": the changes step by step, foundations first; at the end every change stands again. */
-  toggleAuto(): void {
-    if (this.auto !== null) { this.stopAuto(); this.app.sync(); return; }
-    if (!this.turn || this.view === 'po' || !this.turn.steps.length) return;
-    if (this.whole || this.step >= this.turn.steps.length - 1) this.setStep(0);
-    this.auto = window.setInterval(() => {
-      if (!this.turn) { this.stopAuto(); return; }
-      if (this.step >= this.turn.steps.length - 1) { this.showWhole(); return; }
-      this.setStep(this.step + 1);
-    }, AUTO_MS);
-    this.app.sync();
-  }
-  stopAuto(): void { if (this.auto !== null) { clearInterval(this.auto); this.auto = null; } }
 
   // -- findings and decisions ------------------------------------------------------------------------------------------
 
@@ -292,7 +238,6 @@ export class TurnController {
   async save(): Promise<void> {
     const t = this.turn;
     if (!t || this.busy) return;
-    this.stopAuto();
     const went = await this.app.prod.beforePhase('result');
     if (!went) return;
     const ok = await this.call(() => saveDecisions(this.api(t.pr.id), this.turn ?? t));
@@ -319,22 +264,6 @@ export class TurnController {
 
   // -- the camera ------------------------------------------------------------------------------------------------------
 
-  flyToStep(): void {
-    const st = this.turn?.steps[this.step];
-    if (!st) return;
-    // the step's buildings and provisional sites (added files, the other end of a rename)
-    const box = changeBox(this.turn!, (id) => this.app.idx?.building(id), this.step);
-    if (!box) {
-      // a step that only changes data shapes: show the buildings using them (the roads carrying them are highlighted)
-      const users = [...new Set(st.changes.flatMap((c) => c.shapeIds ?? []).flatMap((id) => this.app.idx?.shapes.get(id)?.users ?? []))];
-      if (users.length) this.flyToIds(users);
-      return;
-    }
-    const ids = st.changes.map((c) => c.buildingId).filter((x): x is string => !!x && !!this.app.idx?.building(x));
-    if (ids.length === 1 && !st.changes.some((c) => c.site)) { flyToSel(this.app, { t: 'b', id: ids[0] }); return; }
-    flyToBox(this.app, box[0], box[1], box[2], box[3], 75);
-  }
-
   /** Frame every change of the PR: changed buildings, provisional sites and the old ends of renames. */
   flyToSite(): void {
     if (!this.turn) return;
@@ -343,20 +272,12 @@ export class TurnController {
     if (box) flyToBox(this.app, box[0], box[1], box[2], box[3], 75);
   }
 
-  /** Fly to one line of the plan (a dependency or resource use picked from the card or a sign) and keep it bright. */
+  /** One line of the plan (a dependency or resource use picked from the card or a sign) stands bright. */
   focusPlan(key: string | null): void {
     this.planFocus = key;
     this.app.sel = null;
     this.app.sync();
-    const line = key ? planLines(this.mapPlan).find((l) => l.key === key) : undefined;
-    const box = line ? planBox([line], false) : null;
-    if (box) flyToBox(this.app, box[0], box[1], box[2], box[3], 40);
   }
 
-  private flyToIds(ids: string[]): void {
-    const bs = ids.map((id) => this.app.idx!.building(id)).filter((b) => !!b);
-    if (!bs.length) return;
-    flyToBox(this.app, Math.min(...bs.map((b) => b!.x)), Math.min(...bs.map((b) => b!.z)),
-      Math.max(...bs.map((b) => b!.x + b!.w)), Math.max(...bs.map((b) => b!.z + b!.d)), 75);
-  }
+
 }

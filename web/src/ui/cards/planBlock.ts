@@ -47,7 +47,6 @@ export function planBlock(app: App, t: Turn): { head: HTMLElement | null; more: 
   const open = (i: number) => () => app.turnCtl.openDependency(i);
   const warnRes = p.resources.map((r, i) => ({ r, i })).filter(({ r }) => r.status === 'added' && r.flags.includes('bypass'));
   // the step that holds the cargo changes, for the endpoints whose schemas change
-  const cargoStep = t.steps.findIndex((s) => s.changes.some((c) => c.shapeIds?.length));
   const depRow = (d: PlanDependency, i: number) => h('li', { class: `plan-row${focus === 'd' + i ? ' on' : ''}${isWarning(d) ? ' warn' : ''}${isForbidden(d) ? ' forbidden' : ''}` },
     changeDot(planShown(d.status)), ' ',
     link(dependencySentence(d, name), open(i), 'Karta zależności: decyzja i miejsce na mapie'),
@@ -57,9 +56,7 @@ export function planBlock(app: App, t: Turn): { head: HTMLElement | null; more: 
     const g = e.gateId ? idx.gates.get(e.gateId) : undefined;
     return h('li', { class: 'plan-row' }, changeDot(planShown(e.status)), ' ', methodChip(e.method), ' ',
       g ? link(e.path, () => app.select({ t: 'g', id: g.id }), `Furtka w bramie ${g.name}`, 'path') : h('span', { class: 'mono' }, e.path),
-      h('span', { class: 'muted small' }, ` · ${EP_STATUS[e.status]}${endpointWhich(e) && e.status !== 'removed' ? ', ' + endpointWhich(e) : ''}`),
-      (e.request || e.response) && e.status !== 'removed' && cargoStep >= 0
-        ? h('div', { class: 'small' }, link('Zmiany ładunków', () => app.turnCtl.setStep(cargoStep), 'Krok budowy ze zmianami kształtów danych')) : null);
+      h('span', { class: 'muted small' }, ` · ${EP_STATUS[e.status]}${endpointWhich(e) && e.status !== 'removed' ? ', ' + endpointWhich(e) : ''}`));
   };
   const resRow = (r: PlanResource, i: number) => h('li', { class: `plan-row${focus === 'r' + i ? ' on' : ''}${r.flags.includes('bypass') && r.status === 'added' ? ' warn' : ''}` },
     changeDot(planShown(r.status)), ' ', r.points.length >= 2 ? link(resourceSentence(r, name(r.areaId)), fly('r' + i), 'Pokaż na mapie')

@@ -1,8 +1,8 @@
 // "Co się zmieniło": remembers in this browser the commit of the map the owner saw last and offers what changed since
-// (a toast on opening the project and after a live refresh; always in the "⋯" menu).
+// (a notice in the bell on opening the project and after a live refresh; always in the "⋯" menu).
 import type { App } from './app';
 import { readSeen, saveSeen, type Since } from '../logic/whatsnew';
-import { toast } from '../ui/dom';
+import { notify } from '../ui/bell';
 import { openWhatsNew } from '../ui/whatsNewDialog';
 
 const store = (): Storage | null => { try { return window.localStorage; } catch { return null; } };
@@ -25,8 +25,8 @@ export class WhatsNewController {
     if (this.base !== sha) this.offer('Mapa zmieniła się od ostatniej wizyty.');
   }
 
-  /** The toast with "Co się zmieniło"; the live refresh uses it too. */
-  offer(msg: string): void { toast(msg, 'info', this.available ? { label: 'Co się zmieniło', run: () => this.open() } : undefined); }
+  /** A notice in the bell with "Co się zmieniło"; the live refresh uses it too. */
+  offer(msg: string): void { notify(msg, 'info', this.available ? { label: 'Co się zmieniło', run: () => this.open() } : null); }
 
   /** Since the last visit; without one (or when nothing is new since then) the last days. */
   open(): void {

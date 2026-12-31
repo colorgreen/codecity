@@ -1,9 +1,11 @@
 // HUD: top bar (project, Plan | Ruch, search, dependency toggles, pull requests, and the "⋯" menu with the matrix,
-// the chronicle, rescan and the scan time), the map tools at the bottom left (ui/tools.ts), legend. The project's numbers live in the legend.
+// the chronicle, rescan and the scan time), the map tools at the bottom left (ui/tools.ts), the lens bar at the bottom (ui/lensBar.ts), the bell, legend. The project's numbers live in the legend.
 import type { App } from '../app/app';
 import { h, plural } from './dom';
 import { icon } from './icons';
 import { MapTools } from './tools';
+import { LensBar } from './lensBar';
+import { Bell } from './bell';
 import { DepToggles } from './depToggles';
 import { SearchBox } from './searchBox';
 import { Legend } from './legend';
@@ -29,6 +31,8 @@ export class Hud {
   private legend: Legend;
   private followChip: HTMLElement;
   private tools: MapTools;
+  private lensBar: LensBar;
+  private bell = new Bell();
   private deps: DepToggles;
   private scanInfo: HTMLElement;
   controls: CameraSettings;
@@ -71,18 +75,19 @@ export class Hud {
       h('label', { class: 'field project' }, h('span', { class: 'sr' }, 'Projekt'), this.projectSel),
       this.modes[0].el,
       this.search.el,
-      this.ucBtn, this.prBtn, this.ordBtn, this.notice, this.searchBtn, this.more.button);
+      this.ucBtn, this.prBtn, this.ordBtn, this.notice, this.searchBtn, this.bell.button, this.more.button);
     const top = this.top;
     this.legend = new Legend(app);
     this.followChip = h('button', { class: 'chip follow', type: 'button', hidden: true, onclick: () => { app.follow = null; app.sync(); } }, 'Jedziesz za wozem · zatrzymaj');
     this.controls = new CameraSettings(app);
+    this.lensBar = new LensBar(app);
     this.tools = new MapTools(app, [this.controls.button, this.legend.button]);
     this.deps = new DepToggles(app);
     this.search.el.after(this.deps.el);
     // wide screens: the left column of the frame, the owner's list on top and the map tools at the bottom
     const dock = h('div', { class: 'leftdock' }, this.tools.el);
     this.loading = h('div', { class: 'loading', role: 'status' }, h('div', { class: 'spinner' }), h('span', null, 'Wczytuję…'));
-    root.append(top, this.more.el, this.modes[1].el, this.ruchNote, dock, this.legend.el, this.controls.el, this.followChip, this.loading);
+    root.append(top, this.bell.el, this.lensBar.el, this.more.el, this.modes[1].el, this.ruchNote, dock, this.legend.el, this.controls.el, this.followChip, this.loading);
     if (app.notice) { this.notice.textContent = app.notice; this.notice.hidden = false; }
   }
 
@@ -126,7 +131,7 @@ export class Hud {
     if (p) this.prBtn.title = `Pull requesty: ${p.prCount} ${plural(p.prCount, 'otwarty', 'otwarte', 'otwartych')}`;
     this.followChip.hidden = app.follow === null;
     this.deps.render();
-    this.tools.render();
+    this.lensBar.render();
     for (const m of this.modes) m.render();
     this.ruchNote.hidden = !app.world || app.shown !== 'ruch' || ruchNoteDismissed();
     document.body.classList.toggle('mode-ruch', app.shown === 'ruch');

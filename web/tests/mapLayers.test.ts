@@ -1,16 +1,13 @@
 // The clean map: what stands over the map by default and what each layer adds (logic/mapLayers.ts).
 import { describe, expect, it } from 'vitest';
 import {
-  LAYERS_DEFAULT, LAYERS_KEY, lensForQuality, markerShown, offeredLenses, readLayers, reviewEvents, siteFamily, turnEventShown, shownWork, walkStops, writeLayers,
+  LAYERS_DEFAULT, LAYERS_KEY, lensForQuality, markerShown, offeredLenses, readLayers, reviewEvents, siteFamily, turnEventShown, shownWork, writeLayers,
 } from '../src/logic/mapLayers';
 import { INSIGHT_LENSES, LENSES } from '../src/logic/lens';
 import { MARKER_PRIO, type MarkerKind } from '../src/logic/insights';
-import type { SiteStatus, Stop } from '../src/types';
+import type { SiteStatus } from '../src/types';
 
 const mem = () => { const m = new Map<string, string>(); return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), m }; };
-const stop = (id: string, kind: Stop['kind']): Stop => ({
-  id, kind, title: id, reason: 'r', areaId: null, buildingId: null, flowId: null, prId: null, decisionId: null, actions: ['look'], rating: null,
-});
 const off = { ...LAYERS_DEFAULT }, quality = { ...LAYERS_DEFAULT, quality: true }, agents = { ...LAYERS_DEFAULT, agents: true };
 
 describe('layers are off by default and remembered', () => {
@@ -42,20 +39,11 @@ describe('open PRs: problem or work in progress', () => {
 });
 
 describe('markers on the default map', () => {
-  it('shows only decisions, problems and work without "Jakość kodu"', () => {
-    const kinds: MarkerKind[] = ['decision', 'critical', 'site', 'bad', 'work', 'watch'];
-    expect(kinds.filter((k) => markerShown(k, off))).toEqual(['decision', 'site', 'work']);
+  it('shows only decisions, problems, assessed buildings and work without "Jakość kodu"', () => {
+    const kinds: MarkerKind[] = ['decision', 'critical', 'site', 'assess', 'bad', 'work', 'watch'];
+    expect(kinds.filter((k) => markerShown(k, off))).toEqual(['decision', 'site', 'assess', 'work']);
     expect(kinds.filter((k) => markerShown(k, quality))).toEqual(kinds);
   });
-});
-
-describe('the walk', () => {
-  const all = [stop('d', 'decision'), stop('c', 'critical-area'), stop('f', 'flow'), stop('s', 'site'), stop('t', 'agent-trouble'), stop('x', 'spot-check')];
-  it('keeps only the owner\'s steps without "Jakość kodu"', () => {
-    expect(walkStops(all, off).map((s) => s.id)).toEqual(['d', 's', 't']);
-    expect(walkStops([stop('c', 'critical-area')], off)).toEqual([]);
-  });
-  it('keeps every stop with the layer', () => { expect(walkStops(all, quality)).toBe(all); });
 });
 
 describe('lenses and "Jakość kodu"', () => {
@@ -65,11 +53,10 @@ describe('lenses and "Jakość kodu"', () => {
     expect(lensForQuality(false, 'critical')).toBe('kind');
     expect(lensForQuality(false, 'complexity')).toBe('complexity');
   });
-  it('offers "Krytyczność" only with the layer, the insight lenses only with insights', () => {
+  it('offers the insight lenses only with insights; "Krytyczność" is always among them', () => {
     const ids = (l: { id: string }[]) => l.map((x) => x.id);
-    expect(ids(offeredLenses(INSIGHT_LENSES, LENSES, true, off))).toEqual(['agents', ...ids(LENSES)]);
-    expect(ids(offeredLenses(INSIGHT_LENSES, LENSES, true, quality))).toEqual(['critical', 'agents', ...ids(LENSES)]);
-    expect(ids(offeredLenses(INSIGHT_LENSES, LENSES, false, quality))).toEqual(ids(LENSES));
+    expect(ids(offeredLenses(INSIGHT_LENSES, LENSES, true))).toEqual(['critical', 'agents', ...ids(LENSES)]);
+    expect(ids(offeredLenses(INSIGHT_LENSES, LENSES, false))).toEqual(ids(LENSES));
   });
 });
 

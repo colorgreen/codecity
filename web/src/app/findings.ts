@@ -47,7 +47,10 @@ export class FindingsController {
     const done = (await Promise.all(mods.filter((a) => a.state === 'done' && a.atHead !== false).map((a) => src.assessment!(key, a.id).catch(() => null))))
       .filter((a): a is Assessment => !!a?.data);
     if (mine !== this.token || this.for !== want) return;
+    const was = this.st?.path === path && !!this.st.list?.items.some(waiting);
     this.st = { path, loading: false, findings, list: list && { ...list, items: mods }, done };
+    // an assessment ordered here is done: its bubble appears
+    if (was && !mods.some(waiting)) void this.app.marks.load();
     if (mods.some(waiting)) this.timer = window.setTimeout(() => void this.load(path), POLL_MS);
     this.app.sync();
   }
@@ -88,6 +91,7 @@ export class FindingsController {
     } catch (e) { sent = false; toast((e as Error).message, 'error'); }
     this.busy = null;
     // an order stands on the map at once (its mark follows Friday on every new revision)
+    if (sent) void this.app.marks.load();
     if (sent && action !== 'ignore') { void this.app.work.load(); void this.app.orders.load(); }
     await this.load(path);
     return sent;

@@ -5,12 +5,13 @@ import { normalizeWhatChanged, type Since, type WhatChanged } from '../logic/wha
 import { normalizeRevision, type RevisionStatus } from './revision';
 import { normalizeUseCase, normalizeUseCases, type UseCase } from '../logic/usecases';
 import { normalizeSymbols, type SymbolIndex } from '../logic/search';
-import { normalizeAssessList, normalizeAssessment, type Assessment, type AssessList, type AssessRequest } from '../logic/assess';
+import { normalizeAssessList, normalizeAssessment, normalizeMarks, type Assessment, type AssessMark, type AssessList, type AssessRequest } from '../logic/assess';
 import { normalizeSplitList, normalizeSplitPlan, type SplitList, type SplitPlan } from '../logic/split';
 import { normalizeFindings, type FileFindings, type FindingOrder } from '../logic/findings';
 import { normalizeWork, type WorkItem } from '../logic/work';
 import { normalizeOrders, type OrderList } from '../logic/orders';
 import { normalizeStatus, normalizeTargets, type FridayTargets, type ProdStatus } from '../logic/prod';
+import { normalizeConversation, type Conversation, type QuestionBody } from '../logic/questions';
 import type { Action, BuildingDetail, ChangeDetail, Chronicle, Insights, IssueDraft, Phase, Plan, ProjectSummary, PrSort, PrSummary, RescanResult, SourceExcerpt, Street, StreetQuery, Turn, World, MoveResult } from '../types';
 
 export class ApiError extends Error {
@@ -28,8 +29,9 @@ export interface DataSource {
   whatChanged?(key: string, since: Since): Promise<WhatChanged>;
   /** fixture sources cannot rescan */
   rescan?(key: string): Promise<RescanResult>;
-  /** a window of `context` lines around `line`; `line` null: the file from its first line (the server caps it) */
-  source(key: string, path: string, line: number | null, context?: number): Promise<SourceExcerpt>;
+  /** a window of `context` lines around `line`; `line` null: the file from its first line (the server caps it);
+   *  `assessmentId`: the version that assessment read, not the map's */
+  source(key: string, path: string, line: number | null, context?: number, assessmentId?: number): Promise<SourceExcerpt>;
   /** newest first, or with `sort = 'trouble'` trouble first, then rework */
   prs(key: string, withFindings: boolean, sort?: PrSort, onlyOpen?: boolean): Promise<PrSummary[]>;
   turn(key: string, prId: string): Promise<Turn>;
@@ -78,6 +80,11 @@ export interface DataSource {
   prodAsk?(key: string, body: { transcript: string; source: 'speech' | 'text'; draft: boolean; target: string }, token: string): Promise<AskResult>;
   /** refactor assessments of a file (docs/contract.md "Refactor assessments"), one of them, and ordering one from Friday */
   assessments?(key: string, path: string): Promise<AssessList>;
+  /** per assessed file of the map: how many proposals still wait for the owner (docs/contract.md) */
+  /** questions about the code (docs/contract.md "Questions about the code"): the conversation about a place, and one more question */
+  questions?(key: string, path: string | null, prId: string | null): Promise<Conversation>;
+  askQuestion?(key: string, body: QuestionBody): Promise<void>;
+  assessmentMarks?(key: string): Promise<AssessMark[]>;
   assessment?(key: string, id: number): Promise<Assessment>;
   assessOrder?(key: string, body: AssessRequest): Promise<number>;
   /** the estate split (docs/contract.md "Estate split"): the package plans of a directory, one plan with its versions,
@@ -163,8 +170,8 @@ export class HttpSource implements DataSource {
     const r = await call<Partial<RescanResult> | null>('POST', `${this.p(key)}/rescan`);
     return { sha: typeof r?.sha === 'string' ? r.sha : '', changed: r?.changed !== false };
   }
-  source(key: string, path: string, line: number | null, context = 8) {
-    return call<SourceExcerpt>('GET', `${this.p(key)}/source?path=${enc(path)}${line === null ? '' : `&line=${line}&context=${context}`}`);
+  source(key: string, path: string, line: number | null, context = 8, assessmentId?: number) {
+    return call<SourceExcerpt>('GET', `${this.p(key)}/source?path=${enc(path)}${line === null ? '' : `&line=${line}&context=${context}`}${assessmentId ? '&assessmentId=' + assessmentId : ''}`);
   }
   async prs(key: string, withFindings: boolean, sort: PrSort = 'new', onlyOpen = false) {
     const list = await call<unknown>('GET', `${this.p(key)}/prs?limit=200${withFindings ? '&withFindings=1' : ''}${sort === 'trouble' ? '&sort=trouble' : ''}${onlyOpen ? '&state=open' : ''}`);
@@ -239,6 +246,11 @@ export class HttpSource implements DataSource {
       item: { id: Number.isFinite(id) && r?.item?.id !== null ? id : null, state: typeof r?.item?.state === 'string' ? r.item.state : null } };
   }
   async assessments(key: string, path: string) { return normalizeAssessList(await call<unknown>('GET', `${this.p(key)}/assessments?path=${enc(path)}`)); }
+  async questions(key: string, path: string | null, prId: string | null) {
+    return normalizeConversation(await call<unknown>('GET', `${this.p(key)}/questions?${[path ? 'path=' + enc(path) : '', prId ? 'prId=' + enc(prId) : ''].filter(Boolean).join('&')}`));
+  }
+  async askQuestion(key: string, body: QuestionBody) { await call('POST', `${this.p(key)}/questions`, body, undefined, { 'X-Codecity-Assess': '1' }); }
+  async assessmentMarks(key: string) { return normalizeMarks(await call<unknown>('GET', `${this.p(key)}/assessment-marks`)); }
   async assessment(key: string, id: number) { return normalizeAssessment(await call<unknown>('GET', `${this.p(key)}/assessments/${id}`)); }
   async findings(key: string, path: string) { return normalizeFindings(await call<unknown>('GET', `${this.p(key)}/findings?path=${enc(path)}`)); }
   async work(key: string) { return normalizeWork(await call<unknown>('GET', `${this.p(key)}/work`)); }

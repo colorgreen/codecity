@@ -22,7 +22,6 @@ import { splitCard } from './split';
 export function showCard(app: App): void {
   const s = app.sel, p = app.panel, t = app.turnCtl.turn;
   // the walk's stop card speaks for the stop; the side panel opens only when the owner asks for a card
-  if (app.tour.hidesCards) { p.hide(); return; }
   if (s) {
     const ok = s.t === 'b' ? buildingCard(app, s.id)
       : s.t === 'g' ? gateCard(app, s.id, null)

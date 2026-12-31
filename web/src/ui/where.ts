@@ -1,8 +1,8 @@
 // "Gdzie patrzeć": the owner's short list, docked left under the top bar (wide screens: the left column of the frame).
 // By default only his steps: decisions waiting for him, PRs with a problem, and a compact "W toku" (the other open
-// PRs); one calm line when there is nothing. The layer "Jakość kodu" adds the worst estates, the watch hint and the
-// walk's invitation; with it (or "Zależności") one fold holds the plan and the totals of the window. Collapsible, remembers its state. The lenses stand under it, in the map tools (ui/tools.ts). Hover lights the place on the map, a click flies there and opens the card.
-// Built as one "view" of the owner's panel so later rounds (the walk, the plan, the chronicle) can add theirs.
+// PRs); one calm line when there is nothing. The layer "Jakość kodu" adds the worst estates, the watch hint;
+// with it (or "Zależności") one fold holds the plan and the totals of the window. Collapsible, remembers its state. Hover lights the place on the map, a click
+// opens the card or the PR: the camera and the list stay where they are.
 import type { App } from '../app/app';
 import type { Sel } from '../app/state';
 import type { AttentionLevel, Insights } from '../types';
@@ -14,11 +14,9 @@ import { FLAG_LABEL, flowTone } from '../logic/flows';
 import { flowTitle } from './cards/flow';
 import { MARKER_COLORS, toCss } from '../logic/lens';
 import { dragToClose } from './sheet';
-import { walkMinutes } from '../logic/tour';
-import { siteFamily, walkStops } from '../logic/mapLayers';
+import { siteFamily } from '../logic/mapLayers';
 
 const KEY = 'codecity:where:collapsed';
-const INVITE_KEY = 'codecity:invite:seen';
 
 /** Small inline badge shaped like the map marker of a level (octagon, triangle, dot). */
 export function levelBadge(level: AttentionLevel, rank: number | null): HTMLElement {
@@ -41,17 +39,12 @@ export class WherePanel {
   private head: HTMLButtonElement;
   private body: HTMLElement;
   private loose: HTMLElement;
-  private tourBtn: HTMLButtonElement;
   collapsed: boolean;
-  /** the state the owner had before a view over the map folded the panel (restored afterwards) */
-  private saved: boolean | null = null;
   /** phones: the list is open as a bottom sheet (else only the chip row shows) */
   sheetOpen = false;
-  /** phones: the chip row at the bottom edge ("Gdzie patrzeć · ? 3 · ⬣ 1 · ▲ 6" and the walk) */
+  /** phones: the chip row at the bottom edge ("Gdzie patrzeć · ? 3 · ⬣ 1 · ▲ 6") */
   chips: HTMLElement;
   private chipSum: HTMLButtonElement;
-  private chipWalk: HTMLButtonElement;
-  private invite: HTMLElement;
   private sheetHead: HTMLElement;
   private sig = '';
   /** sections showing every row instead of the first few */
@@ -64,19 +57,16 @@ export class WherePanel {
     try { c = localStorage.getItem(KEY) === '1'; } catch { /* private mode */ }
     this.collapsed = c;
     this.head = h('button', { class: 'wh-head', type: 'button', 'aria-controls': 'where-body', onclick: () => this.toggle() });
-    this.tourBtn = h('button', { class: 'btn primary wh-tour', type: 'button', onclick: () => { this.seenInvite(); this.sheetOpen = false; this.app.tour.toggle(); } });
     this.body = h('div', { class: 'wh-body', id: 'where-body' });
-    this.invite = h('div', { class: 'wh-invite', hidden: true, role: 'note' });
     // phones: a drag handle and a close button over the sheet
     const grip = h('button', { class: 'sheet-grip', type: 'button', 'aria-label': 'Zamknij listę', onclick: () => this.closeSheet() });
     this.sheetHead = h('div', { class: 'wh-sheet-head' }, grip,
       h('button', { class: 'icon-btn sheet-close', type: 'button', 'aria-label': 'Zamknij listę', title: 'Zamknij', html: icon('close'), onclick: () => this.closeSheet() }));
-    this.el = h('aside', { class: 'where', hidden: true, 'aria-label': 'Gdzie patrzeć' }, this.sheetHead, this.head, this.invite, h('div', { class: 'wh-tour-row' }, this.tourBtn), this.body);
+    this.el = h('aside', { class: 'where', hidden: true, 'aria-label': 'Gdzie patrzeć' }, this.sheetHead, this.head, this.body);
     dragToClose(this.el, grip, () => this.closeSheet());
     this.loose = h('div', { class: 'wh-loose', hidden: true, 'aria-label': 'Decyzje bez miejsca na mapie' });
     this.chipSum = h('button', { class: 'wh-chip-sum', type: 'button', 'aria-haspopup': 'dialog', onclick: () => this.openSheet() });
-    this.chipWalk = h('button', { class: 'btn primary wh-chip-walk', type: 'button', onclick: () => { this.seenInvite(); this.app.tour.toggle(); } });
-    this.chips = h('div', { class: 'wh-chips', hidden: true }, this.chipSum, this.chipWalk);
+    this.chips = h('div', { class: 'wh-chips', hidden: true }, this.chipSum);
     (root.querySelector('.leftdock') ?? root).prepend(this.el);
     root.append(this.loose, this.chips);
   }
@@ -84,9 +74,7 @@ export class WherePanel {
   toggle(): void {
     if (this.app.compact) { if (this.sheetOpen) this.closeSheet(); else this.openSheet(); return; }
     this.collapsed = !this.collapsed;
-    // folded by a view over the map: the owner's choice now is what comes back afterwards
-    if (this.saved !== null) this.saved = this.collapsed;
-    else try { localStorage.setItem(KEY, this.collapsed ? '1' : '0'); } catch { /* private mode */ }
+    try { localStorage.setItem(KEY, this.collapsed ? '1' : '0'); } catch { /* private mode */ }
     this.render(true);
   }
 
@@ -96,30 +84,7 @@ export class WherePanel {
   /** The window switched between phone and desktop arrangements. */
   onLayout(): void { this.sheetOpen = false; this.sig = ''; }
 
-  private seenInvite(): void {
-    try { localStorage.setItem(INVITE_KEY, '1'); } catch { /* private mode */ }
-    this.invite.hidden = true;
-  }
-
-  /** One-time invitation to start the day with the walk (no modal: a strip in the panel / over the chip row). */
-  private renderInvite(ins: Insights): void {
-    let seen = false;
-    try { seen = localStorage.getItem(INVITE_KEY) === '1'; } catch { seen = true; }
-    const n = walkStops(ins.tour, this.app.layers).length;
-    // the promotion of the walk belongs to "Jakość kodu": the clean map does not advertise
-    const show = !seen && n > 0 && this.app.layers.quality && !this.app.nav.active && !this.app.help.shown && !this.app.sel;
-    this.invite.hidden = !show;
-    document.body.classList.toggle('has-invite', show);
-    if (!show) return;
-    this.invite.replaceChildren(
-      h('span', { class: 'ico-wrap', html: icon('walk') }),
-      h('span', { class: 'wi-text' }, h('b', null, 'Zacznij dzień od obchodu'), ` · ${n} ${plural(n, 'przystanek', 'przystanki', 'przystanków')} · ok. ${walkMinutes(n)} min`,
-        this.app.help.seen ? null : h('button', { class: 'link wi-help', type: 'button', onclick: () => this.app.help.show() }, 'Jak czytać mapę?')),
-      h('button', { class: 'btn primary small wi-go', type: 'button', onclick: () => { this.seenInvite(); this.app.tour.start(); } }, 'Obchód'),
-      h('button', { class: 'icon-btn wi-x', type: 'button', 'aria-label': 'Nie teraz', title: 'Nie teraz', html: icon('close'), onclick: () => { this.seenInvite(); this.render(true); } }));
-  }
-
-  /** Phones: the chip row with the counts and the walk. */
+  /** Phones: the chip row with the counts. */
   private renderChips(ins: Insights | null, show: boolean): void {
     const app = this.app;
     const on = show && app.compact && !this.sheetOpen && !app.nav.active && !app.side.current && !(app.matrix.open && !app.matrix.min) && !app.panel.isOpen;
@@ -130,11 +95,6 @@ export class WherePanel {
     this.chipSum.replaceChildren(h('span', { class: 'wh-title' }, 'Gdzie patrzeć'), h('span', { class: 'wh-sum' }, ...this.summary(ins)),
       h('span', { class: 'wh-chev', 'aria-hidden': 'true' }, '▴'));
     this.chipSum.setAttribute('aria-label', 'Gdzie patrzeć: ' + this.summaryText(ins) + '. Otwórz listę.');
-    const n = app.walkStops().length;
-    this.chipWalk.hidden = !n && !app.tour.m.paused;
-    this.chipWalk.replaceChildren(h('span', { class: 'ico-wrap', html: icon('walk') }), app.tour.m.paused ? 'Wróć do obchodu' : 'Obchód');
-    this.chipWalk.classList.toggle('quiet', !n && !app.tour.m.paused);
-    this.chipWalk.title = app.tour.m.paused ? 'Wróć do obchodu' : n ? `Obchód: ${n} ${plural(n, 'przystanek', 'przystanki', 'przystanków')}, ok. ${walkMinutes(n)} min` : 'Nic dziś nie wymaga obchodu';
   }
 
   private summaryText(ins: Insights): string {
@@ -148,11 +108,7 @@ export class WherePanel {
   render(force = false): void {
     const app = this.app, ins = app.insights.own;
     const avail = !!ins && !!app.world && !app.prefab.open;
-    // a view over the map (a PR, a process, the walk, the chronicle) folds the panel to its header; afterwards it
-    // comes back as the owner had it
-    const busy = app.nav.active;
-    if (busy && this.saved === null) { this.saved = this.collapsed; this.collapsed = true; this.sheetOpen = false; }
-    else if (!busy && this.saved !== null) { this.collapsed = this.saved; this.saved = null; }
+    // a view over the map (a PR, a process) leaves the list as it is: what was clicked stays in it, marked
     // a list of the left column ("Procesy", "Pull requesty", ui/sideList.ts) stands in its place
     const show = avail && !app.side.current && (!app.compact || this.sheetOpen);
     this.el.hidden = !show;
@@ -160,22 +116,11 @@ export class WherePanel {
     document.body.classList.toggle('has-where', show);
     document.body.classList.toggle('where-sheet', show && app.compact);
     this.renderChips(ins, avail);
-    this.placeInvite();
-    if (ins && avail && (show || !this.chips.hidden)) this.renderInvite(ins);
-    else { this.invite.hidden = true; document.body.classList.remove('has-invite'); }
     if (!show || !ins) { this.loose.hidden = true; return; }
     const sel = app.sel ? `${app.sel.t}:${app.sel.id}` : '';
-    const n = app.walkStops().length;
-    // no stops (and no walk to come back to): no button
-    (this.tourBtn.parentElement as HTMLElement).hidden = !n && !app.tour.active;
-    this.tourBtn.replaceChildren(h('span', { class: 'ico-wrap', html: icon('walk') }),
-      app.tour.walking ? 'Zakończ obchód' : app.tour.m.paused ? 'Wróć do obchodu' : n ? `Obchód · ${n} ${plural(n, 'przystanek', 'przystanki', 'przystanków')}` : 'Obchód · dziś spokojnie',
-      h('kbd', null, 'O'));
-    this.tourBtn.classList.toggle('quiet', (!n && !app.tour.m.paused) || app.tour.walking);
-    this.tourBtn.title = n ? 'Przejdź po miejscach, które dziś potrzebują Twojego oka (O)' : 'Nic dziś nie wymaga obchodu (O)';
     const plan = app.plan.data;
     const folded = this.collapsed && !app.compact;
-    const sig = `${ins.generatedAt}|${ins.sha}|${app.lens}|${app.layers.quality}|${app.layers.deps}|${app.layers.foreign}|${folded}|${sel}|${app.key}|${app.nav.active}|${plan ? plan.rules.map((r) => r.id + r.verdict).join(',') + plan.undecided.length : '-'}|${window.innerHeight < 820}|${app.layout}`;
+    const sig = `${ins.generatedAt}|${ins.sha}|${app.lens}|${app.layers.quality}|${app.layers.deps}|${app.layers.foreign}|${folded}|${sel}|${app.key}|${app.nav.is('pr') ? app.turnCtl.turn?.pr.id : ''}|${plan ? plan.rules.map((r) => r.id + r.verdict).join(',') + plan.undecided.length : '-'}|${window.innerHeight < 820}|${app.layout}`;
     if (!force && sig === this.sig) return;
     this.sig = sig;
     this.el.classList.toggle('collapsed', folded);
@@ -196,14 +141,6 @@ export class WherePanel {
     this.renderLoose(ins);
   }
 
-  /** The invitation sits in the panel on wide screens and over the chip row on phones. */
-  private placeInvite(): void {
-    const want = this.app.compact && !this.sheetOpen ? this.chips : this.el;
-    if (this.invite.parentElement === want) return;
-    if (want === this.el) this.el.insertBefore(this.invite, this.el.querySelector('.wh-tour-row'));
-    else this.chips.prepend(this.invite);
-  }
-
   /** Counts shown in the header (also when collapsed). */
   private summary(ins: Insights): Node[] {
     const crit = ins.areas.filter((a) => a.level === 'critical').length, bad = ins.areas.filter((a) => a.level === 'bad').length;
@@ -218,7 +155,8 @@ export class WherePanel {
   }
 
   private row(sel: Sel, cls: string, ...children: (Node | null)[]): HTMLElement {
-    const on = this.app.sel?.t === sel.t && this.app.sel.id === sel.id;
+    const pr = this.app.nav.is('pr') ? this.app.turnCtl.turn?.pr.id : null;
+    const on = (this.app.sel?.t === sel.t && this.app.sel.id === sel.id) || (sel.t === 'site' && sel.id === pr);
     return h('li', null, h('button', {
       class: 'wh-row ' + cls + (on ? ' on' : ''), type: 'button',
       // a PR opens its review, like its marker on the map and its row in "Pull requesty"

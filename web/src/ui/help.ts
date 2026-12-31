@@ -14,16 +14,18 @@ const LINES: [string, string][] = [
   ['Wyspa to komponent,', 'osiedle to katalog, budynek to plik: kształt mówi o roli pliku, wielkość o rozmiarze. Rzeka dzieli front od backendu, most to API.'],
   ['Na mapie stoją tylko sprawy dla Ciebie:', 'złoty „?” to decyzja, kolorowy znak nad budową to PR z problemem (pytanie, czerwone CI, konflikt), mały niebieski to praca w toku. Jakość kodu, zależności i pracę agentów włączasz w „Warstwach”.'],
   ['Kliknij cokolwiek:', 'karta mówi, co to jest, czy coś jest nie tak i co możesz zrobić. Na budynku każdą uwagę poprawiasz, zgłaszasz jako issue albo ignorujesz.'],
-  ['Obchód', '(klawisz O) prowadzi po miejscach, które dziś potrzebują człowieka; „Procesy” i „Pull requesty” to listy po lewej: PR pokazuje od razu wszystkie zmiany i uwagi do decyzji.'],
-  ['← Mapa', 'na pasku u góry (albo Esc, albo „Wstecz” przeglądarki) wraca z procesu, PR-a, obchodu i kroniki do mapy, tak jak była.'],
+  ['Zapytaj', 'na każdej karcie (klawisz Q) otwiera rozmowę o tym miejscu: Friday sprawdza odpowiedź w plikach.'],
+  ['Pasek na dole', 'to soczewki: jak pokolorować budynki i co jeszcze pokazać na mapie. Dzwonek na górze trzyma ostatnie powiadomienia.'],
+  ['Pull requesty i Procesy', 'to listy po lewej. PR zaznacza na niebiesko wszystkie zmienione pliki i strzałki ich zależności, więc widać, jak szeroko sięga. Kamera się przy tym nie rusza; dojazd to „Pokaż na mapie”.'],
+  ['← Mapa', 'na pasku u góry (albo Esc, albo „Wstecz” przeglądarki) wraca z procesu, PR-a i kroniki do mapy.'],
 ];
 const TOUCH: [string, string][] = [
   ['Plan | Ruch', 'przełącznik w lewym dolnym rogu'], ['Jeden palec', 'przesuwa mapę'], ['Dwa palce', 'rozsunięcie przybliża, przesunięcie obraca i pochyla, skręt obraca'], ['Stuknięcie', 'wybiera budynek, osiedle, znak albo ikonę zmiany'],
-  ['Obchód', 'przycisk na dole: przystanek po przystanku'], ['Na karcie obchodu', 'przesuń w lewo: dalej, w prawo: wstecz'], ['⋯', 'menu: warstwy, kolory budynków, procesy, PR-y, macierz, kronika'], ['← Mapa', 'na pasku u góry wraca do mapy, tak jak była'],
+  ['⋯', 'menu: warstwy, kolory budynków, procesy, PR-y, macierz, kronika'], ['← Mapa', 'na pasku u góry wraca do mapy'],
 ];
 const KEYS: [string, string][] = [
-  ['Esc', 'zamyka okno, diff, wnętrze budynku albo kartę; w procesie, PR-ze, obchodzie i kronice jedno Esc wraca do mapy'],
-  ['T', 'plan albo ruch'], ['O', 'obchód'], ['G', 'lista „Gdzie patrzeć”'], ['M', 'macierz zależności'], ['K', 'kronika tygodni'], ['Z', 'zgłoś do Friday'], ['1–9', 'osiedla z rankingu (warstwa „Jakość kodu”)'], ['[ ]', 'poprzednia, następna zmiana PR (w karcie zmiany)'], ['/', 'szukaj'],
+  ['Esc', 'zamyka okno, diff, wnętrze budynku albo kartę; w procesie, PR-ze i kronice jedno Esc wraca do mapy'],
+  ['T', 'plan albo ruch'], ['G', 'lista „Gdzie patrzeć”'], ['M', 'macierz zależności'], ['K', 'kronika tygodni'], ['Q', 'zapytaj o zaznaczony element'], ['Z', 'zgłoś do Friday'], ['1–9', 'osiedla z rankingu (warstwa „Jakość kodu”)'], ['[ ]', 'poprzednia, następna zmiana PR (w karcie zmiany)'], ['/', 'szukaj'],
 ];
 
 export class HelpOverlay {
@@ -59,7 +61,7 @@ export class HelpOverlay {
 
   /**
    * Once per browser, the first time a map is on screen. Not on phones and tablets: a full-screen text is a poor first
-   * look there, so the walk's invitation offers "Jak czytać mapę?" instead.
+   * look there; the help is in "⋯".
    */
   firstRun(): void {
     if (!this.seen && !this.app.compact) this.show();

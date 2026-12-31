@@ -77,8 +77,8 @@ export function ruleBlock(app: App, f: Flow): HTMLElement | null {
         h('b', null, live ? 'Zakazałeś tego kierunku' : 'Dopuściłeś ten kierunek'),
         rule.createdAt ? h('span', { class: 'muted' }, ' · ' + new Date(rule.createdAt).toLocaleDateString('pl-PL', { day: 'numeric', month: 'short' })) : null),
       rule.note ? h('p', { class: 'rule-note' }, '„' + rule.note + '”') : null,
-      h('p', { class: 'muted small' }, live ? `Dopóki ta zależność istnieje (${f.imports} ${plural(f.imports, 'import', 'importy', 'importów')}), jest naruszeniem: liczy się podwójnie i wraca w obchodzie.`
-        : 'Ten kierunek nie liczy się już jako podejrzany w wynikach, rankingu i obchodzie.'),
+      h('p', { class: 'muted small' }, live ? `Dopóki ta zależność istnieje (${f.imports} ${plural(f.imports, 'import', 'importy', 'importów')}), jest naruszeniem: liczy się podwójnie w ocenie osiedla.`
+        : 'Ten kierunek nie liczy się już jako podejrzany w wynikach i rankingu.'),
       h('div', { class: 'row-btns' }, h('button', { class: 'btn small', type: 'button', disabled: busy, onclick: () => void app.plan.undo(f) }, 'Cofnij decyzję')));
   }
   const note = h('input', { class: 'rule-in', type: 'text', maxlength: '200', placeholder: 'Notatka (opcjonalnie)', 'aria-label': 'Notatka do decyzji' }) as HTMLInputElement;

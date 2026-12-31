@@ -302,8 +302,8 @@ The same town is read in two ways, and the client shows them as two modes of one
 | `GET /api/projects/{key}/world` | `World` |
 | `GET /api/projects/{key}/revision[?after=&wait=]` | `Revision` (see "Freshness"); with `after` and `wait` a long poll |
 | `GET /api/projects/{key}/building?id=` | `BuildingDetail` |
-| `GET /api/projects/{key}/streets?buildingId=` or `?areaId=` or `?shapeId=` | `[Street]`: the imports of that building or estate (both directions), or every import carrying that shape, routed and bundled |
-| `GET /api/projects/{key}/source?path=&line=&context=` | `{path, start, lines: [string]}` (tracked, non-sensitive files only) |
+| `GET /api/projects/{key}/streets?buildingId=` or `?areaId=` or `?shapeId=` or `?prId=` | `[Street]`: the imports of that building or estate (both directions), every import carrying that shape, or the imports of every building the PR changes (each its own end), routed and bundled |
+| `GET /api/projects/{key}/source?path=&line=&context=&assessmentId=` | `{path, start, lines: [string]}` (tracked, non-sensitive files only); with `assessmentId` the file at the commit that assessment read (404 when it is gone) |
 | `GET /api/projects/{key}/prs?limit=&withFindings=1&state=open` | `[PrSummary]`, newest first; `state=open`: only open ones (the picker), default all |
 | `GET /api/projects/{key}/prs/{prId}/turn` | `Turn` |
 | `POST /api/projects/{key}/prs/{prId}/decisions` body `{eventId, action}` | `Turn` (`action`: `fix`, `defer`, `accept` or `null` to clear) |
@@ -371,7 +371,7 @@ a restarted server), else answers the unchanged one.
 **The client** long-polls the open project's revision (`wait=25`; after an error every 30 s; nothing while the tab is
 hidden, an immediate check when it shows again; an older server without the endpoint: no polling). The first answer
 is the baseline. A new `worldRevision` fetches the world and swaps it in without a reload, keeping the camera, the mode,
-the lens, the open card and the selection when it still exists (else the toast "Obiekt zniknął po odświeżeniu"), toast
+the lens, the open card and the selection when it still exists (else the notice "Obiekt zniknął po odświeżeniu"), notice
 "Mapa odświeżona: <short sha> (<n> zmienionych plików)" (n = buildings added, removed or resized). Any new revision
 fetches the open turn, the open PR list, the insights, the work on buildings and the orders again ("Nowe dane z Friday" when the fingerprint changed). A
 new world waits while the town after a PR is shown or an estate is being moved. While `rebuilding`: "Przeliczam
@@ -776,10 +776,9 @@ Friday) and the agent's observations. `reset` clears decisions and returns to `b
 The review in the client (`web/src/logic/review.ts`, `web/src/ui/cards/prCard.ts`). The turn API stays the server's;
 the owner never sees its phases, the client drives them. Opening a PR (a row of "Pull requesty", its marker on the map,
 a card's „Otwórz przegląd PR-a”) is a view with the context bar ("Navigation: one way back"): "PR #n: title", „Przed |
-Po” for a refactor proposal, the counts in the four change colours and a small „Odtwórz budowę” (the construction
-replay step by step, optional; it ends on every change again). Every changed building stands at once in its change
+Po” for a refactor proposal, the counts in the four change colours. The camera stays. Every changed building stands at once in its change
 colour, the findings stand as bubbles from the start. The card („Przegląd PR-a”): the status line (CI, the review's
-verdict, a conflict, Friday waiting, draft; only what the data says), a verdict (how many findings wait), at most three
+verdict, a conflict, Friday waiting, draft; only what the data says), a verdict (how many findings wait), "Zakres" (below), at most three
 plan warnings or boundary reasons, then one table „Uwagi” with a decision per row as three buttons „Popraw” (`fix`),
 „Odłóż” (`defer`), „Przyjmij” (`accept`); clicking the chosen one again clears it. The table, the verdict and the
 bubbles hold what Friday raised (`review`, `codemap`) and scenario events; `smell` events (code smells of the changed
@@ -794,9 +793,8 @@ it the same card shows the outcome in one line („Decyzje zapisane tylko w Code
 przyjętych.”, or „wysłane do Friday”) and „Zmień decyzje” (`reset`, then the same decisions set again). In prod mode a
 PR with a code map then offers „Zatwierdź mapę kodu w Friday” (or „Wyślij recenzję mapy kodu do Friday” with drafts
 waiting), which moves to `accepted`. There are no separate result or acceptance screens and no turn, crew or phase
-words in the GUI. Everything else (the changes, how the agent worked, the replay's steps, the rest of the plan) is
-folded under "Więcej". Keys: N/P next/previous finding, 1/2/3 the decision of the selected finding, 0 clears it, Space
-the replay, C every change, P „Przed | Po” of a proposal.
+words in the GUI. Everything else (the changes, how the agent worked, the rest of the plan) is
+folded under "Więcej". Keys: N/P next/previous finding, 1/2/3 the decision of the selected finding, 0 clears it, P „Przed | Po” of a proposal.
 
 ### What a change does (the change card)
 
@@ -896,8 +894,20 @@ satellite change are clickable and select the change (`sel=ch:<path>`, URL-encod
 starts with the change line, which opens the same card. The change card shows the verdict, three reasons (links to
 their `ref`), the code map role when known, and the actions "Pokaż zmiany" (the diff, coloured additions and deletions,
 hunk by hunk), "Budynek" (the building card) and "‹ Poprzednia · n z N · Następna ›" walking the changes of the turn in
-step order and flying to each. Functions, imports, endpoints, shapes, tests and the line counts wait in "Więcej". The
+step order. Functions, imports, endpoints, shapes, tests and the line counts wait in "Więcej". The
 card works in the "Przed" view of a refactor proposal; in "Po" the change line of a building opens it too.
+
+### Pull requests: the network
+
+A PR is drawn as a web: every edited file in blue (new green, deleted red, moved yellow) with the dependency arrows of all of them at
+once (`streets?prId=`): what they import, who imports them, and the imports between them (always drawn; the other two follow "Zależy od" and
+"Używają go"). New files have no building yet: the client routes theirs from the change details, for at most 12 of them. The files at
+the other ends stay in colour, the rest is dimmed. The web stays while a building, an estate, a finding, a change or one of its arrows is
+selected; a data shape or a flow shows its own. An arrow opens the card of its imports.
+
+"Zakres" on the card (`web/src/logic/prScope.ts`): changed files and estates, files around them that use them and that they use, estates
+those add. `duży`: over twice the estates a PR of the project usually touches (the median of the agents' statistics; without one 3), never at
+3 or fewer, or over 40 files; `mały`: at most the usual number and 10 files; else `zwykły`.
 
 ### The town after a pull request (refactor proposals)
 
@@ -950,27 +960,25 @@ wychodzi do 4 osiedli").
 
 ## Navigation: one way back
 
-Everything that takes over the map is a *view*: a process (`uc`), a pull request's review (`pr`), the walk („Obchód”,
-`tour`), the chronicle (`chronicle`), the plan of an estate split (`split`, see "Estate split"). Client only (`web/src/logic/nav.ts` pure,
+Everything that takes over the map is a *view*: a process (`uc`), a pull request's review (`pr`), the chronicle (`chronicle`), the plan of an estate split (`split`, see "Estate split"). Client only (`web/src/logic/nav.ts` pure,
 `web/src/app/nav.ts`, `web/src/ui/contextBar.ts`, `web/src/ui/sideList.ts`).
 
 - **The context bar.** While a view is on, one bar stands at the top of the map, centred (phones: full width under the
   top bar), and it is the only thing that floats over the map besides the selection bar. First a touch-sized „← Mapa”,
-  then the back step when there is one („‹ Procesy”, „‹ Pull requesty”, „‹ Obchód”, „‹ Kronika”), then what is shown
-  in plain words („Proces: …”, „PR #987: …”, „Obchód: przystanek 2 z 5 · …”, „Kronika: …”), then a few controls of the
-  view (a process's play and stop counter; a PR's „Przed | Po”, change counts and „Odtwórz budowę”; the walk's „Wróć do
-  obchodu” while it waits). The walk's and the chronicle's own cards have no × of their own.
-- **„← Mapa”** leaves every view and gives the map back exactly as it was before the first view: camera (the goal of
-  the rig), selection, street context, layers, lens and Plan | Ruch. A list of the left column closes with it.
+  then the back step when there is one („‹ Procesy”, „‹ Pull requesty”, „‹ Kronika”), then what is shown
+  in plain words („Proces: …”, „PR #987: …”, „Kronika: …”), then a few controls of the
+  view (a process's play and stop counter; a PR's „Przed | Po” and change counts) and „Pokaż na mapie”. The chronicle's own card has no × of its own.
+- **„← Mapa”** leaves every view and gives back what the map showed before the first view: selection, street context, layers, lens and Plan | Ruch. A list of the left column closes with it. The camera stays where it is.
 - **Esc** does the same in one press when nothing is on top: a dialog, the source view, a diff, the inside of a
-  building, a card picked over the view (a finding, a building) close first, one press each; the walk's stop card ends
-  the walk. No second press is ever needed to leave.
+  building, a card picked over the view (a finding, a building) close first, one press each. No second press is ever needed to leave.
 - **The browser's Back** does the same: entering the first view pushes one history entry (the URL with `pr=` or `uc=`),
   leaving it by „← Mapa” or Esc steps back over that entry, and Back while a view is on leaves it (`popstate`). Forward
   onto a view's URL opens it again. A deep link (`?pr=…`, `?uc=…`) reloads into the same view; the plain map is put
   under it in the history, so Back goes to the map and not out of the app.
-- **Views over views.** A PR opened from the walk or from the chronicle waits on it: the bar's back step returns to the
-  walk or the chronicle, „← Mapa” leaves both. Any other view opened while one is on takes its place.
+- **Views over views.** A PR opened from the chronicle waits on it: the bar's back step returns to the
+  chronicle, „← Mapa” leaves both. Any other view opened while one is on takes its place.
+- **The camera is the owner's.** Selecting anything and opening a view never moves it. It flies only when asked to: a search result, a double
+  click, the keys 1-9, "+N" markers, a deep link, the stops of a process, "Pokaż" of a notice, and the button „Pokaż na mapie” on the card and on the context bar.
 - **Lists in the left column.** „Procesy” and „Pull requesty” are two plain buttons in the top bar (on phones rows of
   „⋯”); each opens a list in the left column in place of „Gdzie patrzeć” („‹ Gdzie patrzeć” gives the column back; on
   phones it is a bottom sheet). „Procesy” is the searchable list of processes in their groups; „Pull requesty” lists
@@ -1061,7 +1069,7 @@ searchable, each row with the number of stops, estates crossed and resources tou
 the start of the road over the bridge or at the gate for an outside system; roads in order with a moving cart, numbered
 stops on buildings, resources at the end with „zapis” / „odczyt”, the rest dimmed) and lists the steps as a story
 (who does what, the request through the gate, the handler, the services, the data). The card's verdict starts with the
-actor marked „zgadnięty”, the first reason says why; previous/next fly the camera stop by stop, play walks them like the tour. URL `uc=<id>`; the context bar reads „Proces: <name>”, its back step returns to the list, „← Mapa”, Esc and Back return to the map.
+actor marked „zgadnięty”, the first reason says why; previous/next fly the camera stop by stop, play walks them. URL `uc=<id>`; the context bar reads „Proces: <name>”, its back step returns to the list, „← Mapa”, Esc and Back return to the map.
 
 ## Symbols: the search over classes and functions
 
@@ -1093,8 +1101,7 @@ must lead him to the few places that need a human, show why, and let him decide 
 decide stays with the agents and is shown only as ambient colour in a layer he switches on ("The clean map" below). These rules are binding for every feature below:
 
 - **Attention budget.** At most 5% of the estates are `critical`, at most 20% are `critical` or `bad` and at most 40%
-  are `critical`, `bad` or `watch`. The walk
-  (`tour`) has at most 5 stops plus one spot check. Every signal comes with a reason in one sentence and an action.
+  are `critical`, `bad` or `watch`. Every signal comes with a reason in one sentence and an action.
 - **Reasons, not a number.** A score is always shown with its parts (what raised it) and the raw values.
 - **Change history over static metrics.** Churn is relative (changed lines / lines of the estate), complexity is a
   density (functions over the limit per 1000 lines), never a raw count that only measures size.
@@ -1117,35 +1124,33 @@ going on now. Everything else is a layer he switches on himself (client only, `w
 - **Default** (no layer, no PR review, no process): only three families of markers stand over the map. *Decision*: the gold
   marker of an open `OwnerDecision`. *Problem on a PR*: a site with status `waiting-owner`, `ci-failing` or `conflict`
   (a status badge with the PR number). *Work in progress*: a site with status `fixing`, `in-review`, `ready` ("gotowy")
-  or `open`, as a smaller calm badge in one neutral blue, no pulse; declutter priority decision > critical > site > bad
+  or `open`, as a smaller calm badge in one neutral blue, no pulse; declutter priority decision > critical > site > assess > bad
   > work > watch. The scaffolding of open PRs (and the cranes of work ordered here) stays in the scene. No estate level
   markers, no smell bubbles at any zoom, no flows, seals or barriers, no plinths and banners of shared buildings, no
   criticality tint; the lens is the neutral `kind`, and insights arriving do not change it.
+- **Assessed buildings** carry a bubble with the number of recommended options and cleanups that still wait (`assessment-marks`); it falls with every one
+  ordered or ignored and goes at 0. Muted when the file changed after the assessment. A click opens the assessment.
 - **Layers**, all off by default, remembered in the browser for all projects (`localStorage`, `codecity:layers`,
-  `{quality, deps, agents, foreign}`), switched in the map tools ("Warstwy") and in the phone's "⋯":
+  `{quality, deps, agents, foreign}`), switched in the lens bar and in the phone's "⋯":
   - "Jakość kodu": estate level markers (critical, bad, watch) and the ranking with keys 1-9, smell bubbles (close up or
     with their estate selected), a PR review's `smell` events, the lens "Krytyczność". Switching it on applies "Krytyczność" when the lens is `kind`;
-    switching it off returns from "Krytyczność" to `kind` (another lens the owner picked stays). "Krytyczność" is
-    offered only with the layer.
+    switching it off returns from "Krytyczność" to `kind` (another lens the owner picked stays). Picking
+    "Krytyczność" itself switches the layer on.
   - "Zależności": the flows between estates with their seals and barriers, the plinths and banners of shared buildings
     (also under the lens "Wspólne"), and inside the layer the switches "Między osiedlami" (the flows) and "W osiedlu".
   - "Praca agentów": in a PR's review the agents' observations and refuted review findings; the chronicle's marks (trouble,
     repeat work; the chronicle's ground tint stays without it).
   - "Cudze": other people's open PRs with their numbers and the questions about them, above all Friday's "Przejąć gałąź X
     autora Y?" (kind `takeover`). Off: no marker, scaffolding, row or count of theirs anywhere on the map or in "Gdzie
-    patrzeć". On: pink badges, and a section "Cudze" apart from the owner's own lists; the header never counts them. The
-    walk never stops at them. "Pull requesty" lists every open PR, other people's last.
-- The other lenses ("Rodzaj", "Złożoność", "Rozmiar", "Aktywność", "Wspólne", "Koszt agentów") sit folded under one
-  control "Kolory budynków" that shows the lens in use.
-- **A subject keeps its own things.** A selected smell shows its bubble, a selected flow (or the walk's flow stop) its
+    patrzeć". On: pink badges, and a section "Cudze" apart from the owner's own lists; the header never counts them. "Pull requesty" lists every open PR, other people's last.
+- The lenses ("Kolory budynków") are always visible in the lens bar, see "Frame of the window".
+- **A subject keeps its own things.** A selected smell shows its bubble, a selected flow its
   flow and seal, a selected finding of a PR's review its bubble, whatever the layers.
-- **In a PR's review** the review findings always stand with their decision (undecided ones are the owner's steps); only the construction replay hides them while it plays. The code smells of the changed buildings (`smell` events) belong to "Jakość kodu": with the layer off they have no row, bubble or count.
+- **In a PR's review** the review findings always stand with their decision (undecided ones are the owner's steps). The code smells of the changed buildings (`smell` events) belong to "Jakość kodu": with the layer off they have no row, bubble or count.
 - **"Gdzie patrzeć"** lists by default only "Czeka na Ciebie" (decisions), "Problem na PR" and a compact "W toku"; with
-  nothing to do one calm line ("Nic nie czeka. Mapa jest czysta."). "Najgorsze osiedla", the watch hint, the walk's
-  invitation and the window's numbers need "Jakość kodu"; the plan (flows to decide) needs "Jakość kodu" or
+  nothing to do one calm line ("Nic nie czeka. Mapa jest czysta."). "Najgorsze osiedla", the watch hint and the window's numbers need "Jakość kodu"; the plan (flows to decide) needs "Jakość kodu" or
   "Zależności". The header counts decisions and PRs with a problem (critical and bad estates with the layer).
-- **The walk** without "Jakość kodu" keeps only the stops of kinds `decision`, `site` and `agent-trouble` (filtered on
-  the client; the server's `tour` is unchanged), and its button is hidden when no stop is left.
+- **Picking a row** of "Gdzie patrzeć" keeps the list as it is and marks the row; the camera stays.
 
 `Site.foreign`, `OwnerDecision.foreign` (server, the rule of Friday's "Decyzje → Cudze"): the item's author is none of
 Friday's accounts (`settings.gh_login`, `forge_login:*`; unknown login: nobody is foreign), except questions of the
@@ -1165,7 +1170,7 @@ Insights {
   ranking:   [areaId],                 // most critical first, levels critical and bad only, at most 12
   sites:     [Site],                   // open PRs: construction sites that stand right now
   decisions: [OwnerDecision],          // open questions waiting for the owner
-  tour:      [Stop],                   // the walk: at most 5 stops + 1 spot check, most important first
+  tour:      [Stop],                   // no longer used by the client (the walk was removed), kept for older ones: at most 5 stops + 1 spot check, most important first
   totals:    {costUsd, prs, fixups, failedWork, ownerDecisions, autoDecisions, medianDecisionHours: number|null},
   tourStats: {rated: int, useful: int} // feedback so far (all time), for the hit rate
 }
@@ -1310,7 +1315,7 @@ merged changes that touched the files, so they are candidates, not proof. Above 
 are not compared and `note` says so. The comparison with an assessment or an order (planned against done) is not made.
 
 **The client** keeps the commit seen last per project in the browser (`localStorage`, `codecity:seen:<key>`). The first
-visit only stores it. When a later visit finds another commit, a toast offers "Co się zmieniło"; so does the toast of a
+visit only stores it. When a later visit finds another commit, a notice in the bell offers "Co się zmieniło"; so does the notice of a
 live refresh, and the "⋯" menu always has it. The window compares with the last visit, or the last 1, 7 or 30 days;
 showing the answer since the last visit marks its commit as seen. A row closes the window and shows its place.
 
@@ -1461,6 +1466,25 @@ of every prod action. `source` is `speech` when the mic added text, else `text`:
 dictated request at once, a typed one only becomes an issue (Friday's `pa_stages.dictation`). After sending: a toast
 "Friday analizuje zgłoszenie #<id>. Issue na GitHubie założy runner." with "Otwórz w Friday" when `gui_url` is set.
 
+## Questions about the code
+
+"Zapytaj" (key Q) on every card, the selection bar and inside a building opens a conversation about the selected place: a file (with the line of
+a class or the marked lines), an estate's directory, a dependency, a data shape, an endpoint, a finding, or the open PR as a whole.
+Friday's model reads the files and answers (`server/codecity/questions.py`, `web/src/app/questions.ts`). The same switch as the assessments
+(`[friday] assess`, header `X-Codecity-Assess: 1`, never with `ask_friday = false`), no prod mode: nothing is written to GitHub.
+
+```
+GET  /api/projects/{key}/questions?path=&prId=  -> {enabled, reason, thread: int|null, pending: bool,
+                                                    messages: [{id, role: "user"|"assistant", text, about: string|null, pending, createdAt}]}   // the last 30
+POST /api/projects/{key}/questions              X-Codecity-Assess: 1
+     {question, path?, line?, label?, prId?, thread?} -> {thread}
+```
+
+Without a PR a question goes to Friday's `POST /api/code-questions` (a thread per place, the newest one of the path is shown, `thread` goes on
+with it; an older Friday: 502 `friday_old`). With `prId` it goes to the PR's own conversation (`POST /api/items/{owner}/{repo}/{n}/messages`), its first line
+quoting the place, and the model reads the PR's commit. Answers are read from Friday's `messages` table; the client polls every 2.5 s while
+one is pending, and an answer that comes with the window closed is a notice in the bell. Sensitive paths are refused (403).
+
 ## Refactor assessments: ordered here, made by Friday
 
 Purpose. The owner points at a class, function, data entity or whole file and asks how to refactor it. Friday calls the
@@ -1473,6 +1497,7 @@ whether the button is shown.
 
 ```
 GET  /api/projects/{key}/assessments?path=   -> {enabled, reason: string|null, avgUsd: number|null, items: [AssessRow]}
+GET  /api/projects/{key}/assessment-marks    -> {items: [{id, path, buildingId, options, cleanups, open, atHead}]}   // newest whole-file assessment per building's file
 GET  /api/projects/{key}/assessments/{id}    -> AssessRow + {data: {verdict, summary, reasons, responsibilities, matrix, options} | null}
 POST /api/projects/{key}/assessments         X-Codecity-Assess: 1
      {kind: "class"|"function"|"entity"|"module", path, symbol?, line?, focus?, refresh?, prId?}  -> {id}
@@ -1695,19 +1720,23 @@ PUT /api/projects/{key}/orders/seen {items: [{id, state}]} -> {seen: n}         
 Client. The button "Zlecenia" in the top bar (phones: a row of "⋯", with a dot on it) carries the number of unseen orders
 and opens the list in the left column, wider than the other lists (`body.orders-open`), in three tabs: "Do sprawdzenia" (it always opens on this one),
 "W toku" and "Historia" (20 at a time, "Pokaż starsze"). A row flies to its building (an estate split: its estate) and opens the card. An order leaves
-"Do sprawdzenia" only with "Widziałem" on its row or "Oznacz wszystkie jako widziane"; there is nothing else to accept here, a PR is merged by Friday's rules or on GitHub. An order that becomes unseen while the map is open shows a toast with "Pokaż"; several at once, also
-those waiting when the project opens, one toast with "Pokaż listę". Only the open project's orders are followed.
+"Do sprawdzenia" only with "Widziałem" on its row or "Oznacz wszystkie jako widziane"; there is nothing else to accept here, a PR is merged by Friday's rules or on GitHub. An order that becomes unseen while the map is open is a notice in the bell with "Pokaż"; several at once, also
+those waiting when the project opens, one notice with "Pokaż listę". Only the open project's orders are followed.
 
 ## Frame of the window (wide screens)
 
 The frame is rigid: the top bar spans the window, the left column holds "Gdzie patrzeć" and the map tools, the card takes the
 right column while it is open, and the map shows in what is left (`--map-l`, `--map-r` in `style.css`). The scene keeps its size and
 runs on under the card: opening, closing or widening the card never moves the map, and a deliberate fly-to frames its subject
-into the visible part (`visibleMapWidth`). No other panel lies over the map except the selection bar and the context bar of a view (a process, a PR, the walk, the chronicle; see
-"Navigation: one way back"), centred in it. The left column shows "Procesy" or "Pull requesty" in place of "Gdzie patrzeć" while one is open. The map tools, bottom left:
-the layers ("Jakość kodu", "Praca agentów", "Zależności" with "Między osiedlami" and "W osiedlu" inside it), "Kolory budynków"
-folded (lenses as tiles) with the key of the active one, views with the compass, "Sterowanie",
-"Legenda", help and prod mode. The top bar has one toggle per kind of dependency ("Zależy od", "Używają go", "Implementacje"), on
+into the visible part (`visibleMapWidth`). No other panel lies over the map except the selection bar and the context bar of a view (a process, a PR, the chronicle; see
+"Navigation: one way back"), centred in it, the lens bar and, when opened, the window of a question. The left column shows "Procesy" or "Pull requesty" in place of "Gdzie patrzeć" while one is open. The map tools, bottom left:
+views with the compass, "Sterowanie",
+"Legenda", help and prod mode. **The lens bar** (`web/src/ui/lensBar.ts`) always stands at the bottom of the map: the lenses as tiles (one at a time), then the layers ("Jakość kodu",
+"Praca agentów", "Zależności", "Cudze", each on or off), and above them one line with the key of the active lens and the switches inside "Zależności". Hidden
+inside a building; in a PR the lenses are disabled, because the colours are its changes. Everything docked at the bottom stands above it.
+**The bell** (`web/src/ui/bell.ts`) in the top bar keeps the last 30 notices of the open project, newest first, with a count of the new ones: the map refreshed,
+new data, an order that needs a look. Toasts are only the answer to a click; an error or a toast with a button is also kept in the bell. In memory only.
+The top bar has one toggle per kind of dependency ("Zależy od", "Używają go", "Implementacje"), on
 or off as a whole and remembered in the browser. Phones keep the bar over the map and sheets; the same switches are in "⋯".
 The building card has no "Więcej": gauges (complexity and lines against their limits, churn, tests), "Przebudowa", "Do
 poprawy", issues, connections as bars per estate, API, data. The head of a dependency's arrow is as wide as its street.

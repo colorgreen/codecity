@@ -1,7 +1,7 @@
 // One way back from every view that takes over the map (logic/nav.ts has the rules; docs/contract.md, "Navigation: one
 // way back"). A controller registers its view with a few hooks and calls `enter` when it starts showing it; the
-// context bar, "← Mapa", Esc and the browser's Back all end here. The map as it was before the first view (camera,
-// selection, layers, lens, the map mode) is kept and comes back exactly.
+// context bar, "← Mapa", Esc and the browser's Back all end here. The map as it was before the first view (selection,
+// layers, lens, the map mode) is kept and comes back; the camera stays where the owner has it, entering and leaving.
 //
 // Reusable API, for a new view (say the estate split plan):
 //   app.nav.register('split', { bar: () => ({ label: 'Podział osiedla', text: name, controls: [przedPo] }),
@@ -12,7 +12,6 @@
 // logic/nav.ts HOSTS). A list in the left column the view was picked from is `app.side` (ui/sideList.ts).
 import type { App } from './app';
 import type { Sel } from './state';
-import type { View } from '../camera/rig';
 import type { Lens } from '../logic/lens';
 import type { MapMode } from '../logic/mode';
 import { backStep, mapSearch, NavStack, popAction, urlView, type ViewRef } from '../logic/nav';
@@ -21,7 +20,7 @@ import { browserStore } from '../camera/prefs';
 
 /** What a view says in the context bar. */
 export interface BarContent {
-  /** the kind of thing shown, short: "Proces", "PR #987", "Obchód" */
+  /** the kind of thing shown, short: "Proces", "PR #987" */
   label: string;
   /** what exactly, in plain words: the process's name, the PR's title */
   text: string;
@@ -31,18 +30,20 @@ export interface BarContent {
 
 export interface ViewHooks {
   bar(): BarContent;
-  /** the view leaves the map: clear its own state (no redraw, no camera: the caller does that) */
+  /** the view leaves the map: clear its own state (no redraw: the caller does that) */
   exit(): void;
   /** another view opens over this one (hosts only) and later leaves again */
   suspend?(): void;
   resume?(): void;
-  /** the bar's back step to this view: "‹ Obchód" */
+  /** "Pokaż na mapie" of the bar: the camera to everything the view is about */
+  show?(): void;
+  /** the bar's back step to this view: "‹ Kronika" */
   backLabel: string;
 }
 
 /** The map as it was when the first view was entered. */
 export interface MapSnapshot {
-  cam: View; sel: Sel | null; streetContext: Sel | null; flowStreets: string | null; boundaryFocus: string | null;
+  sel: Sel | null; streetContext: Sel | null; flowStreets: string | null; boundaryFocus: string | null;
   layers: MapLayers & { flows: boolean }; lens: Lens; lensChosen: boolean; mode: MapMode;
 }
 
@@ -62,6 +63,9 @@ export class NavController {
   }
 
   register(kind: string, hooks: ViewHooks): void { this.hooks.set(kind, hooks); }
+
+  get canShow(): boolean { const t = this.stack.top; return !!t && !!this.hooks.get(t.kind)?.show; }
+  showAll(): void { const t = this.stack.top; if (t) this.hooks.get(t.kind)?.show?.(); }
 
   get active(): boolean { return this.stack.active; }
   get top(): ViewRef | null { return this.stack.top; }
@@ -126,7 +130,7 @@ export class NavController {
 
   private capture(): MapSnapshot {
     const a = this.app;
-    return { cam: { ...a.stage.rig.goal }, sel: a.sel, streetContext: a.streetContext, flowStreets: a.flowStreets, boundaryFocus: a.boundaryFocus,
+    return { sel: a.sel, streetContext: a.streetContext, flowStreets: a.flowStreets, boundaryFocus: a.boundaryFocus,
       layers: { ...a.layers }, lens: a.lens, lensChosen: a.lensChosen, mode: a.mode };
   }
 
@@ -149,11 +153,7 @@ export class NavController {
     if (this.pushed && !fromPop) { this.expectPop = true; history.back(); }
     this.pushed = false;
     a.sync();
-    if (s) {
-      a.stage.rig.flyTo(s.cam, a.reduced);
-      a.stage.wake();
-      if (a.sel?.t === 'b') void a.loadDetail(a.sel.id);
-    }
+    if (s && a.sel?.t === 'b') void a.loadDetail(a.sel.id);
   }
 
   private pushEntry(how: EntryHistory): void {

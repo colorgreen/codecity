@@ -37,7 +37,9 @@ export function writeDepShow(store: Pick<Storage, 'setItem'> | null, v: DepShow)
   try { store?.setItem(DEP_SHOW_KEY, JSON.stringify(v)); } catch { /* private mode */ }
 }
 /** The context whose dependencies are shown: a building or an estate (its whole subtree). */
-export type DepContext = { t: 'b'; id: string } | { t: 'a'; id: string; inside: Set<string> };
+export type DepContext = { t: 'b'; id: string } | { t: 'a'; id: string; inside: Set<string> }
+  /** an open pull request: the buildings of its changed files together */
+  | { t: 'pr'; id: string; ids: Set<string> };
 
 /**
  * Which way a street runs for the context: `out` when its imports leave the selection, `in` when they reach it.
@@ -48,6 +50,7 @@ export function streetDir(ctx: DepContext, s: Pick<Street, 'roadIds' | 'fromBuil
   const mine = (bid: string | null | undefined): boolean => {
     if (!bid) return false;
     if (ctx.t === 'b') return bid === ctx.id;
+    if (ctx.t === 'pr') return ctx.ids.has(bid);
     return ctx.inside.has(areaOf(bid) ?? '');
   };
   for (const rid of s.roadIds) {
@@ -58,6 +61,7 @@ export function streetDir(ctx: DepContext, s: Pick<Street, 'roadIds' | 'fromBuil
     if (f) return 'out';
     if (t) return 'in';
   }
+  if (ctx.t === 'pr') return mine(s.toBuildingId) && !mine(s.fromBuildingId) ? 'in' : 'out';
   if (ctx.t === 'b') {
     if (s.fromBuildingId === ctx.id) return 'out';
     if (s.toBuildingId === ctx.id) return 'in';

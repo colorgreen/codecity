@@ -8,11 +8,8 @@ describe('navigation: one way back (logic/nav.ts)', () => {
     expect(planEnter([], 'pr')).toBe('first');
     expect(planEnter([{ kind: 'pr', id: '1' }], 'pr')).toBe('same');
     expect(planEnter([{ kind: 'chronicle', id: null }], 'pr')).toBe('over');
-    expect(planEnter([{ kind: 'tour', id: null }], 'pr')).toBe('over');
     expect(planEnter([{ kind: 'chronicle', id: null }, { kind: 'pr', id: '1' }], 'chronicle')).toBe('unwind');
     expect(planEnter([{ kind: 'uc', id: 'a' }], 'pr')).toBe('replace');
-    // a host does not stack over another host
-    expect(planEnter([{ kind: 'tour', id: null }], 'chronicle')).toBe('replace');
   });
 
   it('keeps the map once, at the first view, and gives it back with "← Mapa"', () => {
@@ -62,14 +59,14 @@ describe('navigation: one way back (logic/nav.ts)', () => {
 
   it('a view closed by its own control takes the views over it along; the last one gives the map back', () => {
     const st = new NavStack<{ cam: number }>();
-    st.enter({ kind: 'tour', id: null }, snap(1));
+    st.enter({ kind: 'chronicle', id: null }, snap(1));
     st.enter({ kind: 'pr', id: '7' }, snap(2));
     expect(st.close('uc')).toEqual({ exited: [], resumed: null, restore: null });
     const c = st.close('pr');
-    expect(c.resumed).toEqual({ kind: 'tour', id: null });
+    expect(c.resumed).toEqual({ kind: 'chronicle', id: null });
     st.enter({ kind: 'pr', id: '8' }, snap(3));
-    const all = st.close('tour');
-    expect(all.exited.map((v) => v.kind)).toEqual(['pr', 'tour']);
+    const all = st.close('chronicle');
+    expect(all.exited.map((v) => v.kind)).toEqual(['pr', 'chronicle']);
     expect(all.restore).toEqual({ cam: 1 });
   });
 

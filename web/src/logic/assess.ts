@@ -100,6 +100,13 @@ function row(v: unknown): AssessRow {
     orders: arr(a.orders).map((o) => ({ options: texts(o.options), destination: text(o.destination), draft: o.draft === true, work: numOr(o.work), issue: numOr(o.issue) })) };
 }
 
+/** What still waits for the owner on an assessed file: recommended options and cleanups neither ordered nor ignored. */
+export interface AssessMark { id: number; path: string; buildingId: string; options: number; cleanups: number; open: number; atHead: boolean | null }
+export function normalizeMarks(v: unknown): AssessMark[] {
+  return arr(obj(v).items).map((m) => ({ id: Number(m.id) || 0, path: text(m.path), buildingId: text(m.buildingId), options: Number(m.options) || 0, cleanups: Number(m.cleanups) || 0,
+    open: Number(m.open) || 0, atHead: typeof m.atHead === 'boolean' ? m.atHead : null })).filter((m) => m.id && m.buildingId);
+}
+
 export function normalizeAssessList(v: unknown): AssessList {
   const s = obj(v);
   return { enabled: s.enabled === true, reason: text(s.reason) || null, avgUsd: numOr(s.avgUsd), items: arr(s.items).map(row) };

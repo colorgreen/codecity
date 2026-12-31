@@ -43,6 +43,18 @@ def smell_key(s: dict) -> str:
     return "|".join(("smell", s["kind"], s["file"], s.get("function") or ""))
 
 
+def building_of(built) -> dict[str, str]:
+    """path -> the building that stands for it (its own, or the one it is an annex of)."""
+    owner: dict[str, str] = {}
+    for b in built.world["buildings"]:
+        for a in b.get("annexes") or []:
+            for p in a.get("paths") or [a.get("path")]:
+                if p:
+                    owner.setdefault(p, b["id"])
+        owner[b["path"]] = b["id"]
+    return owner
+
+
 class FindingService:
     def __init__(self, conf, store, friday_db, prod, worlds):
         self.conf, self.store, self.friday, self.prod, self.worlds = conf, store, friday_db, prod, worlds
@@ -80,13 +92,7 @@ class FindingService:
         from Friday's database (read-only)."""
         if not self._db(project):
             return {"items": []}
-        owner: dict[str, str] = {}
-        for b in built.world["buildings"]:
-            for a in b.get("annexes") or []:
-                for p in a.get("paths") or [a.get("path")]:
-                    if p:
-                        owner.setdefault(p, b["id"])
-            owner[b["path"]] = b["id"]
+        owner = building_of(built)
         orders = self._orders(project)
         progress = self.friday.order_progress(project.friday_repo, list({o["ref"] for o in orders}))
         items, seen = [], set()

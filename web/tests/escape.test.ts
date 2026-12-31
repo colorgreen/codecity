@@ -2,12 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { EscStack, escLevels, isTextField, type EscApp } from '../src/logic/escape';
 
 /** A fake app wired as app/escape.ts wires the real one: flags for what is open, and a log of what Escape did. */
-function fakeApp(open: Partial<Record<'moving' | 'touring' | 'diff' | 'inside' | 'sel' | 'panel' | 'matrix' | 'view' | 'list', boolean>>) {
+function fakeApp(open: Partial<Record<'moving' | 'diff' | 'inside' | 'sel' | 'panel' | 'matrix' | 'view' | 'list', boolean>>) {
   const s = { ...open };
   const log: string[] = [];
   const a: EscApp = {
     moving: () => !!s.moving, cancelMove: () => { s.moving = false; log.push('cancelMove'); },
-    touring: () => !!s.touring, tourEscape: () => { s.touring = false; s.view = false; log.push('tour'); },
     diffOpen: () => !!s.diff, closeDiff: () => { s.diff = false; log.push('diff'); },
     inside: () => !!s.inside, leaveInside: () => { s.inside = false; log.push('inside'); },
     selected: () => !!s.sel, deselect: () => { s.sel = false; s.diff = false; log.push('deselect'); },
@@ -83,13 +82,6 @@ describe('Escape stack', () => {
     expect(dialog).toBe(false);
     expect(f.s.view).toBe(true);
     expect(st.escape()).toBe('view');
-  });
-
-  it('the walk: its stop card speaks first and ends the walk in one press', () => {
-    const f = fakeApp({ touring: true, view: true });
-    const st = new EscStack();
-    st.setLevels(escLevels(f.a));
-    expect(pressAll(st)).toEqual(['tour', null]);
   });
 
   it('outside a view: moving, the card, the panel, the matrix, then a list of the left column, then nothing', () => {

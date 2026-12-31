@@ -35,6 +35,7 @@ export class UseCaseController {
     this.listView = processList(app);
     app.nav.register('uc', {
       bar: () => this.bar(),
+      show: () => this.flyAll(),
       backLabel: 'Proces',
       exit: () => { this.current = null; this.stop = -1; this.pendingId = null; this.pause(); },
     });
@@ -93,7 +94,7 @@ export class UseCaseController {
     return { label: 'Proces', text: u.name, controls: [at, play] };
   }
 
-  /** Choose a process: fetch its roads, draw it, frame the whole journey. `how`: see app/nav.ts. */
+  /** Choose a process: fetch its roads, draw it (the camera stays). `how`: see app/nav.ts. */
   async select(id: string, how: EntryHistory = 'push'): Promise<void> {
     const app = this.app, key = app.key;
     this.pause();
@@ -121,7 +122,6 @@ export class UseCaseController {
     app.streetContext = null;
     app.panel.startMin = app.compact;
     app.sync();
-    this.flyAll();
   }
 
   /** Back from a process to the list (the bar's back step). */
@@ -135,7 +135,6 @@ export class UseCaseController {
     const s = u.steps[i];
     if (card && s.buildingId && this.app.idx?.building(s.buildingId)) this.app.select({ t: 'b', id: s.buildingId }, false);
     else this.app.sync();
-    this.flyStop();
   }
 
   next(): void {
@@ -174,6 +173,7 @@ export class UseCaseController {
     return b ? [b.x, b.z, b.x + b.w, b.z + b.d] : null;
   }
 
+  /** "Pokaż na mapie" of the bar. */
   private flyAll(): void {
     const u = this.current;
     if (!u) return;
@@ -184,21 +184,6 @@ export class UseCaseController {
     const x1 = Math.max(...boxes.map((b) => b[2])), z1 = Math.max(...boxes.map((b) => b[3]));
     const pad = Math.max(8, Math.max(x1 - x0, z1 - z0) * 0.12);
     requestAnimationFrame(() => flyToBox(this.app, x0 - pad, z0 - pad, x1 + pad, z1 + pad, 50));
-  }
-
-  private flyStop(): void {
-    const s = this.current?.steps[this.stop];
-    if (!s) return;
-    const at = (s.kind === 'read' || s.kind === 'write' || s.kind === 'external') && s.resourceId ? s.resourceId : s.buildingId;
-    const box = this.boxOf(at);
-    if (!box) return;
-    // the leg that led here and the stop: the camera sees where the data came from
-    const xs = [box[0], box[2]], zs = [box[1], box[3]];
-    const pts = s.points.length > 1 ? [s.points[0]] : [];
-    for (const [x, z] of pts) { xs.push(x); zs.push(z); }
-    const x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs);
-    const pad = Math.max(10, Math.max(x1 - x0, z1 - z0) * 0.25);
-    requestAnimationFrame(() => flyToBox(this.app, x0 - pad, z0 - pad, x1 + pad, z1 + pad, 40));
   }
 
   private key(e: KeyboardEvent): void {

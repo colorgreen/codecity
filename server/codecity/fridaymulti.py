@@ -95,6 +95,9 @@ class FridayMulti(FridayDB):
     def assessments(self, repo, path: str, limit: int = 100) -> list[dict]:
         return [] if isinstance(repo, FridayRepos) else super().assessments(repo, path, limit)
 
+    def file_assessments(self, repo, limit: int = 2000) -> list[dict]:
+        return [] if isinstance(repo, FridayRepos) else super().file_assessments(repo, limit)
+
     def order_progress(self, repo, item_ids: list[int]) -> dict[int, dict]:
         return {} if isinstance(repo, FridayRepos) else super().order_progress(repo, item_ids)
 

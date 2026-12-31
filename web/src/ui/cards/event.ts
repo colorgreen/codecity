@@ -1,4 +1,5 @@
 // Event card (a finding of a PR's review, with the three decisions) and smell card (outside a turn).
+import { highlight, langOf } from '../../logic/highlight';
 import type { App } from '../../app/app';
 import type { Action, Smell, SourceExcerpt, TurnEvent } from '../../types';
 import { h, plural, usd } from '../dom';
@@ -34,8 +35,8 @@ export function excerpt(app: App, file: string, line: number | null, context = 6
   }
   if (!got || got === 'loading') return h('p', { class: 'muted' }, 'Wczytuję fragment kodu…');
   if (got === 'error') return h('p', { class: 'muted' }, 'Fragment kodu niedostępny.');
-  return h('pre', { class: 'code' }, ...got.lines.map((l, i) => h('span', { class: 'cl' + (got.start + i === line ? ' hit' : '') },
-    h('span', { class: 'ln' }, String(got.start + i)), l || ' ')));
+  return h('pre', { class: 'code' }, ...highlight(got.lines, langOf(file)).map((l, i) => h('span', { class: 'cl' + (got.start + i === line ? ' hit' : '') },
+    h('span', { class: 'ln' }, String(got.start + i)), h('span', { html: l || ' ' }))));
 }
 
 function decisionBlock(app: App, e: TurnEvent): HTMLElement {
