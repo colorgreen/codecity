@@ -18,14 +18,13 @@ import { byEstate, findingRows, ISSUE_STATE, type FindingRow } from '../../logic
 import { fullOf, waiting } from '../../logic/assess';
 import { openAssessDialog } from '../assessDialog';
 import { responsibilityTable } from '../assessTable';
+import { withTip } from '../tooltip';
 import { ASSESSING } from '../../app/findings';
 import { decisionButtons } from '../decisions';
 import type { FileState } from '../../app/findings';
 import { WORK_STYLE, workLine } from '../../logic/work';
 import { reviewEvents } from '../../logic/mapLayers';
 
-/** Rows with their reason open, and whether the ignored ones show (kept while the card is drawn again). */
-const opened = new Set<string>();
 /** Rows of the table in view; the rest unfolds (the issues and connections stay near). */
 const SHOWN_ROWS = 8;
 
@@ -54,16 +53,15 @@ function rebuild(app: App, path: string, st: FileState): HTMLElement | null {
       stale || !d?.cleanups ? ask('Oceń od nowa', !stale) : null), why);
 }
 
-function findingRow(app: App, id: string, path: string, r: FindingRow): HTMLElement[] {
-  const open = opened.has(r.key);
+function findingRow(app: App, id: string, path: string, r: FindingRow): HTMLElement {
   const row = h('tr', { class: `fx t-${r.tone} s-${r.state}` },
     h('td', { class: 'fx-what' },
       r.line !== null ? link(r.name, () => void app.prefab.openAt(id, r.line!), `Pokaż kod: linia ${r.line}`, 'fx-n mono') : h('span', { class: 'fx-n' }, r.name),
-      h('button', { class: 'fx-badge', type: 'button', 'aria-expanded': String(open), title: open ? 'Zwiń' : 'Dlaczego i co zrobić', onclick: () => { if (!opened.delete(r.key)) opened.add(r.key); app.sync(); } },
-        h('span', { class: 'ico-wrap', html: icon(r.icon) }), r.what, r.value !== null ? h('b', null, ` ${r.value}${r.limit !== null ? '/' + r.limit : ''}`) : null)),
+      withTip(h('button', { class: 'fx-badge', type: 'button' },
+        h('span', { class: 'ico-wrap', html: icon(r.icon) }), r.what, r.value !== null ? h('b', null, ` ${r.value}${r.limit !== null ? '/' + r.limit : ''}`) : null),
+      () => [h('b', null, r.name), r.why ? h('p', null, r.why) : null, r.steps.length ? h('ol', null, ...r.steps.map((s) => h('li', null, s))) : null])),
     h('td', { class: 'fx-act' }, ...decisionButtons(app, r, (a) => void app.findings.act(path, r, a))));
-  if (!open) return [row];
-  return [row, h('tr', { class: 'fx-more' }, h('td', { colspan: 2 }, r.why ? h('p', null, r.why) : null, r.steps.length ? h('ol', null, ...r.steps.map((s) => h('li', null, s))) : null))];
+  return row;
 }
 
 /** "Zleciłeś: #980 – Friday poprawia": the work ordered here on this building, one line with its link. */
@@ -80,7 +78,7 @@ function findings(app: App, id: string, path: string, st: FileState): HTMLElemen
   const smells = app.world!.smells.filter((s) => s.file === path || s.buildingIds.includes(id));
   const rows = findingRows(path, smells, st.done, st.findings);
   const live = rows.filter((r) => r.state !== 'ignored'), quiet = rows.filter((r) => r.state === 'ignored');
-  const table = (list: FindingRow[]) => h('table', { class: 'fx-table' }, h('tbody', null, ...list.flatMap((r) => findingRow(app, id, path, r))));
+  const table = (list: FindingRow[]) => h('table', { class: 'fx-table' }, h('tbody', null, ...list.map((r) => findingRow(app, id, path, r))));
   const n = live.filter((r) => r.state === 'open').length;
   return section(n ? `Do poprawy (${n})` : 'Do poprawy', workRow(app, id), live.length ? table(live.slice(0, SHOWN_ROWS)) : h('p', { class: 'fx-ok' }, h('span', { class: 'ico-wrap', html: icon('accept') }), 'Nic do poprawy.'),
     live.length > SHOWN_ROWS ? h('details', { class: 'all-list', 'data-k': 'fx-rest' }, h('summary', null, `Pozostałe (${live.length - SHOWN_ROWS})`), table(live.slice(SHOWN_ROWS))) : null,

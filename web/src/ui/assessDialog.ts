@@ -1,8 +1,9 @@
-// "Oceń refaktor" of a file or a data shape: Friday's answer (verdict, a row per responsibility with the actions that
-// follow from it, cleanups). There are no actions before the assessment. An option is decided on its own (ui/decisions.ts),
+// "Oceń refaktor" of a file or a data shape: Friday's answer: the verdict, then two tabs, the responsibilities with the
+// actions that follow from them and the cleanups. Nothing unfolds inside: steps and alternatives explain themselves in a
+// tooltip, a line number opens the code beside. There are no actions before the assessment. An option is decided on its own (ui/decisions.ts),
 // the ticked cleanups go as one order. The window only shows: the model is called by Friday.
 import type { App } from '../app/app';
-import { h, usd } from './dom';
+import { h, plural, usd } from './dom';
 import { icon } from './icons';
 import { escStack } from '../logic/escape';
 import {
@@ -10,7 +11,9 @@ import {
   optionsOf, RISK_PL, waiting, type AssessElement, type Assessment, type AssessList, type AssessOption, type AssessRow,
 } from '../logic/assess';
 import { cleanupOrder, cleanupRow, optionRow, type FileFindings, type FindingAction, type FindingRow } from '../logic/findings';
-import { responsibilityTable } from './assessTable';
+import { lineLink, lineLinks, responsibilityMatrix } from './assessTable';
+import { CodePane } from './codePane';
+import { hideTip, withTip } from './tooltip';
 import { decisionButtons } from './decisions';
 
 const POLL_MS = 2500;
@@ -25,23 +28,31 @@ export function prOf(app: App, path: string): { id: string; number: number } | n
 const mark = (a: AssessRow) => waiting(a) ? h('span', { class: 'as-tag' }, 'w toku…') : a.state === 'failed' ? h('span', { class: 'as-tag bad' }, 'nie udała się')
   : a.verdict === 'keep' ? h('span', { class: 'as-tag ok' }, 'zostaw') : h('span', { class: 'as-tag warn' }, 'warto zmienić');
 
-function optionItem(app: App, o: AssessOption, row: FindingRow, act: (x: FindingAction) => void): HTMLElement {
-  return h('li', { class: 'as-opt s-' + row.state },
+type Open = (line: number) => void;
+type Act = (row: FindingRow, x: FindingAction) => void;
+
+/** What stands behind a proposal, in its tooltip: why (when the row does not say it), cost, risk, steps. */
+const optionTip = (o: AssessOption, why: boolean) => () => [h('b', null, o.title), why && o.why ? h('p', null, o.why) : null,
+  h('p', { class: 'muted' }, [EFFORT_PL[o.effort], RISK_PL[o.risk]].filter(Boolean).join(' · ')),
+  o.steps.length ? h('ol', null, ...o.steps.map((s) => h('li', null, s))) : null];
+
+/** One proposal. The recommended one says why; another way to do it is one line, the rest in its tooltip. */
+function optionItem(app: App, o: AssessOption, row: FindingRow, open: Open, act: Act): HTMLElement {
+  const tags = [h('span', { class: 'as-tag' }, row.what), o.migration ? h('span', { class: 'as-tag warn' }, 'migracja danych') : null];
+  const steps = o.steps.length ? withTip(h('button', { class: 'as-steps', type: 'button' }, `${o.steps.length} ${plural(o.steps.length, 'krok', 'kroki', 'kroków')}`), optionTip(o, false)) : null;
+  return h('li', { class: `as-opt s-${row.state}${o.recommended ? ' rec' : ''}` },
     h('div', { class: 'as-opt-top' },
-      h('div', { class: 'as-opt-h' }, h('b', null, o.title), h('span', { class: 'as-tag' }, row.what),
-        o.recommended ? h('span', { class: 'as-tag ok' }, 'rekomendacja') : null, o.migration ? h('span', { class: 'as-tag warn' }, 'migracja danych') : null),
-      h('div', { class: 'as-opt-act' }, ...decisionButtons(app, row, act))),
-    h('p', null, o.why),
+      h('div', { class: 'as-opt-h' }, o.recommended ? h('b', null, o.title) : withTip(h('span', { class: 'as-alt', tabindex: '0' }, o.title), optionTip(o, true)), ...tags, o.recommended ? steps : null),
+      h('div', { class: 'as-opt-act' }, ...decisionButtons(app, row, (x) => act(row, x)))),
+    o.recommended ? h('p', null, o.why, ...(o.lines.length ? [' · ', ...lineLinks(o.lines, open)] : [])) : null,
     o.move ? h('p', { class: 'small muted' }, 'do ', h('span', { class: 'mono' }, o.move.dir), ` · powiązane pliki poza domeną: ${o.move.before} → ${o.move.after}`,
-      o.move.mutual ? h('b', null, ' · oba katalogi zaczną zależeć od siebie nawzajem') : null) : null,
-    h('p', { class: 'small muted' }, [EFFORT_PL[o.effort], RISK_PL[o.risk], o.lines.length ? `widać w liniach ${o.lines.join(', ')}` : ''].filter(Boolean).join(' · ')),
-    o.steps.length ? h('details', null, h('summary', { class: 'small' }, `Kroki (${o.steps.length})`), h('ol', { class: 'small' }, ...o.steps.map((s) => h('li', null, s)))) : null);
+      o.move.mutual ? h('b', null, ' · oba katalogi zaczną zależeć od siebie nawzajem') : null) : null);
 }
 
 /** "Porządki": small fixes ticked together and sent as one order (one PR); each can be ignored on its own. */
-function cleanupSection(app: App, path: string, a: Assessment, ignored: ReadonlySet<string>, act: (row: FindingRow, x: FindingAction) => void): HTMLElement | null {
+function cleanupSection(app: App, path: string, a: Assessment, ignored: ReadonlySet<string>, open: Open, act: Act): HTMLElement | null {
   const rows = (a.data!.cleanups ?? []).map((c) => ({ c, row: cleanupRow(path, a, c, ignored) }));
-  if (!rows.length) return null;
+  if (!rows.length) return h('p', { class: 'muted' }, 'Nic do posprzątania.');
   const picked = new Set(rows.filter((x) => x.row.state === 'open').map((x) => x.c.id));
   const btn = (label: string, x: FindingAction, cls: string) => h('button', { class: 'fx-b ' + cls, type: 'button', onclick: () => act(cleanupOrder(a, [...picked]), x) }, label);
   const fix = btn('', 'fix', 'go'), issue = btn('Issue', 'issue', '');
@@ -54,11 +65,11 @@ function cleanupSection(app: App, path: string, a: Assessment, ignored: Readonly
     } }) : null;
     // "Popraw" and "Issue" are the section's: here only the state, "Ignoruj" and "Przywróć"
     const own = row.state === 'ordered' ? decisionButtons(app, row, (x) => act(row, x)) : decisionButtons(app, row, (x) => act(row, x)).slice(-1);
-    return h('li', { class: 'as-clean s-' + row.state }, h('label', null, box, h('span', null, h('b', null, c.title), ' ', h('span', { class: 'as-tag' }, row.what),
-      h('span', { class: 'small as-clean-fix' }, c.fix, c.lines.length ? h('span', { class: 'muted' }, ` · ${c.lines.length > 1 ? 'linie' : 'linia'} ${c.lines.join(', ')}`) : null))),
+    return h('li', { class: 'as-clean s-' + row.state }, h('label', null, box, h('span', null, h('b', null, c.title), ' ', h('span', { class: 'as-tag' }, row.what), h('span', { class: 'small as-clean-fix' }, c.fix))),
+    h('span', { class: 'as-clean-l small' }, ...lineLinks(c.lines, open)),
     app.source.ignoreFinding || row.state === 'ordered' ? h('span', { class: 'as-opt-act' }, ...own) : null);
   };
-  return h('section', { class: 'as-cleanups' }, h('div', { class: 'as-clean-h' }, h('h3', null, `Porządki (${rows.length})`), app.source.orderFinding && rows.some((x) => x.row.state === 'open') ? h('span', { class: 'as-opt-act' }, fix, issue) : null),
+  return h('section', { class: 'as-cleanups' }, h('div', { class: 'as-clean-h' }, h('p', { class: 'small muted' }, 'Zaznaczone idą razem: jedno issue, jeden PR.'), app.source.orderFinding && rows.some((x) => x.row.state === 'open') ? h('span', { class: 'as-opt-act' }, fix, issue) : null),
     h('ul', { class: 'as-list' }, ...rows.map(item)));
 }
 
@@ -73,13 +84,19 @@ export async function openAssessDialog(app: App, path: string, what?: AssessElem
   const say = (t: string, cls = '') => { status.textContent = t; status.className = 'rf-status ' + cls; };
   const body = h('div', { class: 'rf-body as-body' }, h('p', { class: 'muted' }, 'Wczytuję…'));
   const foot = h('div', { class: 'rf-foot' });
+  /** the tab in front stays there when the answer is drawn again (after an order, while it is polled) */
+  let tab: 'resp' | 'clean' = 'resp', shown: Assessment | null = null;
+  const building = app.world?.buildings.find((b) => b.path === path);
+  const pane = new CodePane({ path, read: (line, context) => src.source(key, path, line, context, shown?.id),
+    enter: building ? (line) => { close(); void app.prefab.openAt(building.id, line); } : null, onClose: () => modal.classList.remove('with-code') });
+  const openLine: Open = (line) => { hideTip(); modal.classList.add('with-code'); void pane.show(line); };
   const closeBtn = h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Zamknij', title: 'Zamknij (Esc)', html: icon('close'), onclick: () => close() });
-  const modal = h('div', { class: 'modal rf', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'as-title' },
+  const modal = h('div', { class: 'modal rf as-win', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'as-title' },
     h('div', { class: 'm-head' }, h('h2', { id: 'as-title' }, 'Ocena refaktoru', h('span', { class: 'muted rf-where' }, ' · ' + (only ? only.symbol : path.split('/').pop()))), closeBtn),
-    h('p', { class: 'mono small muted as-path' }, path + (pr ? ` · kod z PR #${pr.number}` : '')), body, status, foot);
+    h('p', { class: 'mono small muted as-path' }, path + (pr ? ` · kod z PR #${pr.number}` : '')), h('div', { class: 'as-main' }, body, pane.el), status, foot);
   const back = h('div', { class: 'modal-back as-modal', onclick: (e: Event) => { if (e.target === back) close(); } }, modal);
   const unEsc = escStack.push('assess', () => { if (!back.isConnected) return false; close(); });
-  function close() { clearTimeout(timer); back.remove(); unEsc(); }
+  function close() { hideTip(); if (pane.open) pane.close(); clearTimeout(timer); back.remove(); unEsc(); }
   document.body.append(back);
   closeBtn.focus();
   const alive = () => back.isConnected && app.key === key;
@@ -109,9 +126,11 @@ export async function openAssessDialog(app: App, path: string, what?: AssessElem
     if (waiting(a)) timer = window.setTimeout(() => void show(id), POLL_MS);
   }
 
-  const backBtn = () => h('button', { class: 'btn', type: 'button', onclick: () => { clearTimeout(timer); say(''); void menu(); } }, '‹ Wszystkie oceny');
+  const backBtn = () => h('button', { class: 'btn', type: 'button', onclick: () => { clearTimeout(timer); say(''); if (pane.open) pane.close(); void menu(); } }, '‹ Wszystkie oceny');
 
   function result(a: Assessment): void {
+    // the lines are those of the version this assessment read
+    if (shown?.id !== a.id) { shown = a; pane.reset(a.atHead === false ? 'wersja pliku z chwili oceny' : ''); }
     const head = h('p', { class: 'as-head' }, h('b', { class: a.symbol ? 'mono' : null }, elementName(a)), h('span', { class: 'muted' }, ` · ${KIND_PL[a.kind]}${a.focus ? ' · ' + (OPTION_PL[a.focus] ?? a.focus) : ''} `), mark(a));
     const again = list?.enabled && !waiting(a) ? h('button', { class: 'btn', type: 'button', title: 'Nowe wywołanie AI dla tego samego elementu',
       onclick: () => void start(a, a.focus, true) }, a.state === 'failed' ? 'Spróbuj ponownie' : 'Oceń od nowa') : null;
@@ -126,23 +145,38 @@ export async function openAssessDialog(app: App, path: string, what?: AssessElem
     const act = async (row: FindingRow, x: FindingAction) => {
       if (await app.findings.act(path, row, x, known) && alive()) await show(a.id);
     };
-    const items = (list: AssessOption[]) => h('ul', { class: 'as-opts' }, ...list.map((o) => { const row = optionRow(path, a, o, ignored); return optionItem(app, o, row, (x) => void act(row, x)); }));
-    // what the assessment advises stands open; the other ways are one click away
+    // the advised ones first, the other ways as single quiet lines under them
     const actions = (id: string | null) => {
-      const all = optionsOf(d, id), main = all.filter((o) => o.recommended), rest = all.filter((o) => !o.recommended);
-      return all.length ? h('div', { class: 'as-acts' }, main.length ? items(main) : null,
-        rest.length ? h('details', null, h('summary', { class: 'small' }, `${main.length ? 'Inne możliwości' : 'Możliwości, których AI nie zaleca'} (${rest.length})`), items(rest)) : null) : null;
+      const all = optionsOf(d, id), split = all.findIndex((o) => !o.recommended);
+      return all.length ? h('ul', { class: 'as-opts' }, ...all.flatMap((o, i) => [
+        i === split ? h('li', { class: 'small muted' }, split ? 'Inaczej:' : 'Możliwe, ale AI nie zaleca:') : null,
+        optionItem(app, o, optionRow(path, a, o, ignored), openLine, (row, x) => void act(row, x))]).filter((x): x is HTMLLIElement => !!x)) : null;
     };
     const whole = actions(null);
+    const open = (list: FindingRow[]) => list.filter((r) => r.state === 'open').length;
+    const nResp = open(d.options.filter((o) => o.recommended).map((o) => optionRow(path, a, o, ignored))), nClean = open((d.cleanups ?? []).map((c) => cleanupRow(path, a, c, ignored)));
+    const panel = h('div', { class: 'as-panel', role: 'tabpanel' });
+    const tabBtn = (id: typeof tab, label: string, n: number) => h('button', { class: 'as-tab', type: 'button', role: 'tab', 'data-tab': id, onclick: () => { tab = id; draw(); } }, label, n ? h('span', { class: 'as-n', title: 'Tyle czeka na Twoją decyzję' }, n) : null);
+    const tabs = h('div', { class: 'as-tabs', role: 'tablist' }, tabBtn('resp', 'Odpowiedzialności', nResp), tabBtn('clean', 'Porządki', nClean));
+    const draw = () => {
+      hideTip();
+      for (const b of tabs.children) b.setAttribute('aria-selected', String((b as HTMLElement).dataset.tab === tab));
+      panel.replaceChildren(...(tab === 'resp' ? [
+        d.responsibilities.length ? responsibilityMatrix(d, a.kind, openLine, (r) => actions(r.id)) : null,
+        whole ? h('section', { class: 'as-row' }, h('div', { class: 'as-row-l' }, h('h3', null, a.symbol ? 'Cały element' : 'Cały plik')), h('div', { class: 'as-row-r' }, whole)) : null,
+        !d.responsibilities.length && !whole ? h('p', { class: 'muted' }, 'Ta ocena nie ma odpowiedzialności ani propozycji.') : null,
+      ] : [cleanupSection(app, path, a, ignored, openLine, (row, x) => void act(row, x))]).filter((x): x is HTMLElement => !!x));
+    };
+    draw();
+    const top = body.scrollTop;
     body.replaceChildren(head,
       a.atHead === false ? h('p', { class: 'as-stale' }, 'Ten plik zmienił się po ocenie: propozycje mogą być nieaktualne.') : '',
       d.cleanups === null ? h('p', { class: 'as-stale' }, 'Starsza ocena: nie mówi, które odpowiedzialności zostawić, i nie ma porządków. „Oceń od nowa” je doda.') : '',
       h('p', null, h('b', null, a.summary)),
-      h('ul', { class: 'as-reasons' }, ...d.reasons.map((r) => h('li', null, r.text, r.line !== null ? h('span', { class: 'muted small' }, ` · linia ${r.line}`) : null))),
-      d.responsibilities.length ? responsibilityTable(d, a.kind, (r) => actions(r.id)) : '',
-      whole ? h('section', null, h('h3', null, a.symbol ? 'Cały element' : 'Cały plik'), whole) : '',
-      cleanupSection(app, path, a, ignored, (row, x) => void act(row, x)) ?? '',
+      h('ul', { class: 'as-reasons' }, ...d.reasons.map((r) => h('li', null, r.text, ...(r.line !== null ? [' · ', lineLink(r.line, openLine)] : [])))),
+      tabs, panel,
       known && !known.canOrder && (d.options.length || d.cleanups?.length) ? h('p', { class: 'small muted' }, known.reason) : '');
+    body.scrollTop = top;
     foot.replaceChildren(backBtn(), again ?? '', h('span', { class: 'spacer' }), h('button', { class: 'btn rf-close', type: 'button', onclick: () => close() }, 'Zamknij'));
   }
 

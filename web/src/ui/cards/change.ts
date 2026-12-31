@@ -8,6 +8,7 @@ import { h, plural } from '../dom';
 import { facts, link } from '../panel';
 import { bLink, methodChip } from './common';
 import { actions, button, group, more, reasons, verdict } from './brief';
+import { highlight, langOf } from '../../logic/highlight';
 import { DIFF_CLASS, DIFF_SIGN, diffRows, statusWord, topReasons, walkAt } from '../../logic/changes';
 import { ANNEX_INFO } from '../../logic/homestead';
 
@@ -48,11 +49,23 @@ export function diffView(d: ChangeDetail): HTMLElement {
   if (!d.diff) return h('p', { class: 'muted small' }, d.note ?? 'Diff tej zmiany nie jest dostępny.');
   const rows = diffRows(d.diff);
   if (!rows.length) return h('p', { class: 'muted small diff-empty' }, d.nature === 'moved' ? 'Treść bez zmian: plik tylko się przeniósł.' : 'Diff jest pusty.');
+  // each side is coloured as code of its own, so an open quote of a removed line does not run on into the added ones
+  const lang = langOf(d.path), html = rows.map(() => '');
+  for (let i = 0; i < rows.length;) {
+    if (rows[i].kind === 'hunk') { i++; continue; }
+    let end = i;
+    while (end < rows.length && rows[end].kind !== 'hunk') end++;
+    for (const side of ['del', 'add']) {
+      const at = Array.from({ length: end - i }, (_, k) => i + k).filter((k) => rows[k].kind === side || rows[k].kind === 'ctx');
+      highlight(at.map((k) => rows[k].text), lang).forEach((x, k) => { html[at[k]] = x; });
+    }
+    i = end;
+  }
   return h('div', { class: 'diff-wrap' },
     h('div', { class: 'diff', role: 'region', 'aria-label': 'Zmiany w pliku', tabindex: 0 },
-      h('div', { class: 'diff-in' }, ...rows.map((r) => r.kind === 'hunk'
+      h('div', { class: 'diff-in' }, ...rows.map((r, i) => r.kind === 'hunk'
         ? h('div', { class: DIFF_CLASS.hunk }, r.text)
-        : h('div', { class: DIFF_CLASS[r.kind] }, h('span', { class: 'dn', 'aria-hidden': 'true' }, r.no ?? ''), h('span', { class: 'ds' }, DIFF_SIGN[r.kind]), h('span', { class: 'dt' }, r.text || ' '))))),
+        : h('div', { class: DIFF_CLASS[r.kind] }, h('span', { class: 'dn', 'aria-hidden': 'true' }, r.no ?? ''), h('span', { class: 'ds' }, DIFF_SIGN[r.kind]), h('span', { class: 'dt', html: html[i] || (r.kind === 'meta' ? '\\ brak znaku nowej linii na końcu' : ' ') }))))),
     d.diff.truncated ? h('p', { class: 'muted small' }, 'Diff ucięty po 600 liniach: resztę zobaczysz w repozytorium.') : null);
 }
 

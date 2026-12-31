@@ -19,6 +19,7 @@ import { statusWord } from '../logic/changes';
 import { functionRange, markChanges, type LineMarks } from '../logic/sourceFile';
 import { copyText } from '../logic/clipboard';
 import { escapeHtml } from './bubbles';
+import { codeRows } from './codePane';
 import { icon } from './icons';
 import { panelResizer } from './panel';
 import { verdict, reasons } from './cards/brief';
@@ -262,13 +263,11 @@ export class PrefabView {
       this.codeSig = sig;
       const fnAt = new Map<number, { name: string; to: number }>();
       fns.forEach((f, i) => { if (!fnAt.has(f.line)) fnAt.set(f.line, { name: f.name, to: functionRange(fns, i, lines.length)[1] }); });
-      const html: string[] = [];
-      for (let i = 0; i < lines.length; i++) {
-        const n = i + 1, fn = fnAt.get(n);
-        const cls = 'sl' + (marks?.added.has(n) ? ' add' : '') + (marks?.removed.has(n) ? ' del' : '') + (fn ? ' fn' : '');
-        html.push(`<div class="${cls}" data-n="${n}"${fn ? ` data-fn="${escapeHtml(fn.name)}" data-to="${fn.to}" title="${escapeHtml(fn.name)}: pokaż funkcję"` : ''}><span class="ln">${n}</span><span class="tx">${escapeHtml(lines[i]) || ' '}</span></div>`);
-      }
-      this.codeBox.innerHTML = html.join('');
+      this.codeBox.innerHTML = codeRows(path, lines, (n) => {
+        const fn = fnAt.get(n);
+        return { cls: (marks?.added.has(n) ? ' add' : '') + (marks?.removed.has(n) ? ' del' : '') + (fn ? ' fn' : ''),
+          attrs: fn ? ` data-fn="${escapeHtml(fn.name)}" data-to="${fn.to}" title="${escapeHtml(fn.name)}: pokaż funkcję"` : '' };
+      });
       // a function picked while the code was still loading is scrolled to now
       this.focusCode(this.pendingScroll);
       this.pendingScroll = false;
