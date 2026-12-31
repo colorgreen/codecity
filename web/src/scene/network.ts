@@ -111,8 +111,8 @@ export class NetworkLayer {
       for (let i = 0; i < t.length; i++) minorCol.push(theme.net[s.level]);
     }
     const joints = roadTris(minorS, idx, w).slice(minorTris.length);
-    minorTris.push(...joints);
-    for (let i = 0; i < joints.length; i++) minorCol.push(theme.net.lane);
+    // one by one: the joints of a big town are more values than a call takes as arguments
+    for (const j of joints) { minorTris.push(j); minorCol.push(theme.net.lane); }
     const rgba: number[] = [];
     for (let i = 0; i < minorTris.length; i++) pushColor(rgba, minorCol[i], 1, 1);
     this.minor.geometry.dispose();

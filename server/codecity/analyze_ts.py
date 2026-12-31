@@ -185,6 +185,49 @@ _STATE = re.compile(r"\b(?:createContext|createSlice|createStore|configureStore|
                     r"mobx|vuex)")
 
 
+_RTK = re.compile(rf"({_IDENT})\s*:\s*{_IDENT}\s*\.\s*(query|mutation)\s*(?:<\s*({_IDENT})[^()]*?>)?\s*\(\s*(?=\{{)")
+_RTK_URL = re.compile(r"\burl\s*:|\bquery\s*:\s*(?:\([^()]*\)|[\w$]+)\s*=>\s*(?=['\"`])")
+
+
+def _rtk_calls(src: str, offsets) -> list[dict]:
+    """Endpoints of an RTK Query API (`createApi`): `name: builder.query({ query: (id) => ({ url: 'x/' + id, method }) })`.
+    Their paths are relative to the base URL; a variable in front of one is another base URL."""
+    out = []
+    if "createApi" not in src and "injectEndpoints" not in src:
+        return out
+    for m in _RTK.finditer(src):
+        body = src[m.end():_matching_paren(src, m.end(), limit=20000)]
+        u = _RTK_URL.search(body)
+        if not u:
+            continue
+        path, i = "", u.end()
+        while True:                                       # literals and expressions joined with +
+            while i < len(body) and body[i].isspace():
+                i += 1
+            lit, after = read_literal(body, i) if body[i:i + 1] in ("'", '"', "`") else (None, i)
+            if lit is None:
+                e = re.compile(r"[\w$.]+(?:\([^()]*\))?").match(body, i)
+                if not e:
+                    break
+                path, i = path + "${ " + e.group(0) + " }", e.end()
+            else:
+                path, i = path + lit, after
+            plus = re.compile(r"\s*\+").match(body, i)
+            if not plus:
+                break
+            i = plus.end()
+        if not re.search(r"[a-zA-Z]", _PLAIN.sub("", path)):
+            continue
+        mk = _METHOD_KW.search(body)
+        out.append({"callee": m.group(1), "method": mk.group(1).upper() if mk else "GET",
+                    "path": path if path.startswith(("/", "${")) else "/" + path, "line": _line_of(offsets, m.start()) + 1,
+                    "generic": m.group(3) if m.group(3) != "void" else None})
+    return out
+
+
+_PLAIN = re.compile(r"\$\{[^{}]*\}")
+
+
 def analyze(source: str, name: str = "") -> dict:
     """Facts of one file; `name` is the file name (used to pick the main export)."""
     src = strip_comments(source)
@@ -256,6 +299,8 @@ def analyze(source: str, name: str = "") -> dict:
             generic = g.group(1) if g else None
         calls.append({"callee": callee, "method": method, "path": lit, "line": _line_of(offsets, m.start()) + 1,
                       "generic": generic})
+
+    calls += _rtk_calls(src, offsets)
 
     types = []
     seen_types = set()

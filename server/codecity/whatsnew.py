@@ -14,6 +14,7 @@ import time
 
 from . import analysis, planchanges
 from .gitrepo import GitRepo
+from .multirepo import open_repo
 from .symbols import symbols_of
 from .turn import TurnError
 from .world import _component_of, _is_building_file, is_test_path
@@ -111,7 +112,7 @@ class WhatsNew:
     def get(self, project, since: str | None, days: int | None) -> dict:
         """`GET .../changes?since=<sha>` or `?days=n`."""
         built, sc, _ = self.worlds.get(project)
-        git = GitRepo(project.repo)
+        git = open_repo(project)
         if days is not None:
             base = git.commit_before(sc.sha, int(self.clock() - days * 86400))
             if base is None:

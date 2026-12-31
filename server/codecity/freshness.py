@@ -13,7 +13,8 @@ import time
 import traceback
 from dataclasses import dataclass, field
 
-from .gitrepo import GitError, GitRepo, MirrorRepo, origin_url, strip_credentials
+from .gitrepo import GitError, MirrorRepo, origin_url, strip_credentials
+from .multirepo import open_repo
 
 FETCH_MIN_GAP = 60          # seconds between two fetches of one project, whatever the reason
 
@@ -102,7 +103,7 @@ class Freshness:
         fetch_flipped = st.fetch is not None and st.fetch["ok"] != ok_before   # a fetch began or stopped failing
         swapped = False
         try:
-            sha = GitRepo(project.repo).resolve(project.ref)
+            sha = open_repo(project).resolve(project.ref)
         except GitError:
             sha = ""
         if sha and self.worlds.stale(project, sha):
@@ -161,7 +162,7 @@ class Freshness:
         now = self.clock()
         if now - st.last_fetch < FETCH_MIN_GAP:
             return False
-        git = GitRepo(project.repo)
+        git = open_repo(project)
         missing: list[str] = []
         if self.has_friday(project):
             want = []
@@ -206,18 +207,19 @@ class Freshness:
             friday = {"fingerprint": st.fingerprint,
                       "changedAt": _iso(st.changed_at) if st.changed_at is not None else None}
             if st.upstream:
-                upstream = dict(st.upstream, behind=self._behind(project, st, sha))
+                behind = [u for u in st.upstream.get("all") or [st.upstream] if self._behind(project, st, sha, u)]
+                upstream = {k: v for k, v in (behind[0] if behind else st.upstream).items() if k != "all"}
+                upstream["behind"] = bool(behind)
         return {"revision": self.worlds.revisions.peek(key), "worldRevision": self.worlds.revisions.world(key),
                 "sha": sha, "scannedAt": scanned, "friday": friday, "upstream": upstream,
                 "mirror": bool(project.mirror), "fetch": st.fetch if project.mirror else None, "rebuilding": self.worlds.rebuilding(key)}
 
-    def _behind(self, project, st: _State, sha: str | None) -> bool:
+    def _behind(self, project, st: _State, sha: str | None, up: dict) -> bool:
         """GitHub's head of the followed branch is neither the scanned commit nor one of its ancestors: the clone (or
         the mirror) has not got it yet. False when the configured ref does not follow that branch."""
-        up = st.upstream
-        if not up or branch_of(project.configured_ref or project.ref) != up.get("ref"):
+        if branch_of(project.configured_ref or project.ref) != up.get("ref"):
             return False
-        git = GitRepo(project.repo)
+        git = open_repo(project)
         if sha is None:
             try:
                 sha = git.resolve(project.ref)

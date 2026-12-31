@@ -36,13 +36,23 @@ class RoleRule:
     kind: str
 
 
+@dataclass(frozen=True)
+class FridayRepos:
+    """`friday_repo` of a project of several repositories: (Friday's name, mount) of each (fridaymulti.py)."""
+    parts: tuple[tuple[str, str], ...]
+
+    @property
+    def names(self) -> list[str]:
+        return [r for r, _m in self.parts]
+
+
 @dataclass
 class Project:
     key: str
     name: str
     repo: Path
     ref: str
-    friday_repo: str | None
+    friday_repo: str | FridayRepos | None
     components: list[Component]
     roles: list[RoleRule] = field(default_factory=list)
     preview: Path | None = None        # a static Storybook build of the project (Previews), None without one
@@ -53,6 +63,8 @@ class Project:
     friday_app: str | None = None      # Friday's project (app) name for prod mode; None: read from Friday's database
     prod: bool = True                  # prod mode may be used for this project; false: none of its clicks reach Friday
     ask_friday: bool = True            # "Zgłoś do Friday" may send (prod mode); false for discreet projects: preview only
+    mounts: dict[str, Path] = field(default_factory=dict)  # several repositories: mount (component name) -> clone
+    snapshots: Path | None = None      # with `mounts`: the file with the snapshot ids (multirepo.py)
 
 
 def mirror_ref(ref: str) -> str:
@@ -92,6 +104,32 @@ def _resolve(base: Path, value: str) -> Path:
     return p if p.is_absolute() else (base / p)
 
 
+def _mounts(key: str, raw: dict, base: Path) -> tuple[dict[str, Path], FridayRepos | None]:
+    """The repositories of a project whose components have their own `repo`, mounted at the component's name; ({}, None)
+    for a project of one repository."""
+    comps = raw.get("components") or []
+    own = [c for c in comps if c.get("repo")]
+    if not own:
+        return {}, None
+    if len(own) != len(comps) or raw.get("repo") or raw.get("friday_repo"):
+        raise ConfigError(f"project {key!r}: either one repo and friday_repo of the project, or a repo of every component")
+    mounts: dict[str, Path] = {}
+    for c in own:
+        name, repo = str(c["name"]), _resolve(base, str(c["repo"]))
+        if not name or "/" in name or name in (".", "..") or name in mounts:
+            raise ConfigError(f"project {key!r}: component name {name!r} must be unique and a plain directory name")
+        if repo in mounts.values():
+            raise ConfigError(f"project {key!r}: two components with the same repo {repo}")
+        mounts[name] = repo
+    parts = tuple((str(c["friday_repo"]), str(c["name"])) for c in own if c.get("friday_repo"))
+    return mounts, FridayRepos(parts) if parts else None
+
+
+def _component_path(c: dict, mounts: dict) -> str:
+    path = str(c.get("path") or "").strip("/")
+    return "/".join(x for x in (str(c["name"]), path) if x) if mounts else path
+
+
 def home(app_root: Path = APP_ROOT) -> Path:
     """Base of relative config paths: `CODECITY_HOME` when set (non-empty), else `app_root`."""
     value = os.environ.get(HOME_ENV, "")
@@ -123,10 +161,11 @@ def parse(data: dict, app_root: Path = APP_ROOT) -> Config:
             raise ConfigError(f"duplicate project key {key!r}")
         seen.add(key)
         comps = []
+        mounts, friday_repos = _mounts(key, raw, base)
         for c in raw.get("components") or []:
             role = str(c.get("role") or "other")
             comps.append(Component(name=str(c["name"]), role=role if role in ROLES else "other",
-                                   path=str(c.get("path") or "").strip("/"), stack=str(c.get("stack") or "")))
+                                   path=_component_path(c, mounts), stack=str(c.get("stack") or "")))
         if not comps:
             raise ConfigError(f"project {key!r} has no components")
         # `districts` (layout version 1) is ignored: areas always follow the directory tree
@@ -136,27 +175,30 @@ def parse(data: dict, app_root: Path = APP_ROOT) -> Config:
             if kind not in BUILDING_KINDS:
                 raise ConfigError(f"project {key!r}: unknown role kind {kind!r}")
             roles.append(RoleRule(match=[str(m) for m in r.get("match") or []], kind=kind))
-        repo = _resolve(base, str(raw["repo"]))
+        repo = next(iter(mounts.values())) if mounts else _resolve(base, str(raw["repo"]))
         ref = str(raw.get("ref") or "HEAD")
         mirror = raw.get("mirror", False)
         if not isinstance(mirror, bool):
             raise ConfigError(f"project {key!r}: mirror must be true or false")
         mirror_url = str(raw.get("mirror_url") or "").strip() or None
-        ask = raw.get("ask_friday", True)
+        ask = raw.get("ask_friday", not mounts)
         if not isinstance(ask, bool):
             raise ConfigError(f"project {key!r}: ask_friday must be true or false")
-        prod = raw.get("prod", True)
+        prod = raw.get("prod", not mounts)
         if not isinstance(prod, bool):
             raise ConfigError(f"project {key!r}: prod must be true or false")
+        if mounts and (ask or prod or mirror):
+            raise ConfigError(f"project {key!r}: ask_friday, prod and mirror are not available with a repo per component")
         projects.append(Project(key=key, name=str(raw.get("name") or key),
                                 repo=mirrors / f"{key}.git" if mirror else repo,
-                                ref=mirror_ref(ref) if mirror else ref, friday_repo=raw.get("friday_repo") or None,
+                                ref=mirror_ref(ref) if mirror else ref, friday_repo=friday_repos if mounts else raw.get("friday_repo") or None,
                                 components=comps, roles=roles,
                                 preview=_resolve(base, str(raw["preview"])) if raw.get("preview") else None,
                                 mirror=mirror, checkout=repo if mirror else None,
                                 configured_ref=ref if mirror else None, mirror_url=mirror_url if mirror else None,
                                 friday_app=str(raw["friday_app"]) if raw.get("friday_app") else None,
-                                ask_friday=ask, prod=prod))
+                                ask_friday=ask, prod=prod, mounts=mounts,
+                                snapshots=base / "local" / "snapshots" / f"{key}.json" if mounts else None))
     orders = friday.get("orders", False)
     if not isinstance(orders, bool):
         raise ConfigError("friday.orders must be true or false")

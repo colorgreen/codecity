@@ -31,7 +31,8 @@ the island is deeper than COMPACT_ASPECT allows; so an island is one compact bod
 Deterministic: fixed initial spiral, fixed iteration order, ties by path.
 
 Islands on the river (`terrain.py`). Backends lie north of the river (bank -1), frontends south (+1), each row
-centred on x = 0 and growing eastwards; islands of other roles stand downstream (east of everything), alternating
+centred on x = 0 and growing eastwards; an island whose callers or callees already stand on the other bank is placed
+opposite them (their call-weighted middle), or as near as the row allows; islands of other roles stand downstream (east of everything), alternating
 banks. An island is shifted towards the river until its nearest area keeps BANK_CLEAR from the centreline's bank.
 
 Stability. Everything is persisted when first created and never moves by itself: a new file tied by imports to files
@@ -859,7 +860,8 @@ class Layout:
               bank_weight: dict[str, dict[str, float]] | None = None,
               anchors: dict[str, tuple[float, float]] | None = None,
               deps: dict[str, dict[str, dict[str, float]]] | None = None,
-              splits: dict[str, list[str]] | None = None) -> LayoutResult:
+              splits: dict[str, list[str]] | None = None,
+              calls: dict[tuple[str, str], int] | None = None) -> LayoutResult:
         """`cities_files`: [(city name, role, component path, [(repo path, nloc, annex plots [(w, d)])])]: the house
         edge comes from the nloc, the footprint from the house and the annexes (`homestead.footprint`); a placed
         homestead whose annexes no longer fit its footprint takes a new lot like a new file. `central_tops`: per city, the
@@ -871,9 +873,11 @@ class Layout:
         between the two, both ways}: lots of an estate are placed by them (`placement`), and a new file takes the free
         lot nearest to the files it imports or is imported by. `splits` (the town after a split, only ever on an
         in-memory copy of the geography): repo directory of an estate -> its new sub-directories in reading order; the
-        estate's interior is laid out again with one plate per new sub-estate (`_split_area`)."""
+        estate's interior is laid out again with one plate per new sub-estate (`_split_area`). `calls`: (calling city,
+        called city) -> calls: a new island stands opposite the ones it exchanges calls with."""
         central_tops = central_tops or {}
         self._warnings: list[str] = []
+        self._calls = calls or {}
         traffic = traffic or {}
         bank_weight = bank_weight or {}
         self._house: dict[str, float] = {}               # repo path -> house edge of a file being placed
@@ -1017,10 +1021,11 @@ class Layout:
         same = [c for c in st.cities.values() if c.side == side]
         if on_river:
             row = [c for c in same if c.on_river]
+            facing = self._facing(st, name, side)
             if not row and not any(not c.on_river for c in same):
-                dx = -(lx0 + lx1) / 2
+                dx = facing - (lx0 + lx1) / 2
             else:
-                dx = max(c.rect.x2 for c in same) + ISLAND_GAP - lx0
+                dx = max(max(c.rect.x2 for c in same) + ISLAND_GAP - lx0, facing - (lx0 + lx1) / 2)
         else:
             ends = [c.rect.x2 for c in st.cities.values()]
             dx = (max(ends) + ISLAND_GAP - lx0) if ends else -(lx0 + lx1) / 2
@@ -1039,6 +1044,17 @@ class Layout:
                               repo_of, now)
         st.update_rects()
         self._save_city(conn, city)
+
+    def _facing(self, st, name: str, side: int) -> float:
+        """River position opposite the islands of the other bank that `name` exchanges calls with (0 without any)."""
+        sw = sx = 0.0
+        for (a, b), n in sorted(self._calls.items()):
+            c = st.cities.get(b if a == name else a if b == name else "")
+            if c is not None and c.on_river and c.side == -side and c.rect is not None:
+                sw += n
+                sx += n * (c.rect.x + c.rect.w / 2)
+        x = sx / sw if sw else 0.0
+        return x if abs(x) >= 1.0 else 0.0
 
     def _river_shift(self, rects: list[Rect], side: int) -> float:
         """z shift that brings the group of rectangles as close to the river as BANK_CLEAR allows."""
@@ -1881,7 +1897,38 @@ class Layout:
         if hi - lo < need:
             mid = (lo + hi) / 2
             lo, hi = mid - need / 2, mid + need / 2
-        return lo + BRIDGE_STEP / 2, hi - BRIDGE_STEP / 2
+        lo, hi = lo + BRIDGE_STEP / 2, hi - BRIDGE_STEP / 2
+        # the coast follows the bridges: they stay on the island's own side of the middle of the water to its
+        # neighbours in the row, on both banks where that is possible, so that no two islands grow together
+        width = (n - 1) * BRIDGE_STEP
+        own = self._walls(res, cname, xr)
+        both = [own] + [self._walls(res, t, xr) for t in sorted(partners)[:1]]
+        wlo, whi = max(w[0] for w in both), min(w[1] for w in both)
+        if whi - wlo < width:
+            wlo, whi = own
+        if whi - wlo >= width and (lo < wlo or hi > whi):
+            lo, hi = min(max(lo, wlo), whi - width), max(min(hi, whi), wlo + width)
+            hi = max(hi, lo + width)
+        return lo, hi
+
+    @staticmethod
+    def _walls(res: LayoutResult, cname: str, xr) -> tuple[float, float]:
+        """Range of bridge positions that keeps the riverside strip of an island clear of its neighbours' strips."""
+        me = res.cities[cname]
+        x0, x1 = xr(cname)
+        room = BRIDGE_STEP + BANK_CLEAR + 2.0
+        lo, hi = -math.inf, math.inf
+        for c in res.cities.values():
+            if c.name == cname or c.side != me.side or not c.on_river:
+                continue
+            a, b = xr(c.name)
+            if a == b:
+                continue
+            if b <= x0:
+                lo = max(lo, (b + x0) / 2 + room)
+            elif a >= x1:
+                hi = min(hi, (a + x1) / 2 - room)
+        return lo, hi
 
 
 def _segs_norm(path: str) -> list[str]:

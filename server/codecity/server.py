@@ -21,8 +21,9 @@ from .assess import ASSESS_HEADER, AssessService
 from .change import ChangeCards
 from .config import Config
 from .freshness import Freshness
-from .friday import FridayDB
-from .gitrepo import GitError, GitRepo
+from .fridaymulti import FridayMulti
+from .gitrepo import GitError
+from .multirepo import open_repo
 from .insights import InsightsService, OwnerError
 from .layout import MoveError
 from .orders import OrderService
@@ -69,7 +70,7 @@ class App:
         self.conf = conf
         self.store = store or Store(conf.state_db)
         self.worlds = WorldService(self.store)
-        self.friday = FridayDB(conf.friday_db) if conf.friday_db else None
+        self.friday = FridayMulti(conf.friday_db) if conf.friday_db else None
         self.turns = TurnService(conf, self.store, self.worlds, self.friday)
         self.owner = InsightsService(self.store, self.worlds, self.friday, self.turns.has_friday)
         self.turns.owner = self.owner            # one cache for insights and the baselines of the turn
@@ -177,7 +178,7 @@ class App:
         out = []
         for p in self.conf.projects:
             try:
-                sha = GitRepo(p.repo).resolve(p.ref) or None
+                sha = open_repo(p).resolve(p.ref) or None
             except GitError:
                 sha = None
             try:
@@ -242,7 +243,7 @@ class App:
         if path not in sc.tracked:
             raise ApiError(404, "not_tracked", "Nie ma takiego pliku w repozytorium na tej wersji.")
         try:
-            data = GitRepo(project.repo).cat_blobs([sc.tracked[path]]).get(sc.tracked[path], b"")
+            data = open_repo(project).cat_blobs([sc.tracked[path]]).get(sc.tracked[path], b"")
         except GitError as e:
             raise ApiError(502, "git_error", str(e)) from None
         if b"\0" in data[:8192]:

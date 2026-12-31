@@ -15,7 +15,8 @@ import urllib.parse
 
 from . import refactor, scenarios
 from .assess import ASSESS_HEADER, BLOCKED, OFF
-from .gitrepo import GitError, GitRepo
+from .gitrepo import GitError
+from .multirepo import open_repo
 from .prod import ProdError
 from .sensitive import is_sensitive
 
@@ -71,7 +72,7 @@ class SplitService:
         ask = [x for x in pairs if x[0] != x[1]]
         if not ask:
             return out, set()
-        git = GitRepo(project.repo)
+        git = open_repo(project)
         unknown = {x for x in ask if not git.has_commit(x[0])}
         for a, b, p in ask:
             if (a, b, p) in unknown:
@@ -86,7 +87,7 @@ class SplitService:
 
     def _head(self, project) -> str | None:
         try:
-            return GitRepo(project.repo).resolve(project.ref) or None
+            return open_repo(project).resolve(project.ref) or None
         except GitError:
             return None
 
@@ -95,7 +96,7 @@ class SplitService:
         rows = [p for p in scenarios.load_plans(self.conf.scenarios_dir, project.key) if path is None or p["path"] == path]
         head = self._head(project)
         flags = self._flags(project, head, [(p["sha"], p["path"]) for p in rows])
-        return [{"id": p["id"], "repo": project.friday_repo, "number": None, "kind": KIND, "path": p["path"], "symbol": "",
+        return [{"id": p["id"], "repo": project.friday_repo if isinstance(project.friday_repo, str) else None, "number": None, "kind": KIND, "path": p["path"], "symbol": "",
                  "line": None, "focus": "", "state": "done", "requestedAt": None, "finishedAt": p["finishedAt"], "sha": p["sha"],
                  "error": None, "atHead": flags[(p["sha"], p["path"])],
                  "verdict": p["data"].get("verdict"), "summary": p["data"].get("summary"), "orders": [], "example": True,

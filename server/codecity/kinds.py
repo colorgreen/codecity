@@ -188,11 +188,27 @@ def _py_modules(py: dict) -> set[str]:
     return out
 
 
+_JAVA_KIND = (("SpringBootApplication", "entry"), ("RestController", "controller"), ("Controller", "controller"),
+              ("RestControllerAdvice", "controller"), ("ControllerAdvice", "controller"), ("FeignClient", "integration"),
+              ("EnableWebSecurity", "security"), ("ConfigurationProperties", "config"), ("Configuration", "config"),
+              ("Repository", "repository"))
+
+
+def _java_kind(java: dict) -> str | None:
+    """What Spring says the main class is (a plain `@Service` or `@Component` says little: the name decides)."""
+    annos = {a for c in (java.get("classes") or [])[:1] for a in c["decorators"]}
+    bases = {b for c in (java.get("classes") or [])[:1] for b in c["bases"]}
+    if any(b.endswith(("JpaRepository", "CrudRepository", "PagingAndSortingRepository")) for b in bases):
+        return "repository"
+    return next((k for a, k in _JAVA_KIND if a in annos), None)
+
+
 def _backend(name, ext, dirs, words, last, f, py, ts) -> str:
+    java = f.get("java") or {}
     depth = len(dirs)
     if (len(words) == 1 and words[0] in _ENTRY_NAMES and depth <= 2) or (last in _ENTRY_SUFFIX and len(words) > 1):
         return "entry"
-    kind = _BACK_NAME.get(last)
+    kind = _java_kind(java) or _BACK_NAME.get(last)
     if kind is None:
         for d in reversed(dirs):
             if d in _BACK_DIR:

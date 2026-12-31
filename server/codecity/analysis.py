@@ -7,7 +7,7 @@ import os
 import re
 from concurrent.futures import ProcessPoolExecutor
 
-from . import analyze_py, analyze_ts, resources
+from . import analyze_java, analyze_py, analyze_ts, resources
 
 try:  # optional dependency
     import lizard  # type: ignore
@@ -16,7 +16,7 @@ except Exception:  # noqa: BLE001 - any import problem = fallback
     lizard = None
     HAVE_LIZARD = False
 
-ANALYZER_NUMBER = "21"
+ANALYZER_NUMBER = "22"
 ANALYZER_VERSION = f"{ANALYZER_NUMBER}{'L' if HAVE_LIZARD else 'F'}"
 ANALYZER_VERSIONS = [ANALYZER_NUMBER + "L", ANALYZER_NUMBER + "F"]     # current results (with / without lizard)
 
@@ -43,6 +43,8 @@ def lang_of(path: str) -> str:
         return "py"
     if e in TS_EXT:
         return "ts"
+    if e == ".java":
+        return "java"
     return "other"
 
 
@@ -146,13 +148,14 @@ def _py_qualnames(source: str) -> dict[int, str]:
 
 
 _TEST_CASE = re.compile(r"(?m)^\s*(?:async\s+)?def\s+test_\w*\s*\(|(?<![\w.$])(?:it|test)(?:\.(?:each\([^)]*\)|only|concurrent))?\s*\(")
+_JAVA_CASE = re.compile(r"@(?:Test|ParameterizedTest|RepeatedTest)\b")
 _STORY = re.compile(r"(?m)^export\s+(?:const|let|var|function)\s+([A-Za-z_$][\w$]*)")
 DOC_EXT = {".md", ".mdx"}
 
 
-def test_cases(source: str) -> int:
-    """Number of test cases of a test file: `def test_*`, `it(` and `test(` calls (an estimate, cheap)."""
-    return len(_TEST_CASE.findall(source))
+def test_cases(source: str, lang: str = "") -> int:
+    """Number of test cases of a test file: `def test_*`, `it(` and `test(` calls, `@Test` methods (an estimate, cheap)."""
+    return len((_JAVA_CASE if lang == "java" else _TEST_CASE).findall(source))
 
 
 def story_count(source: str) -> int:
@@ -173,7 +176,7 @@ def analyze_blob(path: str, data: bytes, metrics: bool = True) -> dict:
     res["lang"] = lang
     name = path.rsplit("/", 1)[-1]
     if not metrics and lang != "other":
-        res["cases"] = test_cases(source)
+        res["cases"] = test_cases(source, lang)
     if re.search(r"\.(stories|story)\.[^.]+$", name):
         res["stories"] = story_count(source)
     if ext_of(path) in DOC_EXT:
@@ -184,6 +187,8 @@ def analyze_blob(path: str, data: bytes, metrics: bool = True) -> dict:
     elif lang == "ts":
         res["ts"] = analyze_ts.analyze(source, name)
         res["res"] = resources.detect_ts(analyze_ts.strip_comments(source))
+    elif lang == "java":
+        res["java"] = analyze_java.analyze(source, name)
     return res
 
 

@@ -62,8 +62,16 @@ class _Defs:
             py, ts = f.get("py") or {}, (f.get("ts") or {}).get("abstr") or {}
             cl = {c["name"]: c for c in py.get("classes") or []}
             cl.update({c["name"]: c for c in ts.get("classes") or []})
+            ifs = {i["name"]: i for i in ts.get("interfaces") or []}
+            for c in (f.get("java") or {}).get("classes") or []:       # in the shape of the ts facts
+                if c["decl"] == "interface":
+                    ifs[c["name"]] = {"name": c["name"], "line": c["line"], "methods": c["methods"], "members": len(c["methods"])}
+                elif c["decl"] in ("class", "enum", "record"):
+                    cl[c["name"]] = {"name": c["name"], "line": c["line"], "abstract": c["abstract"], "methods": c["methods"],
+                                     "extends": next((x for x in c["bases"][:len(c["extends"])]), None),
+                                     "implements": c["bases"][len(c["extends"]):]}
             self.classes[path] = cl
-            self.ifaces[path] = {i["name"]: i for i in ts.get("interfaces") or []}
+            self.ifaces[path] = ifs
             for n in list(cl) + list(self.ifaces[path]):
                 by_name.setdefault((f["component"], n), []).append(path)
         self.unique = {k: v[0] for k, v in by_name.items() if len(set(v)) == 1}

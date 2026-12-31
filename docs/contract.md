@@ -69,9 +69,26 @@ ref, friday_repo (optional), friday_app (optional, prod mode), prod (default tru
 ask_friday (default true, see "Zgłoś do Friday"), mirror (default
 false, see "Freshness"), mirror_url (optional),
 components = [{name, role, path, stack}]`, optional `roles = [{match = ["glob", ...], kind}]`, optional `preview = "dir"` (a
-static Storybook build of the project, see Previews). Areas always follow the
+static Storybook build of the project, see Previews). A project of several repositories has `repo` and `friday_repo` in
+every component instead (see "Projects of several repositories"). Areas always follow the
 directory tree (no configuration). Relative paths resolve against the app root (the directory holding `server/` and
 `web/`), or against env `CODECITY_HOME` when it is set; the default `web_dist` is always `<app root>/web/dist`.
+
+### Projects of several repositories
+
+With `components = [{name, role, path, stack, repo, friday_repo?}]` and no `repo`/`friday_repo` of the project, every
+component is a repository of its own (all components or none; `path` is then a directory inside it, default all of it).
+
+- **Paths.** Each repository is mounted at its component's name: everywhere in the API a file is `<name>/<path>`.
+- **Commits.** `World.project.sha` is a *snapshot*: the hash of the commits of `ref` in all the repositories. It changes
+  when any of them moves. The snapshots handed out are kept in `local/snapshots/<key>.json`, so `changes?since=` works
+  after a restart. Churn has one window for all, ending at the newest commit.
+- **Friday.** PRs, reviews, code maps, costs and decisions of all the `friday_repo`s are put together. A PR is known by its
+  number alone, so the numbers must be unique across the repositories, as they are in an Azure DevOps organization
+  (merges named `Merged PR <n>: ...` are recognized); of two equal ones the first component's is shown. `upstream` of
+  `/revision` is a repository whose head the clone has not got yet, else the newest synced one.
+- **Read-only for now.** `prod`, `ask_friday` and `mirror` are off and cannot be switched on: orders, assessments and
+  requests need one repository to go to.
 
 ## Coordinates
 
@@ -89,7 +106,8 @@ model itself (a new layout version) rebuilds the geography once, including manua
   that follows the built-up ground with a green margin (`COAST_MARGIN`); it is not a rectangle and has no wall.
 - **The river.** A meandering river (a smooth centreline with a width) runs through the land. Islands of role
   `backend` lie on one bank, islands of role `frontend` on the other, facing each other; their riverside coasts follow
-  the river so that it reads as a river, not as open sea. Islands of other roles lie downstream or off the coast,
+  the river so that it reads as a river, not as open sea. With several islands on a bank, a new island is placed
+  opposite the ones it exchanges calls with, as near as its row allows. Islands of other roles lie downstream or off the coast,
   never between a frontend and its backend.
 - **Bridges are the API contracts.** A call from a frontend file to an endpoint crosses the river on a bridge. One
   bridge carries one gate (one router / path prefix); when a pair of islands would get more than `MAX_BRIDGES` (about
@@ -98,10 +116,12 @@ model itself (a new layout version) rebuilds the geography once, including manua
   roughly perpendicular to the river; their width follows their traffic. A gate that no frontend file calls gets a
   short **pier** on its own bank (a bridge with `toCityId: null`): an API nobody on the map uses. A gate has one
   bridge, to the island that calls it most; calls from other islands (and gates of a backend that is not at the
-  river: `bridgeId: null`, the house stands at its handler) cross the water as a `ferry`.
+  river: `bridgeId: null`, the house stands at its handler; and calls from one backend to another) cross the water as a
+  `ferry`. Bridges stay on their island's side of the water to its neighbours, so two islands do not grow together.
 - **Gates** are the toll houses at the backend end of their bridge (several stand side by side on a merged bridge);
   `gate.x, gate.z` is the house, `gate.angle` the direction it faces (towards the bridge), in radians from +X towards +Z.
-- **Imports across islands** are not bridges. Such a flow (`cross-city`) crosses the water as a `ferry` segment.
+- **Imports across islands** are not bridges. Such a flow (`cross-city`) crosses the water as a `ferry` segment. A ferry
+  goes round an island that lies in its way.
 
 ### Resources (mines, quarries, harbours)
 
@@ -170,7 +190,7 @@ that was not moved before uses this, so an undone move leaves no trace.
 Purpose: the roads exist so that flows can be read at a glance and bad architecture stands out. They form one planned
 network, like the streets of a town that grew along its traffic, not one line per call and not a grid.
 
-- **Levels.** `bridge`: over the river (and piers). `ferry`: over water, for imports between islands. `avenue`: on an
+- **Levels.** `bridge`: over the river (and piers). `ferry`: over water, for imports between islands and calls no bridge serves. `avenue`: on an
   island, in the green between top-level areas, from the bridgeheads through the island. `lane`: inside an area,
   between its sub-areas and rows of buildings. `drive`: the short stub from a lane to one building's door.
 - **Planning.** Roads are planned by an algorithm on the free ground, not drawn by rule, with one objective at every
@@ -501,7 +521,10 @@ make the importing building a `user` of the shapes it imports.
 Detection is heuristic and must degrade gracefully (an unknown stack still yields buildings with metrics). Minimum
 detectors: Python (`ast`): imports, FastAPI/Flask-style route decorators with router prefixes, Pydantic/dataclass
 schemas, SQLAlchemy entities; TypeScript/JavaScript (regex or light parsing): imports, `fetch`/axios/wrapper calls with
-string or template-literal paths matched to backend endpoints (`{id}` vs `${id}`), exported interfaces/types as schemas.
+string or template-literal paths matched to backend endpoints (`{id}` vs `${id}`), RTK Query endpoints, exported
+interfaces/types as schemas; Java (light parsing): imports and same-package references within the component, Spring
+mappings, controllers implementing interfaces generated from the module's OpenAPI documents, calls of generated and Feign
+clients to endpoints of other components, JPA entities, records and Lombok data classes as schemas.
 Metrics come from `lizard` when installed (functions, nloc, cyclomatic complexity), with a simple line-count fallback.
 Smell limits: function CC above 10, file above 400 lines, import cycles, a `controller` writing an entity directly
 (`layer`), a new or existing import crossing cities (`coupling`), two estates that import each other or a cycle of
@@ -585,12 +608,12 @@ Abstraction {id, name, kind: "interface"|"abstract"|"protocol"|"family"|"facade"
 
 Kinds, in this order of detection:
 - `abstract`: a Python class with `@abstractmethod` methods, a direct `ABC`/`ABCMeta` class with methods, or a class
-  with subclasses whose methods only `raise NotImplementedError`; a TS `abstract class`. Implementations: every
+  with subclasses whose methods only `raise NotImplementedError`; a TS or Java `abstract class`. Implementations: every
   descendant class that declares no abstract method itself and is not a private (`_X`) step with subclasses of its own.
 - `protocol`: a Python `typing.Protocol` subclass with methods. Implementations: explicit subclasses, values declared as
   it (`ENGINE: Proto = Impl()`) and, marked `structural`, the classes of the same component that define all its
   methods (not for a protocol whose one or two methods all have generic names such as `run`, `get`, `close`).
-- `interface`: a TS `interface` with method members (`m(): T` or `m: (...) => T`) that is implemented: by a class
+- `interface`: a TS or Java `interface` with method members (`m(): T` or `m: (...) => T`) that is implemented: by a class
   (`implements`), or, when at least half its members are methods, by an object literal declared as it
   (`const x: Foo = {...}`, `{...} satisfies Foo`) or a function returning it (`function f(): Foo`, `Promise<Foo>`), one
   per file, a literal before a factory. An interface implemented only in its own file and used by no other file is
@@ -1054,7 +1077,7 @@ kind: "class"|"interface"|"function"|"method"
 - Python: top-level classes (`class`), their methods with the class name (`StackPack.detect`, `method`), functions and
   nested functions qualified by what encloses them (`detect.inner` in a class: `StackPack.detect.inner`, `function`).
   TypeScript/JavaScript: interfaces, classes, the public methods of a class (`Store.load`), named functions and arrow
-  functions; anonymous callbacks are left out. Other languages and test files have no symbols. Sensitive paths never.
+  functions; anonymous callbacks are left out. Java: types (`class`, `interface`) and their methods (`Store.load`). Other languages and test files have no symbols. Sensitive paths never.
 - Limits: 400 symbols per file, 80 000 per project; past that `truncated` is true.
 
 The client fetches them on the first focus of the search field (not with the world). The search lists them with

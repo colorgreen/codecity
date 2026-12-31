@@ -532,8 +532,12 @@ def check(world: dict, streets: list[dict] | None = None, plans: list[dict] | No
     # ---- routes cross their gate's bridge
     gates = {g["id"]: g for g in world["gates"]}
     br_seg = {b["id"]: b["segmentId"] for b in brs}
+    # (a call from an island the bridge does not reach comes by ferry: only its gate is on the way)
+    city_of = {b["id"]: b["cityId"] for b in world["buildings"]}
+    joins = {b["id"]: {b["fromCityId"], b["toCityId"]} for b in brs}
     res["routesMissingGate"] = sum(1 for r in world["routes"]
                                    if gates.get(r["gateId"], {}).get("bridgeId") and
+                                   city_of[r["fromBuildingId"]] in joins[gates[r["gateId"]]["bridgeId"]] and
                                    br_seg.get(gates[r["gateId"]]["bridgeId"]) not in r["segments"])
 
     # ---- every building reachable from its district's entrance

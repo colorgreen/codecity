@@ -26,6 +26,7 @@ from concurrent.futures import ProcessPoolExecutor
 from . import actors, analysis, flowfacts
 from . import resources as res_mod
 from .gitrepo import GitRepo
+from .multirepo import open_repo
 from .layout import short_hash
 from .network import Network
 
@@ -1211,7 +1212,7 @@ class UseCaseService:
             if cur and cur[0] == stamp:
                 return cur[1]
             t0 = time.time()
-            git = GitRepo(project.repo)
+            git = open_repo(project)
             facts = load_facts(self.store, git, sc.files)
             t1 = time.time()
 

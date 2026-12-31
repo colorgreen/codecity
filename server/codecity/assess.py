@@ -11,7 +11,8 @@ from __future__ import annotations
 import re
 import urllib.parse
 
-from .gitrepo import GitError, GitRepo
+from .gitrepo import GitError
+from .multirepo import open_repo
 from .prod import ProdError
 from .sensitive import is_sensitive
 
@@ -52,7 +53,7 @@ class AssessService:
         for n in {r["number"] for r in rows}:
             if n is None:
                 try:
-                    out[n] = GitRepo(project.repo).resolve(project.ref) or None
+                    out[n] = open_repo(project).resolve(project.ref) or None
                 except GitError:
                     out[n] = None
             else:
@@ -77,7 +78,7 @@ class AssessService:
         same, ask = {x for x in pairs if x[0] == x[1]}, [x for x in pairs if x[0] != x[1]]
         if ask:
             try:
-                blobs = GitRepo(project.repo).read_at([(c, p) for a, b, p in ask for c in (a, b)])
+                blobs = open_repo(project).read_at([(c, p) for a, b, p in ask for c in (a, b)])
             except GitError:
                 return same
             blob = {k: v[0] for k, v in blobs.items()}
