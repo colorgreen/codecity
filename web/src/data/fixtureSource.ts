@@ -130,7 +130,7 @@ export class FixtureSource implements DataSource {
     this.check(key);
     const w = this.worldData;
     this.graph ??= new Graph(w.network);
-    return structuredClone(fixtureStreets(w, this.graph, q));
+    return structuredClone(fixtureStreets(w, this.graph, q, 'prId' in q ? new Set(this.load(q.prId).steps.flatMap((s) => s.changes.map((c) => c.buildingId ?? ''))) : undefined));
   }
 
   async source(key: string, path: string, line: number | null, context = 8): Promise<SourceExcerpt> {

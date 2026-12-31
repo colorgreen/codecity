@@ -11,6 +11,7 @@ import { normalizeFindings, type FileFindings, type FindingOrder } from '../logi
 import { normalizeWork, type WorkItem } from '../logic/work';
 import { normalizeOrders, type OrderList } from '../logic/orders';
 import { normalizeStatus, normalizeTargets, type FridayTargets, type ProdStatus } from '../logic/prod';
+import { normalizeConversation, type Conversation, type QuestionBody } from '../logic/questions';
 import type { Action, BuildingDetail, ChangeDetail, Chronicle, Insights, IssueDraft, Phase, Plan, ProjectSummary, PrSort, PrSummary, RescanResult, SourceExcerpt, Street, StreetQuery, Turn, World, MoveResult } from '../types';
 
 export class ApiError extends Error {
@@ -80,6 +81,9 @@ export interface DataSource {
   /** refactor assessments of a file (docs/contract.md "Refactor assessments"), one of them, and ordering one from Friday */
   assessments?(key: string, path: string): Promise<AssessList>;
   /** per assessed file of the map: how many proposals still wait for the owner (docs/contract.md) */
+  /** questions about the code (docs/contract.md "Questions about the code"): the conversation about a place, and one more question */
+  questions?(key: string, path: string | null, prId: string | null): Promise<Conversation>;
+  askQuestion?(key: string, body: QuestionBody): Promise<void>;
   assessmentMarks?(key: string): Promise<AssessMark[]>;
   assessment?(key: string, id: number): Promise<Assessment>;
   assessOrder?(key: string, body: AssessRequest): Promise<number>;
@@ -242,6 +246,10 @@ export class HttpSource implements DataSource {
       item: { id: Number.isFinite(id) && r?.item?.id !== null ? id : null, state: typeof r?.item?.state === 'string' ? r.item.state : null } };
   }
   async assessments(key: string, path: string) { return normalizeAssessList(await call<unknown>('GET', `${this.p(key)}/assessments?path=${enc(path)}`)); }
+  async questions(key: string, path: string | null, prId: string | null) {
+    return normalizeConversation(await call<unknown>('GET', `${this.p(key)}/questions?${[path ? 'path=' + enc(path) : '', prId ? 'prId=' + enc(prId) : ''].filter(Boolean).join('&')}`));
+  }
+  async askQuestion(key: string, body: QuestionBody) { await call('POST', `${this.p(key)}/questions`, body, undefined, { 'X-Codecity-Assess': '1' }); }
   async assessmentMarks(key: string) { return normalizeMarks(await call<unknown>('GET', `${this.p(key)}/assessment-marks`)); }
   async assessment(key: string, id: number) { return normalizeAssessment(await call<unknown>('GET', `${this.p(key)}/assessments/${id}`)); }
   async findings(key: string, path: string) { return normalizeFindings(await call<unknown>('GET', `${this.p(key)}/findings?path=${enc(path)}`)); }

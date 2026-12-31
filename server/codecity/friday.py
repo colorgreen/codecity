@@ -246,6 +246,23 @@ class FridayDB:
                 "state": r["state"], "approvedAt": r["approved_at"], "marks": _json_obj(r["marks"]),
                 "findings": [f for f in data.get("findings") or [] if isinstance(f, dict) and isinstance(f.get("id"), str)]}
 
+    # -- conversations with Friday's model (`pa_db.messages`) ----------------------------------------------------------
+    def messages(self, repo: str, number: int) -> list[dict]:
+        """The conversation of an issue or a PR, or of a thread about the code (a negative number), oldest first."""
+        return self._messages("SELECT id, role, text, state, created_at FROM messages WHERE repo=? AND number=? ORDER BY id", (repo, number))
+
+    def code_threads(self, repo: str) -> list[tuple[int, str]]:
+        """The threads about the code, newest first: (negative number, first message)."""
+        rows = self._messages("SELECT number, text, MIN(id) FROM messages WHERE repo=? AND number<0 GROUP BY number ORDER BY number", (repo,))
+        return [(r["number"], r["text"]) for r in rows]
+
+    def _messages(self, query: str, args: tuple) -> list[dict]:
+        try:
+            with closing(self.connect()) as c:
+                return [dict(r) for r in c.execute(query, args)]
+        except sqlite3.OperationalError:
+            return []
+
     # -- refactor assessments (Friday's `pa_stages.assess`) ------------------------------------------------------------
     def assessments(self, repo: str, path: str, limit: int = 100) -> list[dict]:
         """Assessments of a file's elements without their content, newest first; [] from an older database."""

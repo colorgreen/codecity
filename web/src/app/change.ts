@@ -45,6 +45,8 @@ export class ChangeController {
       (detail) => { this.cache.set(k, { state: 'ok', detail }); },
       (e) => { this.cache.set(k, { state: 'error', message: changeError(e) }); },
     ).finally(() => {
+      // the PR's web on the map draws the new files' dependencies too
+      if (this.app.turnCtl.turn && this.change(path)?.site) { this.app.sync(); return; }
       // the change card waits for it, and so do the marked lines of the code inside the building
       if ((this.app.sel?.t === 'ch' && this.key(this.app.sel.id) === k) || (this.app.prefab.path !== null && this.key(this.app.prefab.path) === k)) this.app.sync();
     });

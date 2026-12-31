@@ -69,11 +69,32 @@ export function flowQueries(app: App, f: Flow): StreetQuery[] {
   return [...areas].slice(0, FLOW_QUERY_MAX).map((areaId) => ({ areaId }));
 }
 
+/** The new files of a PR whose own dependencies are read for its web (one request per file). */
+const PR_GHOSTS_MAX = 12;
+
+/**
+ * Whose dependencies the map draws. In a review it is the pull request: the changed files with everything they import
+ * and everything that imports them, and it stays while a building, an estate, a finding, a change or a street
+ * of it is looked at. A shape or a flow picked over it shows its own.
+ */
+export function webContext(app: App): { t: string; id: string } | null {
+  const ctx = app.streetContext, turn = app.turnCtl.turn;
+  if (!turn || app.hypothetical || (ctx && (ctx.t === 'sh' || ctx.t === 'fl'))) return ctx;
+  return { t: 'pr', id: turn.pr.id };
+}
+
+/** Buildings of the files the open PR changes. */
+export function prBuildings(app: App): Set<string> {
+  const out = new Set<string>();
+  for (const s of app.turnCtl.turn?.steps ?? []) for (const c of s.changes) if (c.buildingId && app.idx!.building(c.buildingId)) out.add(c.buildingId);
+  return out;
+}
+
 /** The streets wanted for the selection context: a cache key and the queries to ask the server. */
 export function streetRequest(app: App): { key: string; queries: StreetQuery[] } | null {
-  const ctx = app.streetContext;
+  const ctx = webContext(app);
   if (!ctx) return null;
-  const qs: StreetQuery[] = ctx.t === 'b' ? [{ buildingId: ctx.id }] : ctx.t === 'a' ? [{ areaId: ctx.id }] : ctx.t === 'sh' ? [{ shapeId: ctx.id }]
+  const qs: StreetQuery[] = ctx.t === 'pr' ? [{ prId: ctx.id }] : ctx.t === 'b' ? [{ buildingId: ctx.id }] : ctx.t === 'a' ? [{ areaId: ctx.id }] : ctx.t === 'sh' ? [{ shapeId: ctx.id }]
     : ctx.t === 'ev' ? (app.turnCtl.turn?.events.find((e) => e.id === ctx.id)?.shapeIds ?? []).slice(0, 1).map((shapeId) => ({ shapeId }))
       : ctx.t === 'fl' && app.flowStreets === ctx.id ? (() => { const f = app.world!.flows.find((x) => x.id === ctx.id); return f ? flowQueries(app, f) : []; })()
         : [];
@@ -102,19 +123,21 @@ export function streetItems(app: App, ctx: { t: string; id: string } | null, str
     if (dctx) {
       // a building or an estate: "Zależy od" and "Używają go", each switched on and off on its card
       const d = streetDir(dctx, s, road, idx.areaOf);
-      if (!dirShown(d, app.depShow)) continue;
-      kind = d;
+      // between two changed files: always shown, the inside of the PR is what a review is about
+      const within = dctx.t === 'pr' && d === 'internal';
+      if (!within && !dirShown(d, app.depShow)) continue;
+      kind = within ? 'out' : d;
       partner = partnerArea(s, d);
     }
     out.push({ id: s.id, kind, points: s.points, segments: s.segments ?? [], roadIds: s.roadIds, count: s.count, cargo: s.cargo, ...(partner ? { partner } : {}), ...(both?.has(i) ? { mutual: true } : {}) });
   }
   // a building's bundles end at the far estate's entrance: their tails go on over its lanes to each file's door
-  return dctx?.t === 'b' ? withTails(out, app.world!.network, road, dctx.id) : out;
+  return dctx?.t === 'b' || dctx?.t === 'pr' ? withTails(out, app.world!.network, road, dctx.id) : out;
 }
 
 /** The estates at the ends of a selected estate's web, each in the colour of its roads (the estate it stands in is no end). */
 export function webEnds(app: App, items: StreetItem[]): { id: string; color: number }[] {
-  const ctx = app.streetContext, tree = app.idx!.tree, theme = app.theme;
+  const ctx = webContext(app), tree = app.idx!.tree, theme = app.theme;
   if (ctx?.t !== 'a') return [];
   const ends = new Map<string, { out: number; in: number; mutual: boolean }>();
   for (const i of items) {
@@ -148,6 +171,14 @@ const ghostNets = new WeakMap<Turn, { from: Network; idx: NetIndex }>();
 
 /** The dependencies of a selected new file (a ghost), once its change is read: its own streets, by the same switches. */
 export function ghostItems(app: App, net: NetIndex | null): StreetItem[] {
+  // a PR's web: every new file's dependencies, as they are read
+  if (webContext(app)?.t === 'pr') {
+    const added = net ? ghostLots(app.turnCtl.turn!).slice(0, PR_GHOSTS_MAX) : [];
+    return added.flatMap(({ path }) => {
+      const load = app.changeCtl.load(path);
+      return load.state === 'ok' ? ghostStreets(net!.net, load.detail).filter((s) => dirShown(s.kind, app.depShow)) : [];
+    });
+  }
   if (app.sel?.t !== 'ch' || !net || !app.changeCtl.where(app.sel.id)?.site) return [];
   if (app.changeCtl.change(app.sel.id)?.status !== 'added') return [];
   const load = app.changeCtl.load(app.sel.id);
@@ -162,6 +193,7 @@ export function selectedImplLinks(app: App): ReturnType<typeof implLinks> {
 
 /** The dependency context of a selection: a building, or an estate with its whole subtree. */
 export function depContext(app: App, ctx: { t: string; id: string } | null): DepContext | null {
+  if (ctx?.t === 'pr') return { t: 'pr', id: ctx.id, ids: prBuildings(app) };
   if (ctx?.t === 'b') return { t: 'b', id: ctx.id };
   if (ctx?.t === 'a') return { t: 'a', id: ctx.id, inside: app.idx!.tree.subtree(ctx.id) };
   return null;
@@ -343,7 +375,9 @@ export function syncScene(app: App): void {
   // streets (shared shapes of data, a part of the plan) for the selection context, fetched from the server
   if (!ruch) app.requestStreets();
   const gnet = ruch ? null : ghostNet(app), ghosts = ghostItems(app, gnet);
-  const items = ruch ? [] : ghosts.length ? ghosts : streetItems(app, app.streetContext, app.streetLoader.value ?? []);
+  const web = webContext(app), ofPr = web?.t === 'pr';
+  const own = ruch || (ghosts.length && !ofPr) ? [] : streetItems(app, web, app.streetLoader.value ?? []);
+  const items = ruch ? [] : [...ghosts, ...own];
   stage.streets.set(items, inside, planItems([], links), ghosts.length ? gnet! : undefined);
   stage.areas.web(webEnds(app, items));
   // in Ruch the traffic bands carry the selection themselves (an orange road would read as a write)
@@ -368,7 +402,7 @@ export function syncScene(app: App): void {
   stage.after.set(after?.newAreas ?? sp?.newAreas ?? [], after?.empty ?? [], after ? undefined : sp?.areaColors);
   // the plan's lines go on inside the estates to the files behind them, and step back under the selection's own streets
   stage.planChanges.set(turn ? planLinesToDoors(app.turnCtl.mapPlan, (gnet ?? stage.netIdx).net, (path) => pathIds(world).get(path)) : [],
-    app.turnCtl.planFocus, items.length > 0, gnet ?? undefined);
+    app.turnCtl.planFocus, items.length > 0 && !ofPr, gnet ?? undefined);
   // "implementuje": along the roads from the implementations to the abstraction, for a selected building only
   const il = ruch ? [] : selectedImplLinks(app);
   stage.abstractions.setLinks(il, idx.bIndex, stage.netIdx?.net ?? null, sel?.t === 'b' ? sel.id : null);
@@ -410,7 +444,11 @@ export function syncScene(app: App): void {
       changed.add(i);
       if (!accent.has(i)) { accent.set(i, CHANGE_STYLE[m.status].color); strong.add(i); }
     }
-    if (!focus && (changed.size || annexAccent.size)) focus = changed;
+    // the files at the other ends of the PR's web stay in colour: the reach of the PR is what is not dimmed
+    if (!focus && (changed.size || annexAccent.size)) {
+      focus = new Set(changed);
+      if (ofPr) for (const it of items) for (const rid of it.roadIds) { const r = idx.roads.get(rid); for (const e of r ? [r.from, r.to] : []) { const i = bi(e); if (i !== undefined) focus.add(i); } }
+    }
   } else if (sp) {
     stage.changes.set([], [], idx.bIndex);
     app.clusters.set([]);

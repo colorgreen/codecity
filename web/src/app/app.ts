@@ -57,6 +57,7 @@ import { clearNotices } from '../ui/bell';
 import { OrdersController } from './orders';
 import { SplitController } from './split';
 import { AskController } from './ask';
+import { QuestionController } from './questions';
 import { WhatsNewController } from './whatsnew';
 import { readAbsStyle, writeAbsStyle, type AbsStyleSetting } from '../logic/abstractions';
 import { browserStore } from '../camera/prefs';
@@ -111,6 +112,8 @@ export class App {
   prod: ProdController;
   /** "Zgłoś do Friday": a written or dictated request with the context of the map (app/ask.ts) */
   ask: AskController;
+  /** "Zapytaj o ten element": questions to Friday about the code */
+  questions: QuestionController;
   whatsnew: WhatsNewController;
   sel: Sel | null = null;
   details = new Map<string, BuildingDetail>();
@@ -205,6 +208,8 @@ export class App {
     this.hud = new Hud(root, this);
     this.prod = new ProdController(root, this);
     this.ask = new AskController(this);
+    this.questions = new QuestionController(root, this);
+    this.panel.onAsk = () => this.questions.open();
     this.findings = new FindingsController(this);
     this.work = new WorkController(this);
     this.marks = new AssessMarks(this);
@@ -241,8 +246,7 @@ export class App {
       this.bubbles.update();
       this.attention.update();
       this.signs.update();
-      // change badges keep clear of the warnings; the markers of a badge's estate step back
-      if (this.stage.changes?.setHidden(this.clusters.update(this.signs.rects))) this.stage.wake();
+      this.placeClusters();
       this.labels.update([...this.bubbles.rects, ...this.attention.rects, ...this.signs.rects]);
       this.hud.updateCompass();
     });
@@ -332,6 +336,7 @@ export class App {
     this.work.clear();
     this.orders.clear();
     this.marks.clear();
+    this.questions.clear();
     clearNotices();
     this.split.reset();
     const world = await this.source.world(key);
@@ -408,12 +413,18 @@ export class App {
 
   get fixtureMode(): boolean { return this.source.mode === 'fixture'; }
 
+  /** Change badges keep clear of the warnings; the markers of a badge's estate step back. */
+  private placeClusters(): void { if (this.stage.changes?.setHidden(this.clusters.update(this.signs.rects))) this.stage.wake(); }
+
   sync(): void {
     if (!this.world || !this.idx) return;
     syncScene(this);
+    // the camera does not move when a PR opens: its badges are placed here, not by the next change of the view
+    this.placeClusters();
     this.labels.selected = this.sel?.t === 'a' ? this.sel.id : null;
     this.labels.update([...this.bubbles.rects, ...this.attention.rects, ...this.signs.rects]);
     showCard(this);
+    this.panel.canAsk = !!this.questions.here();
     this.panel.canShow = !!this.sel && this.canShowOnMap;
     this.where.render();
     this.chronicle.render();

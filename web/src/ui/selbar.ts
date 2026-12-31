@@ -39,6 +39,7 @@ export class SelBar {
       h('div', { class: 'sb-main' }, h('div', { class: 'sb-kicker' }, bar.kicker), h('div', { class: 'sb-name', title: bar.name }, bar.name),
         h('ul', { class: 'sb-facts' }, ...bar.facts.map((f) => h('li', null, f)))),
       h('div', { class: 'sb-actions' }, ...bar.actions.map(([label, f, cls]) => h('button', { class: 'btn small ' + (cls ?? ''), type: 'button', onclick: f }, label)),
+        this.app.questions.here() ? h('button', { class: 'btn small', type: 'button', title: 'Zapytaj Friday o ten element: sprawdzi to w plikach (Q)', onclick: () => this.app.questions.open() }, 'Zapytaj') : null,
         h('button', { class: 'btn small sb-ask prod-act', type: 'button', title: 'Napisz albo podyktuj, co Friday ma zrobić z tym miejscem (Z)', onclick: () => this.app.ask.open() }, 'Zgłoś do Friday')),
       h('button', { class: 'icon-btn sb-close', type: 'button', 'aria-label': 'Odznacz', title: 'Odznacz (Esc)', html: icon('close'), onclick: () => this.app.deselect() }));
   }

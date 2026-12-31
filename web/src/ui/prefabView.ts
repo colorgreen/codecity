@@ -192,6 +192,7 @@ export class PrefabView {
         change ? btn('Zmiana w PR', openChange, '', 'Karta zmiany tego pliku: co robi zmiana, diff i powody') : null,
         btn('Pokaż na mapie', toMap({ t: 'b', id }), '', 'Wyjdź i pokaż budynek na mapie'),
         btn('Kopiuj ścieżkę', () => void copy(), '', b.path),
+        this.app.questions.available ? btn('Zapytaj', () => this.app.questions.open(), '', 'Zapytaj Friday o ten plik albo zaznaczone linie (Q)') : null,
         btn('Zgłoś do Friday', () => this.app.ask.open(), 'prod-act', 'Napisz albo podyktuj, co Friday ma zrobić z tym plikiem; zaznaczone linie idą jako kontekst (Z)')),
       findings.length ? sec(`Zgłoszenia w tym pliku (${findings.length})`, h('ul', { class: 'pf-finds' }, ...findings.slice(0, 12).map((f) => h('li', null,
         h('button', { class: 'link sev-' + f.severity, type: 'button', title: f.line ? `Pokaż w kodzie: linia ${f.line}` : 'Pokaż na mapie', onclick: f.open },

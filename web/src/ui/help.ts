@@ -14,6 +14,7 @@ const LINES: [string, string][] = [
   ['Wyspa to komponent,', 'osiedle to katalog, budynek to plik: kształt mówi o roli pliku, wielkość o rozmiarze. Rzeka dzieli front od backendu, most to API.'],
   ['Na mapie stoją tylko sprawy dla Ciebie:', 'złoty „?” to decyzja, kolorowy znak nad budową to PR z problemem (pytanie, czerwone CI, konflikt), mały niebieski to praca w toku. Jakość kodu, zależności i pracę agentów włączasz w „Warstwach”.'],
   ['Kliknij cokolwiek:', 'karta mówi, co to jest, czy coś jest nie tak i co możesz zrobić. Na budynku każdą uwagę poprawiasz, zgłaszasz jako issue albo ignorujesz.'],
+  ['Zapytaj', 'na każdej karcie (klawisz Q) otwiera rozmowę o tym miejscu: Friday sprawdza odpowiedź w plikach.'],
   ['Pasek na dole', 'to soczewki: jak pokolorować budynki i co jeszcze pokazać na mapie. Dzwonek na górze trzyma ostatnie powiadomienia.'],
   ['Pull requesty i Procesy', 'to listy po lewej. PR zaznacza na niebiesko wszystkie zmienione pliki i strzałki ich zależności, więc widać, jak szeroko sięga. Kamera się przy tym nie rusza; dojazd to „Pokaż na mapie”.'],
   ['← Mapa', 'na pasku u góry (albo Esc, albo „Wstecz” przeglądarki) wraca z procesu, PR-a i kroniki do mapy.'],
@@ -24,7 +25,7 @@ const TOUCH: [string, string][] = [
 ];
 const KEYS: [string, string][] = [
   ['Esc', 'zamyka okno, diff, wnętrze budynku albo kartę; w procesie, PR-ze i kronice jedno Esc wraca do mapy'],
-  ['T', 'plan albo ruch'], ['G', 'lista „Gdzie patrzeć”'], ['M', 'macierz zależności'], ['K', 'kronika tygodni'], ['Z', 'zgłoś do Friday'], ['1–9', 'osiedla z rankingu (warstwa „Jakość kodu”)'], ['[ ]', 'poprzednia, następna zmiana PR (w karcie zmiany)'], ['/', 'szukaj'],
+  ['T', 'plan albo ruch'], ['G', 'lista „Gdzie patrzeć”'], ['M', 'macierz zależności'], ['K', 'kronika tygodni'], ['Q', 'zapytaj o zaznaczony element'], ['Z', 'zgłoś do Friday'], ['1–9', 'osiedla z rankingu (warstwa „Jakość kodu”)'], ['[ ]', 'poprzednia, następna zmiana PR (w karcie zmiany)'], ['/', 'szukaj'],
 ];
 
 export class HelpOverlay {

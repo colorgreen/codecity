@@ -17,6 +17,8 @@ import { prDecisions } from '../../logic/prod';
 import { planBlock } from './planBlock';
 import { boundsBlock } from './bounds';
 import { isSmell, splitEvents } from '../../logic/turnRules';
+import { prScope, scopeText, SCOPE_LABEL } from '../../logic/prScope';
+import { prBuildings } from '../../app/sceneSync';
 import { CHANGE_STYLE, SHOWN, changeCounts } from '../../logic/changes';
 import { DECISION_LABEL, DECISION_WHY, fixLimitReached, fixLimitText, outcomeLine, primaryAction, prodNote, stageOf, statusFacts, undecided } from '../../logic/review';
 
@@ -56,6 +58,18 @@ function findingRow(app: App, e: TurnEvent, editable: boolean): HTMLElement {
       h('span', { class: 'rv-ico', html: icon(e.kind) }), h('span', { class: 'rv-t' }, e.title),
       refuted ? h('span', { class: 'chip rv-ref', title: 'Sprawdzenie obaliło tę uwagę: decyzja nie jest wymagana' }, 'obalona') : null)),
     h('td', { class: 'rv-act' }, h('div', { class: 'rv-seg', role: 'group', 'aria-label': 'Decyzja: ' + e.title }, btn('fix'), btn('defer'), btn('accept'))));
+}
+
+/** "Zakres": how many files and estates, and how far their dependencies reach (the arrows on the map). */
+function scopeBlock(app: App): HTMLElement {
+  const t = app.turnCtl.turn!, idx = app.idx!, all = t.steps.flatMap((s) => s.changes);
+  // estates as the server ranks them (the median counts the same ones); without insights the estate of the file itself
+  const estate = (id: string | null | undefined): string | undefined => (id ? idx.tree.chain(id).find((a) => app.insights.byArea.has(a.id))?.id ?? id : undefined);
+  const areas = new Set(all.map((c) => estate(c.buildingId ? idx.areaOf(c.buildingId) : c.site?.areaId)).filter((x): x is string => !!x));
+  const s = prScope(prBuildings(app), new Set(all.map((c) => c.path)).size, areas, app.world!.roads, (b) => estate(idx.areaOf(b)), t.agent?.medianEstates ?? null), txt = scopeText(s);
+  return h('section', { class: 'rv-scope' }, h('h3', null, 'Zakres'),
+    h('p', null, h('span', { class: 'chip rv-st t-' + (s.level === 'large' ? 'warn' : s.level === 'small' ? 'ok' : 'info') }, SCOPE_LABEL[s.level]), ' ', txt.head),
+    h('p', { class: 'muted small' }, txt.around, ' Strzałki na mapie: kliknij, żeby zobaczyć, co łączą.'));
 }
 
 /** The card of the review (no selection). */
@@ -126,9 +140,9 @@ export function prCard(app: App): void {
     plan.more, bounds.more,
     off.length ? group(`Zmiany bez miejsca na mapie (${off.length})`, h('ul', { class: 'changes' }, ...off.map((c) => changeRow(app, c)))) : null,
     h('p', { class: 'muted small' }, po ? 'Przeniesione budynki stoją na nowych miejscach (żółte), puste działki po nich mają żółty obrys.'
-      : 'Zmienione pliki mają kolor zmiany; pliki bez budynku stoją jako półprzezroczyste duchy; reszta miasta jest przygaszona.'));
+      : 'Zmienione pliki mają kolor zmiany; pliki bez budynku stoją jako półprzezroczyste duchy; pliki połączone z nimi importem zostają w kolorze; reszta miasta jest przygaszona.'));
   app.panel.show(t.after ? (po ? 'Propozycja · po zmianie' : 'Propozycja refaktoru') : 'Przegląd PR-a', t.pr.title,
-    status, verdictLine, prDecisionBlock(app, asked), bounds.head, plan.head, review, table, smellTable, foot, folded);
+    status, verdictLine, prDecisionBlock(app, asked), po ? null : scopeBlock(app), bounds.head, plan.head, review, table, smellTable, foot, folded);
 }
 
 export function groupCard(app: App, refs: string[]): boolean {

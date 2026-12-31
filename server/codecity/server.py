@@ -18,6 +18,7 @@ from pathlib import Path
 from . import VERSION
 from .findings import FindingService, building_of
 from .assess import ASSESS_HEADER, AssessService
+from .questions import QuestionService
 from .change import ChangeCards
 from .config import Config
 from .freshness import Freshness
@@ -79,6 +80,7 @@ class App:
         self.assess = AssessService(conf, self.friday, self.prod)
         self.findings = FindingService(conf, self.store, self.friday, self.prod, self.worlds)
         self.orders = OrderService(conf, self.store)                         # "Zlecenia" (docs/contract.md "Orders")
+        self.questions = QuestionService(conf, self.friday, self.prod, self.assess)
         self.split = SplitService(conf, self.friday, self.prod, self.assess, self.worlds, self.turns)   # estate split plans
         self.assess.split = self.split
         self.revisions = self.worlds.revisions
@@ -129,6 +131,8 @@ class App:
             ("PUT", r"/api/projects/([^/]+)/findings/ignored", self.finding_ignore),
             ("POST", r"/api/projects/([^/]+)/findings/orders", self.finding_order),
             ("GET", r"/api/projects/([^/]+)/assessments", self.assessments),
+            ("GET", r"/api/projects/([^/]+)/questions", self.question_view),
+            ("POST", r"/api/projects/([^/]+)/questions", self.question_ask),
             ("GET", r"/api/projects/([^/]+)/assessment-marks", self.assessment_marks),
             ("POST", r"/api/projects/([^/]+)/assessments", self.assess_order),
             ("GET", r"/api/projects/([^/]+)/assessments/([^/]+)", self.assessment),
@@ -467,6 +471,13 @@ class App:
     def assess_order(self, req, key):
         body = req.json()
         return self.assess.order(self._project(key, need_repo=False), body, req.h.headers.get(ASSESS_HEADER))
+
+    def question_view(self, req, key):
+        return self.questions.view(self._project(key, need_repo=False), req.q("path"), req.q("prId"))
+
+    def question_ask(self, req, key):
+        body = req.json()
+        return self.questions.ask(self._project(key, need_repo=False), body, req.h.headers.get(ASSESS_HEADER))
 
     def split_order(self, req, key, aid):
         """The final decision on a package plan: its estates become Friday's queued issues, one per step (split.py)."""

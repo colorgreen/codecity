@@ -202,7 +202,7 @@ export function normalizeTargets(v: unknown, prId: string): FridayTargets {
 export const KIND_PL: Record<string, string> = {
   'review-answer': 'odpowiedź na recenzję', 'decision-answer': 'odpowiedź na decyzję', 'codemap-reaction': 'reakcja w mapie kodu',
   'codemap-approve': 'odbiór mapy kodu', 'new-item': 'nowe zgłoszenie', dictation: 'zgłoszenie do Friday',
-  assessment: 'ocena refaktoru', 'assess-order': 'refaktor z oceny',
+  assessment: 'ocena refaktoru', 'assess-order': 'refaktor z oceny', question: 'pytanie o kod',
 };
 
 /** The line under the decision buttons of a finding in prod mode: does this choice reach Friday, and as what. */

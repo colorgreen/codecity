@@ -21,6 +21,7 @@ export function installShortcuts(app: App): void {
     if (document.querySelector('.modal-back') || app.help.shown) return;
     if (k === 'l') { app.hud.toggleLegend(); return; }
     if (k === ASK_KEY && app.world) { e.preventDefault(); app.ask.open(); return; }
+    if (k === 'q') { e.preventDefault(); app.questions.open(); return; }
     if (!app.prefab.open && app.world) {
       if (k === 'm') { app.matrix.toggle(); return; }
       if (k === 'k' && app.source.chronicle) { app.chronicle.toggle(); return; }
