@@ -11,6 +11,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from .config import FridayRepos
 from .prod import _OPENER, ACTOR, ProdError, _parse
 from .sensitive import is_sensitive
 
@@ -64,6 +65,8 @@ class OrderService:
         """`GET .../orders`: `{available, reason, items}`, newest first."""
         if not self.conf.friday_api or not project.friday_repo:
             return {"available": False, "reason": "Zlecenia wymagają adresu Friday i friday_repo projektu.", "items": []}
+        if isinstance(project.friday_repo, FridayRepos):
+            return {"available": False, "reason": "Zlecenia nie działają jeszcze dla projektu z wielu repozytoriów.", "items": []}
         try:
             orders = self._fetch(project.friday_repo)
         except ProdError as e:

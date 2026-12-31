@@ -189,6 +189,7 @@ class FerryIn:
     b: str
     pa: tuple[float, float]    # landing on a
     pb: tuple[float, float]
+    via: tuple = ()            # points between the landings (a way round an island)
 
 
 def _free(lo: float, hi: float, blocked: list[tuple[float, float]]) -> list[tuple[float, float]]:
@@ -394,11 +395,12 @@ class Network:
             nb = self._node(*fe.pb, "junction", fe.b)
             self.landing[(fe.key, fe.a)] = na
             self.landing[(fe.key, fe.b)] = nb
-            self.ferry_seg[fe.key] = self._seg(na, nb, "ferry", None, WATER)
+            self.ferry_seg[fe.key] = self._seg(na, nb, "ferry", None, WATER, [fe.pa, *fe.via, fe.pb] if fe.via else None)
             self.ferry_of[frozenset((fe.a, fe.b))] = fe.key
-            ux, uz = _unit(*fe.pb, *fe.pa)
+            ux, uz = _unit(*(fe.via[0] if fe.via else fe.pb), *fe.pa)
+            vx, vz = _unit(*(fe.via[-1] if fe.via else fe.pa), *fe.pb)
             ports.setdefault(fe.a, []).append(roads_mod.Port(f"f:{fe.key}", *fe.pa, ux, uz, exempt=9.0))
-            ports.setdefault(fe.b, []).append(roads_mod.Port(f"f:{fe.key}", *fe.pb, -ux, -uz, exempt=9.0))
+            ports.setdefault(fe.b, []).append(roads_mod.Port(f"f:{fe.key}", *fe.pb, vx, vz, exempt=9.0))
         # resources: a port on the footprint's border facing its users
         for rid, cid, rect, tgt in sorted(self.resources, key=lambda r: r[0]):
             router = routers.get(cid)

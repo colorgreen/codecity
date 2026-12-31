@@ -17,6 +17,7 @@ from .sensitive import is_sensitive
 
 _ALLOWED = frozenset({"rev-parse", "ls-tree", "cat-file", "log", "diff", "show", "merge-base"})
 _SHA = re.compile(r"^[0-9a-f]{7,64}$")
+_AZURE_MERGE = re.compile(r"^Merged PR (\d+): *(.*)")       # Azure DevOps, squash and merge commits alike
 
 
 class GitError(RuntimeError):
@@ -183,10 +184,10 @@ class GitRepo:
         """Number of commits touching each file in the `days` before the commit time of `sha`."""
         return {p: len(c) for p, c in self.churn_sets(sha, days, paths).items()}
 
-    def churn_sets(self, sha: str, days: int = 60, paths: list[str] | None = None) -> dict[str, set[int]]:
+    def churn_sets(self, sha: str, days: int = 60, paths: list[str] | None = None, end: int | None = None) -> dict[str, set[int]]:
         """The commits (numbered in log order) touching each file in the `days` before the commit time of `sha`, so
-        that the commits of several files can be counted once (a homestead's churn)."""
-        end = self.commit_time(sha)
+        that the commits of several files can be counted once (a homestead's churn). `end`: another end of the window."""
+        end = end if end is not None else self.commit_time(sha)
         start = end - days * 86400
         args = ["log", "--no-renames", f"--since=@{start}", "--format=%x00", "--name-only", sha]
         if paths:
@@ -233,8 +234,9 @@ class GitRepo:
                 continue
             subject, body = f[2], f[3].strip()
             squash, merge = re.search(r"\s*\(#(\d+)\)\s*$", subject), re.match(r"Merge pull request #(\d+)\b", subject)
-            m = squash or merge
-            title = subject[:squash.start()] if squash else body.splitlines()[0] if merge and body else subject
+            azure = _AZURE_MERGE.match(subject)
+            m = squash or merge or azure
+            title = azure.group(2) if azure else subject[:squash.start()] if squash else body.splitlines()[0] if merge and body else subject
             rows.append((f[0], int(f[1] or 0), int(m.group(1)) if m else None, title))
         return rows
 
@@ -246,14 +248,15 @@ class GitRepo:
 
     def pr_commits(self, sha: str, limit: int = 5000) -> dict[int, str]:
         """PR number -> commit on the ref whose subject ends with `(#<number>)` (squash merge) or starts with
-        `Merge pull request #<number>` (merge commit; diff against its first parent)."""
+        `Merge pull request #<number>` (merge commit; diff against its first parent) or `Merged PR <number>: `
+        (Azure DevOps)."""
         out = self._text(["log", "--first-parent", f"-{limit}", "--format=%H%x09%s", sha])
         found: dict[int, str] = {}
         rx = re.compile(r"\(#(\d+)\)\s*$")
         rx_merge = re.compile(r"^Merge pull request #(\d+)\b")
         for line in out.splitlines():
             h, _, subject = line.partition("\t")
-            m = rx.search(subject) or rx_merge.search(subject)
+            m = rx.search(subject) or rx_merge.search(subject) or _AZURE_MERGE.match(subject)
             if m:
                 found.setdefault(int(m.group(1)), h)
         return found

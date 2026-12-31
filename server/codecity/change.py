@@ -26,6 +26,7 @@ from collections import OrderedDict
 from . import analysis, homestead, planchanges, refactor, scenarios
 from .analyze_ts import strip_comments
 from .gitrepo import GitError, GitRepo
+from .multirepo import open_repo
 from .sensitive import is_sensitive
 from .turn import TurnError
 from .world import CC_LIMIT, SIZE_LIMIT, _stem, is_test_path
@@ -88,7 +89,7 @@ class ChangeCards:
 
     # -- friday PRs -------------------------------------------------------------------------------------------------
     def _friday_facts(self, project, raw: dict, ch: dict, built, sc) -> dict:
-        git = GitRepo(project.repo)
+        git = open_repo(project)
         bh = self.turns._commits(project, git, sc.sha, raw)
         if bh is None or ch["status"] == "unknown":
             return _unavailable(ch)
@@ -608,7 +609,7 @@ def _card(ch: dict, facts: dict, t: dict, built, role: str | None) -> dict:
             reason("complexity", "warn", f"Funkcja {f['name']} jeszcze bardziej złożona: {b} → {a} (limit {CC_LIMIT})",
                    bref)
     nb, na = facts["nlocBefore"] or 0, facts["nlocAfter"]
-    if na is not None and not test_file and facts["lang"] in ("py", "ts") and nb < SIZE_LIMIT <= na:
+    if na is not None and not test_file and facts["lang"] in ("py", "ts", "java") and nb < SIZE_LIMIT <= na:
         reason("complexity", "warn", f"Plik przekracza {SIZE_LIMIT} linii kodu ({nb} → {na})", bref)
 
     # tests
@@ -713,7 +714,7 @@ def _verdict(ch: dict, facts: dict, built) -> str:
         n = eps["modified"]
         parts.append(f"zmienia kontrakt {n} {_pl(n, 'endpointu', 'endpointów', 'endpointów')}")
     if not parts:
-        parts.append(("zmienia kod poza funkcjami" if facts["lang"] in ("py", "ts") else "zmienia treść pliku") + lines)
+        parts.append(("zmienia kod poza funkcjami" if facts["lang"] in ("py", "ts", "java") else "zmienia treść pliku") + lines)
     text = ", ".join(parts)
     if ch["status"] == "renamed":
         return "Przeniesiony i zmieniony: " + text

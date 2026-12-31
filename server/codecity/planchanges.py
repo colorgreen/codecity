@@ -42,7 +42,7 @@ from . import analysis
 from .flows import AreaIndex, _level_key, build_flows
 from .gitrepo import GitError, GitRepo
 from .layout import short_hash
-from .world import BuiltWorld, Scan, WorldBuilder, _component_of, _is_building_file, is_test_path
+from .world import BuiltWorld, Scan, WorldBuilder, _component_of, _is_building_file, is_test_path, read_specs
 
 LAYER_KINDS = {"controller", "page", "component", "layout"}
 EXAMPLES = 5
@@ -85,7 +85,8 @@ def side(project, store, git: GitRepo, sha: str, changed: set[str], ref: Scan) -
                 or {"lines": 0, "nloc": 0, "functions": [], "metrics": "none", "lang": analysis.lang_of(path)}
         files[path] = dict(facts, component=comp.name, blob=e.blob, size=e.size)
     test_facts = {p: dict(ref.tests.get(p) or {}, blob=e.blob) for p, e in tests.items() if p in ref.tests}
-    sc = replace(ref, sha=sha, files=files, tests=test_facts, tracked={e.path: e.blob for e in entries})
+    sc = replace(ref, sha=sha, files=files, tests=test_facts, tracked={e.path: e.blob for e in entries},
+                 specs=read_specs(git, entries, files))
     return WorldBuilder(sc, store).semantic()
 
 

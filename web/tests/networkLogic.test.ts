@@ -159,3 +159,15 @@ describe('normalisation of the road network, flows and streets', () => {
     expect(normalizeStreets(null)).toEqual([]);
   });
 });
+
+describe('a town with many roads', () => {
+  it('draws the joints of thousands of lanes', () => {
+    const n = 5000;
+    const nodes = Array.from({ length: n + 1 }, (_, i) => node(`n${i}`, i * 4, (i % 2) * 4));
+    const segments = Array.from({ length: n }, (_, i) => seg(`s${i}`, `n${i}`, `n${i + 1}`, 'lane'));
+    const net = { nodes, segments };
+    const layer = new NetworkLayer({ network: net } as unknown as World, new NetIndex(net), DAY);
+    const g = (layer.group.getObjectByName('roads-minor') as THREE.Mesh).geometry;
+    expect(g.getAttribute('position').count).toBeGreaterThan(125000);
+  });
+});

@@ -8,6 +8,7 @@ from . import planchanges, refactor, scenarios
 from .insights import InsightsService
 from .sites import plan_sites
 from .gitrepo import Change, GitError, GitRepo
+from .multirepo import open_repo
 from .world import BuiltWorld, is_test_path
 
 SIDES_KEPT = 2             # PRs whose two semantic passes (base and head) stay in memory
@@ -109,7 +110,7 @@ class TurnService:
         out = out[:limit]
         if raws:                    # observations only for the PRs that are returned (they need the diff)
             view = self.owner.agent_view(project)
-            git = GitRepo(project.repo)
+            git = open_repo(project)
             built, sc, _ = self.worlds.get(project)
             sha = sc.sha
             for p in out:
@@ -129,7 +130,7 @@ class TurnService:
     # -- turn -------------------------------------------------------------------------------------------------------
     def turn(self, project, pr_id: str) -> dict:
         built, sc, _ = self.worlds.get(project)
-        git = GitRepo(project.repo)
+        git = open_repo(project)
         if pr_id.startswith("s-"):
             s = scenarios.find(self.conf.scenarios_dir, project.key, pr_id)
             if s is None:

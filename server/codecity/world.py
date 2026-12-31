@@ -11,12 +11,13 @@ import sys
 import threading
 import time
 import traceback
+from collections import Counter
 from dataclasses import dataclass, field
 from types import SimpleNamespace
 
 from . import abstractions as abstractions_mod
 from . import aliases as aliases_mod
-from . import analysis
+from . import analysis, analyze_java
 from . import flowfacts
 from . import homestead
 from . import previews
@@ -24,10 +25,12 @@ from . import resources as resources_mod
 from . import kinds as kinds_mod
 from .config import Project
 from .gitrepo import GitRepo, TreeEntry
+from .multirepo import open_repo
 from .flows import AreaIndex, build_flows, sccs as _sccs, street_groups
 from .layout import (BRIDGE_STEP, Layout, LayoutResult, PlacedBuilding, Rect, building_id, gate_prefix,
                      ideal_assignment, short_hash)
 from .network import FerryIn, Network, Path, BridgeIn
+from .roads import fillet
 from .terrain import bridge_geo, make_field, outline, strip_rect
 from .store import Store
 
@@ -51,6 +54,8 @@ def is_test_path(path: str) -> bool:
     if analysis.lang_of(path) == "ts":
         return bool(re.search(r"\.(test|spec)\.[cm]?[jt]sx?$", name)) or bool(dirs & {"__tests__", "e2e"}) or \
             bool(dirs & {"tests", "test"})
+    if analysis.ext_of(path) in (".java", ".kt"):
+        return "/src/test/" in f"/{path}"            # the standard layout of Maven and Gradle
     return False
 
 
@@ -91,11 +96,21 @@ class Scan:
     sats: dict[str, dict] = field(default_factory=dict)          # documents accompanying a file (homestead docs)
     churn_sets: dict[str, set[int]] = field(default_factory=dict)  # path -> commits of the churn window
     aliases: list = field(default_factory=list)                  # path aliases of the TS/JS components (aliases.py)
+    specs: dict[str, list[dict]] = field(default_factory=dict)   # OpenAPI document -> its operations (Java projects)
+
+
+def read_specs(git: GitRepo, entries: list[TreeEntry], files: dict[str, dict]) -> dict[str, list[dict]]:
+    """Operations of the OpenAPI documents of a project with Java code (analyze_java.py)."""
+    if not any("java" in f for f in files.values()):
+        return {}
+    at = {e.path: e.blob for e in entries if analyze_java.is_spec(e.path) and not is_test_path(e.path)}
+    data = git.cat_blobs(list(at.values())) if at else {}
+    return {p: analyze_java.spec_operations(data.get(b, b"").decode("utf-8", "replace")) for p, b in at.items()}
 
 
 def scan(project: Project, store: Store, git: GitRepo | None = None, sha: str | None = None) -> Scan:
     t0 = time.time()
-    git = git or GitRepo(project.repo)
+    git = git or open_repo(project)
     sha = sha or git.resolve(project.ref)
     entries: list[TreeEntry] = git.ls_tree(sha)
     t_tree = time.time()
@@ -169,7 +184,8 @@ def scan(project: Project, store: Store, git: GitRepo | None = None, sha: str | 
                 {"tree": t_tree - t0, "cache": t_cache - t_tree, "analyze": t_an - t_cache, "churn": t_end - t_an,
                  "total": t_end - t0}, tracked=tracked,
                 cached=len(buildings) + len(tests) + len(sats) - len(need_b) - len(need_t),
-                analyzed=len(need_b) + len(need_t), sats=sat_facts, churn_sets=churn_sets, aliases=rules)
+                analyzed=len(need_b) + len(need_t), sats=sat_facts, churn_sets=churn_sets, aliases=rules,
+                specs=read_specs(git, entries, files))
 
 
 # --------------------------------------------------------------------------------------------------- import resolution
@@ -247,6 +263,58 @@ class PyIndex:
             f = self._pick(module, importer)
             if f:
                 out.append((f, rest))
+        return out
+
+
+class JavaIndex:
+    """Resolution of Java names to files of the same component (another repository or module set may have the same
+    packages): imports, wildcards and the types of the own package, which need no import."""
+
+    def __init__(self, files: dict[str, dict], project):
+        self.by_name: dict[tuple, str] = {}               # (component, qualified name) -> file
+        self.packages: dict[tuple, dict[str, str]] = {}   # (component, package) -> type name -> file
+        self.comp: dict[str, str] = {}
+        for path in sorted(files, key=lambda p: (is_test_path(p), p)):
+            java = files[path].get("java")
+            if java is None:
+                continue
+            c = _component_of(path, project)
+            self.comp[path] = comp = c.name if c else ""
+            for t in java["classes"]:
+                if not t["nested"]:
+                    self.by_name.setdefault((comp, f"{java['package']}.{t['name']}"), path)
+                    self.packages.setdefault((comp, java["package"]), {}).setdefault(t["name"], path)
+
+    def imported(self, importer: str, imp: dict, java: dict) -> dict[str, set[str]]:
+        """Files one import statement names -> the type names it brings."""
+        comp = self.comp.get(importer)
+        if imp["star"] and not imp["static"]:
+            types = self.packages.get((comp, imp["name"]))
+            if types is not None:
+                out: dict[str, set[str]] = {}
+                for n in java["names"]:
+                    if n in types:
+                        out.setdefault(types[n], set()).add(n)
+                return out
+        parts = imp["name"].split(".")
+        for n in range(len(parts), 0, -1):                # a nested type or a static member: its outer type's file
+            f = self.by_name.get((comp, ".".join(parts[:n])))
+            if f:
+                return {f: {x for x in parts[n - 1:] if x[:1].isupper()}}
+        return {}
+
+    def resolve(self, importer: str, java: dict) -> dict[str, set[str]]:
+        out: dict[str, set[str]] = {}
+        known = {t["name"] for t in java["classes"]}
+        for imp in java["imports"]:
+            if not imp["star"]:
+                known.add(imp["name"].rsplit(".", 1)[-1])
+            for f, names in self.imported(importer, imp, java).items():
+                out.setdefault(f, set()).update(names)
+        own = self.packages.get((self.comp.get(importer), java["package"]), {})
+        for n in java["names"]:
+            if n in own and n not in known:
+                out.setdefault(own[n], set()).add(n)
         return out
 
 
@@ -578,6 +646,7 @@ class WorldBuilder:
                     roots.append(c.path + "/src")
         tsidx = TsIndex(ts_paths, roots, sc.aliases)
         self.tsidx = tsidx
+        javaidx = JavaIndex({**sc.tests, **files}, p)
         py_symbols: dict[str, dict[str, str]] = {}     # file -> local alias -> target file (for router includes)
         resolved: dict[str, list[tuple[str, bool, set | None]]] = {}   # file -> its resolved imports
         rf = self.refactor
@@ -610,6 +679,10 @@ class WorldBuilder:
                     if t:
                         nm = None if (imp.get("star") or not imp.get("names")) else set(imp["names"])
                         out.append((t, bool(imp.get("type")), nm))
+            elif "java" in facts:
+                got = javaidx.resolve(path, facts["java"])
+                out = [(t, False, names) for t, names in got.items()]
+                py_symbols[path] = {n: t for t, names in got.items() for n in names}
             resolved[path] = out
             return out
 
@@ -717,7 +790,7 @@ class WorldBuilder:
             for u in users[s["id"]]:
                 if u == s["file"]:
                     continue
-                (s["_w"] if (files[u].get("py") or {}).get("writes_orm") else s["_r"]).add(u)
+                (s["_w"] if (files[u].get("py") or files[u].get("java") or {}).get("writes_orm") else s["_r"]).add(u)
         for path in bfiles:
             py = files[path].get("py") or {}
             for t in py.get("sql_writes", []):
@@ -829,7 +902,9 @@ class WorldBuilder:
         anchors = self.refactor.anchors if self.refactor is not None else None
         splits = self.refactor.splits if self.refactor is not None else None
         lay: LayoutResult = layout.place(s.cities_files, s.central, s.traffic, s.bank_w, anchors,
-                                         getattr(s, "deps", None), splits)
+                                         getattr(s, "deps", None), splits,
+                                         Counter((r["_from_city"], city_of[path_of_bid[r["toBuildingId"]]])
+                                                 for r in routes_raw if r["toBuildingId"] in path_of_bid))
         lots = lay.buildings
         area_of = {path: pb.area_id for path, pb in lots.items()}
         live = {c.name: c for c in p.components}
@@ -983,7 +1058,7 @@ class WorldBuilder:
         for pair in sorted(need, key=sorted):
             ca, cb = sorted(pair)
             if ca in outlines and cb in outlines:
-                land = _landings(outlines[ca], outlines[cb], fields[ca], fields[cb])
+                land = _ferry_way(outlines, fields, ca, cb)
                 if land is not None:
                     ferries.append(FerryIn("fe-" + short_hash(f"{ca}|{cb}"), ca, cb, *land))
         ferry_of = {frozenset((fe.a, fe.b)): fe for fe in ferries}
@@ -1123,7 +1198,7 @@ class WorldBuilder:
                 for brid in sorted(over, key=lambda x: (-over[x], x)):
                     segs.append(net.bridge_seg[brid])
                     best = best or brid
-                fp_ = net.ferry_path(src[1], dst[1]) if f["imports"] else None
+                fp_ = net.ferry_path(src[1], dst[1]) if f["imports"] or best is None else None
                 if fp_ is not None:
                     segs += fp_.segs
                 if best is not None:
@@ -1392,6 +1467,11 @@ class WorldBuilder:
                     mapped.add(cls["table"])
             elif cls["name"] in schema_names and cls["name"] not in _SCHEMA_ROOTS:
                 add(path, cls["name"], "schema", cls.get("line"), cls["fields"])
+        for path, f in files.items():
+            for cls in (f.get("java") or {}).get("classes", []):
+                if cls["shape"]:
+                    add(path, cls["name"], "entity" if cls["table"] else "schema", cls["line"], cls["fields"], cls["table"])
+                    mapped.add(cls["table"])
         # SQL tables (CREATE TABLE in string literals) when no ORM class maps the table
         sql_tables: dict[str, dict] = {}
         for path in sorted(files):
@@ -1445,6 +1525,11 @@ class WorldBuilder:
                         if (outside <= DATA_OUTSIDE_LINES or outside * 4 < f.get("nloc", 0)) and \
                                 not abstractions_mod.declares_contract(cls):
                             out.add(path)
+            elif f.get("java"):
+                java = f["java"]
+                if path in of_file and not java["routes"] and \
+                        (java["topnloc"] <= DATA_OUTSIDE_LINES or java["topnloc"] * 4 < f.get("nloc", 0)):
+                    out.add(path)
             elif ts and ts.get("only_types") and analysis.ext_of(path) not in (".vue", ".svelte"):
                 out.add(path)
         changed = True                       # pass-through files: re-export only data-only files
@@ -1505,6 +1590,9 @@ class WorldBuilder:
                     e["kind"] = "type"
                 exports.append(e)
             return exports, [dict(x) for x in py.get("params") or []]
+        if f.get("java"):
+            return ([dict(e, kind="type") if e["name"] in own else dict(e) for e in f["java"]["exports"]],
+                    [dict(x) for x in f["java"]["params"]])
         return [], []
 
     # ------------------------------------------------------------------------------------------------- endpoints
@@ -1574,6 +1662,15 @@ class WorldBuilder:
                                   "_segs": endpoint_segments(fullpath),
                                   "_gate": "g-" + short_hash(gkey), "_gate_name": gname})
                 table_groups[gkey] = table_groups.get(gkey, 0) + 1
+            java = files[path].get("java")
+            for r in self._java_routes(path, java) if java else ():
+                gkey = f"{self._ident(path)}:{r['cls']}"
+                names = py_symbols.get(path, {})
+                endpoints.append({"id": "e-" + short_hash(f"{r['method']} {r['path']} {self._ident(path)}"), "method": r["method"],
+                                  "path": r["path"], "function": r["function"], "line": r["line"],
+                                  "request": self._schema(path, r["request"], names, py_schema_by_name),
+                                  "response": self._schema(path, r["response"], names, py_schema_by_name), "_path": path,
+                                  "_segs": endpoint_segments(r["path"]), "_gate": "g-" + short_hash(gkey), "_gate_name": r["cls"]})
         self.router_full = {k: full(k) for k in routers}
         # de-duplicate (same method + path in the same file)
         seen, out = set(), []
@@ -1582,6 +1679,43 @@ class WorldBuilder:
                 continue
             seen.add(e["id"])
             out.append(e)
+        return out
+
+    @staticmethod
+    def _cargo_only(facts: dict) -> bool:
+        return all(c["shape"] or c["decl"] == "enum" or c["nested"] for c in facts["java"]["classes"])
+
+    def _operations(self, path: str, api: str) -> list[dict]:
+        """Operations of the generated interface or client `api` used in `path`: from the OpenAPI documents of its
+        module, else of the only module of the component that has such an interface."""
+        comp = _component_of(path, self.p)
+        here, there = [], {}
+        for spec, ops in sorted(self.scan.specs.items()):
+            mine = [o for o in ops if o["api"] == api]
+            if not mine or _component_of(spec, self.p) is not comp:
+                continue
+            module = spec.split("/src/", 1)[0]
+            if path.startswith(module + "/src/"):
+                here += mine
+            there.setdefault(module, []).extend(mine)
+        return here or (next(iter(there.values())) if len(there) == 1 else [])
+
+    def _java_routes(self, path: str, java: dict) -> list[dict]:
+        """Mapped methods of the file's controllers and the methods that implement an interface generated from OpenAPI
+        (its mappings are in the document, not in the code)."""
+        out = list(java["routes"])
+        for c in java["classes"]:
+            if not analyze_java.CONTROLLERS & set(c["decorators"]):
+                continue
+            for api in c["bases"]:
+                if not api.endswith("Api"):
+                    continue
+                for o in self._operations(path, api):
+                    if o["function"] in c["lines"]:
+                        full = "/" + "/".join(x.strip("/") for x in (c.get("prefix") or "", o["path"]) if x.strip("/"))
+                        out.append({"cls": c["name"], "method": o["method"], "path": full, "function": o["function"],
+                                    "line": c["lines"][o["function"]], "request": c["takes"].get(o["function"], []),
+                                    "response": c["returns"].get(o["function"], [])})
         return out
 
     @staticmethod
@@ -1680,6 +1814,25 @@ class WorldBuilder:
                                "gateId": ep["_gate"], "endpointId": ep["id"], "toBuildingId": building_id(ep["_path"]),
                                "cargo": {"request": ep["request"], "response": resp},
                                "_from_city": f["component"], "_from_path": path, "_line": call["line"]})
+        for path in sorted(files):                 # a backend calling another one through a generated or Feign client
+            java = files[path].get("java")
+            if not java:
+                continue
+            others = [e for e in endpoints if files[e["_path"]]["component"] != files[path]["component"]]
+            calls = [(c["method"], c["path"], c["line"]) for c in java["calls"]]
+            calls += [(o["method"], o["path"], c["line"]) for c in java["client_calls"]
+                      for o in self._operations(path, c["api"]) if o["function"] == c["function"]]
+            for method, url, line in calls if others else ():
+                segs = endpoint_segments(url)
+                ep = _best_endpoint(segs, method, [e for e in others if e["method"] == method], api_prefix) if segs else None
+                key = (building_id(path), ep["id"]) if ep else None
+                if ep is None or key in seen:
+                    continue
+                seen.add(key)
+                routes.append({"id": "r-" + short_hash(f"{path}>{ep['id']}"), "fromBuildingId": key[0], "gateId": ep["_gate"],
+                               "endpointId": ep["id"], "toBuildingId": building_id(ep["_path"]),
+                               "cargo": {"request": ep["request"], "response": ep["response"]},
+                               "_from_city": files[path]["component"], "_from_path": path, "_line": line})
         return routes
 
     # ---------------------------------------------------------------------------------------------------- smells
@@ -1713,7 +1866,7 @@ class WorldBuilder:
                                    "buildingIds": ids(path), "areaIds": [], "file": path, "line": fn["line"],
                                    "function": fn["name"], "value": fn["cc"], "limit": CC_LIMIT})
             lines = f.get("nloc", 0)
-            if lines >= SIZE_LIMIT and f.get("lang") in ("py", "ts"):
+            if lines >= SIZE_LIMIT and f.get("lang") in ("py", "ts", "java"):
                 flag(path, "big")
                 smells.append({"id": "m-" + short_hash(f"size:{path}"), "kind": "size",
                                "severity": "bad" if lines > 2 * SIZE_LIMIT else "warn",
@@ -1722,8 +1875,8 @@ class WorldBuilder:
                                "buildingIds": ids(path), "areaIds": [], "file": path, "line": None, "function": None,
                                "value": lines, "limit": SIZE_LIMIT})
         for comp in _sccs(strong_all):
-            if len(comp) < 2:
-                continue
+            if len(comp) < 2 or all("java" in files[x] and self._cargo_only(files[x]) for x in comp):
+                continue                  # (JPA entities refer to each other both ways: data, no architecture)
             comp = sorted(comp)
             for x in comp:
                 flag(x, "cycle")
@@ -1899,15 +2052,77 @@ def _landings(oa, ob, fa, fb, inland: float = 5.0):
     if best is None:
         return None
     (ax, az), (bx, bz) = best[1], best[2]
-    ln = math.hypot(bx - ax, bz - az) or 1.0
-    ux, uz = (bx - ax) / ln, (bz - az) / ln
+    dx, dz = bx - ax, bz - az
+    if math.hypot(dx, dz) < 0.01:             # the coasts touch: from the middle of one island to the middle of the other
+        dx = sum(p[0] for p in ob) / len(ob) - sum(p[0] for p in oa) / len(oa)
+        dz = sum(p[1] for p in ob) / len(ob) - sum(p[1] for p in oa) / len(oa)
+    ln = math.hypot(dx, dz) or 1.0
+    ux, uz = dx / ln, dz / ln
     out = []
     for (px, pz), (dx, dz), fl in (((ax, az), (-ux, -uz), fa), ((bx, bz), (ux, uz), fb)):
+        if fl is None:                        # a point of the way, no island
+            out.append((px, pz))
+            continue
         step = inland
         while step < 4 * inland and fl.coast(px + dx * step, pz + dz * step) > -inland:
             step += 1.0
         out.append((round(px + dx * step, 3), round(pz + dz * step, 3)))
     return out[0], out[1]
+
+
+def _ferry_way(outlines: dict, fields: dict, ca: str, cb: str):
+    """(landing on `ca`, landing on `cb`, points between them) of a ferry: straight over the water, or, where another
+    island lies in between, the shortest way round it on either side."""
+    land = _landings(outlines[ca], outlines[cb], fields[ca], fields[cb])
+    if land is None:
+        return None
+    others = [c for c in sorted(outlines) if c not in (ca, cb)]
+
+    def hits(pts, own=False):
+        """Islands on the way (`own`: also an end's own island beyond the landing's run to the coast)."""
+        out, total = set(), sum(math.dist(p, q) for p, q in zip(pts, pts[1:]))
+        run = 0.0
+        for p, q in zip(pts, pts[1:]):
+            ln = math.dist(p, q)
+            n = max(1, int(ln / 2.0))
+            for i in range(n + 1):
+                x, z = p[0] + (q[0] - p[0]) * i / n, p[1] + (q[1] - p[1]) * i / n
+                out |= {c for c in others if fields[c].coast(x, z) < 4.0}
+                if own and min(run + ln * i / n, total - run - ln * i / n) > 25.0:
+                    out |= {c for c in (ca, cb) if fields[c].coast(x, z) < 0.0}
+            run += ln
+        return out
+    straight = [land[0], land[1]]
+    block = hits(straight)
+    if not block:
+        return land[0], land[1], ()
+    best = None
+    for _round in range(len(others)):             # going round one island may lead over the next one: round both
+        pts = [p for c in block for p in outlines[c]]
+        x0, x1 = min(p[0] for p in pts) - 12.0, max(p[0] for p in pts) + 12.0
+        z0, z1 = min(p[1] for p in pts) - 12.0, max(p[1] for p in pts) + 12.0
+        found = set()
+        for corners in (((x0, z0), (x1, z0)), ((x0, z1), (x1, z1)), ((x0, z0), (x0, z1)), ((x1, z0), (x1, z1)),
+                        ((x0, z0),), ((x1, z0),), ((x0, z1),), ((x1, z1),)):
+            for way in (corners, corners[::-1]) if len(corners) > 1 else (corners,):
+                la = _landings(outlines[ca], [way[0]], fields[ca], None)
+                lb = _landings(outlines[cb], [way[-1]], fields[cb], None)
+                raw = [la[0], *way, lb[0]]
+                got = hits(raw, own=True)
+                if got:
+                    found |= got - {ca, cb}
+                    continue
+                line = fillet(raw, 24.0, 7.0)[0]
+                ln = sum(math.dist(p, q) for p, q in zip(line, line[1:]))
+                if best is None or ln < best[0] - 0.01:
+                    best = (ln, line)
+        if best is not None or found <= block:
+            break
+        block |= found
+    if best is None:
+        return land[0], land[1], ()
+    line = [(round(x, 3), round(z, 3)) for x, z in best[1]]
+    return line[0], line[-1], tuple(line[1:-1])
 
 
 # ---------------------------------------------------------------------------------------------------------- service
@@ -1989,11 +2204,11 @@ class WorldService:
         cur = self._cache.get(project.key)
         if cur is None:
             return False
-        sha = sha if sha is not None else GitRepo(project.repo).resolve(project.ref)
+        sha = sha if sha is not None else open_repo(project).resolve(project.ref)
         return cur[0] != sha or self._pstamp.get(project.key) != previews.stamp(getattr(project, "preview", None))
 
     def get(self, project: Project, force: bool = False) -> tuple[BuiltWorld, Scan, bool]:
-        git = GitRepo(project.repo)
+        git = open_repo(project)
         sha = git.resolve(project.ref)
         pst = previews.stamp(getattr(project, "preview", None))
         key = project.key

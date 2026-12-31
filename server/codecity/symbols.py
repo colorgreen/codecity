@@ -71,10 +71,19 @@ def _ts(facts: dict) -> list[tuple[str, str, int]]:
     return out
 
 
+def _java(facts: dict) -> list[tuple[str, str, int]]:
+    out = []
+    for c in (facts.get("java") or {}).get("classes") or []:
+        name = f"{c['nested']}.{c['name']}" if c.get("nested") else c["name"]
+        out.append((name, "interface" if c["decl"] == "interface" else "class", int(c["line"])))
+        out += [(f"{name}.{m}", "method", int(line)) for m, line in c["lines"].items()]
+    return out
+
+
 def symbols_of(facts: dict) -> list[tuple[str, str, int]]:
     """(qualified name, kind, line) of one file's analysis, sorted by line, without duplicates."""
     lang = facts.get("lang")
-    got = _py(facts) if lang == "py" else _ts(facts) if lang == "ts" else []
+    got = _py(facts) if lang == "py" else _ts(facts) if lang == "ts" else _java(facts) if lang == "java" else []
     seen, out = set(), []
     for s in sorted(got, key=lambda s: (s[2], KINDS.index(s[1]), s[0])):
         if (s[0], s[2]) in seen:

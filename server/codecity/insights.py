@@ -33,9 +33,10 @@ from datetime import datetime, timedelta, timezone
 from . import analysis
 from .flows import _level_key
 from .friday import TAKEOVER
-from .gitrepo import GitError, GitRepo
+from .gitrepo import GitError
+from .multirepo import open_repo
 from .layout import short_hash
-from .world import CC_LIMIT, SIZE_LIMIT, PyIndex, TsIndex, is_test_path
+from .world import CC_LIMIT, SIZE_LIMIT, JavaIndex, PyIndex, TsIndex, is_test_path
 
 WEIGHTS = {"churn": 0.25, "complexity": 0.20, "tangle": 0.15, "findings": 0.15, "rework": 0.15, "attention": 0.10}
 PARTS = tuple(WEIGHTS)
@@ -297,7 +298,7 @@ class InsightsService:
             return hit[1]
         paths = [c.path for c in project.components if c.path]
         try:
-            data = GitRepo(project.repo).changed_lines(sha, now - days * 86400, paths or None)
+            data = open_repo(project).changed_lines(sha, now - days * 86400, paths or None)
         except GitError:
             data = {}
         self._churn[key] = (now, data)
@@ -925,6 +926,7 @@ def _import_lines(cx: Ctx, pairs: list[tuple[str, str]]) -> dict[tuple[str, str]
             if not c.path.endswith("/src"):
                 roots.append(c.path + "/src")
     ts = TsIndex([x for x in list(files) + list(cx.sc.tests) if analysis.lang_of(x) == "ts"], roots, cx.sc.aliases)
+    java = JavaIndex({**cx.sc.tests, **files}, cx.project)
     out = {}
     for a, b in pairs:
         facts = files.get(a) or {}
@@ -939,6 +941,8 @@ def _import_lines(cx: Ctx, pairs: list[tuple[str, str]]) -> dict[tuple[str, str]
                 if ts.resolve(a, imp["spec"]) == b:
                     line = imp.get("line")
                     break
+        elif "java" in facts:
+            line = next((imp["line"] for imp in facts["java"]["imports"] if b in java.imported(a, imp, facts["java"])), None)
         out[(a, b)] = line
     return out
 

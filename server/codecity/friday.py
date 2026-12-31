@@ -385,18 +385,18 @@ class FridayDB:
                 return str(r[0])
         return None
 
-    def stage_costs(self, repo: str) -> dict[str, float]:
-        """Real average cost of one model run per stage for the repository (`model_runs`), rounded to cents/100."""
+    def stage_costs(self, *repos: str) -> dict[str, float]:
+        """Real average cost of one model run per stage for the repositories (`model_runs`), rounded to cents/100."""
         with closing(self.connect()) as c:
-            rows = c.execute("SELECT stage, AVG(cost) FROM model_runs WHERE repo=? AND cost IS NOT NULL AND cost > 0 "
-                             "GROUP BY stage", (repo,)).fetchall()
+            rows = c.execute(f"SELECT stage, AVG(cost) FROM model_runs WHERE repo IN ({','.join('?' * len(repos))}) AND cost IS NOT NULL "
+                             "AND cost > 0 GROUP BY stage", repos).fetchall()
         return {r[0]: round(float(r[1]), 4) for r in rows if r[0] and r[1] is not None}
 
     # -- costs ------------------------------------------------------------------------------------------------------
-    def avg_fixup_cost(self, repo: str) -> float | None:
+    def avg_fixup_cost(self, *repos: str) -> float | None:
         with closing(self.connect()) as c:
-            v = c.execute("SELECT AVG(cost) FROM model_runs WHERE stage='fixup' AND repo=? AND cost IS NOT NULL",
-                          (repo,)).fetchone()[0]
+            v = c.execute("SELECT AVG(cost) FROM model_runs WHERE stage='fixup' AND cost IS NOT NULL "
+                          f"AND repo IN ({','.join('?' * len(repos))})", repos).fetchone()[0]
         return round(float(v), 4) if v is not None else None
 
     # -- owner's view (insights, chronicle) -------------------------------------------------------------------------

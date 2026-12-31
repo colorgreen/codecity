@@ -41,3 +41,14 @@ crews = 3                         # how many events may be set to "fix" in one t
 # mirror = true                    # optional: read from Code City's own mirror local/mirrors/<key>.git, fetched from
 #                                  # the clone's origin URL (the clone itself is never touched); default false
 # mirror_url = "git@github.com:owner/repo.git"   # optional: mirror this URL instead of the checkout's origin
+
+# Several repositories as one project: `repo` (and `friday_repo`) of every component instead of the project's own.
+# The land has one city per repository; `path` is then a directory inside the component's repository.
+# [[project]]
+# key = "suite"
+# name = "Suite"
+# ref = "origin/main"             # the same ref in every repository
+# components = [
+#   { name = "api", role = "backend",  stack = "java",     repo = "/path/to/api", friday_repo = "Org/api" },
+#   { name = "ui",  role = "frontend", stack = "node-web", repo = "/path/to/ui",  friday_repo = "Org/ui", path = "src" },
+# ]
