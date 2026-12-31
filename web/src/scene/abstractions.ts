@@ -116,13 +116,11 @@ export class AbstractionLayer {
     const gates: THREE.Matrix4[] = [];
     const lines: Line[] = [];
     const blue: number[] = [];
-    let anyDecor = false;
     for (const [bid, list] of ix.at) {
       const a = list[0], bi = bIndex.get(bid);
       if (bi === undefined) continue;
       const b = buildings[bi], style = styleFor(a.role, setting), col = styleColor(a, style), h = houseRect(b), [cx, cz] = centre(b);
       if (style === 'szkic') { this.hidden.add(bi); blue.push(bi); continue; }
-      anyDecor = true;
       if (style === 'krzyz') {
         // the square: a paved plate a little wider than the house, the cross at its corner in the family's colour
         const m = 1.3, y = TILE_H + 0.02;
@@ -172,7 +170,8 @@ export class AbstractionLayer {
         lines.push({ points: [[gx, gz], [cx, cz]], color: col, width: 0.45 });
       }
     }
-    if (anyDecor) {
+    // a port in an already walled estate adds no decor of its own: there may be nothing to build
+    if (!decor.empty) {
       const g = this.k(decor.build());
       const mesh = new THREE.Mesh(g, this.k(new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true })));
       mesh.name = 'abstraction-decor';

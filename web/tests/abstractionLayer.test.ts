@@ -45,6 +45,16 @@ describe('the abstraction layer of the fixture', () => {
     l.dispose();
   });
 
+  it('draws a world whose only decorated abstraction is a port in an already walled estate', () => {
+    const port = world.abstractions.find((a) => a.role === 'port')!;
+    const areaId = world.buildings[bIndex.get(port.buildingId!)!].areaId;
+    const wall = { ...sealedWalls(world.areas, world.network)[0], areaId };
+    const l = new AbstractionLayer(world.buildings, world.areas, [wall], new AbsIndex([port]), 'auto', DAY);
+    expect(l.group.getObjectByName('abstraction-decor')).toBeUndefined();
+    expect(l.group.getObjectByName('abstraction-spokes')).toBeDefined();
+    l.dispose();
+  });
+
   it('names the building under a blueprint hit and nothing else', () => {
     const l = layer('szkic');
     const m = l.meshes[0];
