@@ -185,6 +185,25 @@ gives the area back to the planner: the manual position is forgotten, the area r
 `Area.moved` is false again (a move by hand onto exactly that planned place does the same). Undoing a move of an area
 that was not moved before uses this, so an undone move leaves no trace.
 
+**Annexes and expanding an estate.** The map never rearranges itself, so files that no longer fit into their estate
+stand in an annex: an area of the same directory (or of a new subdirectory) whose name ends in " (aneks)", beside the
+estate or at the edge of the island. An annex belongs to the area of its directory, else to the area of the nearest
+directory above it. On the owner's wish an estate takes its annexes in: `GET .../areas/{areaId}/expansion` (the estate
+or one of its annexes) lays it out on a copy and returns the proposal with the whole town after it, and `POST` with the
+proposal's `stamp` carries out exactly that. Nothing inside the estate moves: it grows along one side and the strip
+gained holds the files of its annexes, spare lots for about a quarter of the estate (at most 12) and, as sub-estates,
+the new subdirectories. It grows where nothing else stands when it can (`mode: free`, or `inside` when it need not
+grow), its parents growing with it; otherwise the estates on one side make room (`push`), as few districts as possible,
+keeping every gap between them. Flow rules of an annex pass to the area that took it in. An accepted expansion is
+persisted and has no undo.
+
+`Expansion`: `{areaId, path, name, stamp, mode: inside | free | push, files, spareLots, grow: {w, d}, annexes: [{id,
+path, name, files}], subEstates: [{id, path, name}], grown: [{id, path, name}], shifted: [{id, path, name, dx, dz}],
+shiftedResources, movedBuildings}` (`movedBuildings` counts the files of the annexes too).
+
+In the client, "Zaproponuj rozbudowę" stands on the card of an estate with annexes and of an annex; the view has
+"Przed | Po" and the map changes only on "Przyjmij rozbudowę".
+
 ### Road network
 
 Purpose: the roads exist so that flows can be read at a glance and bad architecture stands out. They form one planned
@@ -317,6 +336,8 @@ The same town is read in two ways, and the client shows them as two modes of one
 | `GET /api/projects/{key}/changes?since=<sha>` or `?days=1..365` | `WhatChanged` (see "What changed since the last visit"); exactly one of the two, else 400 `bad_query`; 409 `unknown_commit` when `since` is no longer in the history of the ref, 409 `no_commit` when there is no commit to compare with |
 | `POST /api/projects/{key}/rescan` | `{sha, changed}` |
 | `POST /api/projects/{key}/areas/{areaId}/move` body `{x, z}` (new minimum corner of the area) | `{area: Area, previous: {x, z}}`; the world must be fetched again. Errors: 404 `not_found`, 409 `overlap` (too close to another area or building), 409 `outside` (outside its parent or off its bank), 400 `bad_request` |
+| `GET /api/projects/{key}/areas/{areaId}/expansion` | `{expansion: Expansion, world: World}` (`project.hypothetical` true), nothing is persisted (see "Annexes and expanding an estate"). Errors: 404 `not_found`, 409 `nothing_to_expand` (no annexes), 409 `no_room` |
+| `POST /api/projects/{key}/areas/{areaId}/expansion` body `{stamp}` | `{area: Area}`; the world must be fetched again. Errors: as above, 409 `stale` (the map is no longer the one the proposal was made on), 400 `bad_request` |
 | `GET /api/projects/{key}/friday/actions` | `ProdStatus` (prod mode: availability, costs, the action history) |
 | `POST /api/projects/{key}/friday/actions` body `ProdAction`, header `X-Codecity-Token` | `ProdResult`; see "Prod mode" |
 | `POST /api/projects/{key}/friday/token`, header `X-Codecity-Token` | `{ok, reason}`: the token is right (403 `prod_token` when not); nothing reaches Friday |

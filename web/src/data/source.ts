@@ -7,6 +7,7 @@ import { normalizeUseCase, normalizeUseCases, type UseCase } from '../logic/usec
 import { normalizeSymbols, type SymbolIndex } from '../logic/search';
 import { normalizeAssessList, normalizeAssessment, normalizeMarks, type Assessment, type AssessMark, type AssessList, type AssessRequest } from '../logic/assess';
 import { normalizeSplitList, normalizeSplitPlan, type SplitList, type SplitPlan } from '../logic/split';
+import { normalizeExpansion, type ExpansionProposal } from '../logic/expand';
 import { normalizeFindings, type FileFindings, type FindingOrder } from '../logic/findings';
 import { normalizeWork, type WorkItem } from '../logic/work';
 import { normalizeOrders, type OrderList } from '../logic/orders';
@@ -54,6 +55,10 @@ export interface DataSource {
   moveArea?(key: string, areaId: string, x: number, z: number): Promise<MoveResult>;
   /** give the area back to the planner (forget its manual position); the world must be fetched again afterwards */
   resetMove?(key: string, areaId: string): Promise<MoveResult>;
+  /** how an estate would take its annexes in, with the town after it; nothing changes */
+  expansion?(key: string, areaId: string): Promise<ExpansionProposal>;
+  /** carry out the proposal made on the world `stamp` (409 `stale`: the map changed); the world must be fetched again */
+  expandArea?(key: string, areaId: string, stamp: string): Promise<void>;
   /** the town after a pull request whose turn has `after` (a refactor proposal); 404 `no_after_world` otherwise */
   afterWorld?(key: string, prId: string): Promise<World>;
   /** what the change of one file in a PR does (the change card); a server without it answers 404 */
@@ -157,6 +162,11 @@ export class HttpSource implements DataSource {
   async resetMove(key: string, areaId: string) {
     return normalizeMove(await call('DELETE', `${this.p(key)}/areas/${enc(areaId)}/move`), { x: NaN, z: NaN });
   }
+  async expansion(key: string, areaId: string) {
+    const r = await call<{ expansion: unknown; world: World }>('GET', `${this.p(key)}/areas/${enc(areaId)}/expansion`);
+    return { expansion: normalizeExpansion(r.expansion), world: normalizeWorld(r.world) };
+  }
+  async expandArea(key: string, areaId: string, stamp: string) { await call('POST', `${this.p(key)}/areas/${enc(areaId)}/expansion`, { stamp }); }
   async world(key: string) { return normalizeWorld(await call<World>('GET', `${this.p(key)}/world`)); }
   async building(key: string, id: string) { return normalizeDetail(await call<BuildingDetail>('GET', `${this.p(key)}/building?id=${enc(id)}`)); }
   async streets(key: string, q: StreetQuery) {

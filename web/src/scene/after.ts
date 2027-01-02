@@ -30,7 +30,7 @@ export class AfterLayer {
   /** Outline these new estates and empty lots (empty lists clear the layer); `colors`: area id -> colour of its
    *  outline and wash (else the green of a new estate, no wash). */
   set(newAreas: readonly Area[], empty: readonly EmptyLot[], colors?: ReadonlyMap<string, number>): void {
-    const key = newAreas.map((a) => a.id + ':' + (colors?.get(a.id) ?? '')).join(',') + '#' + empty.map((e) => e.path).join(',');
+    const key = newAreas.map((a) => [a.id, colors?.get(a.id) ?? '', a.rect.x, a.rect.z, a.rect.w, a.rect.d].join(':')).join(',') + '#' + empty.map((e) => e.path).join(',');
     if (key === this.key) return;
     this.key = key;
     for (const m of this.meshes) { this.group.remove(m); m.geometry.dispose(); }

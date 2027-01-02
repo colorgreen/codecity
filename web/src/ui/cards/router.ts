@@ -18,6 +18,7 @@ import { planDependencyCard } from './planDependency';
 import { changeCard } from './change';
 import { useCaseCard } from './usecase';
 import { splitCard } from './split';
+import { expandCard } from './expand';
 
 export function showCard(app: App): void {
   const s = app.sel, p = app.panel, t = app.turnCtl.turn;
@@ -45,6 +46,7 @@ export function showCard(app: App): void {
     return;
   }
   if (app.nav.is('split') && splitCard(app)) return;
+  if (app.nav.is('expand') && expandCard(app)) return;
   if (app.nav.is('uc') && app.usecases.current && useCaseCard(app, app.usecases.current)) return;
   if (t && app.nav.is('pr') && !app.turnCtl.panelDismissed) {
     // on phones the review starts as a minimised sheet so the changes on the map stay visible

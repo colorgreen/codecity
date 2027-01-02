@@ -56,6 +56,7 @@ import { AssessMarks } from './assessMarks';
 import { clearNotices } from '../ui/bell';
 import { OrdersController } from './orders';
 import { SplitController } from './split';
+import { ExpandController } from './expand';
 import { AskController } from './ask';
 import { QuestionController } from './questions';
 import { WhatsNewController } from './whatsnew';
@@ -181,6 +182,8 @@ export class App {
   orders: OrdersController;
   /** the estate split: "Podziel osiedle" and the plan view (app/split.ts) */
   split: SplitController;
+  /** "Zaproponuj rozbudowę": an estate takes its annexes in (app/expand.ts) */
+  expand: ExpandController;
   prefab: PrefabController;
   theme: Theme = currentTheme();
   reduced = prefersReducedMotion();
@@ -215,6 +218,7 @@ export class App {
     this.marks = new AssessMarks(this);
     this.orders = new OrdersController(this);
     this.split = new SplitController(this);
+    this.expand = new ExpandController(this);
     this.whatsnew = new WhatsNewController(this);
     this.bar = new ContextBar(root, this);
     this.turnCtl = new TurnController(this);
@@ -569,6 +573,7 @@ export class App {
   closePanel(): void {
     // the plan of a split is the view itself: closing its card leaves it (a building's card over it only closes)
     if (this.nav.is('split') && !this.sel) { this.split.close(); return; }
+    if (this.nav.is('expand') && !this.sel) { this.expand.close(); return; }
     this.sel = null;
     this.boundaryFocus = null;
     this.streetContext = null;

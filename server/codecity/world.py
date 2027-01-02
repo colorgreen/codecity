@@ -1,6 +1,7 @@
 """Scan of a project at its ref and assembly of the `World` (docs/contract.md)."""
 from __future__ import annotations
 
+import copy
 import gzip
 import hashlib
 import json
@@ -2250,14 +2251,40 @@ class WorldService:
 
     def move(self, project: Project, area_id: str, x: float, z: float) -> dict:
         """Move an area by hand (Layout.move) and re-plan the world; `{area, previous}`. Raises layout.MoveError."""
-        return self._replan(project, lambda lay: lay.move(area_id, x, z))
+        return self.replan(project, lambda lay: lay.move(area_id, x, z))
 
     def unmove(self, project: Project, area_id: str) -> dict:
         """Give a moved area back to the planner (Layout.unmove) and re-plan the world; `{area, previous}`. Raises
         layout.MoveError."""
-        return self._replan(project, lambda lay: lay.unmove(area_id))
+        return self.replan(project, lambda lay: lay.unmove(area_id))
 
-    def _replan(self, project: Project, change) -> dict:
+    def try_out(self, project: Project, change) -> tuple[object, BuiltWorld, BuiltWorld]:
+        """`change(Layout)` on an in-memory copy of the geography: (its result, the world after it, marked
+        hypothetical, the world of today). Nothing is persisted. Raises layout.MoveError."""
+        from .refactor import copy_geography               # refactor.py builds on this module
+        self.get(project)
+        with self._lock(project.key):
+            _sha, wb, sem = self._sem[project.key]
+            now = self._cache[project.key][1]
+            mem = copy_geography(self.store, project.key)
+            try:
+                got = change(Layout(mem, project.key))
+                trial = copy.copy(wb)
+                trial.store, trial.hypothetical = mem, True
+                geo = {k: dict(v) for k, v in self._geo.get(project.key, {}).items() if isinstance(v, dict)}
+                return got, trial.geography(sem, geo), now
+            finally:
+                mem.close()
+
+    def layout_inputs(self, project: Project) -> tuple[dict[str, str], dict]:
+        """(component path per city, imports per city) of the cached world: what `Layout.expand` needs."""
+        sem = self._sem[project.key][2]
+        return {c[0]: c[2] for c in sem.cities_files}, sem.deps
+
+    def stamp(self, project: Project) -> str:
+        return self._cache[project.key][1].stamp
+
+    def replan(self, project: Project, change) -> dict:
         self.get(project)
         with self._lock(project.key):
             sha, wb, sem = self._sem[project.key]

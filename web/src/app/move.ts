@@ -142,7 +142,7 @@ export class MoveController {
   }
 
   /** Fetch the world again keeping the camera and, if it still exists, the selection. */
-  private async reload(): Promise<void> {
+  async reload(): Promise<void> {
     const app = this.app;
     const world = await app.source.world(app.key);
     const view = { ...app.stage.rig.cur };

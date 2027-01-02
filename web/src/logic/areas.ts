@@ -12,6 +12,21 @@ export function areaLevel(depth: number): AreaLevel {
 /** The server's overflow block of a full directory: same path as the directory, name ends in " (aneks)", at the city edge. */
 export function isAnnex(a: Pick<Area, 'name'>): boolean { return a.name.endsWith(' (aneks)'); }
 
+/** The estate an annex belongs to: its directory's own area, else the area of the nearest directory above (the server's rule). */
+export function annexOwner<T extends Pick<Area, 'name' | 'path' | 'cityId'>>(areas: readonly T[], a: T): T | null {
+  let best: T | null = null;
+  for (const m of areas) {
+    if (m.cityId !== a.cityId || isAnnex(m) || !(m.path === a.path || !m.path || a.path.startsWith(m.path + '/'))) continue;
+    if (!best || m.path.length > best.path.length) best = m;
+  }
+  return best;
+}
+
+/** The annexes of an estate. */
+export function annexesOf<T extends Pick<Area, 'id' | 'name' | 'path' | 'cityId'>>(areas: readonly T[], estateId: string): T[] {
+  return areas.filter((a) => isAnnex(a) && annexOwner(areas, a)?.id === estateId);
+}
+
 /** Nesting depth used for labels: an annex stands at estate level, not at district level, even when it has no parent. */
 export function labelDepth(a: Pick<Area, 'name' | 'depth'>): number { return isAnnex(a) && a.depth < 1 ? 1 : a.depth; }
 
