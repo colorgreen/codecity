@@ -9,6 +9,8 @@ Rules (key: what is counted):
 - crossingArea: segments that are partly inside and partly outside an area (they enter only at its entrance node).
 - avenueArea / avenueCoast: avenue points closer than 2 to a top-level area or 4 to the coast (except near the
   entrance, gate, bridgehead or landing they serve).
+- laneArea: roads between the sub-areas of an area ("inner roads": lanes of an area with children, outside the block of
+  its own lots; not in one whose lanes are all along the axes, a grid) closer than 0.8 to a sub-area, except near the entrance they serve.
 - areaGaps: spacing of buildings (2.5), building to its area border (3), child area to its parent's border (3),
   siblings (7), districts of one island (14).
 - areaCoast: areas not inside their island or closer than 12 to its coast.
@@ -17,9 +19,10 @@ Rules (key: what is counted):
 - bridgeLand: bridge points over land away from their two ends; bridgeEnds: ends not on their islands;
   bridgeCrossings: bridges crossing each other.
 - joinOffNode: pieces of two segments crossing or touching away from a shared node.
-- sharpCorners: corners (turns of 6 degrees or more) of avenues, bridges and ferries with a radius below 6, the
-  radius estimated from the shorter leg and the turn as for a sampled arc.
-- parallelClose: pairs of avenue segments running closer than 5 to each other away from their shared nodes.
+- sharpCorners: corners (turns of 6 degrees or more) of avenues, bridges and ferries with a radius below 6 and of inner
+  roads below 2.5, the radius estimated from the shorter leg and the turn as for a sampled arc.
+- parallelClose: pairs of avenue segments, and of inner roads of one area, running closer than 5 to each other away from
+  their nodes.
 - offNetwork / unknownSegmentIds: route, flow and street polylines whose consecutive points are not consecutive
   points of a network segment, and segment ids that do not exist; the same for the dependencies and resource uses
   of the given plans of PRs (`Turn.plan`, "plans").
@@ -30,8 +33,8 @@ Rules (key: what is counted):
   area (counted only when `streets` are all streets of the world: `complete`).
 - throughTraffic: routes, flows, links, traffic lines and streets driving inside an area that holds neither end.
 - flowDetours: flows between sibling areas longer than DETOUR x the shortest way between their two ends over the free
-  ground (+ DETOUR_SLACK for the straight stubs): round the areas for avenues, along the axes round the areas and
-  buildings for lanes. A way an obstacle forces is long on the free ground too, so it does not count.
+  ground (+ DETOUR_SLACK for the straight stubs): round the areas, and round the block of own lots of the area they
+  drive in. A way an obstacle forces is long on the free ground too, so it does not count.
 - flowsWithoutPath: flows with no points.
 - resourcesUnlinked: resources without their network node, and links without segments.
 - annexPlots: homesteads (docs/contract.md, "Homesteads") whose house or annex plots are not inside the footprint, or
@@ -56,6 +59,8 @@ EPS = 1e-6
 TOL = 0.05          # rounding of published coordinates (2 decimals) and smoothing
 CELL = 8.0
 EXEMPT = 10.0       # radius around a port node where its own clearances do not apply
+INNER_EXEMPT = 5.0  # the same for the roads between sub-areas
+CORE = 2.8          # the streets of an area's own lots reach this far beyond its buildings
 DETOUR = 1.25
 DETOUR_SLACK = 12.0
 
@@ -188,9 +193,9 @@ def _turn(ax, az, vx, vz, bx, bz) -> float:
     return math.acos(max(-1.0, min(1.0, c)))
 
 
-def _free_way(p, q, rects, gap: float, axes: bool) -> float:
+def _free_way(p, q, rects, gap: float) -> float:
     """Length of the shortest way from p to q keeping `gap` from the rectangles (p and q may stand on their borders):
-    straight pieces between the corners, or (`axes`) pieces along the axes on the lines through corners and ends."""
+    straight pieces between the corners."""
     grown = [{"x": r["x"] - gap, "z": r["z"] - gap, "w": r["w"] + 2 * gap, "d": r["d"] + 2 * gap} for r in rects]
 
     def free(a, b):
@@ -200,21 +205,7 @@ def _free_way(p, q, rects, gap: float, axes: bool) -> float:
                 return False
         return True
 
-    def corners():
-        return [(x, z) for g in grown for x in (g["x"], g["x"] + g["w"]) for z in (g["z"], g["z"] + g["d"])]
-
-    pts = [p, q] + corners()
-    if axes:
-        xs, zs = sorted({x for x, _z in pts}), sorted({z for _x, z in pts})
-        at = {x: i for i, x in enumerate(xs)}, {z: j for j, z in enumerate(zs)}
-
-        def nexts(a):
-            i, j = at[0][a[0]], at[1][a[1]]
-            return [(xs[k], a[1]) for k in (i - 1, i + 1) if 0 <= k < len(xs)] + \
-                [(a[0], zs[k]) for k in (j - 1, j + 1) if 0 <= k < len(zs)]
-    else:
-        def nexts(_a):
-            return pts
+    pts = [p, q] + [(x, z) for g in grown for x in (g["x"], g["x"] + g["w"]) for z in (g["z"], g["z"] + g["d"])]
     dist, done = {p: 0.0}, set()
     heap = [(math.dist(p, q), p)]
     while heap:
@@ -224,7 +215,7 @@ def _free_way(p, q, rects, gap: float, axes: bool) -> float:
         if a in done:
             continue
         done.add(a)
-        for b in nexts(a):
+        for b in pts:
             d = dist[a] + math.dist(a, b)
             if b not in done and d < dist.get(b, math.inf) - 1e-9 and free(a, b):
                 dist[b] = d
@@ -333,6 +324,31 @@ def check(world: dict, streets: list[dict] | None = None, plans: list[dict] | No
         av_a += bad_a
         av_c += bad_c
     res["avenueArea"], res["avenueCoast"] = av_a, av_c
+
+    # ---- roads between the sub-areas of an area
+    inside = defaultdict(list)
+    for a in areas:
+        if a["parentId"]:
+            inside[a["parentId"]].append(a["rect"])
+    core = {}
+    for b in blds:
+        if b["areaId"] in inside:
+            c = core.get(b["areaId"], (math.inf, math.inf, -math.inf, -math.inf))
+            core[b["areaId"]] = (min(c[0], b["x"]), min(c[1], b["z"]), max(c[2], b["x"] + b["w"]), max(c[3], b["z"] + b["d"]))
+    core = {k: {"x": x0 - CORE, "z": z0 - CORE, "w": x1 - x0 + 2 * CORE, "d": z1 - z0 + 2 * CORE}
+            for k, (x0, z0, x1, z1) in core.items()}
+    curved = {s.get("areaId") for s in segs if s["level"] == "lane" and any(      # else its lanes are a grid all over
+        min(abs(bx - ax), abs(bz - az)) > 0.5 and math.hypot(bx - ax, bz - az) > 1.3 for ax, az, bx, bz in pieces[s["id"]])}
+    inner_roads = [s for s in segs if s["level"] == "lane" and s.get("areaId") in inside and s["areaId"] in curved and not (
+        s["areaId"] in core and all(_inside_rect(x, z, core[s["areaId"]]) for x, z in s["points"]))]
+    lane_a = 0
+    for s in inner_roads:
+        ports = [npos(x) for x in (s["a"], s["b"]) if nodes[x]["kind"] == "entrance"]
+        lane_a += any(_rect_dist(ax + (bx - ax) * i / 4, az + (bz - az) * i / 4, r) < 0.8 - TOL
+                      for ax, az, bx, bz in pieces[s["id"]] for i in range(5) for r in inside[s["areaId"]]
+                      if min((math.dist((ax + (bx - ax) * i / 4, az + (bz - az) * i / 4), p) for p in ports),
+                             default=math.inf) > INNER_EXEMPT)
+    res["laneArea"] = lane_a
 
     # ---- spacing of areas and buildings
     gaps = 0
@@ -463,42 +479,46 @@ def check(world: dict, streets: list[dict] | None = None, plans: list[dict] | No
                     bad_pairs.add(key)
     res["joinOffNode"] = len(bad_pairs)
 
-    # ---- corner radius of avenues, bridges and ferries
+    # ---- corner radius of avenues, bridges and ferries, and of inner roads
     sharp = 0
-    for s in segs:
-        if s["level"] not in ("avenue", "bridge", "ferry"):
-            continue
+    for s in [x for x in segs if x["level"] in ("avenue", "bridge", "ferry")] + inner_roads:
+        least = 2.5 - 0.2 if s["level"] == "lane" else 6.0 - 0.3
         p = s["points"]
         for k in range(1, len(p) - 1):
             th = _turn(*p[k - 1], *p[k], *p[k + 1])
             if th < math.radians(6):          # a kink below 6 degrees (an arc's tangent point) is no corner
                 continue
             ln = min(math.dist(p[k - 1], p[k]), math.dist(p[k], p[k + 1]))
-            if ln / (2 * math.sin(th / 2)) < 6.0 - 0.3:
+            if ln / (2 * math.sin(th / 2)) < least:
                 sharp += 1
     res["sharpCorners"] = sharp
 
-    # ---- parallel avenues closer than 5
-    avs = [s for s in segs if s["level"] == "avenue"]
-    agrid2 = defaultdict(list)
-    for s in avs:
-        for k, (ax, az, bx, bz) in enumerate(pieces[s["id"]]):
-            for c in _cells(ax, az, bx, bz, 5.0):
-                agrid2[c].append((s["id"], k))
+    # ---- parallel avenues, and inner roads of one area, closer than 5
     close = set()
-    for s in avs:
-        e0 = ends[s["id"]]
-        for ax, az, bx, bz in pieces[s["id"]]:
-            ln = math.hypot(bx - ax, bz - az)
-            n = max(1, int(ln / 2.0))
-            for i in range(n + 1):
-                x, z = ax + (bx - ax) * i / n, az + (bz - az) * i / n
-                for c in [(int(x // CELL), int(z // CELL))]:
-                    for o, k in agrid2.get(c, ()):
+    groups = defaultdict(list)
+    for s in segs:
+        if s["level"] == "avenue":
+            groups[""].append(s)
+    for s in inner_roads:
+        groups[s["areaId"]].append(s)
+    for g, group in groups.items():
+        free = 9.0 if g else 12.0
+        agrid2 = defaultdict(list)
+        for s in group:
+            for k, (ax, az, bx, bz) in enumerate(pieces[s["id"]]):
+                for c in _cells(ax, az, bx, bz, 5.0):
+                    agrid2[c].append((s["id"], k))
+        for s in group:
+            e0 = ends[s["id"]]
+            for ax, az, bx, bz in pieces[s["id"]]:
+                ln = math.hypot(bx - ax, bz - az)
+                n = max(1, int(ln / 2.0))
+                for i in range(n + 1):
+                    x, z = ax + (bx - ax) * i / n, az + (bz - az) * i / n
+                    for o, k in agrid2.get((int(x // CELL), int(z // CELL)), ()):
                         if o == s["id"] or (min(o, s["id"]), max(o, s["id"])) in close:
                             continue
-                        e1 = ends[o]
-                        if min(math.hypot(x - e[0], z - e[1]) for e in e0 + e1) < 12.0:
+                        if min(math.hypot(x - e[0], z - e[1]) for e in e0 + ends[o]) < free:
                             continue
                         if _seg_dist(x, z, *pieces[o][k]) < 5.0 - TOL:
                             close.add((min(o, s["id"]), max(o, s["id"])))
@@ -601,13 +621,13 @@ def check(world: dict, streets: list[dict] | None = None, plans: list[dict] | No
         a, b = area_by[f["fromAreaId"]], area_by[f["toAreaId"]]
         inner = a["depth"] > 0
         rects = [x["rect"] for x in areas if x["parentId"] == a["parentId"] and x["cityId"] == a["cityId"]] + (
-            [{k: x[k] for k in ("x", "z", "w", "d")} for x in blds if x["areaId"] == a["parentId"]] if inner else
+            [core[a["parentId"]]] if inner and a["parentId"] in core else [] if inner else
             [x["rect"] for x in rsites if x["cityId"] == a["cityId"]])
         got = sum(math.dist(p, q) for p, q in zip(f["points"], f["points"][1:]))
         p, q = tuple(f["points"][0]), tuple(f["points"][-1])
         if got <= DETOUR * math.dist(p, q) + DETOUR_SLACK:
             continue
-        way = _free_way(p, q, rects, 1.0 if inner else 2.0, inner)
+        way = _free_way(p, q, rects, 0.8 if inner else 2.0)
         if got > DETOUR * way + DETOUR_SLACK:
             detours.append({"from": a["path"], "to": b["path"], "network": round(got, 1), "free": round(way, 1)})
     res["flowDetours"], res["detours"] = len(detours), detours
@@ -652,7 +672,7 @@ def check(world: dict, streets: list[dict] | None = None, plans: list[dict] | No
     return res
 
 
-KEYS = ("missingNodes", "nearBuilding", "crossingArea", "avenueArea", "avenueCoast", "areaGaps", "areaCoast", "banks",
+KEYS = ("missingNodes", "nearBuilding", "crossingArea", "avenueArea", "avenueCoast", "laneArea", "areaGaps", "areaCoast", "banks",
         "bridgeLand", "bridgeEnds", "bridgeCrossings", "joinOffNode", "sharpCorners", "parallelClose",
         "routesMissingGate", "unreachable", "flowsWithoutPath", "resourcesUnlinked", "plansWithoutPath", "idleEntrances", "throughTraffic",
         "flowDetours", "annexPlots",

@@ -1,4 +1,4 @@
-"""Lots of an estate placed by their dependencies (layout version 8, docs/contract.md "Lots in an estate").
+"""Lots of an estate placed by their dependencies (docs/contract.md, "Lots in an estate").
 
 The task is the facility layout problem (the quadratic assignment problem of T. C. Koopmans and M. Beckmann,
 "Assignment Problems and the Location of Economic Activities", Econometrica 25(1):53-76, 1957): put n buildings on

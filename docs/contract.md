@@ -100,7 +100,7 @@ may be re-routed locally. A new file gets a free lot in its directory's area; a 
 parent, or new ground next to it (the island grows there); a deleted file leaves an empty lot. Changing the layout
 model itself (a new layout version) rebuilds the geography once, including manual moves.
 
-### The land: islands, the river, bridges (layout version 8)
+### The land: islands, the river, bridges (layout version 9)
 
 - **Sea and islands.** The land lies in a sea. Every component is one **island** with an organic, smooth coastline
   that follows the built-up ground with a green margin (`COAST_MARGIN`); it is not a rectangle and has no wall.
@@ -162,7 +162,7 @@ graph layout of the areas weighted by the flows between them (areas that exchang
 quarter in the middle), followed by overlap removal that keeps the minimum distances, so gaps and offsets vary like in
 a grown town. The layout is deterministic for the same input.
 
-**Lots in an estate** (layout version 8). Inside an area, the lots of its own files are placed by their imports, as
+**Lots in an estate.** Inside an area, the lots of its own files are placed by their imports, as
 a facility layout (the quadratic assignment problem: least sum over pairs of imports x distance along the roads):
 the lots stand in rows that face each other across their street, two rows per street, and every row is split at the
 same point by one **spine** across the streets, so the estate is a fishbone. The most connected file (the most
@@ -170,10 +170,23 @@ imports with files of the same estate) stands at the spine on the middle street,
 side by side or face each other across the street, files tied to nothing and the spare lots stand at the outer ends
 of the rows. Construction as in CORELAP (most connected first, each next to its placed partners), then pairwise
 exchanges as in CRAFT while the weighted road distance (plus a small cost per square metre of block) decreases; once
-the estate stands, imports to files outside it pull its lots towards their side (inside the same rectangle). Sub-areas
-are packed around the block of lots, those exchanging imports with it or with each other side by side. A new file
+the estate stands, imports to files outside it pull its lots towards their side (inside the same rectangle). A new file
 tied to files of its area takes the free lot nearest to their import-weighted centre (else new free room nearest to
 it); existing lots never move.
+
+**Sub-areas of an estate.** Inside an area that has sub-areas, those and the block of its own lots (one more item,
+never a rim) are placed like a graph, so the map shows where the most connected cluster is: the item with the most ties
+to the others (the **hub**) stands in the middle, those that exchange much stand next to each other, loosely tied ones
+farther out and those tied to nothing at the edge. The tie of two items is the number of imports between their files,
+both ways. The first places come from the same graph layout as those of the top-level areas, without the pull to the
+river bank; then every item moves to the free slot beside another one where its ties are shortest, the hub stays
+nearest the middle and the ground stays small, while that gets better. Where these pull apart the short ways win: three
+large sub-areas that all exchange much stand in a triangle, and none of them in the exact middle. Everything stays a
+rectangle along the axes: the sub-areas, and the estate around them, which keeps 4.5 to them. Gaps between them are at
+least 7, and up to 3 more between two that exchange much, so the road between them has room to bend. Once the estate
+stands, its picture is mirrored (left to right, top to bottom) to bring the sub-areas with traffic to other estates
+nearest to those. The same holds at every depth. Like all geography the places are persisted: a later change of the
+ties moves nothing.
 
 **Moving an estate by hand.** The player may move any area to another place of its island
 (`POST .../areas/{areaId}/move`). The area keeps its size; its sub-areas and buildings move with it. A top-level area
@@ -225,25 +238,31 @@ network, like the streets of a town that grew along its traffic, not one line pe
   - *Avenues.* Every demand (a flow between areas, routes to a bridge, a resource link) is routed between the two
     entrances with the least way between them over a mesh of the free space, at most about 1.1 times its shortest way
     over that ground; within this bound it uses the roads that are already there, however many others do.
-  - *Lanes* inside an area are planned like the streets of a town quarter, from the rows of its lots: the fewest
+  - *Lanes between sub-areas.* In an area with sub-areas the roads between them, its own lots and its entrances are
+    planned the same way as avenues, over the free ground inside its rectangle, at most about 1.2 times the shortest way;
+    they bend round what stands between two of them. The block of the area's own lots is passed round like a sub-area.
+  - *Lanes along rows of lots* are planned like the streets of a town quarter: the fewest
     **streets** along the rows that every lot fronts, two rows facing each other sharing the street between them (doors
     on the north or south side, a short straight drive; a west or east door only where a lot fronts no street), one
     **spine** across the streets where the rows are split (the vertical line crossing most streets with the least way
     from their doors); no two streets closer than 8 where the rows allow. Of the lane grid a tree along these streets
-    reaching every door, the child areas' entrances and all the area's entrances is kept, and a shortcut wherever a trip
-    between two child areas, or between one of them or a door and an entrance, would detour too far on it. Lanes run
-    along the axes, so a diagonal trip inside an area is longer than its straight line by nature.
+    reaching every door and all the entrances is kept, and a shortcut wherever a trip between a door and an entrance
+    would detour too far on it. These lanes run along the axes, so a diagonal trip along them is longer than its
+    straight line by nature. An area so full that the roads between its sub-areas cannot reach all of them (lots that came
+    later stand in the gaps) gets such lanes throughout, between its sub-areas too: everything stays joined.
   A road that carries nothing stands only where it joins a building, an area or a resource nobody uses to the rest; dead
   ends that serve nothing are removed. Paths are pulled taut (no needless bends) before they are smoothed into
   arcs. `World.stats.roads` reports the result: `lengthByLevel`, `entrances` (of all areas together), `meanDetour` =
   traffic-weighted network distance / straight-line distance of the routes and the flows between areas, `maxDetour` =
   the largest such ratio of one flow between areas.
 - **Rules.** Segments are polylines (`Segment.points`, already smoothed; a straight segment has two points). Avenues,
-  bridges and ferries are curved where they turn: no corner sharper than a 6 m radius. Segments cross or join only at
+  bridges and ferries are curved where they turn: no corner sharper than a 6 m radius; lanes between sub-areas none
+  sharper than 2.5 m. Segments cross or join only at
   nodes. They never pass through a building footprint and keep at least 1 from it. They never cut across an area: a
   segment lies in the free ground between areas, and enters an area only through one of that area's entrances (nodes on
   its border). `Segment.areaId` names the area whose lanes a segment belongs to. Avenues keep at least 2 from area
-  borders and 4 from the coast. Parallel roads do not run closer than 5 to each other: they merge instead. Bridges
+  borders and 4 from the coast; lanes between sub-areas at least 0.8 from the borders of those and 0.5 from the border of
+  their own area. Parallel roads do not run closer than 5 to each other: they merge instead. Bridges
   cross only water and meet land only at their two bridgeheads.
 - **Routes ride the network.** `Route.points` follows network segments exactly, from the caller's door over its
   island's avenues, the bridge and the gate to the handler's door; `Route.segments` lists the segment ids in order.

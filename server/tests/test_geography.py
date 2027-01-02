@@ -8,7 +8,7 @@ from codecity.store import Store
 from codecity.turn import TurnService
 from codecity.world import WorldService
 
-from fixtures import TempDir, commit, make_config, make_repo
+from fixtures import TempDir, commit, make_config, make_repo, make_star
 from netcheck import check, violations
 
 # an export service that writes files and calls an outside system; a controller that writes the database itself
@@ -238,7 +238,8 @@ class GeographyTest(unittest.TestCase):
             # every area, district or nested: a move and its undo give back the very same world (roads and coast too)
             for a in w0["areas"]:
                 r = a["rect"]
-                for dx, dz in ((-60, -10), (60, -10), (0, -80), (0, 3), (3, 0), (-3, 0), (0, -3), (0, 6), (6, 0)):
+                for dx, dz in ((-60, -10), (60, -10), (0, -80), (0, 3), (3, 0), (-3, 0), (0, -3), (0, 6), (6, 0),
+                               (0, 1), (1, 0), (-1, 0), (0, -1)):
                     try:
                         svc.move(project, a["id"], r["x"] + dx, r["z"] + dz)
                         break
@@ -277,8 +278,7 @@ class GeographyTest(unittest.TestCase):
 
     def test_undo_brings_back_covered_lots(self):
         with TempDir() as root:
-            repo = make_repo(root)
-            conf = make_config(root, repo)
+            conf = make_config(root, make_star(root))
             project = conf.projects[0]
             store = Store(conf.state_db)
             svc = WorldService(store)

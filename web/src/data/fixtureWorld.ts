@@ -246,6 +246,22 @@ export function buildFixtureWorld(opt: FixtureOptions = {}): World {
   const containerOf = new Map([...containers.values()].flat().map((c) => [c.id, c]));
   let spots = new Map<string, Spot[]>(cities.flatMap((c) => tops(c.id)).map((a) => [a.id, spotsFor(containerOf.get(a.id)!, wants.get(a.cityId)!
     .filter((x) => x.a === a || x.b === a).map((x): End => (x.a === a ? x.b : x.a)).map((e) => (isArea(e) ? e.rect : { x: e[0], z: e[1], w: 0, d: 0 })))]));
+  // what travels between the sub-areas of a graph area, and from them out of it (to the area at the other end)
+  const inner = [...containerOf.values()].filter((c) => c.graph).map((c) => {
+    const kid = (areaId: string): Area | null => { let a = areas.find((x) => x.id === areaId) ?? null; while (a && a.parentId !== c.id) a = areas.find((x) => x.id === a!.parentId) ?? null; return a; };
+    const ties = new Map<string, { a: Area; b: Area; out: boolean; w: number }>();
+    for (const r of roads) {
+      const a = byId.get(r.from)!, b = byId.get(r.to)!, ka = kid(a.areaId), kb = kid(b.areaId);
+      if (!ka && !kb || ka === kb) continue;
+      const [x, y] = ka && kb ? [ka, kb].sort((p, q) => (p.id < q.id ? -1 : 1)) : [ka ?? kb!, topOf((ka ? b : a).areaId)];
+      const k = x.id + '|' + y.id;
+      ties.set(k, { a: x, b: y, out: !(ka && kb), w: (ties.get(k)?.w ?? 0) + 1 });
+    }
+    return { c, ties: [...ties.values()] };
+  });
+  for (const { c, ties } of inner) for (const it of c.rows[0].items) if (it.kind === 'area') {
+    spots.set(it.id, spotsFor(containerOf.get(it.id)!, ties.filter((t) => t.a.id === it.id || t.b.id === it.id).map((t) => (t.a.id === it.id ? t.b : t.a).rect)));
+  }
   // the road network: lanes and drives inside the areas, then bridges, the ferry and the planned avenues
   const layRoads = () => {
     const nb = new NetBuilder();
@@ -288,6 +304,25 @@ export function buildFixtureWorld(opt: FixtureOptions = {}): World {
       for (const road of planned) {
         for (const end of [road.a, road.b]) if (end.startsWith('j:')) asm.node(end.slice(2).split(',').map(Number) as XZ, 'junction', c.id);
         asm.add(road.pts, 'avenue', c.id);
+      }
+    }
+    // the roads between the sub-areas of a graph area: planned the same way inside its rectangle, closer and with tighter bends
+    for (const { c, ties } of inner) {
+      const r = c.rect, cityId = areas.find((a) => a.id === c.id)!.cityId, kids = c.rows[0].items.flatMap((it) => (it.kind === 'area' ? [it] : []));
+      const doors = (id: string) => spots.get(id)!.map((s) => entranceAt(containerOf.get(id)!, s, id === c.id ? -3 : 3));
+      const terms: Terminal[] = [c.id, ...kids.map((k) => k.id)].flatMap((id) => doors(id).map(({ p, out }) => ({ id: nodeId(p), p, out })));
+      const demands: Demand[] = ties.flatMap((t) => {
+        const far: XZ = [t.b.rect.x + t.b.rect.w / 2, t.b.rect.z + t.b.rect.d / 2];
+        const pairs = doors(t.a.id).flatMap((x) => doors(t.out ? c.id : t.b.id).map((y) => ({ a: nodeId(x.p), b: nodeId(y.p),
+          l: Math.hypot(x.out[0] - y.out[0], x.out[1] - y.out[1]) + (t.out ? Math.hypot(y.p[0] - far[0], y.p[1] - far[1]) : 0) })));
+        const best = pairs.reduce((m, x) => (x.l < m.l ? x : m));
+        return [{ a: best.a, b: best.b, w: t.w }];
+      });
+      for (const { p } of doors(c.id)) asm.node(p, 'entrance', cityId, c.id);
+      const coast: XZ[] = [[r.x, r.z], [r.x, r.z + r.d], [r.x + r.w, r.z + r.d], [r.x + r.w, r.z]];
+      for (const road of planRoads({ coast, blocks: kids.map((k) => k.rect), terminals: terms, demands, cell: 1.5, coastGap: 1, areaGap: 1.5, radius: 5 })) {
+        for (const end of [road.a, road.b]) if (end.startsWith('j:')) asm.node(end.slice(2).split(',').map(Number) as XZ, 'junction', cityId);
+        asm.add(road.pts, 'lane', cityId, c.id);
       }
     }
     for (const r of res) asm.node(r.door, 'resource', r.cityId, r.id);
