@@ -16,6 +16,7 @@ import { estateInsight } from './insight';
 import { actions, allList, askButton, button, group, more, reasons, topList, verdict } from './brief';
 import { boundaryFacts, boundarySentence } from '../../logic/boundary';
 import { splitAction } from './split';
+import { expandAction } from './expand';
 import { estateWeb, webSentence } from '../../logic/web';
 
 export function areaCard(app: App, id: string): boolean {
@@ -62,9 +63,10 @@ export function areaCard(app: App, id: string): boolean {
   const wLine = ws ? h('p', { class: 'web-line' + (web.both.size ? ' both' : ''), title: 'Osiedla, z którymi łączą je importy (bez pliku startowego, który tylko składa aplikację)' }, ws) : null;
   const head = ins ? [ins.head, bLine, wLine, ins.why] : [own![0], bLine, wLine, ...own!.slice(1)];
   const [splitBtn, splitErr] = splitAction(app, a.id, a.path, all.length);
+  const [expandBtn, expandLine] = expandAction(app, a);
   const content: (Node | null)[] = [
-    ...head,
-    actions(ins?.action, splitBtn, move, askButton(app)), splitErr,
+    ...head, expandLine,
+    actions(ins?.action, expandBtn, splitBtn, move, askButton(app)), splitErr,
     more(
       h('p', { class: 'crumbs' }, ...chain.slice(0, -1).flatMap((c) => [aLink(app, c.id, c.name), ' › ']), h('b', null, a.name), h('span', { class: 'muted mono' }, '  ' + (a.path || ''))),
       h('div', { class: 'chips' }, a.central ? chip('centrum miasta: wspólne budynki', 'central') : null, chip(idx.cities.get(a.cityId)?.name ?? a.cityId), a.moved ? chip('przestawione ręcznie') : null),

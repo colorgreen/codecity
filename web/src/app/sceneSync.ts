@@ -339,7 +339,9 @@ export function syncScene(app: App): void {
   const uc = useCaseScene(app);
   if (uc) { focus = uc.focus; for (const [id, c] of uc.rings) ring(id, c); }
   // the estate split (app/split.ts): the proposed estates in their colours, a hovered row alone; the rest steps back
-  const sp = sel ? null : app.split.scene();
+  // or an estate taking its annexes in (app/expand.ts)
+  const ex = sel ? null : app.expand.scene();
+  const sp = ex ?? (sel ? null : app.split.scene());
   if (sp) {
     focus = new Set([...sp.focus].map((id) => bi(id)).filter((i): i is number => i !== undefined));
     if (sp.areaId) stage.areas.select(sp.areaId);
@@ -399,7 +401,7 @@ export function syncScene(app: App): void {
   // a refactor's plan is drawn only on "Po" (its ids are the after-world's); a line the drawn world cannot place is skipped
   // "Po": new estates outlined green, the lots moved and deleted buildings leave as empty lots
   const after = po && turn ? afterMarks(turn, po, world) : null;
-  stage.after.set(after?.newAreas ?? sp?.newAreas ?? [], after?.empty ?? [], after ? undefined : sp?.areaColors);
+  stage.after.set(after?.newAreas ?? sp?.newAreas ?? [], after?.empty ?? ex?.empty ?? [], after ? undefined : sp?.areaColors);
   // the plan's lines go on inside the estates to the files behind them, and step back under the selection's own streets
   stage.planChanges.set(turn ? planLinesToDoors(app.turnCtl.mapPlan, (gnet ?? stage.netIdx).net, (path) => pathIds(world).get(path)) : [],
     app.turnCtl.planFocus, items.length > 0 && !ofPr, gnet ?? undefined);
@@ -769,7 +771,7 @@ export function bubbleItems(app: App): BubbleData[] {
 export function attentionItems(app: App): Marker[] {
   const ins = app.insights.shown, idx = app.idx!;
   // a process on the map keeps its own numbered stops alone (the insight markers carry numbers too)
-  if (app.turnCtl.turn || app.prefab.open || app.chronicle.shown || app.usecases?.shown || app.split?.open) return [];
+  if (app.turnCtl.turn || app.prefab.open || app.chronicle.shown || app.usecases?.shown || app.split?.open || app.expand?.open) return [];
   const out: Marker[] = [];
   // assessed buildings: how many proposals and cleanups still wait for a decision
   for (const m of app.marks.items) {

@@ -16,6 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from . import VERSION
+from .expansion import ExpansionService
 from .findings import FindingService, building_of
 from .assess import ASSESS_HEADER, AssessService
 from .questions import QuestionService
@@ -83,6 +84,7 @@ class App:
         self.questions = QuestionService(conf, self.friday, self.prod, self.assess)
         self.split = SplitService(conf, self.friday, self.prod, self.assess, self.worlds, self.turns)   # estate split plans
         self.assess.split = self.split
+        self.expansion = ExpansionService(self.worlds)                       # "Zaproponuj rozbudowę"
         self.revisions = self.worlds.revisions
         self.worlds.on_swap.append(self._world_swapped)
         self.freshness = Freshness(conf, self.worlds, self.friday, self.turns.has_friday,
@@ -108,6 +110,8 @@ class App:
             ("POST", r"/api/projects/([^/]+)/rescan", self.rescan),
             ("POST", r"/api/projects/([^/]+)/areas/([^/]+)/move", self.move_area),
             ("DELETE", r"/api/projects/([^/]+)/areas/([^/]+)/move", self.unmove_area),
+            ("GET", r"/api/projects/([^/]+)/areas/([^/]+)/expansion", self.propose_expansion),
+            ("POST", r"/api/projects/([^/]+)/areas/([^/]+)/expansion", self.expand_area),
             ("GET", r"/api/projects/([^/]+)/insights", self.insights),
             ("POST", r"/api/projects/([^/]+)/tour/([^/]+)/rating", self.tour_rating),
             ("GET", r"/api/projects/([^/]+)/plan", self.plan),
@@ -350,6 +354,31 @@ class App:
         self._world(project)
         try:
             out = self.worlds.unmove(project, area_id)
+        except MoveError as e:
+            raise ApiError(e.status, e.code, e.message) from None
+        self.owner.invalidate(project.key)
+        return out
+
+    def propose_expansion(self, req, key, area_id):
+        """How an estate would take its annexes in, with the town after it (docs/contract.md, "Expanding an estate")."""
+        project = self._project(key)
+        self._world(project)
+        try:
+            out, after = self.expansion.propose(project, area_id)
+        except MoveError as e:
+            raise ApiError(e.status, e.code, e.message) from None
+        raw = b'{"expansion":' + json.dumps(out, ensure_ascii=False).encode("utf-8") + b',"world":' + after.raw + b"}"
+        return RawJson(raw, gzip.compress(raw, 5))
+
+    def expand_area(self, req, key, area_id):
+        """Carry out a proposed expansion; 409 `stale` when the map is no longer the one it was proposed on."""
+        project = self._project(key)
+        stamp = req.json().get("stamp")
+        if not isinstance(stamp, str) or not stamp:
+            raise ApiError(400, "bad_request", "Podaj stamp propozycji rozbudowy.")
+        self._world(project)
+        try:
+            out = self.expansion.apply(project, area_id, stamp)
         except MoveError as e:
             raise ApiError(e.status, e.code, e.message) from None
         self.owner.invalidate(project.key)

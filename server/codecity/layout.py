@@ -50,7 +50,8 @@ neighbours in handler order, or, when MAX_BRIDGES are standing, the bridge with 
 manual move (`move`) translates an area with its sub-areas and lots and marks it `moved`, keeping the corner the
 planner gave it (`Area.plan`, translated with its ancestors when they move); empty lots of the parent that the moved
 area now covers are parked (with the placements of deleted files on them) and come back as soon as no sibling covers
-them. Giving the area back (`unmove`) moves it to that corner the same way and clears the mark, so a move followed by
+them. Expanding an estate (`expand`, only when the
+owner asks) is the one thing that grows an area and may move its neighbours. Giving the area back (`unmove`) moves it to that corner the same way and clears the mark, so a move followed by
 its undo leaves the persisted geography as it was. A new LAYOUT_VERSION discards the persisted geography of a project
 once and rebuilds it.
 
@@ -419,6 +420,7 @@ def _pack(items: list[tuple[float, float]], gap: float,
     return [(r.x - bx0, r.z - bz0) for r in placed], bx1 - bx0, bz1 - bz0
 
 
+MAX_EXPAND_SPARES = 12   # spare lots an expanded estate gets at most (`Layout.expand`)
 SPLIT_ASPECTS = (0.5, 0.8, 1.15, 1.7, 2.6, 4.0)   # shapes tried for a plate of a split estate (width / depth)
 
 
@@ -505,11 +507,13 @@ def _plan_lots(plan: placement.Plan, keys: list[str | None], ox: float, oz: floa
     return [(Rect(round(ox + x, 4), round(oz + z, 4), w, d), f) for (x, z, w, d), f in zip(rects, keys)]
 
 
-def _own_lots(node: Node, fp: dict, deps: dict[str, dict[str, float]], spare: bool):
-    """Keys (file or None: spare), lot sizes and import weights (index pairs) of an area's own lots."""
+def _own_lots(node: Node, fp: dict, deps: dict[str, dict[str, float]], spare: bool,
+              extra: list[tuple[float, float]] | None = None):
+    """Keys (file or None: spare), lot sizes and import weights (index pairs) of an area's own lots; `extra`: these
+    spare lots instead of the usual ones."""
     own = sorted(node.files)
     sizes = [_fp(fp[f]) for f in own]
-    spares = _spares(sizes) if spare or not own else []
+    spares = extra if extra is not None else _spares(sizes) if spare or not own else []
     keys: list[str | None] = list(own) + [None] * len(spares)
     lots = [(s[0] + BUILDING_GAP, s[1] + BUILDING_GAP) for s in sizes + spares]
     index = {f: i for i, f in enumerate(own)}
@@ -536,16 +540,16 @@ def plate_shapes(node: Node, fp: dict, deps: dict[str, dict[str, float]] | None,
 
 
 def pack_node(node: Node, fp: dict, deps: dict[str, dict[str, float]] | None = None, spare: bool = True,
-              aspect: float = placement.ASPECT) -> Block:
+              aspect: float = placement.ASPECT, extra: list[tuple[float, float]] | None = None) -> Block:
     """Block of an area: own lots (with spares) placed by their imports (`placement`) and child areas, SIBLING_GAP
     apart, BORDER_GAP inside the border (lots carry half the building gap on each side, so buildings stand at least
     BORDER_GAP + 1.25 from it). `fp`: footprint (w, d) or edge per file; `deps`: file -> {file: imports both ways}
     (component-relative paths); `spare=False` (the town after a split, never persisted): no spare lots, and the
     improvement of the lots never grows the block of the construction; `aspect`: the wanted width / depth of the own
-    lots' block (`plate_shapes` tells the sizes)."""
+    lots' block (`plate_shapes` tells the sizes); `extra`: the spare lots of the node itself (`_own_lots`)."""
     deps = deps or {}
     own = sorted(node.files)
-    keys, lots, edges = _own_lots(node, fp, deps, spare)
+    keys, lots, edges = _own_lots(node, fp, deps, spare, extra)
     plan = placement.arrange(lots, edges, [k is not None for k in keys], aspect, capped=not spare)
     lw, ld, _spine, _rects = plan.rects()
     kids = [(c, pack_node(c, fp, deps, spare)) for c in node.children]
@@ -964,7 +968,9 @@ class Layout:
 
     def _area_id(self, st: "_State", city: str, path: str) -> str:
         n = sum(1 for a in st.areas.values() if a.city == city and a.path == path)
-        return "a-" + short_hash(f"{city}:{path}:{n}")
+        while (aid := "a-" + short_hash(f"{city}:{path}:{n}")) in st.areas:      # an expansion freed an earlier number
+            n += 1
+        return aid
 
     def _materialize(self, conn, st, city: str, node: Node, block: Block, ox: float, oz: float,
                      parent: str | None, name: str, central: bool, annex: bool, repo_of, now) -> Area:
@@ -1485,9 +1491,15 @@ class Layout:
             if plan["ok"] and (best is None or plan["cost"] < best["cost"]):
                 best = plan
         plan = best or fallback or plan
+        self._apply_push(conn, st, plan)
+        return plan["rect"]
+
+    def _apply_push(self, conn, st, plan: dict):
+        """Carry out a `_push_plan` (everything but P's own rectangle). Parked lots of the grown ancestors go: the
+        ground they stood on is no longer where it was."""
         for aid, r in plan["grow"].items():
-            st.areas[aid].rect = r
-            self._save_area(conn, st.areas[aid])
+            self._regrow(conn, st.areas[aid], r)
+            conn.execute("DELETE FROM parked_lots WHERE project=? AND area=?", (self.project, aid))
         for aid, (dx, dz) in plan["shift"].items():
             self._shift(conn, st, st.areas[aid], dx, dz)
         for (aid, i), (dx, dz) in plan["lots"].items():
@@ -1500,21 +1512,32 @@ class Layout:
             st.resources[rid] = (cname, r)
             conn.execute("UPDATE resources SET x=?, z=? WHERE project=? AND id=?", (r.x, r.z, self.project, rid))
         st.update_rects()
-        return plan["rect"]
 
-    def _push_plan(self, st, city: City, P: Area, dw: float, dd: float, up: bool) -> dict:
+    def _regrow(self, conn, a: Area, r: Rect):
+        """Give an area a larger rectangle; the planned corner of a moved area follows its corner."""
+        if a.plan is not None:
+            a.plan = (round(a.plan[0] + r.x - a.rect.x, 4), round(a.plan[1] + r.z - a.rect.z, 4))
+        a.rect = Rect(round(r.x, 4), round(r.z, 4), round(r.w, 4), round(r.d, 4))
+        self._save_area(conn, a)
+
+    def _push_plan(self, st, city: City, P: Area, dw: float, dd: float, up: bool, west: bool = False) -> dict:
         """What `_split_push` moves for P grown by (dw, dd): grown areas, shifted areas (whole), shifted lots and
-        resources, whether it keeps clear of the other islands and the river, and its cost."""
+        resources, whether it keeps clear of the other islands and the river, and its cost; `west`: it grows west
+        instead of east, and what stands wholly west of it moves that way."""
         grow, shift, lots, res = {}, {}, {}, {}
-        A, r = P, Rect(P.rect.x, round(P.rect.z - dd, 4) if up else P.rect.z, round(P.rect.w + dw, 4),
+        sx = dw if west else 0.0
+        A, r = P, Rect(round(P.rect.x - sx, 4), round(P.rect.z - dd, 4) if up else P.rect.z, round(P.rect.w + dw, 4),
                        round(P.rect.d + dd, 4))
         rect = r
         while True:
-            lx = A.rect.x2
+            lx = A.rect.x if west else A.rect.x2
             lz = A.rect.z if up else A.rect.z2
 
             def by(b: Rect) -> tuple[float, float]:
-                dx = dw if b.x >= lx - EPS else 0.0
+                if west:
+                    dx = -dw if b.x2 <= lx + EPS else 0.0
+                else:
+                    dx = dw if b.x >= lx - EPS else 0.0
                 if up:
                     dz = -dd if b.z2 <= lz + EPS else 0.0
                 else:
@@ -1540,7 +1563,8 @@ class Layout:
                 if m != (0.0, 0.0):
                     lots[(parent.id, i)] = m
             pr = parent.rect
-            A, r = parent, Rect(pr.x, round(pr.z - dd, 4) if up else pr.z, round(pr.w + dw, 4), round(pr.d + dd, 4))
+            A = parent
+            r = Rect(round(pr.x - sx, 4), round(pr.z - dd, 4) if up else pr.z, round(pr.w + dw, 4), round(pr.d + dd, 4))
         top = A                                     # P's district: what moves beyond it moves outside it
         tops = {s.id: s.rect.moved(*shift[s.id]) for s in st.areas.values() if s.id in shift and s.parent is None}
         tops[top.id] = grow.get(top.id, rect)
@@ -1581,6 +1605,8 @@ class Layout:
             for lot in st.lots.get(sid, {}).values():
                 lot.rect = lot.rect.moved(dx, dz)
                 self._save_lot(conn, lot)
+            conn.execute("UPDATE parked_lots SET x=round(x+?, 4), z=round(z+?, 4) WHERE project=? AND area=?",
+                         (dx, dz, self.project, sid))
 
     def _drop_area(self, conn, st, a: Area):
         """Remove an area with its sub-areas, lots and placements (its files are placed again by the usual rules)."""
@@ -1589,8 +1615,205 @@ class Layout:
                 del st.placements[p.path]
             st.lots.pop(sid, None)
             del st.areas[sid]
-            for t, col in (("areas", "id"), ("lots", "area"), ("placements", "district")):
+            for t, col in (("areas", "id"), ("lots", "area"), ("placements", "district"), ("parked_lots", "area")):
                 conn.execute(f"DELETE FROM {t} WHERE project=? AND {col}=?", (self.project, sid))
+
+    # -- expansion ----------------------------------------------------------------------------------------------------
+    def _annex_owner(self, st, a: Area) -> Area | None:
+        """The estate an annex belongs to: its directory's own area, else (an overflowed new subdirectory) the area of
+        the nearest directory above it."""
+        best = None
+        for m in st.areas.values():
+            if m.city == a.city and not m.annex and (m.path == a.path or not m.path or a.path.startswith(m.path + "/")):
+                if best is None or len(m.path) > len(best.path):
+                    best = m
+        return best
+
+    def expand(self, area_id: str, comps: dict[str, str], deps: dict[str, dict[str, dict[str, float]]] | None = None) \
+            -> tuple[Area, dict]:
+        """Make an estate big enough for its annexes and take them in (docs/contract.md, "Expanding an estate").
+        `area_id`: the estate or one of its annexes; `comps`: component path per city; `deps` as in `place`.
+
+        Nothing inside the estate moves: it grows along one side, and the strip gained holds the files of its annexes
+        (with spare lots for about SPARE of the whole estate) and, as sub-estates, the new subdirectories that had
+        found no room. Of all sides and shapes the one adding the least ground where nothing else stands wins
+        (`_grown`: the parents grow with it where they must); only when there is none do the neighbours make room
+        (`_push_plan`), as few districts as possible. Deterministic, so a preview on a copy and the real thing agree.
+        Returns the estate and a report {annexes, files, subEstates, spare, mode, grow, grown, shifted, resources}. Raises
+        MoveError: 404 `not_found`, 409 `nothing_to_expand`, 409 `no_room`."""
+        with self.store.tx() as conn:
+            st = self._load(conn)
+            a = self._area(st, area_id)
+            P = self._annex_owner(st, a) if a.annex else a
+            annexes = [x for x in st.areas.values() if x.annex and P is not None and x.city == P.city and
+                       self._annex_owner(st, x) is P]
+            if P is None or not annexes:
+                raise MoveError(409, "nothing_to_expand", "To osiedle nie ma aneksów: wszystko się w nim mieści.")
+            city = st.cities[P.city]
+            comp = comps.get(city.name, "")
+            pre = comp + "/" if comp else ""
+            rel = {p.path: p.path[len(pre):] for p in st.placements.values() if p.path.startswith(pre)}
+            repo_of = {r: p for p, r in rel.items()}
+            self._deps = {rel[f]: {rel[g]: w for g, w in nb.items() if g in rel}
+                          for f, nb in (deps or {}).get(city.name, {}).items() if f in rel}
+            # what comes in: files of the estate's own directory, and whole subdirectories
+            own: list[str] = []
+            subs: dict[str, list[str]] = {}
+            report = {"annexes": [], "files": 0, "subEstates": [], "spare": 0}
+            for x in annexes:
+                inside = set(self._subtree(st, x))
+                files = sorted(rel[p.path] for p in st.placements.values() if p.present and p.area in inside and p.path in rel)
+                report["annexes"].append({"id": x.id, "path": x.path, "name": x.name, "files": len(files)})
+                report["files"] += len(files)
+                if x.path == P.path:
+                    own += files
+                elif files:
+                    subs.setdefault(x.path, []).extend(files)
+            moving = own + [f for fs in subs.values() for f in fs]
+            pls = {f: st.placements[repo_of[f]] for f in moving}
+            fp = {f: (p.size, p.depth or p.size) for f, p in pls.items()}
+            self._fp = {p.path: fp[f] for f, p in pls.items()}
+            self._house = {p.path: p.house for p in pls.values()}
+            here = [(p.size, p.depth or p.size) for p in st.placements.values() if p.present and p.area == P.id]
+            for x in annexes:
+                self._drop_area(conn, st, x)
+            # the annexes in each shape tried: (width, depth, block, sub-estate or None for the estate's own lots)
+            items: list[list[tuple[float, float, Block, Node | None]]] = []
+
+            def shapes(node: Node, pad: float, extra, sub: Node | None):
+                got = {}
+                for asp in (SPLIT_ASPECTS if not node.children else (placement.ASPECT,)):
+                    b = pack_node(node, fp, self._deps, aspect=asp, extra=extra)
+                    got.setdefault((round(b.w - 2 * pad, 4), round(b.d - 2 * pad, 4)), b)
+                items.append([(w, d, b, sub) for (w, d), b in sorted(got.items(), key=lambda kv: kv[0])])
+
+            if own:
+                extra = _spares(here + [fp[f] for f in own])[:MAX_EXPAND_SPARES]
+                report["spare"] = len(extra)
+                shapes(Node(P.path, P.name, sorted(own), []), BORDER_GAP, extra, None)
+            for path, files in sorted(subs.items()):
+                node = subtree_node(path, _base(path), sorted(files))
+                shapes(node, 0.0, None, node)
+            old = P.rect
+            report.update(mode="inside", grown=[], shifted=[], resources=0)
+            if items:
+                best = self._expand_place(st, city, P, items)
+                if best is None:
+                    raise MoveError(409, "no_room", "Nie ma jak powiększyć tego osiedla: z każdej strony stoi inna wyspa "
+                                                    "albo rzeka. Odsuń je ręcznie i spróbuj jeszcze raz.")
+                report["mode"] = best["mode"]
+                if best["mode"] == "push":
+                    plan = best["plan"]
+                    self._apply_push(conn, st, plan)
+                    report["grown"] = list(plan["grow"])
+                    report["resources"] = len(plan["res"])
+                    report["shifted"] = [{"id": i, "dx": dx, "dz": dz} for i, (dx, dz) in plan["shift"].items()]
+                for g, r in best["chain"]:
+                    if g is not P:
+                        report["grown"].append(g.id)
+                    self._regrow(conn, g, r)
+                later = []
+                for opts, (px, pz), m in zip(items, best["pos"], best["pick"]):
+                    _w, _d, block, sub = opts[m]
+                    x, z = round(best["x"] + px, 4), round(best["z"] + pz, 4)
+                    if sub is not None:
+                        later.append((sub, block, x, z))
+                        continue
+                    ox, oz = x - BORDER_GAP, z - BORDER_GAP
+                    self._refine_new(st, city, block, ox, oz, repo_of)
+                    lots = st.lots.setdefault(P.id, {})
+                    parked = conn.execute("SELECT MAX(idx) FROM parked_lots WHERE project=? AND area=?",
+                                          (self.project, P.id)).fetchone()[0]
+                    first = max(max(lots, default=-1), -1 if parked is None else parked) + 1
+                    for i, (lr, f) in enumerate(block.lots, start=first):
+                        lot = Lot(P.id, i, Rect(round(ox + lr.x, 4), round(oz + lr.z, 4), lr.w, lr.d))
+                        lots[i] = lot
+                        self._save_lot(conn, lot)
+                        if f is not None:
+                            pth = repo_of[f]
+                            pl = Placement(pth, P.id, i, fp[f][0], True, self._house.get(pth), fp[f][1])
+                            st.placements[pth] = pl
+                            self._save_placement(conn, pl, time.time())
+                for node, block, x, z in later:
+                    self._refine_new(st, city, block, x, z, repo_of)
+                    k = self._materialize(conn, st, city.name, node, block, x, z, P.id,
+                                          self._name_under(node.path, P, node.name), False, False, repo_of, time.time())
+                    report["subEstates"].append({"id": k.id, "path": k.path, "name": k.name})
+            report["grow"] = {"w": round(P.rect.w - old.w, 2), "d": round(P.rect.d - old.d, 2)}
+            into = {s["path"]: s["id"] for s in report["subEstates"]}
+            self._move_rules(conn, {x["id"]: into.get(x["path"], P.id) for x in report["annexes"]})
+            st.update_rects()
+            return P, report
+
+    def _expand_place(self, st, city: City, P: Area, items) -> dict | None:
+        """Where the plates of an expansion go: {mode: inside | free | push, x, z (corner of the plates), pos, pick,
+        chain: [(area, new rectangle)], plan}; None when no side works."""
+        sizes = [[(w, d) for w, d, _b, _s in it] for it in items]
+        inner = self._inner(P, BORDER_GAP)
+        widest = max(min(w for w, _d in it) for it in sizes)
+        total = max(sum(max(w for w, _d in it) + SIBLING_GAP for it in sizes), widest)
+        widths = sorted({round(max(widest, inner.w), 4), *(round(widest + (total - widest) * k / 12, 4) for k in range(13))})
+        up = city.side <= 0
+        R = P.rect
+        gap = SIBLING_GAP - BORDER_GAP                        # from the old border (content keeps BORDER_GAP to it)
+        obstacles = self._obstacles(st, P, SIBLING_GAP, SIBLING_GAP)
+        free, push = [], []
+        n = 0
+        for iw in widths:
+            # only shapes that fit this width (`_split_rows` lets an item alone in its row be wider)
+            fits = [[m for m, (w, _d) in enumerate(it) if w <= iw + EPS] for it in sizes]
+            pos, pick, W, D = _split_rows([[it[m] for m in ms] for it, ms in zip(sizes, fits)], iw, SIBLING_GAP)
+            pick = [ms[m] for ms, m in zip(fits, pick)]
+            base = {"pos": pos, "pick": pick}
+            spot = _free_spot(inner, obstacles, W, D)
+            if spot is not None:
+                return {"mode": "inside", "x": spot[0], "z": spot[1], "chain": [], **base}
+            for side in "NSEW":
+                dw = round(W + SIBLING_GAP if side in "EW" else max(0.0, W - inner.w), 4)
+                dd = round(D + SIBLING_GAP if side in "NS" else max(0.0, D - inner.d), 4)
+
+                def corner(r: Rect) -> dict:
+                    return {"x": R.x2 + gap if side == "E" else r.x + BORDER_GAP,
+                            "z": R.z2 + gap if side == "S" else r.z + BORDER_GAP}
+
+                xs = {"E": (0.0,), "W": (-dw,)}.get(side, (0.0, -dw) if dw > EPS else (0.0,))
+                zs = {"S": (0.0,), "N": (-dd,)}.get(side, (0.0, -dd) if dd > EPS else (0.0,))
+                for sx in xs:
+                    for sz in zs:
+                        r = Rect(round(R.x + sx, 4), round(R.z + sz, 4), round(R.w + dw, 4), round(R.d + dd, 4))
+                        chain = self._grown(st, city, P, r)
+                        if chain is None:
+                            continue
+                        n += 1
+                        long = max(r.w / r.d, r.d / r.w)
+                        added = sum(q.w * q.d - g.rect.w * g.rect.d for g, q in chain)
+                        free.append((round(added * (1 + 0.15 * (long - 1)), 2), n,
+                                     {"mode": "free", "chain": chain, **corner(r), **base}))
+                if side == ("S" if up else "N"):
+                    continue                                   # towards the river nothing makes room
+                for west in ((False, True) if side in "NS" and dw > EPS else (side == "W",)):
+                    plan = self._push_plan(st, city, P, dw, dd, up, west)
+                    if plan["ok"]:
+                        n += 1
+                        out, area, _dw = plan["cost"]
+                        push.append(((out, len(plan["shift"]), area), n,
+                                     {"mode": "push", "plan": plan, "chain": [(P, plan["rect"])],
+                                      **corner(plan["rect"]), **base}))
+        got = free or push
+        return min(got, key=lambda c: c[:2])[2] if got else None
+
+    def _move_rules(self, conn, into: dict[str, str]):
+        """Flow rules of annexes that are gone hold for the estate that took them in (one already there wins)."""
+        rows = conn.execute("SELECT id, from_area, to_area, verdict, note, created_at FROM flow_rules WHERE project=? "
+                            "ORDER BY created_at, id", (self.project,)).fetchall()
+        for rid, fa, ta, verdict, note, at in rows:
+            a, b = into.get(fa, fa), into.get(ta, ta)
+            if (a, b) == (fa, ta):
+                continue
+            conn.execute("DELETE FROM flow_rules WHERE project=? AND id=?", (self.project, rid))
+            if a != b:
+                conn.execute("INSERT OR IGNORE INTO flow_rules VALUES (?,?,?,?,?,?,?)",
+                             (self.project, "rule-" + short_hash(f"{a}>{b}"), a, b, verdict, note, at))
 
     # -- moves --------------------------------------------------------------------------------------------------------
     def _area(self, st, area_id: str) -> Area:
